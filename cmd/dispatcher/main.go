@@ -1089,7 +1089,7 @@ func serve(ctx context.Context) error {
 	// is named or it is the one held; otherwise those that say they are
 	// of it.
 	readingsOn = func(ctx context.Context, account string) ([]dispatch.Record, error) {
-		rs, err := d.Last(ctx, TypeUsageObserved, readingsKept)
+		rs, err := lastOfFirst(ctx, d.Last, TypeUsageObserved, readingsKept)
 		if err != nil {
 			return nil, err
 		}
@@ -1145,7 +1145,7 @@ func serve(ctx context.Context) error {
 			return err
 		}
 		go watchPlan(work, func(ctx context.Context) ([]dispatch.Record, error) {
-			return d.Last(ctx, TypeUsageObserved, planReadings)
+			return lastOfFirst(ctx, d.Last, TypeUsageObserved, planReadings)
 		},
 			func(ctx context.Context) ([]dispatch.Record, error) { return d.Last(ctx, TypeModelAccount, 200) },
 			d.Emit, cfg, time.Now, time.Minute, logger)
@@ -1280,7 +1280,7 @@ func serve(ctx context.Context) error {
 	}
 	// What the log holds of the model's accounts, as the plan reads it.
 	modelAccounts := func(ctx context.Context) (meter.Logged, error) {
-		rs, err := d.Last(ctx, TypeUsageObserved, planReadings)
+		rs, err := lastOfFirst(ctx, d.Last, TypeUsageObserved, planReadings)
 		if err != nil {
 			return meter.Logged{}, err
 		}

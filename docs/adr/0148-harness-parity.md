@@ -180,12 +180,19 @@ kind.
   that says the plan's kind (`x-codex-plan-type`) is taken off every
   answer, the passed paths pass by their one method and at a segment's
   end, and `codex-check` in an agent's pod is the scheduled alarm that
-  each of these still holds (`egress.watched`'s `answered` and `strip`).
+  each of these still holds (`egress.watched`'s `answered` and `strip`;
+  since A5, the meter's own answers and stripping).
   Left to A5, whose meter answers the plan's host itself: the plan's
   standing (its windows' percent and resets) reaches a pod on every model
   answer's headers, the plan's kind is in the body of the plan's own 429
   (`error.plan_type`), and the other headers of a model answer were not
-  inventoried.
+  inventoried. A5 settled them: the standing headers pass to the pod, as
+  the first provider's do (they name no person, and Codex warns of its
+  limits by them) and are the meter's readings; `plan_type` is taken out
+  of the 429's body; of the other headers, the plan's kind, credits and
+  offers (`x-codex-plan-type`, `x-codex-credits-*`, `x-codex-promo*`,
+  `x-codex-plan-*`), the account's (`x-openai-*`, `openai-organization`,
+  `openai-project`) and `set-cookie` are taken off every answer.
 - The take-over is ADR 0147's four steps with one change, after A3's
   hard-tier review: the trial is not taken down at once but disarmed (its
   renewal's kept file moved aside, which it cannot renew without and does
@@ -284,6 +291,12 @@ source has it (the table after decision 14 says which is which):
   tried against a stand-in only), since each session otherwise spends
   some seven seconds asking. Reading frames inside a WebSocket is not
   built: it buys nothing HTTP does not give.
+  A5 read Codex 0.177.4's source for it: there is no such setting on the
+  plan's built-in provider (its `supports_websockets` is fixed, the
+  features that once switched it are removed, and a provider of one's own
+  loses the plan's backend), but a refusal with 426 makes Codex use HTTP
+  at once and for the rest of its session (a 403 it asks again, five
+  times). So the upgrade is refused with 426, by the proxy and by the meter.
 - **Use.** From the last `usage` object of the answer's stream. In
   weighted tokens: input that was not cached 1, cached input 0.1, output
   (reasoning included) 5; this API reports no cache write. In list-price
@@ -301,7 +314,12 @@ source has it (the table after decision 14 says which is which):
   job asks the plan's usage path through the meter, which calls no model.
 - **Sessions.** Bound to the caller's session by Codex's `session-id`
   header, as the first harness's header is read today; a pod that names
-  another pod's session is refused, as it is there. The model that
+  another pod's session is refused, as it is there. (A5: the header is
+  `session-id`; for a session Codex makes of its own, a review or a
+  compaction's helper, its value is a key made of its parent's. The meter
+  keeps each session to the agent that named it first, a day after it was
+  last named, since a session of a task resumes in a new pod of the same
+  agent.) The model that
   answered a request is recorded from the answer, which is how a run or
   a session on Codex is known to have been served by another model than
   the one asked for (ADR 0090's `switched`).
@@ -309,11 +327,21 @@ source has it (the table after decision 14 says which is which):
   allowed are refused in the shape Codex shows its user as final and
   does not retry; a refusal of the plan's own (`usage_limit_reached`)
   passes as it is and is recorded as a reading (ADR 0052).
+  As A5 read the source: a 403 whose `error.code` is
+  `inference_hook_denied`, which Codex shows with the meter's message and
+  does not ask again (a 402, another 403 and a 5xx it asks again, a 401
+  sends it to renew the sign-in it does not hold, and a 400 it shows as
+  the body's raw text). The plan's own refusal passes without
+  `error.plan_type` (Codex reads it as optional), the plan's kind being
+  among what a pod is not to learn.
 - **Planning.** `dispatcher plan`, `limits`, the queue's admission and
   the admission rule reckon per provider: an item or a task on a Codex
   tier is held on the Codex account's windows and not on the first
   provider's, and the reverse. That is what lets the queue go on with
-  Codex work while the first provider's week is spent.
+  Codex work while the first provider's week is spent. Until slice C6
+  builds this, what plans for the first provider reads none of the second
+  provider's readings and use (A5), so that a Codex week spent holds
+  nothing of the first's.
 - **The stand-in** speaks the second API as well (the stream's events
   with a `usage`, the standing headers, the model list, a refusal of each
   kind, scripted tool calls in that API's shape), and `stand-in compare`
@@ -817,7 +845,7 @@ otherwise changes the slice, and this record if a decision rested on it.
 |---|---|---|
 | Interception by the proxy; the placeholder that names no account; the renewal's grant; a WebSocket refused, then HTTP; the six hook events and their fields; `SessionStart`'s context taken; memory by `AGENTS.md` and the CLI; no sandbox in an unprivileged pod; `codex exec --json` with a prompt as its argument, its thread's id and each turn's use; the use in the stream's last `usage`; the standing headers on every answer | Seen (ADR 0147) | |
 | What the open paths answer under a real sign-in (the account's settings, the plan's standing) | Seen (A3): both name the person; closed as decision 2 says | A3 |
-| The standing headers' window minutes and resets; whether output counts reasoning; the `session-id` header; the shape of a refusal Codex takes as final; `usage_limit_reached` as the plan's refusal; a setting that skips the WebSocket under a plan's sign-in | Source | A5 |
+| The standing headers' window minutes and resets; whether output counts reasoning; the `session-id` header; the shape of a refusal Codex takes as final; `usage_limit_reached` as the plan's refusal; a setting that skips the WebSocket under a plan's sign-in | Source, read again in A5 (Codex 0.177.4): `x-codex-{primary,secondary}-{used-percent,window-minutes,reset-at}`, a percent of 100 and Unix seconds; `output_tokens` holds the reasoning; `session-id`; 403 `inference_hook_denied` final; 429 `usage_limit_reached` with `resets_at` and `limit_window_minutes`, `plan_type` optional; no setting skips the WebSocket, and 426 makes HTTP at once. Tried against the stand-in in a trial (`check-trial-proxy.sh`, `check-proxy-reach.sh`), against the backend by `check-codex.sh` once A5 is deployed | A5 |
 | `additionalContext` taken on the events after `SessionStart`; a blocked `Stop` made a new prompt, headless too; Codex's cut of long context turned off for a hook | Source | A6 |
 | Managed hooks run with no trust asked (from `/etc/codex/hooks.json`, the system layer's; `managed_config.toml` above `-c` and a home's settings); skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; `allow_local = false` in `/etc/codex/requirements.toml` refusing every session, bypass included | Seen (B1: `scripts/check-codex-config.sh`, against the stand-in) | |
 | A message delivered at `PostToolUse`, and at a blocked `Stop` headless; `SessionEnd` at the end of `codex exec`; a hook given Codex's environment, and `shell_environment_policy` keeping a variable from its commands | Seen (B2: `check-trial-messages.sh`, Codex column, against the stand-in) | |
@@ -887,7 +915,7 @@ and no harness; **none**, no harness and no provider.
 | Check | Tries | What the Codex column needs beyond the trial switch | Slice |
 |---|---|---|---|
 | `check-stand-in.sh` | M and SI | The stand-in's second shape; `stand-in compare` starts Codex against both and fails where the stand-in says what the backend does not | A4 |
-| `check-trial-proxy.sh` | P | The meter's second provider: the credential put on, a pod that is no agent's refused, the standing from Codex's headers, a limit held, the renewed credential taken up, the model that answered recorded, a pod that names another pod's session refused | A5 |
+| `check-trial-proxy.sh` | P | The meter's second provider: the credential put on, a pod that is no agent's refused, the standing from Codex's headers, a limit held, the renewed credential taken up, the model that answered recorded, a pod that names another pod's session refused; Codex's requests are asked with python3 from a pod of the agent's image (`TRIAL_AGENT_BASE`) | A5 |
 | `check-proxy-reach.sh` | P | Its raw request in the second API's shape at the second route | A5 |
 | `check-skills.sh` | M | Skills linked into Codex's home and loaded; the first-prompt wait asked of the seam. Parts: the files and a headless job (B1); a prompt typed into a standing session (C2); a restricted job (C4) | B1, C2, C4 |
 | `check-trial-messages.sh` | SI | Message runs on Codex (`agent-resume`), `dispatcher hook codex` delivering between tool calls and at the end of a turn | B2, B4 |

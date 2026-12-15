@@ -46,7 +46,8 @@ func accountCmd(ctx context.Context, c *api.Client, pos []string, flags map[stri
 			}
 			last = n
 		}
-		readings, err := eventsOf(ctx, c, meter.TypeUsageObserved, last)
+		readings, err := meter.LastOfFirst(last, func(n int) ([]api.Record, error) { return eventsOf(ctx, c, meter.TypeUsageObserved, n) },
+			func(r api.Record) []byte { return r.Data })
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # M8: Codex under a ChatGPT plan through an installation's egress proxy (ADR
-# 0148, decision 2; egress.codex): the alarm against the real backend, run
+# 0148, decisions 2 and 3; egress.codex): the alarm against the real backend, run
 # after every change of the pinned release (deploy/agent/codex-release) and,
 # in the pod's part, on a schedule. What is tried:
 #
@@ -13,10 +13,14 @@
 #     credential and learns no account from the plan's host, and a turn of
 #     `codex exec` is answered (deploy/agent/codex-check says the rest); its
 #     pod mounts and names no credential;
-#   - the proxy's log has the turn's requests, counted, and what it read of
-#     their use is what Codex said the turn used; the plan's usage was
-#     refused, the account's settings answered by the proxy itself, and the
-#     plan's kind taken off every answer.
+#   - the meter's records (model.usage of the agent, provider codex) have
+#     the turn's requests, and what they say of their use is what Codex said
+#     the turn used (input: input_tokens and cache_read_input_tokens; of it
+#     cached: cache_read_input_tokens; output: output_tokens; of it
+#     reasoning: output_tokens_details.reasoning_tokens); the plan's usage was
+#     refused and the account's settings answered by the meter (ADR 0148,
+#     decision 3), and the proxy's log of the plan's host has the plan's
+#     kind on no answer.
 #
 # It spends a little of the plan: one short turn, two to four requests.
 #
@@ -158,44 +162,68 @@ $out"
 step "the pod's part passed in $job:
 $(sed 's/^codex-check: /      /' <<<"$out")"
 
-# At the proxy: the turn's requests counted, their use as Codex said it, the
-# plan's usage refused, the account's settings answered here.
+# At the meter (ADR 0148, decision 3): the turn's requests counted to the
+# agent as the second provider's, their use what Codex said the turn used;
+# the plan's usage refused and the account's settings answered by the meter
+# (it says so in the pod's part, and its records count them aside); and,
+# in the proxy's log of the plan's host, the plan's kind on no answer.
 said="$(grep -F 'codex-check: a turn of codex exec was answered' <<<"$out" | sed 's/.*usage //')"
 tmp="${TMPDIR:-/tmp}/check-codex.$$"
 reckon() {
     python3 -I -c '
-import re, sys
-lines = [l for l in sys.stdin.read().splitlines() if l]
-field = lambda l, k: (re.search(r" %s=(\S+)" % re.escape(k), l) or [None, "-"])[1]
-counted = [l for l in lines if " counted=yes " in l and " status=200 " in l]
-used = [l for l in counted if field(l, "input_tokens").isdigit() and field(l, "output_tokens").isdigit()]
-if not used:
-    sys.exit("no counted answer carried its use (input_tokens, output_tokens)")
+import json, re, sys
+said, agent, since, records, lines = sys.argv[1], sys.argv[2], sys.argv[3], sys.stdin.read().splitlines(), sys.argv[4].splitlines()
+ours = []
+for l in records:
+    f = l.split(None, 5)
+    if len(f) < 6 or f[2] != "model.usage" or f[1] < since:
+        continue
+    try:
+        d = json.loads(f[5])
+    except ValueError:
+        continue
+    if d.get("agent") == agent and d.get("provider") == "codex":
+        ours.append(d)
+turns = [d for d in ours if d.get("model") and d.get("tokens")]
+if not turns:
+    sys.exit("no model.usage of the agent %s with provider codex and its use since %s" % (agent, since))
+total = lambda k: sum(int((d.get("tokens") or {}).get(k, 0)) for d in turns)
+theirs = lambda k: sum(int(x) for x in re.findall(r"\b%s=(\d+)" % k, said))
+mine = {"input": total("input_tokens") + total("cache_read_input_tokens"), "cached": total("cache_read_input_tokens"),
+        "output": total("output_tokens"), "reasoning": total("output_tokens_details.reasoning_tokens")}
+codex = {"input": theirs("input_tokens"), "cached": theirs("cached_input_tokens"), "output": theirs("output_tokens"), "reasoning": theirs("reasoning_output_tokens")}
+for k in mine:
+    if mine[k] != codex[k]:
+        sys.exit("the meter recorded %s %d of the turn, and Codex said its turn used %d (the meter: %s)" % (k, mine[k], codex[k], json.dumps([d.get("tokens") for d in turns])))
+requests = sum(int(d.get("requests", 0)) for d in turns)
+unpassed = sum(int(d.get("unpassed", 0)) for d in ours)
+side = sum(int(d.get("side", 0)) for d in ours)
+if unpassed < 1:
+    sys.exit("the meter recorded no request of the agent%ss refused at the plan%ss host (unpassed), and the pod%ss part asked the plan%ss usage" % ((chr(39),) * 4))
+if side < 2:
+    sys.exit("the meter recorded %d request(s) of the agent%ss aside (side: the model list, the account%ss settings), not 2 or more" % (side, chr(39), chr(39)))
+# The proxy hands the plan%ss host to the meter; its log of it says the answers as the pod had them.
 if not any(" GET chatgpt.com/backend-api/wham/usage " in l and " status=403 " in l for l in lines):
-    sys.exit("the plan%ss usage was not refused" % chr(39))
-if not any(" GET chatgpt.com/backend-api/wham/settings/user " in l and " counted=answered " in l and " status=200 " in l for l in lines):
-    sys.exit("the account%ss settings were not answered by the proxy itself" % chr(39))
-if any(field(l, "x-codex-plan-type") != "-" for l in lines):
-    sys.exit("an answer reached a pod with the plan%ss kind (x-codex-plan-type): the proxy did not take it off" % chr(39))
-total = lambda k: sum(int(field(l, k)) for l in used if field(l, k).isdigit())
-names = {"input_tokens": "input_tokens", "cached_tokens": "cached_input_tokens", "output_tokens": "output_tokens", "reasoning_tokens": "reasoning_output_tokens"}
-for k, theirs in names.items():
-    n = sum(int(x) for x in re.findall(r"\b%s=(\d+)" % theirs, sys.argv[1]))
-    if total(k) != n:
-        sys.exit("the proxy read %s=%d from the answers, and Codex said its turn used %d" % (k, total(k), n))
-print("%d counted request(s) to the model answered, which used what Codex said: input %d (of it cached %d), output %d (of it reasoning %d); the plan%ss usage refused, the account%ss settings answered by the proxy, the plan%ss kind on no answer" % (
-    len(used), total("input_tokens"), total("cached_tokens"), total("output_tokens"), total("reasoning_tokens"), chr(39), chr(39), chr(39)))
-' "$said" <<<"$seen" > "$tmp" 2>&1
+    sys.exit("the proxy%ss log of the plan%ss host has no refusal of the plan%ss usage" % ((chr(39),) * 3))
+if not any(" GET chatgpt.com/backend-api/wham/settings/user " in l and " status=200 " in l for l in lines):
+    sys.exit("the proxy%ss log of the plan%ss host has no answer of the account%ss settings" % ((chr(39),) * 3))
+if any(" x-codex-plan-type=-" not in l for l in lines):
+    sys.exit("an answer reached a pod with the plan%ss kind (x-codex-plan-type): the meter did not take it off" % chr(39))
+print("the meter counted %d request(s) of the turn to %s as the second provider%ss, which used what Codex said: input %d (of it cached %d), output %d (of it reasoning %d); %d refused and %d aside (the model list, the account%ss settings, which it answered); the plan%ss kind on none of the %d answers at the plan%ss host" % (
+    requests, agent, chr(39), mine["input"], mine["cached"], mine["output"], mine["reasoning"], unpassed, side, chr(39), chr(39), len(lines), chr(39)))
+' "$said" "$agent" "$since" "$seen" <<<"$records" > "$tmp" 2>&1
 }
-# The proxy writes its log out every ten seconds: asked until it agrees, for half a minute.
-seen="" agreed=""
-for _ in 1 2 3 4 5 6; do
-    sleep 6
-    seen="$("${kube[@]}" logs deployment/egress -c envoy --since-time="$since" | grep "egress credential=codex " || true)"
-    if [ -n "$seen" ] && reckon; then agreed=1; break; fi
+# The meter sends a tally when its agent's pod is idle a while (two
+# minutes as shipped, five at most): asked until it agrees, for eight minutes.
+records="" seen="" agreed=""
+for _ in $(seq 48); do
+    sleep 10
+    records="$(scripts/deploy.sh "$context" dispatch log --type model.usage --last 300 2>/dev/null || true)"
+    seen="$("${kube[@]}" logs deployment/egress -c envoy --since-time="$since" | grep " egress codex " || true)"
+    if reckon; then agreed=1; break; fi
 done
-[ -n "$agreed" ] || { why="$(cat "$tmp" 2>/dev/null)"; rm -f "$tmp"; die "the proxy's log does not say what was asked for: $why; its lines:
+[ -n "$agreed" ] || { why="$(cat "$tmp" 2>/dev/null)"; rm -f "$tmp"; die "the meter's records do not say what was asked for: $why; the proxy's lines of the plan's host:
 $(tail -8 <<<"$seen")"; }
-step "seen at the proxy: $(cat "$tmp")"
+step "seen at the meter: $(cat "$tmp")"
 rm -f "$tmp"
 echo "Codex runs under the plan through the proxy of $namespace: the renewal holds the sign-in, a pod holds none and learns no account, and a turn is answered"

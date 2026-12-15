@@ -1,4 +1,6 @@
-{{- if and (dig "codex" "enabled" false .Values.egress) (not .Values.egress.enabled) }}{{ fail "egress.codex needs egress.enabled: the proxy holds the sign-in" }}{{ end }}
+{{- if and (dig "codex" "enabled" false .Values.egress) (not .Values.egress.enabled) }}{{ fail "egress.codex needs egress.enabled: the plan's host is the egress proxy's meter's" }}{{ end }}
+{{- /* ADR 0147's watched hosts are gone (ADR 0148, decision 3). */}}
+{{- if hasKey .Values.egress "watched" }}{{ fail "egress.watched is gone (ADR 0148, decision 3): the plan's host Codex asks is the meter's now, with egress.codex (enabled: true), which needs the meter (agent.modelCredential: proxy or both). Take egress.watched out of the values" }}{{ end }}
 {{- if .Values.egress.enabled }}
 {{- $creds := include "egress.credentials" . | fromJsonArray }}
 {{- $renewals := include "egress.renewals" . | fromJsonArray }}
@@ -13,6 +15,14 @@ the meter's, and not the proxy's own. */}}
 {{- /* egress.codex on: its renewal, key codex, is then the only one of that key. */}}
 {{- $codexOn := (.Values.egress.codex | default dict).enabled | default false }}
 {{- if $model }}{{- $hosts = append $hosts .Values.egress.model.host }}{{- end }}
+{{- /* The plan's host Codex asks is the meter's (ADR 0148, decision 3): it
+is in the certificate, and the meter reads the renewal's files, where
+there is a renewal. */}}
+{{- $codex := include "egress.codex" . | fromJson }}
+{{- if $codex.enabled }}{{- $hosts = append $hosts "chatgpt.com" }}{{- end }}
+{{- $codexRenewed := and $codex.enabled (has "codex" $renewed) }}
+{{- /* What the proxy itself reads of the renewals: a credential of its own that is renewed. */}}
+{{- $ownRenewed := false }}{{- range $creds }}{{- if has .key $renewed }}{{- $ownRenewed = true }}{{- end }}{{- end }}
 {{- $trials := and $model .Values.egress.model.trials.enabled }}
 {{- if and .Values.egress.model.trials.enabled (not $model) }}{{ fail "egress.model.trials needs the model's credential at the proxy (agent.modelCredential: proxy or both)" }}{{ end }}
 {{- if and $trials (not .Values.agent.sandbox.namespace) }}{{ fail "egress.model.trials needs agent.sandbox.namespace, where trials stand" }}{{ end }}
@@ -326,6 +336,39 @@ spec:
             {{- end }}
             - name: METER_CREDENTIAL_FILE
               value: /etc/meter/credential/token
+            {{- if $codex.enabled }}
+            # The meter's second provider: the plan's host Codex asks (ADR
+            # 0148, decision 3), at a socket of its own.
+            - name: METER_CODEX
+              value: "on"
+            - name: METER_CODEX_LISTEN
+              value: /run/meter/codex.sock
+            - name: METER_CODEX_UPSTREAM
+              value: {{ $codex.upstream | quote }}
+            {{- if and (hasPrefix "http://" $codex.upstream) (not (hasPrefix "http://" (.Values.egress.model.upstream | default ""))) }}
+            # In the clear, to an address inside the cluster: a trial's
+            # stand-in, or the installation's meter for trials.
+            - name: METER_UPSTREAM_PLAIN
+              value: "on"
+            {{- end }}
+            {{- if $codexRenewed }}
+            # The sign-in as the renewal beside the proxy keeps it: the
+            # token and the account's id, each read again when it changes.
+            - name: METER_CODEX_CREDENTIAL
+              value: /etc/meter/renewed/codex.yaml
+            - name: METER_CODEX_ACCOUNT_ID
+              value: /etc/meter/renewed/codex-account.yaml
+            {{- else }}
+            # Not the plan's own host: what stands for it takes the model's
+            # credential, as a trial's stand-in does.
+            - name: METER_CODEX_CREDENTIAL
+              value: /etc/meter/credential/token
+            {{- end }}
+            {{- with (.Values.egress.codex.account | default "") }}
+            - name: METER_CODEX_ACCOUNT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.egress.model.accounts }}
             {{- if .enabled }}
             # Several accounts: the secret's keys account.NAME beside the
@@ -451,6 +494,18 @@ spec:
             - name: DISPATCHER_TOKEN_FILE
               value: /var/run/secrets/dispatcher/token
             {{- end }}
+            {{- if $codex.enabled }}
+            {{- $lim := toString (dig "limits" "memory" "" .Values.egress.model.resources) }}
+            {{- $mib := 0 }}
+            {{- if regexMatch "^[0-9]+Mi$" $lim }}{{ $mib = trimSuffix "Mi" $lim | atoi }}{{ else if regexMatch "^[0-9]+Gi$" $lim }}{{ $mib = mul (trimSuffix "Gi" $lim | atoi) 1024 }}{{ end }}
+            {{- if $mib }}
+            # The second provider's turns are read as they pass, their heads
+            # held a moment each: Go collects before the container's limit
+            # (at four fifths of it), not only when the heap has doubled.
+            - name: GOMEMLIMIT
+              value: "{{ div (mul $mib 4) 5 }}MiB"
+            {{- end }}
+            {{- end }}
           {{- if $trials }}
           ports:
             - name: model-trials
@@ -467,6 +522,13 @@ spec:
             - name: model-credential
               mountPath: /etc/meter/credential
               readOnly: true
+            {{- if $codexRenewed }}
+            # The renewals' files, of which the meter reads the plan's
+            # sign-in (codex.yaml) and the account's id (codex-account.yaml).
+            - name: renewed
+              mountPath: /etc/meter/renewed
+              readOnly: true
+            {{- end }}
             # Where the proxy asks the meter: sockets in a directory the
             # two containers alone share, the model's and, where a
             # credential is kept for named agents, that one's.
@@ -516,7 +578,7 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/envoy
-            {{- if $renewals }}
+            {{- if $ownRenewed }}
             - name: renewed
               mountPath: /etc/envoy/renewed
               readOnly: true

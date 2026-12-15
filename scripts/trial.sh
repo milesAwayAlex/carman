@@ -77,8 +77,16 @@
 # stand-in answering in its API's shapes, come with the slices that build
 # them (ADR 0148: A1, A4). TRIAL_CODEX, which this replaces, is refused.
 #
+# With TRIAL_HARNESS=codex and TRIAL_PROXY, the plan's host Codex asks
+# (chatgpt.com) is the trial's meter's, as an installation's is (egress.codex,
+# ADR 0148, decision 3), and named in the trial's certificate: the meter
+# sends it to the stand-in, which answers in the plan's backend's shapes
+# and takes the meter's made-up credential, or, with TRIAL_MODEL (and not
+# TRIAL_FORWARD), to the installation's meter for trials.
+#
 # TRIAL_CODEX_SIGNIN=1, with TRIAL_HARNESS=codex and TRIAL_PROXY: the trial
-# of Codex under a person's plan (ADR 0147). The renewal `codex` beside the
+# of Codex under a person's plan (ADR 0147): the trial's meter sends the
+# plan's host's requests to the plan's own host. The renewal `codex` beside the
 # trial's proxy is given the secret TRIAL_CODEX_AUTH (codex-trial-auth
 # unless said) to start from: a person's sign-in, put there by that person,
 # which no agent's pod mounts. The secret is that one trial's from then on
@@ -203,6 +211,8 @@ push_image() {  # NAME DIR ARCH
 proxy_secrets() {
     local dir host=api.anthropic.com
     "${kube[@]}" get secret "${pre}egress-tls" >/dev/null 2>&1 && return 0
+    # Codex's plan's host is the trial meter's too (egress.codex).
+    [ "$harness" != codex ] || [[ " ${TRIAL_PROXY_HOSTS:-} " == *" chatgpt.com "* ]] || host="$host chatgpt.com"
     dir="$(mktemp -d)" && chmod 700 "$dir"
     egress_ca_make "$dir" "trial egress proxy" 30
     # TRIAL_PROXY_HOSTS: other hosts the trial's proxy answers for (its
@@ -294,6 +304,15 @@ render() {
     # chart then wants the cluster's API named for the policy that would
     # close them, which a trial does not make.
     [ -z "${TRIAL_PROXY_CLOSED:-}" ] || proxy+=(--set-json 'agent.sandbox.api.addresses=["192.0.2.1/32"]')
+    # Codex's plan's host is the trial meter's (ADR 0148, decision 3): sent
+    # where the model's requests go, a stand-in or the installation's meter
+    # for trials, unless the trial holds a person's sign-in, whose renewal
+    # the chart makes and which goes to the plan's own host.
+    if [ -n "${TRIAL_PROXY:-}" ] && [ "$harness" = codex ]; then
+        proxy+=(--set egress.codex.enabled=true)
+        [ -n "${TRIAL_CODEX_SIGNIN:-}" ] ||
+            proxy+=(--set "egress.codex.upstream=$([ -n "${TRIAL_FORWARD:-}" ] && echo http://model:8080 || echo "${TRIAL_MODEL:-http://model:8080}")")
+    fi
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set trial=true --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - | python3 -I scripts/kube-list.py |
@@ -393,7 +412,7 @@ def refs(v):
             v["value"] = pre + val
         elif n == "DISPATCHER_SESSION_CACHE_CLAIM" and val:
             v["value"] = pre + val
-        elif n in ("METER_UPSTREAM", "STAND_IN_FORWARD") and val == os.environ.get("TRIAL_MODEL"):
+        elif n in ("METER_UPSTREAM", "METER_CODEX_UPSTREAM", "STAND_IN_FORWARD") and val == os.environ.get("TRIAL_MODEL"):
             pass  # the installation meter, not a service of the trial
         elif services and ("//" in val or n.endswith("HOST")):
             v["value"] = host.sub(lambda m: m.group(1) + pre + m.group(2), val)
@@ -445,13 +464,19 @@ for o in out:
         if o["kind"] == "Deployment" and o["metadata"]["name"] == pre + "dispatcher":
             for c in pod["spec"]["containers"]:
                 c.setdefault("env", []).append({"name": "DISPATCHER_SELECTOR", "value": "trial=" + name})
-    if pod is not None and o["metadata"]["name"] == pre + "egress" and os.environ.get("TRIAL_CODEX_SEED"):
-        # The sign-in the Codex renewal starts from: a secret a person made,
-        # by its own name, for that container alone; there or not yet.
-        for c in pod["spec"]["containers"]:
-            if c["name"] == "renew-codex":
-                c.setdefault("volumeMounts", []).append({"name": "codex-seed", "mountPath": "/seed", "readOnly": True})
-                pod["spec"].setdefault("volumes", []).append({"name": "codex-seed", "secret": {"secretName": os.environ["TRIAL_CODEX_SEED"], "optional": True}})
+    if pod is not None and o["metadata"]["name"] == pre + "egress":
+        # The sign-in the Codex renewal starts from (seed-codex, of the chart):
+        # a secret a person made, by its own name, not with the prefix of the
+        # trial, for that container alone; mounted only once the trial has it.
+        seed = os.environ.get("TRIAL_CODEX_SEED")
+        for v in list(pod["spec"].get("volumes", [])):
+            if v["name"] == "seed-codex":
+                if seed:
+                    v["secret"]["secretName"] = seed
+                else:
+                    pod["spec"]["volumes"].remove(v)
+                    for c in pod["spec"]["containers"]:
+                        c["volumeMounts"] = [m for m in c.get("volumeMounts", []) if m["name"] != "seed-codex"]
     if o["kind"] == "StatefulSet":
         spec["serviceName"] = pre + spec["serviceName"]
     if o["kind"] in ("Deployment", "StatefulSet"):

@@ -459,6 +459,11 @@ func meterCmd(ctx context.Context) error {
 	// through it. What is wrong with the trials' settings is said, and the
 	// trials' listener is then not there.
 	// It answers at once: a request before the pods are listed lists them.
+	codex, err := codexProvider(proxy, observer, budget, ledger, addrs, log)
+	if err != nil {
+		log.Error("the plan's backend is not metered", "error", err)
+		codex = nil
+	}
 	ln, loopback, err := meter.ListenAt(listen)
 	if err != nil {
 		return err
@@ -472,7 +477,7 @@ func meterCmd(ctx context.Context) error {
 		if du != "" && tf != "" {
 			trialDispatcher = dispatcher
 		}
-		trial, err := serveTrials(ctx, tl, proxy, credential, ledger, trialDispatcher, host, started, log)
+		trial, err := serveTrials(ctx, tl, proxy, codex, credential, ledger, trialDispatcher, host, started, log)
 		if err != nil {
 			log.Error("no listener for trials", "error", err)
 		} else {
@@ -497,6 +502,27 @@ func meterCmd(ctx context.Context) error {
 			keeper := &meter.Keeper{Kept: kept, Dir: envOr("METER_KEPT_DIR", "/etc/meter/kept"), Identify: addrs.Sure, Log: log}
 			servers = append(servers, meter.Listener{Server: &http.Server{Handler: keeper, ReadHeaderTimeout: 10 * time.Second}, Listener: kl})
 			log.Info("keeping credentials for named agents", "credentials", len(kept))
+		}
+	}
+	// The second provider (ADR 0148, decision 3): the plan's backend Codex
+	// asks, at a socket of its own that the proxy hands that host's
+	// requests to. What is wrong with its settings is said and leaves no
+	// listener: the proxy then refuses the plan's host, and the first
+	// provider is reached as before.
+	if codex != nil {
+		at := envOr("METER_CODEX_LISTEN", "/run/meter/codex.sock")
+		cl, err := net.Listener(nil), error(nil)
+		if at == strings.TrimPrefix(listen, "unix:") || at == envOr("METER_KEPT_SOCKET", "/run/meter/kept.sock") || at == os.Getenv("METER_TRIAL_LISTEN") {
+			// ListenSocket replaces what it finds: never another listener's.
+			err = errors.New("METER_CODEX_LISTEN " + at + " is another listener's socket")
+		} else {
+			cl, err = meter.ListenSocket(at)
+		}
+		if err != nil {
+			log.Error("no listener for the plan's backend", "error", err)
+		} else {
+			servers = append(servers, meter.Listener{Server: &http.Server{Handler: codex, ReadHeaderTimeout: 30 * time.Second}, Listener: cl})
+			log.Info("meter listening for the plan's backend", "provider", meter.ProviderCodex, "upstream", codex.Upstream.Host, "account", codex.Account)
 		}
 	}
 	log.Info("meter listening", "listen", listen, "upstream", up.Host)
@@ -867,8 +893,12 @@ func sendReading(ctx context.Context, dispatcher func() (*api.Client, error), rd
 	data, _ := json.Marshal(rd)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	id := meter.TypeUsageObserved + "/" + rd.Model + "/" + rd.Seen.UTC().Format(time.RFC3339Nano)
+	if rd.Provider != "" {
+		id = meter.TypeUsageObserved + "/" + rd.Provider + ":" + rd.Model + "/" + rd.Seen.UTC().Format(time.RFC3339Nano)
+	}
 	return c.Do(ctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
-		ID:   meter.TypeUsageObserved + "/" + rd.Model + "/" + rd.Seen.UTC().Format(time.RFC3339Nano),
+		ID:   id,
 		Type: meter.TypeUsageObserved, Subject: rd.Model, Source: "proxy", Time: rd.Seen, Data: data}, nil)
 }
 
@@ -909,7 +939,7 @@ func standingLoop(ctx context.Context, b *meter.Budget, dispatcher func() (*api.
 }
 
 // serveTrials is the meter's listener for agents of trial installations.
-func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, credential func() (string, error), ledger *meter.Ledger,
+func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, codex *meter.Codex, credential func() (string, error), ledger *meter.Ledger,
 	dispatcher func() (*api.Client, error), name string, started time.Time, log *slog.Logger) (meter.Listener, error) {
 	up := proxy.Upstream
 	ns := os.Getenv("METER_TRIAL_NAMESPACE")
@@ -951,7 +981,18 @@ func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, credential 
 		go trialsLoop(ctx, limits, dispatcher, name, started, log)
 	}
 	log.Info("meter listening for trials", "listen", tl, "namespace", ns, "models", limits.Models, "requests_a_day", limits.Requests, "tokens_a_day", limits.Tokens)
-	return meter.Listener{Server: &http.Server{Handler: trials, ReadHeaderTimeout: 30 * time.Second}, Listener: ln}, nil
+	var handler http.Handler = trials
+	if codex != nil {
+		// A trial's Codex asks the plan's backend here too (ADR 0148, A5),
+		// its paths under /backend-api/, held to the same limits as the
+		// trials' requests of the first provider.
+		ct := &meter.Codex{Upstream: codex.Upstream, Transport: codex.Transport, Credential: codex.Credential, Account: codex.Account,
+			Identify: taddrs.Lookup, Direct: true, Admit: limits.Admit, Spent: limits.Spent, Ledger: ledger, Log: log, Shapes: codex.Shapes,
+			Observer: codex.Observer, Sessions: &meter.CodexSessions{}, Heads: codex.Heads}
+		handler = meter.Trials(trials, ct)
+		log.Info("trials reach the plan's backend at the same listener", "provider", meter.ProviderCodex)
+	}
+	return meter.Listener{Server: &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}, Listener: ln}, nil
 }
 
 // trialsLoop asks the dispatcher what trials used of the model in the last
@@ -1028,4 +1069,36 @@ func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), lo
 			}
 		}
 	}
+}
+
+// codexProvider is the meter for the plan's backend Codex asks (ADR 0148,
+// decision 3), or nil where METER_CODEX is not on. From the environment:
+// METER_CODEX (on), METER_CODEX_UPSTREAM (https://chatgpt.com; http only
+// with METER_UPSTREAM_PLAIN, inside the cluster), METER_CODEX_CREDENTIAL
+// (the token's file as the renewal writes it, or a file that holds the
+// token alone), METER_CODEX_ACCOUNT_ID (the account's id's file, the
+// renewal's; none sends none), METER_CODEX_ACCOUNT (the installation's
+// label for the account, in the records) and METER_CODEX_LISTEN (the
+// socket the proxy asks at, /run/meter/codex.sock).
+func codexProvider(proxy *meter.Proxy, observer *meter.Observer, budget *meter.Budget, ledger *meter.Ledger, addrs *kube.Addresses, log *slog.Logger) (*meter.Codex, error) {
+	if os.Getenv("METER_CODEX") != "on" {
+		return nil, nil
+	}
+	up, err := url.Parse(envOr("METER_CODEX_UPSTREAM", "https://chatgpt.com"))
+	plain := os.Getenv("METER_UPSTREAM_PLAIN") == "on"
+	if err != nil || up.Host == "" || (up.Scheme != "https" && !(plain && up.Scheme == "http")) {
+		return nil, fmt.Errorf("METER_CODEX_UPSTREAM is an https address (or http, with METER_UPSTREAM_PLAIN=on, inside the cluster): %q", os.Getenv("METER_CODEX_UPSTREAM"))
+	}
+	file := os.Getenv("METER_CODEX_CREDENTIAL")
+	if file == "" {
+		return nil, errors.New("METER_CODEX needs METER_CODEX_CREDENTIAL, the file the plan's sign-in is in")
+	}
+	cred := &meter.CodexCredential{TokenFile: file, AccountFile: os.Getenv("METER_CODEX_ACCOUNT_ID"), Log: log}
+	if _, _, err := cred.Get(); err != nil {
+		log.Warn("no sign-in for the plan yet: the plan's backend is refused until the renewal has one", "error", err)
+	}
+	return &meter.Codex{Upstream: up, Transport: proxy.Transport, Credential: cred.Get, Account: os.Getenv("METER_CODEX_ACCOUNT"),
+		Identify: proxy.Identify, CallerHeader: proxy.CallerHeader, Ledger: ledger, Log: log, Shapes: proxy.Shapes,
+		Observer: observer, Budget: budget, ReadingAgent: proxy.ReadingAgent, Sure: addrs.Sure, Sessions: &meter.CodexSessions{},
+		Heads: &meter.CodexHeads{}}, nil
 }

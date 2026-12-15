@@ -619,8 +619,9 @@ const readingsKept = 300
 // standing prints the account's standing: the shared windows and each
 // model's, when each resets, and what runs cost lately, by agent.
 func standing(ctx context.Context, c *api.Client) error {
-	var last []api.Record
-	if err := c.Do(ctx, http.MethodGet, "/v1/events", url.Values{"type": {TypeUsageObserved}, "last": {strconv.Itoa(readingsKept)}}, nil, &last); err != nil {
+	last, err := meter.LastOfFirst(readingsKept, func(n int) ([]api.Record, error) { return eventsOf(ctx, c, TypeUsageObserved, n) },
+		func(r api.Record) []byte { return r.Data })
+	if err != nil {
 		return err
 	}
 	now := time.Now()

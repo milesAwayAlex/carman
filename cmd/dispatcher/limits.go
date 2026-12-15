@@ -277,7 +277,12 @@ func loadLimits(last func(context.Context, string, int) ([]dispatch.Record, erro
 			{meter.TypeModelUsage, limitsUsage, &l.usage}, {meter.TypeBinding, limitsBindings, &l.bindings},
 			{meter.TypeModelAccountAgents, limitsChanges, &l.agents}, {meter.TypeModelAccountFor, limitsChanges, &l.asides},
 			{TypeLimitsRate, limitsRates, &l.rates}} {
-			if *f.to, err = last(ctx, f.typ, f.n); err != nil {
+			if f.typ == TypeUsageObserved || f.typ == meter.TypeModelUsage {
+				*f.to, err = lastOfFirst(ctx, last, f.typ, f.n)
+			} else {
+				*f.to, err = last(ctx, f.typ, f.n)
+			}
+			if err != nil {
 				return l, err
 			}
 		}
@@ -326,6 +331,7 @@ func limitsCmd(ctx context.Context, c *api.Client, flags map[string][]string) er
 			return err
 		}
 	}
+	l.readings, l.usage = firstProvider(l.readings), firstProvider(l.usage)
 	rates, resets, p := limitsOf(l, time.Now(), cfg)
 	if _, ok := flags["json"]; ok {
 		b, _ := json.MarshalIndent(struct {

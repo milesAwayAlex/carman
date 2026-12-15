@@ -35,6 +35,11 @@ type Reading struct {
 	// answered on extra usage; it is not a refusal (429).
 	Code int  `json:"code,omitempty"`
 	Over bool `json:"over,omitempty"`
+	// Provider is the provider whose plan it is a reading of, where it is
+	// not the first one (ProviderCodex). The first provider's say none, and
+	// what plans for the first provider reads none of the others' (ADR
+	// 0148: planning per provider is a later slice).
+	Provider string `json:"provider,omitempty"`
 }
 
 // LimitInfo is the harness's rate_limit_info, as the harness makes it
@@ -261,6 +266,37 @@ func (o *Observer) ObserveOn(account, model, agent string, code int, h http.Head
 	return true
 }
 
+// ObserveCodex is ObserveOn for an answer of the plan's backend Codex asks:
+// its standing read already (CodexStanding), and the plan's own refusal,
+// where it was one. Its key is its provider's own.
+func (o *Observer) ObserveCodex(account, model, agent string, code int, li LimitInfo, refusal *Refusal) bool {
+	if o == nil || model == "" {
+		return false
+	}
+	now := o.now()
+	sig := li.signature(refusal != nil)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.last == nil {
+		o.last = map[string]observed{}
+	}
+	key := ProviderCodex + ":" + account + "/" + model
+	last, seen := o.last[key]
+	changed := !seen || last.sig != sig
+	if !changed && now.Sub(last.at) < o.Every {
+		return false
+	}
+	o.last[key] = observed{at: now, sig: sig}
+	o.pending = append(o.pending, Reading{Model: model, Info: li, Agent: agent, Account: account, Seen: now, Code: code, Refused: refusal, Provider: ProviderCodex})
+	if changed && o.wake != nil {
+		select {
+		case o.wake <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
 // Take returns the readings kept since the last Take.
 func (o *Observer) Take() []Reading {
 	if o == nil {
@@ -337,4 +373,44 @@ func modelIn(b []byte) string {
 		}
 	}
 	return ""
+}
+
+// OfProvider is the provider a usage.observed or model.usage record's data
+// names: none for the first provider's. What plans for the first provider
+// reads only records that name none (ADR 0148: planning per provider is
+// slice C6, and until then the second provider's standing moves nothing
+// of the first's).
+func OfProvider(data []byte) string {
+	if !bytes.Contains(data, []byte(`"provider"`)) {
+		return ""
+	}
+	var d struct {
+		Provider string `json:"provider"`
+	}
+	_ = json.Unmarshal(data, &d)
+	return d.Provider
+}
+
+// LastOfFirst is the last n of the first provider's records, read by
+// fetch (the last so many of a type, oldest first), with data their data:
+// where the second provider's records take places among the last n, more
+// are read, up to eight times as many, so that they do not push the first
+// provider's out of what is looked back over. Where there are none, it
+// reads what fetch(n) reads, once.
+func LastOfFirst[R any](n int, fetch func(int) ([]R, error), data func(R) []byte) ([]R, error) {
+	for asked := n; ; asked *= 2 {
+		rs, err := fetch(asked)
+		if err != nil {
+			return nil, err
+		}
+		first := make([]R, 0, len(rs))
+		for _, r := range rs {
+			if OfProvider(data(r)) == "" {
+				first = append(first, r)
+			}
+		}
+		if len(first) >= n || len(rs) < asked || asked >= 8*n {
+			return first[max(0, len(first)-n):], nil
+		}
+	}
 }

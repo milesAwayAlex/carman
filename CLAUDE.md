@@ -621,8 +621,8 @@ Built so far:
   stream, use, standing headers, model list and refusals, the script's
   tools turned into Codex's); with `HARNESS=codex` the check has a real
   Codex complete a scripted turn against it (`dispatcher stand-in try`),
-  its comparison with the backend `not yet` until the meter knows the
-  second provider (A5).
+  and its comparison with the backend goes through the installation's
+  meter for trials (A5).
 
 - Codex under a ChatGPT plan, in a trial (ADR 0147,
   proposed): `TRIAL_HARNESS=codex` lays one pinned release of
@@ -631,11 +631,8 @@ Built so far:
   trial's agent image; with `TRIAL_CODEX_SIGNIN=1` and `TRIAL_PROXY=1`
   the trial's proxy holds a person's sign-in (a secret that person made,
   read and mounted only under that switch, by the renewal
-  `codex-credential`, the one refresher) and the pod a placeholder that names no account; `egress.watched` makes the proxy cap
-  and record a host the meter does not know (closed but for the paths
-  named; the counted ones draw on a bucket filled again over a period, an
-  upgrade to a WebSocket there is refused, so Codex falls back to HTTP; the
-  answer's headers and the use in its stream on each line of the log); a job of
+  `codex-credential`, the one refresher) and the pod a placeholder that names no account;
+  the trial's meter puts the sign-in on, as an installation's does (A5); a job of
   the trial (`deploy/codex-trial`) runs a `codex exec` turn with memory by
   `AGENTS.md` and one with today's two hooks, and one with `cmem hook
   codex` that `scripts/check-codex-hook.sh CONTEXT` runs alone (recall
@@ -643,19 +640,18 @@ Built so far:
   the conversation Codex kept; ADR 0148, slice A6).
   In an installation (ADR 0148, slice A3): `egress.codex` gives its proxy
   that renewal (the sign-in's secret in its container alone, a renewal's
-  `seed`), the token and the account's id on the plan's host, and the host
-  watched until the meter knows it, closed to what names the person (the
-  account's settings answered by the proxy, `answered`; the plan's usage
-  refused; the plan's kind taken off, `strip`); a pod holds the image's
+  `seed`), and the plan's host closed to what names the person; a pod holds the image's
   placeholder and fetches the pinned release (`codex-fetch`); `codex-check`
   on a schedule is the alarm, and `scripts/check-codex.sh CONTEXT` runs it
-  against the installation with the proxy's side; a renewal that fails is
-  told to the owner by the renewal itself, through the dispatcher's log
-  (`renewal.failed`, as the agent role; the notice composed there): once
-  for each kind in a row of failures, a refusal of the sign-in at once
-  as one that needs a new sign-in, the others once they have kept on six
-  hours or half the margin is left, each with the time the token has left
-  and nothing of the token or account;
+  against the installation, setting the turn's `model.usage` records
+  (provider codex) against what Codex said the turn used, and the proxy's
+  log of the plan's host (`x-codex-plan-type=-`) against the plan's kind;
+  a renewal that fails is told to the owner by the renewal itself, through
+  the dispatcher's log (`renewal.failed`, as the agent role; the notice
+  composed there): once for each kind in a row of failures, a refusal of
+  the sign-in at once as one that needs a new sign-in, the others once
+  they have kept on six hours or half the margin is left, each with the
+  time the token has left and nothing of the token or account;
   `scripts/check-codex-credential.sh` and `scripts/check-codex-pod.sh` try
   the renewal and the alarm against stand-ins, with no cluster.
   The agent image carries the release and Codex's managed configuration
@@ -686,6 +682,30 @@ Built so far:
   files, the plan's limit known by Codex's words; a queue item on a Codex
   tier runs where its agent's runs are not tasks
   (`check-run-report.sh`, `check-queue.sh` with `HARNESS=codex`).
+  The meter's second provider (ADR 0148, slice A5; `egress.codex` needs
+  the meter): the proxy hands the plan's host to the meter at a socket of
+  its own (`internal/dispatch/meter`, `Codex`, beside the first
+  provider's `Proxy`, unchanged), which puts on the sign-in the renewal
+  writes, counts a turn and reads its use from the stream (in the first
+  provider's names, so a budget is the same number on either harness),
+  passes the model list, answers the account's settings itself, gives
+  the plan's standing to the reading job alone, refuses the rest with a
+  403 Codex takes as final (`inference_hook_denied`; a 503 for what
+  passes in a moment, which Codex asks again) and a WebSocket with
+  426, holds no turn's body (scanned as it passes), takes the plan's kind off, and records `model.usage` and
+  `usage.observed` with `provider: codex`; what plans for the first
+  provider reads none of those until slice C6; the meter for trials takes
+  `/backend-api/` too. The proxy refuses a WebSocket at the plan's host
+  itself (426 in Codex's shape) before the meter; `egress.codex.upstream`
+  (default the plan's host) is where the meter sends the plan's requests,
+  and another (a trial's stand-in or meter for trials) takes the model's
+  credential, with no renewal. `egress.watched`, `egress.codex.atMost` and
+  `atMostEvery` are gone and fail the render. A trial with
+  `TRIAL_HARNESS=codex` and `TRIAL_PROXY` has `egress.codex` on, its meter
+  sending the plan's host to the stand-in or, chained, to `TRIAL_MODEL`;
+  `TRIAL_CODEX_SIGNIN` keeps the real host and the renewal
+  (`scripts/check-trial-proxy.sh` and `scripts/check-proxy-reach.sh`
+  with `HARNESS=codex` and `TRIAL_AGENT_BASE`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again

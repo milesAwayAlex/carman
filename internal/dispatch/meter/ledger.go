@@ -27,7 +27,11 @@ type Record struct {
 	// Account is the account its answers went out on, where the proxy
 	// holds several (ADR 0105): a pod's answers on two
 	// accounts are two records.
-	Account  string `json:"account,omitempty"`
+	Account string `json:"account,omitempty"`
+	// Provider is the model's provider where it is not the first one: the
+	// plan's backend Codex asks (ProviderCodex; ADR 0148, decision 3). The
+	// first provider's records say none.
+	Provider string `json:"provider,omitempty"`
 	Requests int64  `json:"requests"`
 	// Requests for the model answered with an error (4xx or 5xx, the API's
 	// or the meter's), or a stream that ended in one.
@@ -153,12 +157,15 @@ func (t Record) String() string {
 	if t.Account != "" {
 		model += " account=" + t.Account
 	}
+	if t.Provider != "" {
+		model += " provider=" + t.Provider
+	}
 	return fmt.Sprintf("%s pod=%s model=%s requests=%d errors=%d side=%d side_errors=%d refused=%d over_budget=%d unread=%d unpassed=%d cut=%d %s from=%s to=%s",
 		who, t.Pod, model, t.Requests, t.Errors, t.Side, t.SideErrors, t.Refused, t.OverBudget, t.Unread, t.Unpassed, t.Cut, strings.Join(parts, " "),
 		t.From.UTC().Format(time.RFC3339), t.To.UTC().Format(time.RFC3339))
 }
 
-type key struct{ agent, pod, uid, model, account, address string }
+type key struct{ agent, pod, uid, model, account, address, provider string }
 
 // Ledger adds up requests by agent, pod and model. A tally is closed, to be
 // sent as one record, when its pod has asked nothing for Idle, or when it
@@ -189,6 +196,17 @@ func (l *Ledger) addOn(who message.Caller, model, account string, f func(*Record
 	l.tally(key{agent: who.Agent, pod: who.Pod, uid: who.PodUID, model: model, account: account}, f)
 }
 
+// addFor counts a request of a provider other than the first.
+func (l *Ledger) addFor(provider string, who message.Caller, model, account string, f func(*Record)) {
+	l.tally(key{agent: who.Agent, pod: who.Pod, uid: who.PodUID, model: model, account: account, provider: provider}, f)
+}
+
+// refuseFor counts a request refused at a provider other than the first's
+// socket, from a pod that is no agent's.
+func (l *Ledger) refuseFor(provider, address, pod string) {
+	l.tally(key{pod: pod, address: address, provider: provider}, func(t *Record) { t.Requests++; t.Refused++ })
+}
+
 func (l *Ledger) refuse(address, pod string) {
 	l.tally(key{pod: pod, address: address}, func(t *Record) { t.Requests++; t.Refused++ })
 }
@@ -202,7 +220,7 @@ func (l *Ledger) tally(k key, f func(*Record)) {
 	}
 	t := l.open[k]
 	if t == nil {
-		t = &Record{Agent: k.agent, Pod: k.pod, PodUID: k.uid, Model: k.model, Account: k.account, Address: k.address, From: now}
+		t = &Record{Agent: k.agent, Pod: k.pod, PodUID: k.uid, Model: k.model, Account: k.account, Provider: k.provider, Address: k.address, From: now}
 		l.open[k] = t
 	}
 	t.To = now
@@ -327,6 +345,9 @@ func EventID(r Record) string {
 	}
 	if r.Account != "" {
 		model += "@" + r.Account
+	}
+	if r.Provider != "" {
+		model = r.Provider + ":" + model
 	}
 	return fmt.Sprintf("%s/%s/%s/%s/%s", TypeModelUsage, r.Meter, who, r.Pod, model) + "/" + r.From.UTC().Format(time.RFC3339Nano)
 }

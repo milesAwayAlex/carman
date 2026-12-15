@@ -32,7 +32,10 @@ def answer(h, status, body, headers=()):
     h.send_header("Content-Length", str(len(b)))
     h.end_headers()
     h.wfile.write(b)
-refused = b"the egress proxy passes only the paths named for this host (egress.watched)\n"
+# The proxy's refusal: its meter's, as Codex takes a final one (ADR 0148, decision 3).
+def refusal(why):
+    return {"error": {"type": "inference_hook_denied", "code": "inference_hook_denied", "message": "the egress proxy refuses this call to the model: " + why}}
+refused = refusal("GET /backend-api/x is not a request of the plan's it passes")
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_PUT(self):
@@ -64,7 +67,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if path == "/backend-api/wham/usage" and c == "usage-pass":
             return answer(self, 200, {"user_id": "user-x__acct", "plan_type": "team"})
         if path == "/backend-api/me" and c == "me-mail":
-            return answer(self, 403, b"the egress proxy refuses; person@example.com\n")
+            return answer(self, 403, refusal("person@example.com"))
+        if path == "/backend-api/me" and c == "host-refuses":
+            # Refused, but by the host, not the proxy: it reached the host.
+            return answer(self, 403, {"detail": "the egress proxy is not this"})
         return answer(self, 403, refused)
 def other(self):
     n = int(self.headers.get("Content-Length") or 0)
@@ -146,6 +152,7 @@ fails usage-pass "the answer to /backend-api/wham/usage names whose plan it is"
 fails me-mail "has an address of mail in it"
 fails no-plain-paths "names whose plan it is"
 fails any-method "POST /backend-api/codex/models was answered 200, not refused by the proxy"
+fails host-refuses "GET /backend-api/me was answered 403, not refused by the proxy"
 fails good "the plan's host could not be asked GET /backend-api/codex/models through the proxy" CODEX_CHECK_BASE=http://127.0.0.1:9
 fails good "the turn was not answered" CODEX_FAKE=failed
 fails models-camel "names whose plan it is: \$.models[0].accountId"
