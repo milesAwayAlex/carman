@@ -811,8 +811,9 @@ records by a written rule (the same records and seed, the same set), a
 case kept as two parts apart (what a run is given, what scores it; the
 runner is never told where the second is), the mirror and the library cut
 at the case's time, one arm a trial closed to the world (every pod
-labelled `closed-to-world`, which the sandbox's policy `to-the-world`
-leaves out, and the trial's proxy closed to every address), the scorers
+labelled `closed-to-world`, which the sandbox's policies let reach only
+the pods so labelled, the names and the meter's port for trials, and the
+trial's proxy closed to every address), the scorers
 (the answer's parts, known faults fixed by a later commit of the branch
 reviewed, the repository's check and the reference's tests on the run's
 branch, decisions and other findings by two blind judges through a seam

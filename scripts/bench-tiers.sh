@@ -194,7 +194,8 @@ if [ ${#idlist[@]} -gt 1 ] || { [ -z "${BENCH_TIERS_CASE:-}" ] && [ -z "$dry" ] 
     # when it may have come back: like a stop at the plan's limit, it
     # counts neither way.
     # A case the plan's limit stopped (exit 76) is made again the same way
-    # after the reset, which the run wrote down.
+    # after the reset, which the run wrote down; one another trial's open
+    # proxy reached (exit 77), like a spent allowance.
     for id in "${idlist[@]}"; do
         tries=0 stops=0
         mkdir -p "$out/$arm/$id"
@@ -210,12 +211,16 @@ if [ ${#idlist[@]} -gt 1 ] || { [ -z "${BENCH_TIERS_CASE:-}" ] && [ -z "$dry" ] 
                 sleep "$pause"
                 continue
             fi
-            [ "$rc" -eq 75 ] || break
+            [ "$rc" -eq 75 ] || [ "$rc" -eq 77 ] || break
             tries=$((tries + 1))
             if [ "$tries" -ge 48 ]; then
-                rc=1; say "$id: the trials' allowance did not come back within a day"; break
+                rc=1; say "$id: the trials' allowance did not come back, or another trial's proxy did not close, within a day"; break
             fi
-            say "$id: the trials' allowance at the meter is spent; again in 30 minutes (try $tries)"
+            if [ "$rc" -eq 75 ]; then
+                say "$id: the trials' allowance at the meter is spent; again in 30 minutes (try $tries)"
+            else
+                say "$id: another trial's proxy in the namespace is open to this one; again in 30 minutes (try $tries)"
+            fi
             sleep 1800
         done
         [ "$rc" -eq 0 ] || { failed=$((failed + 1)); say "$id: the run did not finish"; }
@@ -503,6 +508,11 @@ print(proxy + ", " + direct + (", other proxies open: " + " ".join(passed) if pa
 "${kube[@]}" delete pod "${pre}probe" --wait=false >/dev/null 2>&1 || true
 say "the trial $name is up: $probe; $policy"
 case "$probe" in
+*"other proxies open"*)
+    # Until the sandbox keeps closed pods from the namespace's others, a
+    # case waits for a time no other trial's proxy is open to it.
+    say "another trial's proxy takes this trial's calls out: $probe"
+    exit 77 ;;
 "proxy closed, direct egress closed") ;;
 "proxy closed, direct egress open") [ -n "$open" ] || die "direct egress is open from the trial (the sandbox's policy to-the-world is not deployed, or not enforced); --open runs it so, and says so" ;;
 *) die "the trial is not closed: $probe" ;;

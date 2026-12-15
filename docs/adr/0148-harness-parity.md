@@ -2386,14 +2386,30 @@ requests and weighted tokens a day.
   commit before the task's start, with any note whose own time is later
   taken out, given as one commit with no history. A kept copy of the library is the caller's to fetch.
 - Each case runs in a trial of its own (a trial's dispatcher holds every
-  task made in it, and a run may list them), one bench trial in the
-  namespace at a time (a closed pod still reaches the namespace's other
-  pods). The trial is closed by every pod of it labelled
-  `closed-to-world`, which the sandbox's policy `to-the-world` (the only
-  way out it gives) leaves out, and by its proxy closed to every address;
-  a probe from the trial must find it so, or the run stops (`--open`
-  runs it with direct egress open, and the record and report say so); the first harness's
-  search and fetch tools are denied, Codex's web search is off. A Go
+  task made in it, and a run may list them); a run the plan's limit
+  stopped (the session of any task of its tree) is made again in a new
+  trial after the reset, so the retry reads nothing of it. One bench
+  trial in the namespace at a time (one closed trial still reaches
+  another's pods). The trial is closed by every pod of it labelled
+  `closed-to-world` (checked after it is up and while a case runs),
+  which the sandbox's policies let reach only the pods so labelled, the
+  names and the meter's port for trials: `to-the-world` (the only way out
+  to addresses) and `among-themselves` (the namespace's other pods, which
+  may be another trial's open proxy or a helper serving a repository, and
+  the installation's namespaces) leave it out, and
+  `closed-among-themselves` is its own; and by its proxy closed to every
+  address. A probe from a pod made from the agent's own template (direct
+  to the code host and to addresses by number, v4 and v6; through its
+  proxy; through every other trial's proxy in the namespace) must find it
+  so, or the run stops (`--open` runs it with direct egress open or the
+  closed pods' policy not deployed, and the record and report say so,
+  and such a run decides nothing); the first harness's search and fetch
+  tools are denied, Codex's web search is off. An arm names all four
+  tiers, so that a child on another tier runs on the arm's models too.
+  What is left: the model's own API takes a request an agent sends
+  itself, with a server-side search or fetch tool; the trial's meter does
+  not refuse it yet (a change to the shared meter, not this slice), so a
+  run whose meter records show one is listed and decides nothing. A Go
   repository's modules at the case's commit are served beside the mirror,
   since the trial reaches no module proxy. The score part is kept outside
   every pod's mounts and the definition's copy; the runner is never told
