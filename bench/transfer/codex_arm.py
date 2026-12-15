@@ -56,8 +56,12 @@ DEFAULT_MODEL = "gpt-6-luna"
 
 # What a session of the benchmark is not given from the environment it is
 # started in: the memory and the dispatcher of the pod it runs in, its
-# harness's home, and anything of the first harness's credential.
-DROPPED_PREFIXES = ("CMEM_", "DISPATCHER_", "CODEX_", "CLAUDE_", "ANTHROPIC_", "AGENT_", "SESSION_", "TASK_")
+# harness's home, anything of the first harness's credential, and the
+# cluster the pod is in (kubectl's in-cluster configuration is read from
+# KUBERNETES_SERVICE_*): the cases are about kubectl, and a session in
+# bypass must not reach a cluster where Claude Code's, in a container,
+# reached none.
+DROPPED_PREFIXES = ("CMEM_", "DISPATCHER_", "CODEX_", "CLAUDE_", "ANTHROPIC_", "AGENT_", "SESSION_", "TASK_", "KUBERNETES_", "KUBECONFIG")
 
 
 def unusable() -> str:

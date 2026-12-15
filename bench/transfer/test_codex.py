@@ -38,7 +38,7 @@ resume = args[args.index("resume") + 1] if "resume" in args else None
 thread = resume or str(uuid.uuid4())
 with open(os.environ["BENCHTEST_LOG"], "a") as log:
     log.write(json.dumps({"args": args, "cwd": str(cwd), "env": {k: v for k, v in os.environ.items()
-        if k.startswith(("CMEM_", "DISPATCHER_", "CODEX_", "HOME", "TZ", "AGENT_"))},
+        if k.startswith(("CMEM_", "DISPATCHER_", "CODEX_", "HOME", "TZ", "AGENT_", "KUBE"))},
         "home_agents": (home / "AGENTS.md").read_text() if (home / "AGENTS.md").exists() else None,
         "auth": (home / "auth.json").exists()}) + "\n")
 days = home / "sessions" / "2026" / "12" / "15"
@@ -108,7 +108,7 @@ def main() -> int:
                # The pod's own memory and dispatcher, which no session may be given.
                "CMEM_URL": "http://pod-memory.invalid", "CMEM_TOKEN": "pod-token",
                "DISPATCHER_URL": "http://pod-dispatcher.invalid", "DISPATCHER_HOOK_SESSION": "the-pod-session",
-               "CODEX_HOME": str(tmp / "pod-home")}
+               "CODEX_HOME": str(tmp / "pod-home"), "KUBERNETES_SERVICE_HOST": "10.0.0.1", "KUBECONFIG": "/pod/kubeconfig"}
         env.pop("HARNESS", None)
 
         def run(*args: str, extra: dict | None = None) -> subprocess.CompletedProcess:
@@ -153,6 +153,7 @@ def main() -> int:
                 check(e.get("CODEX_HOME", "").endswith("/workspace/.codex") and e.get("HOME", "").endswith("/workspace/.home"),
                       f"{arm}: the session's home is not the workspace's: {e.get('CODEX_HOME')}, {e.get('HOME')}")
                 check(e.get("TZ") == "UTC" and c["auth"], f"{arm}: no TZ=UTC or no placeholder sign-in")
+                check(not any(k.startswith("KUBE") for k in e), f"{arm}: the pod's cluster reached a session")
                 check(c["args"][:4] == ["exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"]
                       and "-m" in c["args"] and c["args"][-1] == "-", f"{arm}: codex was started as {c['args']}")
                 hooked = arm == "cmem_hook"
