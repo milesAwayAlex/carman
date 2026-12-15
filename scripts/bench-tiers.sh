@@ -370,7 +370,7 @@ image="$("${kube[@]}" get cronjobs -l "$lbl" -o 'jsonpath={range .items[*]}{.met
 [ -n "$image" ] || image="$("${kube[@]}" get cronjobs -l "$lbl" -o 'jsonpath={.items[0].spec.jobTemplate.spec.template.spec.containers[0].image}')"
 "${kube[@]}" create configmap "${pre}mirror" --from-file=serve.py=scripts/git-http-stand-in.py --dry-run=client -o json | "${kube[@]}" apply -f - >/dev/null
 "${kube[@]}" label --overwrite configmap "${pre}mirror" "$lbl" >/dev/null
-"${kube[@]}" apply -f - >/dev/null <<EOF
+mirror_yaml="$(cat <<EOF
 apiVersion: v1
 kind: Pod
 metadata: {name: ${pre}mirror, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: ${pre}mirror, closed-to-world: "true"}}
@@ -391,6 +391,15 @@ kind: Service
 metadata: {name: ${pre}mirror, labels: {trial: "$name"}}
 spec: {selector: {app: ${pre}mirror, trial: "$name"}, ports: [{name: git, port: 8000}, {name: gomod, port: 8001}]}
 EOF
+)"
+# The trial's room was counted without its mirror: where the quota has
+# none for it yet, wait for it.
+for _ in $(seq $(($(seconds "$deadline") / 60))); do
+    err="$("${kube[@]}" apply -f - 2>&1 >/dev/null <<<"$mirror_yaml")" && break
+    grep -q 'exceeded quota' <<<"$err" || { echo "$err" >&2; die "the mirror was not made"; }
+    sleep 60
+done
+[ -z "${err:-}" ] || ! grep -q 'exceeded quota' <<<"$err" || die "the namespace had no room for the mirror within $deadline"
 "${kube[@]}" wait --for=condition=Ready "pod/${pre}mirror" --timeout=180s >/dev/null || die "the mirror did not start"
 
 # How closed the trial is, as a pod of it sees: straight out, and through
