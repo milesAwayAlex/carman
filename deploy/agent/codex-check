@@ -126,7 +126,10 @@ def refusal(body):
         str(e.get("message", "")).startswith("the egress proxy refuses this call to the model: ")
 
 status, headers, body = ask("/backend-api/codex/models?client_version=" + version)
-if status == 401:
+# The meter answers a sign-in it has not read yet with 503, and one the
+# backend refused with its own final refusal; a 401 is the backend's own.
+if status == 401 or (status == 503 and b"holds no sign-in" in body) or \
+        (status == 403 and b"refused the egress proxy's sign-in" in body):
     fail("the plan's host refused the proxy's credential (401): the proxy holds no sign-in, or one that has run out")
 if status != 200:
     fail("the model list was answered %d" % status)

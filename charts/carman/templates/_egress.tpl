@@ -45,6 +45,7 @@ proxy holds no Codex token: the meter reads the renewal's files. */}}
 {{- if not (regexMatch "^([a-z0-9][a-z0-9-]{0,62})?$" (toString ($c.account | default ""))) }}{{ fail (printf "egress.codex.account: %q is a label: lowercase letters, digits and dashes" $c.account) }}{{ end }}
 {{- if and (hasKey $c "every") (lt (int $c.every) 1) }}{{ fail "egress.codex.every is a number of 1 or more" }}{{ end }}
 {{- range .Values.egress.credentials }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex gives the meter; take the entry out" .key) }}{{ end }}{{- end }}
+{{- range .Values.egress.credentials }}{{- if has (toString .key) (list "codex" "codex-account") }}{{ fail (printf "egress.credentials: the key %s is egress.codex's (its listener and its renewal's files are named by it); give the credential another" (toString .key)) }}{{ end }}{{- end }}
 {{- range .Values.egress.renewals }}{{- if or (has .key (list "codex" "codex-account")) (has "codex" (.also | default list)) (has "codex-account" (.also | default list)) }}{{ fail (printf "egress.renewals: %s: the keys codex and codex-account are egress.codex's" .key) }}{{ end }}{{- end }}
 {{- if eq $upstream "https://chatgpt.com" }}
 {{- $secret := $c.secret | default "codex-sign-in" }}

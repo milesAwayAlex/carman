@@ -33,6 +33,9 @@ type codexSeen struct {
 // plan is a fake of the plan's backend.
 func plan(t *testing.T, got chan<- codexSeen) *httptest.Server {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			return // as the backend: no whole request, no answer
+		}
 		got <- codexSeen{r.Header.Get("Authorization"), r.Header.Get("ChatGPT-Account-ID"), r.Header.Get("X-Egress-Caller"), r.URL.Path, r.URL.RawQuery, r.Header.Get("Session-Id"), r.Header.Get("Accept-Encoding")}
 		h := w.Header()
 		h.Set("X-Codex-Primary-Used-Percent", "12.5")
@@ -113,7 +116,7 @@ func codexAsk(t *testing.T, front *httptest.Server, method, path, from string, h
 	return resp.StatusCode, resp.Header, string(b)
 }
 
-const codexTurnBody = `{"model":"gpt-5.5","stream":true,"input":[]}`
+const codexTurnJSON = `{"model":"gpt-5.5","stream":true,"input":[]}`
 
 // TestR10M8CodexTurn: a turn through the meter's second provider (ADR
 // 0148, decision 3): the backend sees the sign-in and the account's id the
@@ -129,7 +132,7 @@ func TestR10M8CodexTurn(t *testing.T) {
 	obs := &Observer{Every: time.Hour}
 	budget := &Budget{}
 	front := codexFor(t, plan(t, got), ledger, func(c *Codex) { c.Observer, c.Budget = obs, budget })
-	code, h, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"Session-Id": "0193b0a0-0000-7000-8000-000000000001"}, codexTurnBody)
+	code, h, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"Session-Id": "0193b0a0-0000-7000-8000-000000000001"}, codexTurnJSON)
 	if code != 200 || body != codexStream {
 		t.Fatalf("the turn: %d %q", code, body)
 	}
@@ -188,7 +191,7 @@ func TestR10M8CodexRefusals(t *testing.T) {
 			t.Errorf("%s: %d %s", what, code, body)
 		}
 	}
-	code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.9", nil, codexTurnBody)
+	code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.9", nil, codexTurnJSON)
 	final("no agent's pod", code, body)
 	for _, p := range []string{"/backend-api/wham/accounts/check", "/backend-api/codex/models/../../wham/usage", "/backend-api//codex/responses", "/backend-api/ps/plugins", "/v1/messages"} {
 		code, _, body = codexAsk(t, front, http.MethodGet, p, "10.0.0.1", nil, "")
@@ -196,9 +199,9 @@ func TestR10M8CodexRefusals(t *testing.T) {
 	}
 	code, _, body = codexAsk(t, front, http.MethodDelete, "/backend-api/codex/models", "10.0.0.1", nil, "")
 	final("another method", code, body)
-	code, _, body = codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"Content-Encoding": "zstd"}, codexTurnBody)
+	code, _, body = codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"Content-Encoding": "zstd"}, codexTurnJSON)
 	final("compressed", code, body)
-	code, _, body = codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.2", nil, codexTurnBody)
+	code, _, body = codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.2", nil, codexTurnJSON)
 	final("over its budget", code, body)
 	if !strings.Contains(body, "agent other has used") {
 		t.Errorf("the budget's words: %s", body)
@@ -215,12 +218,12 @@ func TestR10M8CodexRefusals(t *testing.T) {
 	default:
 	}
 	// A session is the agent's that named it first.
-	if code, _, _ := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"Session-Id": "s-shared"}, codexTurnBody); code != 200 {
+	if code, _, _ := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"Session-Id": "s-shared"}, codexTurnJSON); code != 200 {
 		t.Fatalf("the first to name a session: %d", code)
 	}
 	<-got
 	budget.Set(Standing{})
-	code, _, body = codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.2", map[string]string{"Session-Id": "s-shared"}, codexTurnBody)
+	code, _, body = codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.2", map[string]string{"Session-Id": "s-shared"}, codexTurnJSON)
 	final("another agent's session", code, body)
 	select {
 	case s := <-got:
@@ -279,7 +282,7 @@ func TestR10M8CodexPlanLimit(t *testing.T) {
 	ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
 	obs := &Observer{Every: time.Hour}
 	front := codexFor(t, plan(t, got), ledger, func(c *Codex) { c.Observer = obs })
-	code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"X-Test": "limit"}, codexTurnBody)
+	code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"X-Test": "limit"}, codexTurnJSON)
 	<-got
 	if code != 429 || !strings.Contains(body, `"usage_limit_reached"`) || strings.Contains(body, "plan_type") || !strings.Contains(body, `"resets_at":1765500000`) {
 		t.Errorf("the plan's refusal: %d %s", code, body)
@@ -304,11 +307,24 @@ func TestR10M8CodexCut(t *testing.T) {
 		t.Errorf("cut: %+v", got)
 	}
 	// Cut before its use was said, the input is counted from the
-	// request's body (review of slice A5: a cut stream counted none).
-	r = &responsesReading{body: io.NopCloser(strings.NewReader(strings.SplitAfter(codexStream, "\n\n")[0])), sse: true, asked: 3000, done: func(u answer) { got = u }}
+	// request's body (review of slice A5: a cut stream counted none), the
+	// part the session's turn before sent as cached.
+	rq := &codexRequest{body: &codexBody{}, before: 2000}
+	rq.body.sent.Store(3000)
+	if in, cached := rq.cutInput(); in != 250 || cached != 500 {
+		t.Errorf("cutInput: %d %d", in, cached)
+	}
+	r = &responsesReading{body: io.NopCloser(strings.NewReader(strings.SplitAfter(codexStream, "\n\n")[0])), sse: true, cutInput: rq.cutInput, done: func(u answer) { got = u }}
 	_, _ = io.ReadAll(r)
-	if !got.cut || got.tokens["input_tokens"] != 1000 || got.tokens["cache_read_input_tokens"] != 0 {
+	if !got.cut || got.tokens["input_tokens"] != 250 || got.tokens["cache_read_input_tokens"] != 500 {
 		t.Errorf("cut, the input: %+v", got)
+	}
+	// A turn the backend ended as failed, with no use, counts no input
+	// (hard-tier review: a failed try counted the whole request).
+	r = &responsesReading{body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.created\",\"response\":{\"model\":\"gpt-5.5\"}}\n\ndata: {\"type\":\"response.failed\",\"response\":{\"usage\":null}}\n\n")), sse: true, cutInput: rq.cutInput, done: func(u answer) { got = u }}
+	_, _ = io.ReadAll(r)
+	if got.cut || !got.failed || got.tokens["input_tokens"] != 0 {
+		t.Errorf("failed: %+v", got)
 	}
 	r = &responsesReading{body: io.NopCloser(strings.NewReader(`{"id":"r","model":"gpt-5.5","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)), done: func(u answer) { got = u }}
 	_, _ = io.ReadAll(r)
@@ -389,13 +405,13 @@ func TestR10M8CodexTrials(t *testing.T) {
 	if code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "", nil, `{"model":"gpt-6-sol"}`); code != 403 || !strings.Contains(body, "a trial may use gpt-5.5, not gpt-6-sol") {
 		t.Errorf("a model trials may not use: %d %s", code, body)
 	}
-	if code, _, _ := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "", nil, codexTurnBody); code != 200 {
+	if code, _, _ := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "", nil, codexTurnJSON); code != 200 {
 		t.Errorf("a trial's turn: %d", code)
 	}
 	if s := <-got; s.auth != "Bearer the-sign-in" {
 		t.Errorf("the backend saw %+v", s)
 	}
-	if code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "", nil, codexTurnBody); code != 403 || !strings.Contains(body, "their 1 requests") {
+	if code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "", nil, codexTurnJSON); code != 403 || !strings.Contains(body, "their 1 requests") {
 		t.Errorf("past the trials' count: %d %s", code, body)
 	}
 }
@@ -480,11 +496,24 @@ func TestR10M8CodexTurnBody(t *testing.T) {
 		t.Errorf("a refused turn reached the backend: %+v", s)
 	default:
 	}
-	r, _ := http.NewRequest(http.MethodPost, "/", io.MultiReader(strings.NewReader(`{"model":"m","input":"`), io.LimitReader(zeros{}, codexMostTurn)))
-	if _, _, err := codexModel(r); err != errTooLarge {
-		t.Errorf("a body larger than the meter reads: %v", err)
+	_, b, err := codexTurnBody(io.NopCloser(io.MultiReader(strings.NewReader(`{"model":"m","input":"`), io.LimitReader(zeros{}, codexMostTurn))), &codexHeld{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if code, _, _ := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, codexTurnBody); code != http.StatusOK {
+	if _, err := io.Copy(io.Discard, b); err != errTooLarge {
+		t.Errorf("a body larger than the meter passes: %v", err)
+	}
+	// A body that names its model again at its end is cut there: the
+	// backend never has it whole.
+	if code, _, body := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, `{"model":"gpt-5.5","input":"`+strings.Repeat("x", 200<<10)+`","model":"o"}`); code != http.StatusForbidden || !strings.Contains(body, "twice") {
+		t.Errorf("a second model at the end: %d %s", code, body)
+	}
+	select {
+	case s := <-got:
+		t.Errorf("a body cut on its way was answered by the backend: %+v", s)
+	default:
+	}
+	if code, _, _ := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, codexTurnJSON); code != http.StatusOK {
 		t.Errorf("a turn: %d", code)
 	}
 }
@@ -540,5 +569,106 @@ func TestR10M8LastOfFirst(t *testing.T) {
 	}
 	if rs, _ := LastOfFirst(5, fetch, func(b []byte) []byte { return b }); len(rs) != 5 || fmt.Sprint(asked) != "[5]" {
 		t.Errorf("first only: %d %v", len(rs), asked)
+	}
+}
+
+// TestR10M8CodexBodyNotHeld: a turn's body is not held by the meter (the
+// hard-tier review of slice A5: bodies held whole could take the meter,
+// and the first provider with it, out of memory): what is read before it
+// passes is its head, up to the model; a head too large for the room held
+// for heads is asked again later (503), and the room comes back.
+func TestR10M8CodexBodyNotHeld(t *testing.T) {
+	big := `{"model":"gpt-5.5","input":"` + strings.Repeat("x", 8<<20) + `"}`
+	held := &codexHeld{}
+	model, b, err := codexTurnBody(io.NopCloser(strings.NewReader(big)), held)
+	if err != nil || model != "gpt-5.5" || len(b.head) > 32<<10 {
+		t.Fatalf("%q %v head=%d", model, err, len(b.head))
+	}
+	n, err := io.Copy(io.Discard, b)
+	if err != nil || n != int64(len(big)) || b.sent.Load() != n || held.now.Load() != 0 {
+		t.Errorf("passed %d of %d, %v, held %d", n, len(big), err, held.now.Load())
+	}
+	late := `{"input":"` + strings.Repeat("x", 64<<10) + `","model":"gpt-5.5"}`
+	small := &codexHeld{Most: 48 << 10}
+	if _, _, err := codexTurnBody(io.NopCloser(strings.NewReader(late)), small); err != errNoRoom || small.now.Load() != 0 {
+		t.Errorf("a head beyond the room: %v, held %d", err, small.now.Load())
+	}
+	whole := `{"model":"gpt-5.5"}`
+	if _, b, err := codexTurnBody(io.NopCloser(strings.NewReader(whole)), held); err != nil {
+		t.Error(err)
+	} else if got, _ := io.ReadAll(b); string(got) != whole || held.now.Load() != 0 {
+		t.Errorf("%q held %d", got, held.now.Load())
+	}
+}
+
+// TestR10M8CodexUnavailable: what passes in a moment is answered with a
+// 503, which Codex asks again: no sign-in yet, a backend not reached.
+func TestR10M8CodexUnavailable(t *testing.T) {
+	got := make(chan codexSeen, 8)
+	ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
+	front := codexFor(t, plan(t, got), ledger, func(c *Codex) {
+		c.Credential = func() (string, string, error) { return "", "", errNoSignIn }
+	})
+	if code, _, body := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, codexTurnJSON); code != http.StatusServiceUnavailable || !strings.Contains(body, CodexUnavailableCode) {
+		t.Errorf("no sign-in: %d %s", code, body)
+	}
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	front = codexFor(t, dead, ledger, nil)
+	if code, _, body := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, codexTurnJSON); code != http.StatusServiceUnavailable || !strings.Contains(body, "could not reach") {
+		t.Errorf("no backend: %d %s", code, body)
+	}
+}
+
+// TestR10M8CodexErrorBodies: an error the backend answers passes cut to
+// what Codex reads of it; a refused sign-in is the meter's final refusal.
+func TestR10M8CodexErrorBodies(t *testing.T) {
+	answer := func(code int, body string) (*http.Response, *Refusal, string) {
+		resp := &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+		ref := codexCleanError(resp)
+		b, _ := io.ReadAll(resp.Body)
+		return resp, ref, string(b)
+	}
+	_, _, b := answer(400, `{"error":{"type":"invalid_request_error","message":"no such model","param":"model","account_id":"acct-1","email":"someone@example.com"}}`)
+	if strings.Contains(b, "acct-1") || strings.Contains(b, "example.com") || !strings.Contains(b, "no such model") {
+		t.Errorf("400: %s", b)
+	}
+	_, _, b = answer(500, `<html>workspace of someone</html>`)
+	if strings.Contains(b, "someone") || !strings.Contains(b, "answered 500") {
+		t.Errorf("500: %s", b)
+	}
+	resp, _, b := answer(401, `{"error":{"message":"token expired for someone@example.com"}}`)
+	if resp.StatusCode != 403 || strings.Contains(b, "example.com") || !strings.Contains(b, CodexRefusalCode) {
+		t.Errorf("401: %d %s", resp.StatusCode, b)
+	}
+	_, ref, b := answer(429, `{"error":{"type":"usage_limit_reached","plan_type":"plus","resets_at":5,"limit_window_minutes":300}}`)
+	if ref == nil || ref.Limit != "five_hour" || ref.ResetsAt != 5 || strings.Contains(b, "plus") {
+		t.Errorf("429: %+v %s", ref, b)
+	}
+}
+
+// TestR10M8CodexScan: the scan reads the top level's model alone, as the
+// backend's JSON does, whatever the body's nesting, strings and escapes.
+func TestR10M8CodexScan(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"model":"a","input":[{"model":"b"}]}`:             "a",
+		`{"input":{"model":"x","y":["model"]},"model":"a"}`: "a",
+		` { "stream" : true , "model" : "gpt-5.5" } `:       "gpt-5.5",
+		`{"input":"\"model\":\"x\"","model":"a"}`:           "a",
+		`{"mod\u0065l":"x","model":"a"}`:                    "", // "model" spelled another way
+		`{"model":"a","model":"b"}`:                         "",
+		`{"model":1}`:                                       "",
+		`{"model":"a"}{"model":"b"}`:                        "",
+		`["model","a"]`:                                     "",
+		`{"model":"a"`:                                      "",
+		`{"model":"a\"b"}`:                                  "",
+	} {
+		model, b, err := codexTurnBody(io.NopCloser(strings.NewReader(body)), &codexHeld{})
+		if err == nil {
+			_, err = io.Copy(io.Discard, b)
+		}
+		if got := map[bool]string{true: model, false: ""}[err == nil]; got != want {
+			t.Errorf("%s: %q %v, want %q", body, model, err, want)
+		}
 	}
 }

@@ -510,7 +510,14 @@ func meterCmd(ctx context.Context) error {
 	// listener: the proxy then refuses the plan's host, and the first
 	// provider is reached as before.
 	if codex != nil {
-		cl, err := meter.ListenSocket(envOr("METER_CODEX_LISTEN", "/run/meter/codex.sock"))
+		at := envOr("METER_CODEX_LISTEN", "/run/meter/codex.sock")
+		cl, err := net.Listener(nil), error(nil)
+		if at == strings.TrimPrefix(listen, "unix:") || at == envOr("METER_KEPT_SOCKET", "/run/meter/kept.sock") || at == os.Getenv("METER_TRIAL_LISTEN") {
+			// ListenSocket replaces what it finds: never another listener's.
+			err = errors.New("METER_CODEX_LISTEN " + at + " is another listener's socket")
+		} else {
+			cl, err = meter.ListenSocket(at)
+		}
 		if err != nil {
 			log.Error("no listener for the plan's backend", "error", err)
 		} else {

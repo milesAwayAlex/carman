@@ -598,10 +598,16 @@ counted; the model list; the account's settings, which it answers itself
 with `{}`; the plan's standing (`/backend-api/wham/usage`) to the reading
 job's pod alone, cut to its windows. Everything else, a path in another
 spelling, a request compressed (the image's Codex sends plain), a turn
-that is not one JSON object naming its model once or is over 64 MiB, an agent
+that is not one JSON object naming its model once, plainly, or is over 64
+MiB (the body is not held: its model is read from its head, which Codex
+writes first, and the rest scanned on its way, a body found wrong cut
+before its end, so that the meter's memory is a few bytes a turn), an agent
 over its limit at the proxy (ADR 0064) and a request that names a session
 another agent named first are refused with a 403 whose code
-(`inference_hook_denied`) Codex takes as final, showing the meter's words;
+(`inference_hook_denied`) Codex takes as final, showing the meter's words
+(so is a sign-in the backend refuses, which Codex would otherwise try to
+renew); what passes in a moment (no sign-in read yet, the backend not
+reached, no room to read a turn's head) is a 503, which Codex asks again;
 an upgrade to a WebSocket is refused with 426, on which Codex asks over
 HTTP at once (no setting of Codex's skips the WebSocket on the plan's
 built-in provider): the proxy's route for the plan's host (an internal
@@ -612,10 +618,13 @@ read from the `renewed` volume mounted read-only in the meter alone
 (`/etc/meter/renewed`; the proxy holds no token of the plan's), again when
 the renewal replaces them, and keeps the one it holds while a file is half
 written; it takes the plan's kind, credits and offers off every answer and
-off the plan's own refusal, which otherwise passes as
+off the plan's own refusal, and cuts every error's body to what Codex
+reads of it (its kind, words, and the limit's reset and window), which otherwise passes as
 the backend said it (429 `usage_limit_reached`) and is a reading. The use
 is read from the stream's `response.completed` (or its incomplete or failed
-end; an answer cut before it is counted from its request and what came) and recorded in the
+end; one ended as failed with no use counts what came; one cut before it
+is an estimate, marked `cut`: its request at four bytes a token, the part
+the session's turn before sent as cached, and what came) and recorded in the
 first provider's names, so that a budget means the same number on either
 harness: the input not cached as `input_tokens`, the cached as
 `cache_read_input_tokens` (weight 0.1), the output, reasoning included, as

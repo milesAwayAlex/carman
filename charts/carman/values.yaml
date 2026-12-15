@@ -1461,6 +1461,10 @@ egress:
     trials:
       enabled: false
       port: 3131
+      # With egress.codex on, the trials' listener passes the plan's
+      # backend too, under the installation's sign-in, to any pod of the
+      # sandbox that names a trial, held to these limits and models (a
+      # Codex model must be listed for a turn to pass).
       # The models a trial may ask for: the usage reading's own, the
       # cheapest, unless others are listed.
       models: []

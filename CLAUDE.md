@@ -666,8 +666,9 @@ Built so far:
   provider's names, so a budget is the same number on either harness),
   passes the model list, answers the account's settings itself, gives
   the plan's standing to the reading job alone, refuses the rest with a
-  403 Codex takes as final (`inference_hook_denied`) and a WebSocket with
-  426, takes the plan's kind off, and records `model.usage` and
+  403 Codex takes as final (`inference_hook_denied`; a 503 for what
+  passes in a moment, which Codex asks again) and a WebSocket with
+  426, holds no turn's body (scanned as it passes), takes the plan's kind off, and records `model.usage` and
   `usage.observed` with `provider: codex`; what plans for the first
   provider reads none of those until slice C6; the meter for trials takes
   `/backend-api/` too. The proxy refuses a WebSocket at the plan's host

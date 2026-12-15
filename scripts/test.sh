@@ -877,7 +877,8 @@ if command -v helm >/dev/null; then
         fi
     done
     for bad in 'egress.credentials=[{"host":"chatgpt.com","key":"x"}]' 'egress.credentials=[{"host":"ChatGPT.com","key":"x"}]' 'egress.renewals=[{"key":"k","every":60,"command":["x"],"seed":"codex-sign-in"}]' 'egress.renewals=[{"key":"codex","command":["x"]}]' \
-        'egress.renewals=[{"key":"x","command":["x"],"also":["codex-account"]}]'; do
+        'egress.renewals=[{"key":"x","command":["x"],"also":["codex-account"]}]' 'egress.credentials=[{"host":"api.example.com","key":"codex"}]' \
+        'egress.credentials=[{"host":"api.example.com","key":"codex-account"}]'; do
         if "${codex[@]}" --set egress.codex.enabled=true --set-json "$bad" >/dev/null 2>&1; then
             echo "the chart renders egress.codex beside $bad" >&2; exit 1
         fi
