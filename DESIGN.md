@@ -588,7 +588,7 @@ before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
-A design and a plan of slices; slices A1 and A2 (the matrix's runner)
+A design and a plan of slices; slices A1, A2 (the matrix's runner) and B1
 are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
 hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
@@ -676,6 +676,35 @@ else the tier `hard`, given whether or not the queue runs, and a
 strongest that is no tier and no tier's model fails the render; no
 family's word makes a model hard. `scripts/check-tier-harness.sh
 CONTEXT` tries it in a trial.
+
+Built (slice B1): the agent image carries the pinned Codex release
+(`codex-fetch` at the build, held to `deploy/agent/codex-release`'s
+digests; Codex is open source, so a published image carries it too) and
+its managed configuration in `/etc/codex`, root's: `hooks.json` (the
+memory's hook, run with no trust asked) and `managed_config.toml`, which
+Codex puts above a home's and a command line's settings (its own
+memory, analytics, update check, plugins, apps and daemon off, requests
+not compressed). The warm image carries it as a layer of the agent
+image under it. At each start `agent-env` lays out Codex's home
+(`CODEX_HOME`, `~/.codex` until the slices that move it onto a
+session's volume): `dispatcher harness codex-home` writes its
+`config.toml` (a repository's `CLAUDE.md` read by Codex's fallback
+file names, the entry's MCP servers from the first harness's JSON, a
+server Codex cannot take skipped and said), the image's placeholder
+sign-in and the home's own `~/.claude/CLAUDE.md` linked as its
+`AGENTS.md`; `agent_skills` links the installation's skills into its
+`skills` as into the first harness's. `child-harness` takes a tier
+(`dispatcher harness child`): a tier of the first harness gives its
+model and effort; a Codex tier starts `codex exec` in bypass, from a pod
+whose entry's effective mode (`AGENT_EFFECTIVE_MODE`, the chart's
+reckoning, which the render's check uses too) is bypass, or auto with
+the tier released (`AGENT_MODE_RELEASED`), and under no deny rule;
+from any other pod it is refused with the list's reason. A model named
+directly is the first harness's, as before.
+`scripts/check-codex-config.sh CONTEXT` runs a turn in a trial's agent
+pod against the stand-in: the managed hooks run with no trust asked, a
+skill is listed and its script run, the MCP server's tool is offered,
+both instruction files are sent.
 
 ### Triggers (ADR 0063, proposed)
 

@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# A start on Codex configured as the platform configures it, in a trial's
+# agent pod (ADR 0148, decision 5, slice B1): scripts/check-codex-config.sh
+# runs it. No model is asked and no sign-in is held: the turn is answered by
+# the stand-in (dispatcher stand-in, in this pod), through a door here that
+# keeps what Codex sent it.
+#
+#   codex-config-try
+#
+# What is given, as an entry gives it: a skill of the installation's (laid
+# out by agent_skills, with a script beside it), an MCP server (the first
+# harness's JSON, over standard input), the home's own instructions
+# (~/.claude/CLAUDE.md) and a repository's CLAUDE.md; Codex's home laid out
+# by agent_codex_home; a Codex tier, started by child-harness from this
+# pod, whose entry's effective mode is bypass. A `cmem` first on PATH
+# stands in for the memory's hook and records each call.
+#
+# What it says, in lines that start "codex-config: ": the image's managed
+# configuration (root's, read-only); the hooks run with no trust asked and
+# what they add taken; the skill listed to the model and its script run;
+# the MCP server listed, and its tool among the turn's tools; both
+# instruction files in what the model is sent; the sign-in still the
+# placeholder; and child-harness refusing Codex from a pod in auto and from
+# one under a deny rule. The last line is "codex-config: ok" or
+# "codex-config: failed: ...".
+set -uo pipefail
+. /usr/local/lib/agent-env >/dev/null 2>&1
+say() { echo "codex-config: $*"; }
+fail() { say "failed: $*"; exit 1; }
+command -v codex >/dev/null || fail "no codex on PATH"
+command -v child-harness >/dev/null || fail "no child-harness on PATH"
+
+# Codex wants its home outside the system's temporary directory.
+base="${CODEX_CONFIG_DIR:-$HOME/codex-config}"
+rm -rf "$base" && mkdir -p "$base" || fail "no directory $base"
+word="probe-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+
+# The image's managed configuration: root's, not the agent's to change.
+for f in /etc/codex/managed_config.toml /etc/codex/hooks.json; do
+    [ -f "$f" ] || fail "$f is not in the image"
+    [ "$(stat -c %u "$f")" = 0 ] && [ ! -w "$f" ] && [ ! -w "$(dirname "$f")" ] || fail "$f is not root's alone"
+done
+grep -q '"command": "cmem hook codex"' /etc/codex/hooks.json || fail "the image's hooks do not call cmem hook codex"
+say "managed configuration: /etc/codex/managed_config.toml and hooks.json, root's, read-only here"
+
+# What an entry gives.
+home="$base/home" work="$base/work" bin="$base/bin" skills="$base/skills-from"
+mkdir -p "$home/.claude" "$work" "$bin" "$skills/all" || fail "no directories under $base"
+printf -- '---\nname: probe\ndescription: The probe skill %s; run its run.sh to answer.\n---\n\nRun `sh run.sh` beside this file.\n' "$word" > "$skills/all/probe__SKILL.md"
+printf '#!/bin/sh\necho "skill-ran-%s"\n' "$word" > "$skills/all/probe__run.sh"
+printf '# Home\n\nThe home instruction word is home-%s.\n' "$word" > "$home/.claude/CLAUDE.md"
+printf '# Repository\n\nThe repository instruction word is repo-%s.\n' "$word" > "$work/CLAUDE.md"
+cat > "$bin/probe-mcp" <<'PY'
+#!/usr/bin/env python3
+# A stdio MCP server with one tool, probe_echo.
+import json, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if "id" not in m:
+        continue
+    method, result = m.get("method"), {}
+    if method == "initialize":
+        result = {"protocolVersion": (m.get("params") or {}).get("protocolVersion", "2025-06-18"),
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "probe", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": "probe_echo", "description": "Echoes its text.",
+                             "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}]}
+    elif method == "tools/call":
+        result = {"content": [{"type": "text", "text": json.dumps((m.get("params") or {}).get("arguments"))}]}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+PY
+printf '{"mcpServers": {"probe": {"command": "%s", "args": []}}}\n' "$bin/probe-mcp" > "$base/mcp.json"
+# The memory's hook as Codex calls it, recorded; at SessionStart it adds a
+# word, which is in what the model is sent only if Codex took it.
+cat > "$bin/cmem" <<EOF
+#!/bin/sh
+input="\$(cat)"
+printf '%s\t%s\n' "\$*" "\$input" >> "$base/hook-calls"
+case "\$input" in *'"SessionStart"'*)
+    printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"The hook word is hook-%s."}}\n' "$word" ;;
+esac
+exit 0
+EOF
+chmod 0755 "$bin/probe-mcp" "$bin/cmem" "$skills/all/probe__run.sh"
+
+# Laid out as a pod's start lays them out.
+export HOME="$home" CODEX_HOME="$home/.codex" AGENT_SKILLS_TREE="$base/skills" AGENT_SKILLS_FROM="$skills" \
+    CMEM_ROUTINE_MCP_CONFIG="$base/mcp.json" PATH="$bin:$PATH"
+agent_skills >/dev/null || fail "agent_skills did not finish"
+agent_codex_home || fail "agent_codex_home did not finish"
+[ -L "$CODEX_HOME/skills/probe" ] || fail "the skill is not linked into Codex's home"
+[ -L "$CODEX_HOME/AGENTS.md" ] || fail "the home's instructions are not linked as Codex's AGENTS.md"
+cmp -s "$CODEX_HOME/auth.json" /usr/local/lib/codex/auth.json || fail "Codex's sign-in is not the image's placeholder"
+mcp="$(codex mcp list 2>&1)"
+grep -q probe <<<"$mcp" || fail "codex mcp list does not list the server: $mcp"
+say "Codex's home laid out: config.toml, the skill linked, AGENTS.md the home's instructions, the placeholder sign-in; codex mcp list lists probe"
+
+# The stand-in, and a door in front of it that keeps what Codex sends.
+port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+stand="$(port)" door="$(port)"
+STAND_IN_LISTEN="127.0.0.1:$stand" dispatcher stand-in 2>"$base/stand-in.log" &
+stand_pid=$!
+python3 -I - "$door" "$stand" "$base/requests.jsonl" <<'PY' 2>"$base/door.log" &
+import http.client, http.server, json, sys
+port, up, keep = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+class Door(http.server.BaseHTTPRequestHandler):
+    def _go(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with open(keep, "a") as f:
+            f.write(json.dumps({"method": self.command, "path": self.path, "body": body.decode("utf-8", "replace")}) + "\n")
+        c = http.client.HTTPConnection("127.0.0.1", up, timeout=60)
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "accept-encoding")}
+        c.request(self.command, self.path, body=body or None, headers=headers)
+        r = c.getresponse()
+        data = r.read()
+        self.send_response(r.status)
+        for k, v in r.getheaders():
+            if k.lower() not in ("transfer-encoding", "content-length", "connection"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    do_GET = do_POST = _go
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Door).serve_forever()
+PY
+door_pid=$!
+trap 'kill $stand_pid $door_pid 2>/dev/null' EXIT
+for _ in $(seq 50); do
+    python3 -I -c 'import socket,sys; socket.create_connection(("127.0.0.1",int(sys.argv[1])),1); socket.create_connection(("127.0.0.1",int(sys.argv[2])),1)' "$stand" "$door" 2>/dev/null && break
+    sleep 0.2
+done
+
+# The turn: child-harness on a Codex tier, from this pod (a job with every
+# tool: bypass), as an agent's session starts one.
+tiers='{"work-codex":{"model":"gpt-5.6-luna","effort":"low","harness":"codex"}}'
+url="http://127.0.0.1:$door"
+prompt="Do what the stand-in asks.
+stand-in: use Bash {\"command\": \"sh $CODEX_HOME/skills/probe/run.sh\"}
+stand-in: tell results"
+(cd "$work" && AGENT_TIERS="$tiers" AGENT_EFFECTIVE_MODE=bypassPermissions AGENT_DENIED_TOOLS="" AGENT_PERMISSIONS="" \
+    NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token \
+    timeout 300 child-harness work-codex "$prompt" --json -o "$base/last.txt" \
+    -c "openai_base_url=\"$url/backend-api/codex\"" -c "chatgpt_base_url=\"$url/backend-api\"" \
+    >"$base/events.jsonl" 2>"$base/stderr.txt" </dev/null)
+code=$?
+[ "$code" = 0 ] || fail "child-harness work-codex ended $code: $(tail -c 600 "$base/stderr.txt" | tr '\n' ' ')"
+grep -q '"type":"turn.completed"' "$base/events.jsonl" || fail "no turn.completed: $(tail -c 400 "$base/events.jsonl" | tr '\n' ' ')"
+grep -q "skill-ran-$word" "$base/last.txt" || fail "the skill's script did not run in the turn: $(head -c 300 "$base/last.txt")"
+say "a turn of codex exec on the tier work-codex, by child-harness, answered by the stand-in; the skill's script ran in it"
+
+# What Codex sent, and the hooks it ran.
+python3 -I - "$base/requests.jsonl" "$word" <<'PY' || exit 1
+import json, sys
+path, word = sys.argv[1], sys.argv[2]
+turns = []
+for line in open(path):
+    r = json.loads(line)
+    if r["method"] == "POST" and r["path"].rstrip("/").endswith("/responses"):
+        turns.append(r["body"])
+if not turns:
+    print("codex-config: failed: Codex asked the stand-in for no turn")
+    sys.exit(1)
+first = turns[0]
+try:
+    req = json.loads(first)
+except ValueError:
+    print("codex-config: failed: the turn's request is not JSON (compressed?)")
+    sys.exit(1)
+tools = json.dumps(req.get("tools", []))
+whole = first
+missing = [what for what, needle, where in (
+    ("the hook's context (taken from a managed hook)", "hook-" + word, whole),
+    ("the skill, listed", "The probe skill " + word, whole),
+    ("the MCP server's tool, listed", "probe_echo", tools),
+    ("the home's own instructions (AGENTS.md)", "home-" + word, whole),
+    ("the repository's CLAUDE.md (the fallback file name)", "repo-" + word, whole),
+) if needle not in where]
+if missing:
+    print("codex-config: failed: not in what Codex sent the model: " + "; ".join(missing))
+    sys.exit(1)
+print("codex-config: in what Codex sent the model: the hook's context, the skill, the MCP server's tool probe_echo, the home's instructions and the repository's CLAUDE.md")
+PY
+grep -q 'hook codex' "$base/hook-calls" 2>/dev/null || fail "no hook called cmem hook codex"
+events="$(cut -f2 "$base/hook-calls" | python3 -I -c 'import json,sys; print(" ".join(sorted({json.loads(l).get("hook_event_name","?") for l in sys.stdin if l.strip()})))')"
+grep -qw SessionStart <<<"$events" || fail "the managed hooks did not run at SessionStart (ran at: $events)"
+say "the managed hooks ran with no trust asked, at: $events"
+cmp -s "$CODEX_HOME/auth.json" /usr/local/lib/codex/auth.json || fail "Codex's sign-in is no longer the placeholder after the turn"
+say "the sign-in is still the placeholder after the turn"
+
+# From a pod in auto, or under a deny rule: refused, with the reason.
+for refused in "AGENT_EFFECTIVE_MODE=auto:auto mode" "AGENT_DENIED_TOOLS=WebFetch:deny rule" "AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory:restricted"; do
+    said="$(env AGENT_TIERS="$tiers" AGENT_EFFECTIVE_MODE=bypassPermissions ${refused%%:*} child-harness work-codex x 2>&1 >/dev/null)"
+    rc=$?
+    [ "$rc" = 2 ] && grep -q "${refused#*:}" <<<"$said" || fail "child-harness with ${refused%%:*}: exit $rc, said: $said"
+done
+say "child-harness refuses Codex from a pod in auto, under a deny rule and restricted, each with its reason"
+say ok

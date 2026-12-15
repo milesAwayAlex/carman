@@ -649,6 +649,16 @@ Built so far:
   against the installation with the proxy's side;
   `scripts/check-codex-credential.sh` and `scripts/check-codex-pod.sh` try
   the renewal and the alarm against stand-ins, with no cluster.
+  The agent image carries the release and Codex's managed configuration
+  in `/etc/codex` (the memory's hook, run with no trust asked; its own
+  memory, analytics, update check and plugins off), and each start lays
+  out `CODEX_HOME` from the entry (`dispatcher harness codex-home`:
+  `config.toml` with the MCP servers and `CLAUDE.md` as a fallback name,
+  the placeholder, the home's instructions as `AGENTS.md`, the skills);
+  `child-harness TIER` starts a Codex tier's `codex exec` in bypass, only
+  from a pod whose entry's effective mode is bypass (or auto with the tier
+  released) under no deny rule (slice B1;
+  `scripts/check-codex-config.sh CONTEXT`, a turn against the stand-in).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again

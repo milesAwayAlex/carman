@@ -1,0 +1,36 @@
+# Codex's settings that are the image's, whatever the entry (ADR 0148,
+# decision 5, slice B1): laid in /etc/codex as managed_config.toml, owned
+# by root, which Codex puts above a home's config.toml and above settings
+# on its command line (-c), so that a nested Codex has them as well. What
+# changes with the entry is written into each start's CODEX_HOME
+# (dispatcher harness codex-home).
+
+# There is one memory, cmem, reached by the hooks (codex-hooks.json, laid
+# as /etc/codex/hooks.json); nothing is sent about its use; it does not
+# look for a newer release, which is a commit (deploy/agent/codex-release).
+check_for_update_on_startup = false
+cli_auth_credentials_store = "file"
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
+
+[features]
+# Codex's own memory.
+memories = false
+# Codex's own plugins, their marketplace and its apps: closed at the proxy
+# (ADR 0147); an entry's plugins are laid out by the platform (decision 10).
+plugins = false
+remote_plugin = false
+plugin_sharing = false
+apps = false
+tool_suggest = false
+# A daemon of its own, and its updates: a pod's processes are the
+# platform's.
+daemon_auto_start = false
+daemon_updates = false
+# Requests sent whole, not compressed with zstd, so that the proxy's meter
+# and the stand-in read them as they read the first API's.
+enable_request_compression = false

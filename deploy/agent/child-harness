@@ -2,11 +2,21 @@
 # A headless harness started from a session in an agent's pod, for a trial:
 #
 #   child-harness MODEL 'PROMPT' [ARGS...]   claude -p PROMPT --model MODEL ARGS
-#
-# An effort is one of the ARGS, as the harness takes it: child-harness
-# MODEL 'PROMPT' --effort high. None is passed unless said: the agent's own
-# (AGENT_EFFORT) is for its own sessions, not for what it starts.
+#   child-harness TIER 'PROMPT' [ARGS...]    the tier's harness, model and effort
 #   child-harness MODEL - [ARGS...]          the prompt from standard input
+#
+# A tier of the installation's (AGENT_TIERS) gives its model and effort,
+# and its harness (ADR 0148, decision 1): on a Codex tier the child is
+# `codex exec` in bypass, its ARGS Codex's, the pod's CODEX_HOME laid out
+# first, and it is refused (exit 2, with the reason; decision 9) from a
+# pod whose entry's effective mode is not bypass (auto, unless its
+# permissionModeFor releases that tier; a restricted job; a mode that asks
+# a person) or that is under a deny rule. A model named directly runs on
+# the first harness. Otherwise an effort is one of the ARGS, as the
+# harness takes it: child-harness MODEL 'PROMPT' --effort high; none is
+# passed unless said: the agent's own (AGENT_EFFORT) is for its own
+# sessions, not for what it starts. A tier's effort comes before the ARGS,
+# so one of theirs is the one taken.
 #
 # MODEL "default" is the pod's. The child has none of the image's hooks
 # (CMEM_HOOK=off: it registers no session and reads and writes no memory)
@@ -27,6 +37,32 @@ set -eu
 [ $# -ge 2 ] || { echo "usage: child-harness MODEL 'PROMPT'|- [ARGS...]" >&2; exit 1; }
 model="$1" prompt="$2"
 shift 2
+# What a tier names, asked of the harness seam (which refuses, exit 2, what
+# this pod may not start); a model named directly, or where the
+# installation names no tiers, is the first harness's as it was.
+kind=claude effort=""
+if [ "$model" != default ] && command -v dispatcher >/dev/null 2>&1 && [ -n "${AGENT_TIERS:-}" ]; then
+    plan="$(dispatcher harness child "$model")" || exit 2
+    kind="$(printf '%s\n' "$plan" | sed -n 1p)"
+    model="$(printf '%s\n' "$plan" | sed -n 2p)"
+    effort="$(printf '%s\n' "$plan" | sed -n 3p)"
+fi
+# What makes it a session of its parent's, or of the agent's.
+unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED \
+    CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_PID \
+    DISPATCHER_SESSION DISPATCHER_SESSION_NAME DISPATCHER_SESSION_KIND CODEX_THREAD_ID
+export CMEM_HOOK=off DISPATCHER_HOOK=off
+if [ "$kind" = codex ]; then
+    # In bypass, which the seam allowed this pod; the image's managed
+    # settings and hooks (/etc/codex) above whatever the ARGS say; the
+    # sign-in the placeholder, which the egress proxy replaces.
+    export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
+    mkdir -p "$CODEX_HOME" &&
+        dispatcher harness codex-home --home "$CODEX_HOME" --mcp "${CMEM_ROUTINE_MCP_CONFIG:-/etc/agent/mcp/mcp.json}" >/dev/null ||
+        { echo "child-harness: Codex's home $CODEX_HOME could not be laid out" >&2; exit 1; }
+    exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m "$model" \
+        ${effort:+-c "model_reasoning_effort=\"$effort\""} "$@" -- "$prompt"
+fi
 pod="${CMEM_ROUTINE_PERMISSION_MODE:-bypassPermissions}"
 narrower() { case "$1" in "$pod" | default | manual | dontAsk | plan) return 0 ;; esac; return 1; }
 refuse() { echo "child-harness: this pod runs in $pod (ADR 0117); a child may not $1" >&2; exit 2; }
@@ -63,10 +99,5 @@ elif [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]; then
     echo "child-harness: no model credential: this pod holds the real one (agent.modelCredential pod), which the harness keeps from its commands" >&2
     exit 1
 fi
-# What makes it a session of its parent's, or of the agent's.
-unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED \
-    CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_PID \
-    DISPATCHER_SESSION DISPATCHER_SESSION_NAME DISPATCHER_SESSION_KIND
-export CMEM_HOOK=off DISPATCHER_HOOK=off
 [ "$prompt" != - ] || prompt="$(cat)"
-exec claude -p "$prompt" ${model:+--model "$model"} "$@"
+exec claude -p "$prompt" ${model:+--model "$model"} ${effort:+--effort "$effort"} "$@"

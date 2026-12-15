@@ -264,11 +264,16 @@ build_agent_image() {
             deploy/agent/codex-fetch "$work/build/codex" >/dev/null || die "the Codex release did not come"
         cp "$work/build/codex/codex" "$work/build/codex/codex-code-mode-host" "$dir/bin/"
         cp "$work/build/codex/codex-resources/bwrap" "$dir/bin/codex-resources/bwrap"
-        for f in codex-trial codex-hook-record codex-seccomp; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
+        for f in codex-trial codex-hook-record codex-seccomp codex-config-try; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
+        # The image's managed configuration of Codex (ADR 0148, slice B1),
+        # as the agent image lays it, for a base that has none yet.
+        mkdir -p "$dir/etc/codex" && cp deploy/agent/codex-managed-config.toml "$dir/etc/codex/managed_config.toml" &&
+            cp deploy/agent/codex-hooks.json "$dir/etc/codex/hooks.json" && chmod 0644 "$dir/etc/codex/"*
         cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md deploy/codex-trial/seccomp-default adapters/codex/hooks.json "$dir/lib/codex-trial/"
     fi
     cp -R "$src/routines" "$dir/routines"
     printf 'FROM %s\nCOPY bin/ /usr/local/bin/\nCOPY lib/ /usr/local/lib/\nCOPY routines/ /routines/\n' "$TRIAL_AGENT_BASE" > "$dir/Dockerfile"
+    [ ! -d "$dir/etc" ] || printf 'COPY etc/ /etc/\n' >> "$dir/Dockerfile"
     push_image agent "$dir" "$arch" || die "the agent's image did not build on $TRIAL_AGENT_BASE; the whole build is in $dir/build.log"
 }
 
