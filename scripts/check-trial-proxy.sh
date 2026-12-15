@@ -137,7 +137,7 @@ restarts="$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.item
 "${kube[@]}" patch secret "${pre}model-credential" --type merge -p "{\"stringData\":{\"token\":\"stand-in-changed-$(date +%s)\"}}" >/dev/null
 changed=""
 for _ in $(seq 100); do
-    if "${kube[@]}" logs -l "app=egress,trial=$name" -c meter --tail=200 2>/dev/null | grep -q "the model's credential changed"; then changed=1; break; fi
+    if "${kube[@]}" logs -l "app=egress,trial=$name" -c meter --tail=200 2>/dev/null | grepq "the model's credential changed"; then changed=1; break; fi
     sleep 3
 done
 [ -n "$changed" ] || die "the meter did not take the changed credential up in five minutes"

@@ -46,6 +46,13 @@ strict=""
 unset HARNESS_CHANNEL AGENT_HARNESS_INSTALL_SECONDS
 skipped=()
 skip() { skipped+=("$1"); echo "skipped: $1" >&2; }
+# A reader that stops at the first match (grep -q, grep -m1, head) closes its
+# pipe while the writer may still be writing: the writer dies of SIGPIPE, and
+# under pipefail the pipeline fails whenever the timing says so. These read
+# all of their input, so a pipeline here never depends on timing.
+# grepq: grep -q. first_with_next PATTERN: the first line matching it, and the next.
+grepq() { grep "$@" >/dev/null; }
+first_with_next() { awk -v p="$1" '!done && $0 ~ p { print; if ((getline line) > 0) print line; done = 1 }'; }
 
 unformatted="$(gofmt -l .)"
 if [ -n "$unformatted" ]; then
@@ -82,7 +89,7 @@ for adr in docs/adr/[0-9]*.md docs/adr/new-*.md; do
     [ -e "$adr" ] || continue
     name="$(basename "$adr" .md)"
     case "$name" in new-*) id="$name" ;; *) id="${name%%-*}" ;; esac
-    head -n 1 "$adr" | grep -q -E "^# (ADR )?$id[:.] " ||
+    head -n 1 "$adr" | grepq -E "^# (ADR )?$id[:.] " ||
         { echo "$adr is headed \"$(head -n 1 "$adr")\", not with $id (docs/adr: a new ADR is headed \"# new-SLUG: \")" >&2; exit 1; }
 done
 # A routine's questions for the owner (R10): run-routine tells the owner of
@@ -123,7 +130,7 @@ for c in 'real questions|Merged two entries.\n\n## Questions for the owner\n\n1.
     if [ -z "$want" ]; then
         [ -z "$got" ] || { echo "a report with $what asks the owner: $got" >&2; rm -rf "$qdir"; exit 1; }
     else
-        printf '%s' "$got" | grep -qF "$want" || { echo "a report with $what does not ask '$want': $got" >&2; rm -rf "$qdir"; exit 1; }
+        printf '%s' "$got" | grepq -F "$want" || { echo "a report with $what does not ask '$want': $got" >&2; rm -rf "$qdir"; exit 1; }
     fi
 done
 # run-routine's own block: by cmem routine-questions where it runs; where
@@ -135,12 +142,12 @@ echo "cmem: unknown command" >&2
 exit 2
 ' > "$qdir/old/cmem" && chmod +x "$qdir/old/cmem"
 block() { printf '%b' "$2" > "$qdir/report"; env -u CMEM_ROUTINE_TOOLS said="$qdir/report" PATH="$1:$PATH" sh -eu -c '. "$1"; printf %s "$questions"' sh "$qdir/block" 2>"$qdir/err"; }
-got="$(block "$qdir" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" &&
+got="$(block "$qdir" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && printf %s "$got" | grepq "1. Keep it?" &&
     got="$(block "$qdir" 'Done. No questions for the owner.\n')" && [ -z "$got" ] ||
     { echo "run-routine's questions block does not decide by cmem routine-questions: '$got'" >&2; rm -rf "$qdir"; exit 1; }
-got="$(block "$qdir/old" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" &&
-    printf %s "$got" | grep -q "could not be run" && grep -q "routine-questions failed" "$qdir/err" &&
-    got="$(block "$qdir/old" 'Done.\n\n## QUESTIONS FOR THE OWNER\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" ||
+got="$(block "$qdir/old" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && printf %s "$got" | grepq "1. Keep it?" &&
+    printf %s "$got" | grepq "could not be run" && grep -q "routine-questions failed" "$qdir/err" &&
+    got="$(block "$qdir/old" 'Done.\n\n## QUESTIONS FOR THE OWNER\n1. Keep it?\n')" && printf %s "$got" | grepq "1. Keep it?" ||
     { echo "run-routine drops the questions, or says nothing, when cmem routine-questions fails: '$got'" >&2; rm -rf "$qdir"; exit 1; }
 rm -rf "$qdir"
 # They are sent as a routine's questions, which the dispatcher sends to the
@@ -216,12 +223,12 @@ mkdir "$fake/share" && cp deploy/agent/agent-share "$fake/" && chmod +x "$fake/a
 help() { env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid "$@" deploy/agent/notify-owner --help 2>/dev/null; }
 out="$(help AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job')" && rc=0 || rc=$?
 [ "$rc" = 3 ] && grep -q '^--help$' "$fake/real" && grep -q '~/shared/job/FILE' <<<"$out" && [ ! -e "$fake/recorded" ] &&
-    ! help | grep -q 'agent-share' ||
+    ! help | grepq 'agent-share' ||
     { echo "deploy/agent/notify-owner --help: exit $rc, or the shared folder not said where there is one (and only there), or recorded: $out" >&2; rm -rf "$fake"; exit 1; }
 head -c 2200000 /dev/zero > "$fake/share/big"
 warned="$(AGENT_SHARE="$fake/share" AGENT_SHARE_WARN_MB=1 sh deploy/agent/agent-share check 2>&1)" &&
     grep -q 'more than the 1 MiB' <<<"$warned" && [ -z "$(AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1)" ] &&
-    AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job' sh deploy/agent/agent-share 2>/dev/null | grep -q '`~/shared/job/NAME`' &&
+    AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job' sh deploy/agent/agent-share 2>/dev/null | grepq '`~/shared/job/NAME`' &&
     ! sh deploy/agent/agent-share >/dev/null 2>&1 ||
     { echo "deploy/agent/agent-share: a folder past its size is not said, a folder within it is, or the guide does not name the owner's path: $warned" >&2; rm -rf "$fake"; exit 1; }
 # A link or a FIFO in the folder is said (the owner's machine follows a
@@ -231,12 +238,12 @@ rm -f "$fake/share/big"; ln -s /etc/hostname "$fake/share/draft.md"
 printf '36 35 0:40 / %s rw,relatime - ext4 /dev/vdb1 rw\n' "$fake/share" > "$fake/mountinfo"
 warned="$(AGENT_SHARE="$fake/share" AGENT_SHARE_FSTYPE=virtiofs AGENT_SHARE_MOUNTINFO="$fake/mountinfo" sh deploy/agent/agent-share check 2>&1)"
 grep -q 'draft.md; remove it' <<<"$warned" && grep -q 'is on ext4, not virtiofs' <<<"$warned" &&
-    ! AGENT_SHARE="$fake/share" AGENT_SHARE_FSTYPE=ext4 AGENT_SHARE_MOUNTINFO="$fake/mountinfo" sh deploy/agent/agent-share check 2>&1 | grep -q 'is on' ||
+    ! AGENT_SHARE="$fake/share" AGENT_SHARE_FSTYPE=ext4 AGENT_SHARE_MOUNTINFO="$fake/mountinfo" sh deploy/agent/agent-share check 2>&1 | grepq 'is on' ||
     { echo "deploy/agent/agent-share: a link in the folder, or a folder off the owner's file system, is not said (or one on it is): $warned" >&2; rm -rf "$fake"; exit 1; }
 rm -f "$fake/share/draft.md"
 if [ "$(id -u)" != 0 ]; then
     chmod a-w "$fake/share"
-    AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1 | grep -q 'cannot be written' ||
+    AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1 | grepq 'cannot be written' ||
         { echo "deploy/agent/agent-share: a folder that cannot be written is not said" >&2; chmod u+w "$fake/share"; rm -rf "$fake"; exit 1; }
     chmod u+w "$fake/share"
 fi
@@ -878,7 +885,7 @@ if command -v helm >/dev/null; then
     # to the dispatcher with each such agent's count and hard count.
     "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"addsItems":10,"addsHardItems":2},{"name":"b","routines":["x"],"addsItems":2},{"name":"c","routines":["x"]}]' |
         grep -A1 'name: DISPATCHER_ITEM_ADDERS' | grep -F 'value: "{\"a\":{\"hard\":2,\"items\":10},\"b\":{\"items\":2}}"' >/dev/null || { echo "the chart does not hand the dispatcher the agents that may add items, with their counts and hard counts" >&2; exit 1; }
-    ! "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true},{"name":"b","routines":["x"]}]' | grep -q DISPATCHER_ITEM_ADDERS ||
+    ! "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true},{"name":"b","routines":["x"]}]' | grepq DISPATCHER_ITEM_ADDERS ||
         { echo "the chart lets an agent add items that no entry named" >&2; exit 1; }
     # A ceiling on its budgets (addsBudget, ADR 0117) goes with the grant.
     "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"addsItems":10,"addsBudget":50000000}]' |
@@ -960,7 +967,7 @@ if command -v helm >/dev/null; then
     # 0148): an answered path is the proxy's, matched whole, before the
     # rest; a stripped header is off every answer of the host.
     ans="$("${watch[@]}" --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1/answers","open":["/v1/models"],"answered":{"/v1/me":"{}"},"strip":["x-plan"],"atMost":4,"usage":["input_tokens"]}]')"
-    grep -A7 'name: "answered"' <<<"$ans" | grep -q 'match: {path: "/v1/me", headers: \[{name: ":method", string_match: {exact: GET}}\]}' && grep -A7 'name: "answered"' <<<"$ans" | grep -q 'inline_string: "{}"' &&
+    grep -A7 'name: "answered"' <<<"$ans" | grepq 'match: {path: "/v1/me", headers: \[{name: ":method", string_match: {exact: GET}}\]}' && grep -A7 'name: "answered"' <<<"$ans" | grepq 'inline_string: "{}"' &&
         grep -q 'response_headers_to_remove: \["x-plan"\]' <<<"$ans" && [ "$(grep -c 'LuaPerRoute' <<<"$ans")" = 4 ] &&
         [ "$(grep -n 'name: "answered"\|name: "yes"' <<<"$ans" | sed 's/.*name: //' | tr '\n' ' ')" = '"answered" "yes" ' ] ||
         { echo "the chart does not answer a watched host's named path itself, or take the named headers off its answers" >&2; exit 1; }
@@ -980,42 +987,42 @@ if command -v helm >/dev/null; then
     cx="$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.account=team-a --set egress.codex.atMost=50 --show-only templates/egress.yaml)"
     grep -q 'hosts: "chatgpt.com"' <<<"$cx" && grep -q 'keys: ""' <<<"$cx" && grep -q 'for key in codex codex-account;' <<<"$cx" &&
         grep -q 'args: \["codex-credential","token"\]' <<<"$cx" && grep -q 'command: \["renew-credential", "codex", "60", "--"\]' <<<"$cx" &&
-        grep -A1 'name: CODEX_ACCOUNT_KEY' <<<"$cx" | grep -q 'value: "codex-account"' && grep -A1 'name: CODEX_ACCOUNT_NAME' <<<"$cx" | grep -q 'value: "team-a"' &&
+        grep -A1 'name: CODEX_ACCOUNT_KEY' <<<"$cx" | grepq 'value: "codex-account"' && grep -A1 'name: CODEX_ACCOUNT_NAME' <<<"$cx" | grepq 'value: "team-a"' &&
         grep -q 'header: ChatGPT-Account-ID' <<<"$cx" && grep -q 'strategy: {type: Recreate}' <<<"$cx" ||
         { echo "egress.codex does not give the proxy the renewal of Codex's sign-in, its token and the account's id" >&2; exit 1; }
     # The secret: one volume, optional, in the renewal's container alone.
     renew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$cx")"
-    [ "$(grep -c 'secretName: codex-sign-in' <<<"$cx")" = 1 ] && grep -A2 'secretName: codex-sign-in' <<<"$cx" | grep -q 'optional: true' &&
-        [ "$(grep -c -- '- name: seed-codex$' <<<"$cx")" = 2 ] && grep -A2 -- '- name: seed-codex$' <<<"$renew" | grep -q 'mountPath: /seed' &&
-        grep -A2 -- '- name: seed-codex$' <<<"$renew" | grep -q 'readOnly: true' ||
+    [ "$(grep -c 'secretName: codex-sign-in' <<<"$cx")" = 1 ] && grep -A2 'secretName: codex-sign-in' <<<"$cx" | grepq 'optional: true' &&
+        [ "$(grep -c -- '- name: seed-codex$' <<<"$cx")" = 2 ] && grep -A2 -- '- name: seed-codex$' <<<"$renew" | grepq 'mountPath: /seed' &&
+        grep -A2 -- '- name: seed-codex$' <<<"$renew" | grepq 'readOnly: true' ||
         { echo "egress.codex does not mount the sign-in's secret in the renewal's container alone" >&2; exit 1; }
     # A renewal that fails is told through the dispatcher's log: the
     # renewal's container alone has the agent role's token and the
     # dispatcher's address, and the proxy's pod may reach the dispatcher;
     # with no dispatcher, neither (ADR 0148).
     pol="$(sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$cx")"
-    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grep -q 'value: http://dispatcher\.' && grep -A4 'name: DISPATCHER_TOKEN$' <<<"$renew" | grep -q 'key: agent' &&
-        [ "$(grep -c 'name: DISPATCHER_TOKEN$' <<<"$cx")" = 1 ] && grep -B1 'app: dispatcher' <<<"$pol" | grep -q 'matchLabels' ||
+    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grepq 'value: http://dispatcher\.' && grep -A4 'name: DISPATCHER_TOKEN$' <<<"$renew" | grepq 'key: agent' &&
+        [ "$(grep -c 'name: DISPATCHER_TOKEN$' <<<"$cx")" = 1 ] && grep -B1 'app: dispatcher' <<<"$pol" | grepq 'matchLabels' ||
         { echo "egress.codex does not give the renewal what it tells of a failure with" >&2; exit 1; }
     cxoff="$("${codex[@]}" --set egress.codex.enabled=true --set dispatcher.enabled=false --show-only templates/egress.yaml)"
     ! grep -q 'DISPATCHER_\|app: dispatcher' <<<"$cxoff" || { echo "egress.codex with no dispatcher gives the renewal a way to it" >&2; exit 1; }
     # Nor does a renewal of the installation's own that is called codex, with egress.codex off.
     own="$("${codex[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"codex"}]' --set-json 'egress.renewals=[{"key":"codex","command":["true"]}]' --show-only templates/egress.yaml)"
     grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$own" &&
-        ! sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$own" | grep -q 'app: dispatcher' ||
+        ! sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$own" | grepq 'app: dispatcher' ||
         { echo "a renewal named codex with egress.codex off is given the agent role's token" >&2; exit 1; }
     grep -q 'token_bucket: {max_tokens: 50, tokens_per_fill: 50, fill_interval: 86400s}' <<<"$cx" && grep -q 'match: {path_separated_prefix: "/backend-api/codex/responses", headers: \[{name: ":method", string_match: {exact: POST}}\]}' <<<"$cx" &&
         grep -q 'match: {path_separated_prefix: "/backend-api/codex/models", headers: \[{name: ":method", string_match: {exact: GET}}\]}' <<<"$cx" && [ "$(grep -c 'path_separated_prefix: "/backend-api/' <<<"$cx")" = 2 ] &&
         grep -q 'stream_idle_timeout: 900s' <<<"$(sed -n '/stat_prefix: answer_codex/,/route_config:/p' <<<"$cx")" &&
-        grep -A7 'name: "answered"' <<<"$cx" | grep -q 'match: {path: "/backend-api/wham/settings/user", headers' &&
-        grep -A7 'name: "answered"' <<<"$cx" | grep -q 'inline_string: "{}"' && ! grep -q '/backend-api/wham/usage' <<<"$cx" &&
+        grep -A7 'name: "answered"' <<<"$cx" | grepq 'match: {path: "/backend-api/wham/settings/user", headers' &&
+        grep -A7 'name: "answered"' <<<"$cx" | grepq 'inline_string: "{}"' && ! grep -q '/backend-api/wham/usage' <<<"$cx" &&
         grep -q 'response_headers_to_remove: \["x-codex-plan-type"\]' <<<"$cx" && grep -q 'x-codex-plan-type=%RESP(x-codex-plan-type)%' <<<"$cx" &&
         grep -q 'counted=%ROUTE_NAME% x-codex-primary-used-percent=%RESP(x-codex-primary-used-percent)%' <<<"$cx" ||
         { echo "egress.codex does not watch the plan's host as slice A3 found it must be" >&2; exit 1; }
     # With Codex's the proxy's only credentials (both renewed), it mounts no
     # secret of credentials, which nothing would have made.
     ! grep -q 'secretName: egress-credentials' <<<"$cx" || { echo "egress.codex alone mounts a secret of credentials the proxy has no key in" >&2; exit 1; }
-    ! "${codex[@]}" --show-only templates/egress.yaml | grep -q 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
+    ! "${codex[@]}" --show-only templates/egress.yaml | grepq 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
     [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.secret=other --show-only templates/egress.yaml | grep -c 'secretName: other')" = 1 ] ||
         { echo "egress.codex.secret does not name the secret the renewal takes the sign-in from" >&2; exit 1; }
     for bad in 'egress.codex.secret=egress-credentials' 'egress.codex.secret=model-credential' 'egress.codex.secret=egress-tls' 'egress.codex.enabled=yes' 'egress.codex.secret=Not_A_Name' 'egress.codex.account=Team A' 'egress.codex.atMost=0' 'egress.codex.every=0' 'egress.codex.typo=1' 'egress.enabled=false'; do
@@ -1041,9 +1048,9 @@ if command -v helm >/dev/null; then
         [ "$(grep -c 'name: envoy.filters.http.ext_authz' <<<"$k")" = 1 ] && grep -q 'pipe: {path: /run/meter/kept.sock}' <<<"$k" && ! grep -q 'kept-socket\|/run/egress' <<<"$k" &&
         [ "$(grep -c 'skip_xff_append: false' <<<"$k")" = 1 ] && grep -q 'keys: "bot own b"' <<<"$k" ||
         { echo "the chart does not have the proxy ask the meter for a kept credential, at its host alone" >&2; exit 1; }
-    grep -A1 'name: METER_KEPT$' <<<"$k" | grep -qF '[{\"for\":[\"desk\"],\"header\":\"Authorization\",\"host\":\"a.example.com\",\"key\":\"own\"}]' &&
-        grep -A6 'name: kept-credentials$' <<<"$k" | grep -q -- '- {key: own, path: own}' && ! grep -A6 'name: kept-credentials$' <<<"$k" | grep -q 'key: bot' &&
-        grep -A8 'name: credentials$' <<<"$k" | grep -q -- '- {key: bot, path: bot}' && ! grep -A8 'name: credentials$' <<<"$k" | grep -q 'key: own' ||
+    grep -A1 'name: METER_KEPT$' <<<"$k" | grepq -F '[{\"for\":[\"desk\"],\"header\":\"Authorization\",\"host\":\"a.example.com\",\"key\":\"own\"}]' &&
+        grep -A6 'name: kept-credentials$' <<<"$k" | grepq -- '- {key: own, path: own}' && ! grep -A6 'name: kept-credentials$' <<<"$k" | grepq 'key: bot' &&
+        grep -A8 'name: credentials$' <<<"$k" | grepq -- '- {key: bot, path: bot}' && ! grep -A8 'name: credentials$' <<<"$k" | grepq 'key: own' ||
         { echo "the chart does not give the kept credential to the meter's container alone" >&2; exit 1; }
     # An MCP server at a host with a credential kept for the agent asks for it by name; another agent's does not.
     m="$(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r --set agent.modelCredential=proxy \
@@ -1051,7 +1058,7 @@ if command -v helm >/dev/null; then
         --set-json 'agents=[{"name":"desk","interactive":true,"mcp":{"chat":"https://mcp.example.com/mcp"}},{"name":"job","routines":["x"],"mcp":{"chat":"https://mcp.example.com/mcp"}}]' | grep '"type": "http"')"
     [ "$(grep -c '"Bearer held-by-the-egress-proxy.own"' <<<"$m")" = 1 ] && [ "$(grep -c '"Bearer held-by-the-egress-proxy"' <<<"$m")" = 1 ] ||
         { echo "the chart does not have an agent's MCP server ask for the credential kept for that agent, and for no other agent" >&2; exit 1; }
-    ! "${kept[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"bot"}]' | grep -q 'ext_authz\|METER_KEPT\|kept-' ||
+    ! "${kept[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"bot"}]' | grepq 'ext_authz\|METER_KEPT\|kept-' ||
         { echo "the chart renders the keeping of credentials where none is kept" >&2; exit 1; }
     # With only kept credentials the proxy's pod has no volume of the whole secret.
     only="$("${kept[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"own","for":["desk"]}]')"
@@ -1111,7 +1118,7 @@ if command -v helm >/dev/null; then
     # anything is sent.
     reach=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
     r="$("${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set-json 'egress.closedTo=["10.42.0.0/16","169.254.0.0/16"]')"
-    grep -q 'pipe: {path: /run/meter/model.sock}' <<<"$r" && grep -A1 'name: METER_LISTEN$' <<<"$r" | grep -q 'value: /run/meter/model.sock' &&
+    grep -q 'pipe: {path: /run/meter/model.sock}' <<<"$r" && grep -A1 'name: METER_LISTEN$' <<<"$r" | grepq 'value: /run/meter/model.sock' &&
         [ "$(grep -c 'mountPath: /run/meter$' <<<"$r")" = 2 ] && ! grep -q 'address: 127.0.0.1' <<<"$r" && ! grep -q '"127.0.0.1:' <<<"$r" ||
         { echo "the chart's meter listens on an address, or the proxy asks it at one: a pod could reach it through the proxy and say whose pod it is" >&2; exit 1; }
     order="$(grep -n 'name: envoy.filters.http.dynamic_forward_proxy$\|save_upstream_address: true\|name: envoy.filters.http.rbac$\|action: DENY\|name: envoy.filters.http.router$' <<<"$r" | head -5 | sed 's/^[0-9]*: *//' | tr '\n' ' ')"
@@ -1129,41 +1136,41 @@ if command -v helm >/dev/null; then
     # unless said; shadow tells the meter, with the order the installation
     # prefers; nothing else is taken, and not with one account.
     bound=("${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set egress.model.accounts.enabled=true --set egress.model.accounts.mode=manual)
-    ! "${bound[@]}" | grep -q 'METER_BINDING' || { echo "the chart binds sessions to accounts where nobody said so" >&2; exit 1; }
+    ! "${bound[@]}" | grepq 'METER_BINDING' || { echo "the chart binds sessions to accounts where nobody said so" >&2; exit 1; }
     b="$("${bound[@]}" --set egress.model.accounts.binding=shadow --set-json 'egress.model.accounts.bindingOrder=["b","a"]')"
-    grep -A1 'name: METER_BINDING$' <<<"$b" | grep -q 'value: shadow' && grep -A1 'name: METER_BINDING_ORDER$' <<<"$b" | grep -q 'value: "b,a"' ||
+    grep -A1 'name: METER_BINDING$' <<<"$b" | grepq 'value: shadow' && grep -A1 'name: METER_BINDING_ORDER$' <<<"$b" | grepq 'value: "b,a"' ||
         { echo "the chart does not tell the meter to bind sessions to accounts in shadow, in the order given" >&2; exit 1; }
-    "${bound[@]}" --set egress.model.accounts.binding=live | grep -A1 'name: METER_BINDING$' | grep -q 'value: live' ||
+    "${bound[@]}" --set egress.model.accounts.binding=live | grep -A1 'name: METER_BINDING$' | grepq 'value: live' ||
         { echo "the chart does not tell the meter that sessions' bindings decide (live)" >&2; exit 1; }
     # The placement rule (ADR 0109): shadow unless said, the
     # other two by name, and no other word.
     p="$("${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.placement=soonest-reset)"
-    grep -A1 'name: METER_PLACEMENT$' <<<"$b" | grep -q 'value: shadow' &&
-        grep -A1 'name: METER_PLACEMENT$' <<<"$p" | grep -q 'value: soonest-reset' ||
+    grep -A1 'name: METER_PLACEMENT$' <<<"$b" | grepq 'value: shadow' &&
+        grep -A1 'name: METER_PLACEMENT$' <<<"$p" | grepq 'value: soonest-reset' ||
         { echo "the chart does not tell the meter which rule places a new session (shadow unless said)" >&2; exit 1; }
     if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.placement=edf >/dev/null 2>&1; then echo "the chart takes a placement rule it does not know" >&2; exit 1; fi
     # Extra usage (an account answered past a limit, paid for apart from the
     # plan): avoided by new sessions unless the installation says use.
-    grep -A1 'name: METER_EXTRA_USAGE$' <<<"$b" | grep -q 'value: avoid' &&
-        "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=use | grep -A1 'name: METER_EXTRA_USAGE$' | grep -q 'value: use' ||
+    grep -A1 'name: METER_EXTRA_USAGE$' <<<"$b" | grepq 'value: avoid' &&
+        "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=use | grep -A1 'name: METER_EXTRA_USAGE$' | grepq 'value: use' ||
         { echo "the chart does not tell the meter what new sessions do about extra usage (avoid, or use where said)" >&2; exit 1; }
     if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=yes >/dev/null 2>&1; then echo "the chart takes an extraUsage that is neither avoid nor use" >&2; exit 1; fi
     # compact: the word and its bounds reach the meter; the bounds only with the word.
     k="$("${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=compact --set egress.model.accounts.compactOver=150000 --set egress.model.accounts.compactWithin=8 --set egress.model.accounts.compactWait=5m)"
-    grep -A1 'name: METER_EXTRA_USAGE$' <<<"$k" | grep -q 'value: compact' && grep -A1 'name: METER_COMPACT_OVER$' <<<"$k" | grep -q 'value: "150000"' &&
-        grep -A1 'name: METER_COMPACT_WITHIN$' <<<"$k" | grep -q 'value: "8"' && grep -A1 'name: METER_COMPACT_WAIT$' <<<"$k" | grep -q 'value: "5m"' ||
+    grep -A1 'name: METER_EXTRA_USAGE$' <<<"$k" | grepq 'value: compact' && grep -A1 'name: METER_COMPACT_OVER$' <<<"$k" | grepq 'value: "150000"' &&
+        grep -A1 'name: METER_COMPACT_WITHIN$' <<<"$k" | grepq 'value: "8"' && grep -A1 'name: METER_COMPACT_WAIT$' <<<"$k" | grepq 'value: "5m"' ||
         { echo "the chart does not tell the meter to compact at the limit, with its bounds" >&2; exit 1; }
-    ! "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.compactOver=150000 | grep -q 'METER_COMPACT' ||
+    ! "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.compactOver=150000 | grepq 'METER_COMPACT' ||
         { echo "the chart gives the meter bounds for compacting where extraUsage is not compact" >&2; exit 1; }
     # An account at its line: the lines reach the meter (0.98 and 0.97 as
     # shipped), and its sessions leave it where extraUsage is compact,
     # unless leaveFull says otherwise; elsewhere only where it says so.
     lf="$("${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.leaveFull=true --set egress.model.accounts.weekFull=0.99 --set egress.model.accounts.ownFull=0.98)"
-    grep -A1 'name: METER_LEAVE_FULL$' <<<"$k" | grep -q 'value: "true"' && grep -A1 'name: METER_LEAVE_FULL$' <<<"$b" | grep -q 'value: "false"' &&
-        grep -A1 'name: METER_ACCOUNT_FULL$' <<<"$b" | grep -q 'value: "0.98"' && grep -A1 'name: METER_ACCOUNT_OWN_FULL$' <<<"$b" | grep -q 'value: "0.97"' &&
-        "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=compact --set egress.model.accounts.leaveFull=false | grep -A1 'name: METER_LEAVE_FULL$' | grep -q 'value: "false"' &&
-        grep -A1 'name: METER_LEAVE_FULL$' <<<"$lf" | grep -q 'value: "true"' && grep -A1 'name: METER_ACCOUNT_FULL$' <<<"$lf" | grep -q 'value: "0.99"' &&
-        grep -A1 'name: METER_ACCOUNT_OWN_FULL$' <<<"$lf" | grep -q 'value: "0.98"' ||
+    grep -A1 'name: METER_LEAVE_FULL$' <<<"$k" | grepq 'value: "true"' && grep -A1 'name: METER_LEAVE_FULL$' <<<"$b" | grepq 'value: "false"' &&
+        grep -A1 'name: METER_ACCOUNT_FULL$' <<<"$b" | grepq 'value: "0.98"' && grep -A1 'name: METER_ACCOUNT_OWN_FULL$' <<<"$b" | grepq 'value: "0.97"' &&
+        "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=compact --set egress.model.accounts.leaveFull=false | grep -A1 'name: METER_LEAVE_FULL$' | grepq 'value: "false"' &&
+        grep -A1 'name: METER_LEAVE_FULL$' <<<"$lf" | grepq 'value: "true"' && grep -A1 'name: METER_ACCOUNT_FULL$' <<<"$lf" | grepq 'value: "0.99"' &&
+        grep -A1 'name: METER_ACCOUNT_OWN_FULL$' <<<"$lf" | grepq 'value: "0.98"' ||
         { echo "the chart does not tell the meter the lines of a full account and whether its sessions leave it (on with compact unless said)" >&2; exit 1; }
     if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.leaveFull=yes >/dev/null 2>&1; then echo "the chart takes a leaveFull that is neither true nor false" >&2; exit 1; fi
     for v in weekFull=98 ownFull=1.5 weekFull=-0.1; do
@@ -1174,14 +1181,14 @@ if command -v helm >/dev/null; then
     # Every account is read: with several, the meter is told which agent's
     # requests may name their account, the usage reading's; with none, or
     # with no reading, it is told nothing.
-    "${bound[@]}" | grep -A1 'name: METER_READING_AGENT$' | grep -q 'value: usage' ||
+    "${bound[@]}" | grep -A1 'name: METER_READING_AGENT$' | grepq 'value: usage' ||
         { echo "the chart does not tell the meter that the usage reading's job may name the account it reads" >&2; exit 1; }
-    ! "${bound[@]}" --set usage.enabled=false | grep -q 'METER_READING_AGENT' && ! "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' | grep -q 'METER_READING_AGENT' ||
+    ! "${bound[@]}" --set usage.enabled=false | grepq 'METER_READING_AGENT' && ! "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' | grepq 'METER_READING_AGENT' ||
         { echo "the chart names a reading agent to the meter with no reading, or with one account" >&2; exit 1; }
     # Readings are the meter's and the reading job's (ADR 0116):
     # the dispatcher is told that job's agent while it is on, and none without.
-    "${reach[@]}" | grep -A1 'name: DISPATCHER_READING_AGENT$' | grep -q 'value: usage' &&
-        ! "${reach[@]}" --set usage.enabled=false | grep -q 'DISPATCHER_READING_AGENT' ||
+    "${reach[@]}" | grep -A1 'name: DISPATCHER_READING_AGENT$' | grepq 'value: usage' &&
+        ! "${reach[@]}" --set usage.enabled=false | grepq 'DISPATCHER_READING_AGENT' ||
         { echo "the chart does not tell the dispatcher which agent alone may write readings, or names one with no reading" >&2; exit 1; }
     # Its pods, which hold that token, have no memory, and ask the harness
     # with no settings (so no hooks), no tools and no MCP servers.
@@ -1193,8 +1200,8 @@ if command -v helm >/dev/null; then
         { echo "the usage reading's pods have memory, or ask the harness with its hooks or tools, beside the one token that writes readings" >&2; exit 1; }
     # The proof switch: the dispatcher is told no agent it may be armed for
     # unless the installation names one.
-    ! "${bound[@]}" | grep -q 'DISPATCHER_PROOF_AGENTS' &&
-        "${bound[@]}" --set-json 'egress.model.accounts.proofAgents=["platform"]' | grep -A1 'name: DISPATCHER_PROOF_AGENTS$' | grep -q 'value: "platform"' ||
+    ! "${bound[@]}" | grepq 'DISPATCHER_PROOF_AGENTS' &&
+        "${bound[@]}" --set-json 'egress.model.accounts.proofAgents=["platform"]' | grep -A1 'name: DISPATCHER_PROOF_AGENTS$' | grepq 'value: "platform"' ||
         { echo "the chart names an agent for the proof switch where none was said, or does not name the one said" >&2; exit 1; }
     # No agent of the installation takes the reading job's name while that job is on.
     if "${reach[@]}" --set-json 'agents=[{"name":"usage","routines":["improve"]}]' >/dev/null 2>&1; then echo "the chart takes an agent named usage beside the usage reading's job" >&2; exit 1; fi
@@ -1213,7 +1220,7 @@ if command -v helm >/dev/null; then
         --set-json 'agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]}]')
     sk="$("${skilled[@]}" --set-json 'skills={"posting":{"for":["desk","dreamer"]}}')"
     for own in skills-for-desk skills-for-job skills-for-dreamer; do
-        grep -A3 'name: skills-own$' <<<"$sk" | grep -A1 "name: $own\$" | grep -q 'optional: true' ||
+        grep -A3 'name: skills-own$' <<<"$sk" | grep -A1 "name: $own\$" | grepq 'optional: true' ||
             { echo "the chart does not mount $own, if there is one, in that agent's pod" >&2; exit 1; }
     done
     [ "$(grep -c 'mountPath: /etc/agent/skills/all$' <<<"$sk")" -ge 3 ] && [ "$(grep -c 'mountPath: /etc/agent/skills/own$' <<<"$sk")" -ge 3 ] &&
@@ -1282,9 +1289,9 @@ if command -v helm >/dev/null; then
     # whatever its home (ADR 0117); no other pod mounts them, and with no
     # such job there are none.
     [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/claude-code$/ { print name }' <<<"$moded")" = agent-lead ] &&
-        grep -A6 'name: agent-managed-settings$' <<<"$moded" | grep -qF '{"permissions": {"disableBypassPermissionsMode": "disable"}}' ||
+        grep -A6 'name: agent-managed-settings$' <<<"$moded" | grepq -F '{"permissions": {"disableBypassPermissionsMode": "disable"}}' ||
         { echo "the chart does not give a job in a mode of its own the managed settings that refuse bypass, or gives them to another pod" >&2; exit 1; }
-    ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissionMode":"bypassPermissions"},{"name":"desk","interactive":true}]' | grep -q 'claude-code\|agent-managed-settings' ||
+    ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissionMode":"bypassPermissions"},{"name":"desk","interactive":true}]' | grepq 'claude-code\|agent-managed-settings' ||
         { echo "the chart mounts managed settings where no job's mode is other than bypass" >&2; exit 1; }
     # M8: Codex starts no session in the pods of an entry with a free shell
     # whose effective mode is not bypass and that releases no tier (ADR
@@ -1295,15 +1302,15 @@ if command -v helm >/dev/null; then
     codexed="$("${known[@]}" --set-json 'tiers={"work":{"model":"m"}}' --set-json 'agents=[{"name":"desk","interactive":true},{"name":"free","interactive":true,"permissionModeFor":{"work":"bypassPermissions"}},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"},{"name":"plain","routines":["x"],"tools":"all"},{"name":"held","routines":["x"]},{"name":"jobdont","routines":["x"],"tools":"all","permissionMode":"dontAsk"}]')" ||
         { echo "the chart does not render entries in each mode" >&2; exit 1; }
     [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/codex\/requirements.toml$/ { print name }' <<<"$codexed" | sort | tr '\n' ' ')" = "agent-desk agent-jobdont agent-lead " ] &&
-        grep -A8 'name: agent-codex-requirements$' <<<"$codexed" | grep -qx '    allow_local = false' ||
+        grep -A8 'name: agent-codex-requirements$' <<<"$codexed" | grepq -x '    allow_local = false' ||
         { echo "the chart does not refuse Codex in the pods of entries not in bypass (and only there): $(awk '/^---/ { name = "" } /^  name: / { name = $2 } /requirements.toml$/ { print name }' <<<"$codexed")" >&2; exit 1; }
     for want in desk:auto free:auto lead:auto plain:bypassPermissions held:dontAsk; do
-        grep -A400 "^  name: agent-${want%%:*}$" <<<"$codexed" | grep -m1 -A1 'name: AGENT_EFFECTIVE_MODE$' | grep -q "value: \"${want#*:}\"" ||
+        grep -A400 "^  name: agent-${want%%:*}$" <<<"$codexed" | first_with_next 'name: AGENT_EFFECTIVE_MODE$' | grepq "value: \"${want#*:}\"" ||
             { echo "agent ${want%%:*}'s pods do not say its effective mode is ${want#*:}" >&2; exit 1; }
     done
-    grep -A400 '^  name: agent-free$' <<<"$codexed" | grep -m1 -A1 'name: AGENT_MODE_RELEASED$' | grep -q 'value: "work"' ||
+    grep -A400 '^  name: agent-free$' <<<"$codexed" | first_with_next 'name: AGENT_MODE_RELEASED$' | grepq 'value: "work"' ||
         { echo "an entry's pods do not say the tiers its permissionModeFor releases" >&2; exit 1; }
-    ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"}]' | grep -q 'agent-codex-requirements' ||
+    ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"}]' | grepq 'agent-codex-requirements' ||
         { echo "the chart makes Codex's requirements where no entry needs them" >&2; exit 1; }
     # M8: a deny rule, the installation's or an entry's own, holds Codex in
     # every pod with a free shell, in bypass or releasing a tier too (until
@@ -1322,9 +1329,9 @@ if command -v helm >/dev/null; then
     # the dreamer's, is told; a word that is not true or false is refused.
     held=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.enabled=false
         --set-json 'agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]}]')
-    ! "${held[@]}" | grep -q CLAUDE_CODE_NO_MODEL_FALLBACK || { echo "the chart tells the harness not to change models where nobody said so" >&2; exit 1; }
+    ! "${held[@]}" | grepq CLAUDE_CODE_NO_MODEL_FALLBACK || { echo "the chart tells the harness not to change models where nobody said so" >&2; exit 1; }
     for part in agents dreamer; do
-        "${held[@]}" --set agent.noModelFallback=true --show-only "templates/$part.yaml" | grep -A1 'name: CLAUDE_CODE_NO_MODEL_FALLBACK$' | grep -q 'value: "1"' ||
+        "${held[@]}" --set agent.noModelFallback=true --show-only "templates/$part.yaml" | grep -A1 'name: CLAUDE_CODE_NO_MODEL_FALLBACK$' | grepq 'value: "1"' ||
             { echo "the chart does not tell the harness of $part not to change a session's model (agent.noModelFallback)" >&2; exit 1; }
     done
     [ "$("${held[@]}" --set agent.noModelFallback=true --show-only templates/agents.yaml | grep -c 'name: CLAUDE_CODE_NO_MODEL_FALLBACK$')" -ge 2 ] ||
@@ -1336,13 +1343,13 @@ if command -v helm >/dev/null; then
     all=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
     eff="$("${all[@]}" --set agent.effort=medium --set-json 'agents=[{"name":"a","routines":["x"],"effort":"xhigh"},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]' | grep -A1 'name: AGENT_EFFORT' | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
     case "$eff" in ' '[3-9]' "medium" 1 "xhigh" ') ;; *) echo "the chart does not give each agent its effort (a's own, the others' and the dreamer's the default): $eff" >&2; exit 1 ;; esac
-    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
+    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grepq AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
     # The size at which a harness compacts by itself (ADR 0088): the
     # installation's for every agent and the dreamer, an agent's own where
     # it has one, nothing where nobody said, and no size the harness refuses.
     win="$("${all[@]}" --set agent.autoCompactWindow=400000 --set-json 'agents=[{"name":"a","routines":["x"],"autoCompactWindow":250000},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]' | grep -A1 'name: CLAUDE_CODE_AUTO_COMPACT_WINDOW' | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
     [ "$win" = ' 1 "250000" 5 "400000" ' ] || { echo "the chart does not give each harness its window for compacting by itself (a: 250000; b, c, the dreamer, the usage reading and the notices: 400000): $win" >&2; exit 1; }
-    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q CLAUDE_CODE_AUTO_COMPACT_WINDOW || { echo "the chart sets a window for compacting that nobody said" >&2; exit 1; }
+    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grepq CLAUDE_CODE_AUTO_COMPACT_WINDOW || { echo "the chart sets a window for compacting that nobody said" >&2; exit 1; }
     if "${all[@]}" --set agent.autoCompactWindow=50000 --set-json 'agents=[{"name":"a","routines":["x"]}]' >/dev/null 2>&1; then echo "the chart takes a window for compacting the harness refuses (under 100000)" >&2; exit 1; fi
     if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
     # Tiers (ADR 0106, R7): a tier's name where a model is named
@@ -1399,9 +1406,9 @@ if command -v helm >/dev/null; then
         grep -qF -- "$words" <<<"$err" || { echo "the chart refuses $* without saying \"$words\": $err" >&2; exit 1; }
     }
     plain="$("${all[@]}" --set dispatcher.enabled=true)"
-    ! grep -A1 -E 'name: (AGENT|DISPATCHER)_TIERS$' <<<"$plain" | grep -q harness || { echo "an installation with no tier naming a harness renders one" >&2; exit 1; }
-    grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$plain" | grep -q 'value: "hard"' || { echo "the dispatcher is not told the strongest is the tier hard where the queue names none" >&2; exit 1; }
-    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" | grep -A1 'name: DISPATCHER_TIERS$' | grep -qF '\"work-codex\":{\"effort\":\"ultra\",\"harness\":\"codex\",\"model\":\"gpt-6.3-astra\"}' ||
+    ! grep -A1 -E 'name: (AGENT|DISPATCHER)_TIERS$' <<<"$plain" | grepq harness || { echo "an installation with no tier naming a harness renders one" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$plain" | grepq 'value: "hard"' || { echo "the dispatcher is not told the strongest is the tier hard where the queue names none" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" | grep -A1 'name: DISPATCHER_TIERS$' | grepq -F '\"work-codex\":{\"effort\":\"ultra\",\"harness\":\"codex\",\"model\":\"gpt-6.3-astra\"}' ||
         { echo "a Codex tier does not reach the dispatcher with its harness" >&2; exit 1; }
     refused "no Codex account" --set-json 'tiers.work-codex={"model":"gpt-6.3-astra","harness":"codex"}'
     refused "none of claude-, gpt-, codex- first" --set tiers.gpt-work.model=m
@@ -1422,7 +1429,7 @@ if command -v helm >/dev/null; then
     tried=("${cx[@]}" --set tiers.work-codex.effort=high --set trial=true --set-json 'harness.trying=["task-session"]')
     trying="$("${all[@]}" --set dispatcher.enabled=true "${tried[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]')" ||
         { echo "harness.trying does not pass the kind it names at a trial's render" >&2; exit 1; }
-    grep -A1 'name: DISPATCHER_HARNESS_TRYING$' <<<"$trying" | grep -q 'value: "task-session"' || { echo "the dispatcher is not told what harness.trying names" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_HARNESS_TRYING$' <<<"$trying" | grepq 'value: "task-session"' || { echo "the dispatcher is not told what harness.trying names" >&2; exit 1; }
     ! grep -q 'name: DISPATCHER_HARNESS_TRYING$' <<<"$plain" || { echo "an installation that tries nothing tells the dispatcher it does" >&2; exit 1; }
     refused "standing sessions are not built yet" "${tried[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
     refused 'harness.trying: "everything" is no kind of start' --set trial=true --set-json 'harness.trying=["everything"]'
@@ -1446,9 +1453,9 @@ if command -v helm >/dev/null; then
         "${all[@]}" --set dispatcher.enabled=true --set "dispatcher.queue.strongest=$same" >/dev/null || { echo "a strongest that is a tier's model as the dispatcher compares models is refused: $same" >&2; exit 1; }
     done
     refused "the installation names no strongest" --set tiers.hard=null --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","hardChildren":1}]'
-    strong="$("${all[@]}" --set dispatcher.enabled=true --set dispatcher.queue.strongest=claude-fable-5-2)" && grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$strong" | grep -q 'value: "claude-fable-5-2"' ||
+    strong="$("${all[@]}" --set dispatcher.enabled=true --set dispatcher.queue.strongest=claude-fable-5-2)" && grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$strong" | grepq 'value: "claude-fable-5-2"' ||
         { echo "a strongest that is a tier's model is not given to the dispatcher" >&2; exit 1; }
-    "${all[@]}" --set dispatcher.enabled=true --set tiers.hard=null | grep -q 'name: DISPATCHER_STRONGEST$' && { echo "a strongest is said where there is no tier hard and the queue names none" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.enabled=true --set tiers.hard=null | grepq 'name: DISPATCHER_STRONGEST$' && { echo "a strongest is said where there is no tier hard and the queue names none" >&2; exit 1; }
     # Tools withheld (ADR 0084): named once,
     # in every pod that starts a harness (a job with every tool, a restricted
     # one, a standing pod, the notice and usage jobs, the dreamer); none
@@ -1461,13 +1468,13 @@ if command -v helm >/dev/null; then
     done
     [ "$(grep -c 'name: AGENT_DENIED_TOOLS' <<<"$denied")" = "$(grep -A1 'name: AGENT_DENIED_TOOLS' <<<"$denied" | grep -c 'value: "Publish,mcp__a__b"')" ] ||
         { echo "the chart does not name the withheld tools as the installation did" >&2; exit 1; }
-    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q AGENT_DENIED_TOOLS || { echo "the chart withholds tools nobody named" >&2; exit 1; }
+    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grepq AGENT_DENIED_TOOLS || { echo "the chart withholds tools nobody named" >&2; exit 1; }
     if "${all[@]}" --set-json 'agent.deniedTools=["Bash(curl *)"]' >/dev/null 2>&1; then echo "the chart takes a rule where agent.deniedTools takes a tool's name" >&2; exit 1; fi
     if "${all[@]}" --set agent.deniedTools=Publish >/dev/null 2>&1; then echo "the chart takes agent.deniedTools that is not a list" >&2; exit 1; fi
     # The queue (ADR 0079): off unless said; on, the
     # dispatcher is told its agent and models, and an agent that takes no
     # messages is refused. Its strongest is a tier or a tier's model (ADR 0148).
-    ! "${render[@]}" | grep -q DISPATCHER_QUEUE || { echo "the chart turns the queue on by itself" >&2; exit 1; }
+    ! "${render[@]}" | grepq DISPATCHER_QUEUE || { echo "the chart turns the queue on by itself" >&2; exit 1; }
     "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","model":"plain","strongest":"claude-fable-5-2"}' |
         grep -F '{\"agent\":\"b\",\"agents\":[\"b\"],\"model\":\"plain\",\"running\":1,\"strongest\":\"claude-fable-5-2\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"]}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b"}' >/dev/null 2>&1; then
@@ -1514,7 +1521,7 @@ if command -v helm >/dev/null; then
     out="$("${nightly[@]}" --set dreamer.dispatched=true --set dreamer.suspend=false --set backup.dispatched=true --set agent.warm.dispatched=true)"
     for name in dreamer backup agent-warm; do
         grep -F "\\\"name\\\":\\\"$name\\\"" <<<"$out" >/dev/null || { echo "the dispatcher is not given $name's schedule" >&2; exit 1; }
-        awk -v n="$name" '$1 == "kind:" {cj = ($2 == "CronJob")} cj && $1 == "name:" && $2 == n {mine = 1} mine && $1 == "suspend:" {print $2; exit}' <<<"$out" | grep -qx true ||
+        awk -v n="$name" '$1 == "kind:" {cj = ($2 == "CronJob")} cj && $1 == "name:" && $2 == n {mine = 1} mine && $1 == "suspend:" {print $2; exit}' <<<"$out" | grepq -x true ||
             { echo "$name's CronJob is not suspended where the dispatcher starts it" >&2; exit 1; }
     done
     grep -F '\"name\":\"backup\"' <<<"$out" | grep -F '\"after\":\"dreamer\"' >/dev/null ||
@@ -1603,21 +1610,21 @@ if command -v helm >/dev/null; then
     # sandbox to that port alone.
     metered=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set agent.modelCredential=proxy
         --set agent.sandbox.namespace=sb --set-json 'agent.sandbox.api.addresses=["192.0.2.1/32"]' --set-json 'agents=[{"name":"a","routines":["x"]}]' --show-only templates/egress.yaml)
-    ! "${metered[@]}" | grep -qi trial || { echo "the proxy is opened to trials nobody asked for" >&2; exit 1; }
+    ! "${metered[@]}" | grepq -i trial || { echo "the proxy is opened to trials nobody asked for" >&2; exit 1; }
     opened="$("${metered[@]}" --set egress.model.trials.enabled=true)"
-    grep -A1 'name: METER_TRIAL_MODELS' <<<"$opened" | grep -qF "value: \"$(sed -n 's/^  model: \(claude-[a-z0-9-]*\)$/\1/p' charts/carman/values.yaml | head -1)\"" ||
+    grep -A1 'name: METER_TRIAL_MODELS' <<<"$opened" | grepq -F "value: \"$(sed -n 's/^  model: \(claude-[a-z0-9-]*\)$/\1/p' charts/carman/values.yaml | head -1)\"" ||
         { echo "trials are not kept to the cheapest model by default" >&2; exit 1; }
     # A sandbox pod names its own trial: trials together are held to a
     # count of tokens (ADR 0113), written as a whole number.
-    grep -A1 'name: METER_TRIAL_TOKENS' <<<"$opened" | grep -qF 'value: "4000000"' ||
+    grep -A1 'name: METER_TRIAL_TOKENS' <<<"$opened" | grepq -F 'value: "4000000"' ||
         { echo "trials are not held to a count of tokens by default" >&2; exit 1; }
-    "${metered[@]}" --set egress.model.trials.enabled=true --set egress.model.trials.tokens=null | grep -A1 'name: METER_TRIAL_TOKENS' | grep -qF 'value: "4000000"' ||
+    "${metered[@]}" --set egress.model.trials.enabled=true --set egress.model.trials.tokens=null | grep -A1 'name: METER_TRIAL_TOKENS' | grepq -F 'value: "4000000"' ||
         { echo "a values file without trials.tokens lifts the trials' count of tokens" >&2; exit 1; }
-    "${metered[@]}" --set egress.model.trials.enabled=true --set egress.model.trials.tokens=0 | grep -A1 'name: METER_TRIAL_TOKENS' | grep -qF 'value: "0"' ||
+    "${metered[@]}" --set egress.model.trials.enabled=true --set egress.model.trials.tokens=0 | grep -A1 'name: METER_TRIAL_TOKENS' | grepq -F 'value: "0"' ||
         { echo "trials.tokens 0 is not rendered as no limit" >&2; exit 1; }
-    [ "$(grep -c 'name: egress-meter-reads-trials' <<<"$opened")" = 3 ] && grep -q 'name: trial-agents-reach-the-model' <<<"$opened" && awk '/name: proxy-admits-only-agents/,/^---/' <<<"$opened" | grep -q 'reaches-the-model' ||
+    [ "$(grep -c 'name: egress-meter-reads-trials' <<<"$opened")" = 3 ] && grep -q 'name: trial-agents-reach-the-model' <<<"$opened" && awk '/name: proxy-admits-only-agents/,/^---/' <<<"$opened" | grepq 'reaches-the-model' ||
         { echo "the meter's right over the sandbox's pods, or the trials' way to it, is not rendered" >&2; exit 1; }
-    awk '/name: trial-agents-reach-the-model/,/^---/' <<<"$opened" | grep -q 'port: 3131' && ! awk '/name: trial-agents-reach-the-model/,/^---/' <<<"$opened" | grep -q 3128 ||
+    awk '/name: trial-agents-reach-the-model/,/^---/' <<<"$opened" | grepq 'port: 3131' && ! awk '/name: trial-agents-reach-the-model/,/^---/' <<<"$opened" | grepq 3128 ||
         { echo "trials are let out to more than the meter's port for them" >&2; exit 1; }
     if helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set egress.model.trials.enabled=true >/dev/null 2>&1; then
         echo "the chart opens the model to trials with no credential at the proxy" >&2
@@ -1629,7 +1636,7 @@ if command -v helm >/dev/null; then
     # that is; and the local cluster's values are isolated.
     for iso in true false; do
         helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set isolated=$iso --show-only templates/egress.yaml |
-            awk '/name: proxy-admits-only-agents/,/^---/' | grep -q 'app.kubernetes.io/component: agent' || { echo "the proxy is open to more than agents (isolated: $iso)" >&2; exit 1; }
+            awk '/name: proxy-admits-only-agents/,/^---/' | grepq 'app.kubernetes.io/component: agent' || { echo "the proxy is open to more than agents (isolated: $iso)" >&2; exit 1; }
     done
     if helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set memory.service.type=LoadBalancer >/dev/null 2>&1; then
         echo "the chart renders an isolated memory service reached from outside with nobody admitted" >&2
@@ -1653,34 +1660,34 @@ if command -v helm >/dev/null; then
     life='agents=[{"name":"w","lifecycle":"sessions"}]'
     tiered="$(tiers --set backup.enabled=true --set backup.repository=s3:https://store.example/b --set-json "$life")"
     grep -q '^  name: session-tier$' <<<"$tiered" && grep -q 'values: \[backup, session-tier\]' <<<"$tiered" &&
-        grep -A1 'name: DISPATCHER_SESSION_REPOSITORY' <<<"$tiered" | grep -q 's3:https://store.example/b' &&
-        grep -A1 'name: DISPATCHER_SESSION_COMPACT_AT' <<<"$tiered" | grep -q '"200000"' ||
+        grep -A1 'name: DISPATCHER_SESSION_REPOSITORY' <<<"$tiered" | grepq 's3:https://store.example/b' &&
+        grep -A1 'name: DISPATCHER_SESSION_COMPACT_AT' <<<"$tiered" | grepq '"200000"' ||
         { echo "an agent in the lifecycle with a store does not render the session tiers' template, its store policy and parameters" >&2; exit 1; }
     # Its restic cache is not in /scratch, the one directory the archive's
     # reduce step shares with the steps that hold the credentials (review M1).
-    grep -A1 'name: RESTIC_CACHE_DIR' <<<"$tiered" | grep -q 'value: /home/agent/' ||
+    grep -A1 'name: RESTIC_CACHE_DIR' <<<"$tiered" | grepq 'value: /home/agent/' ||
         { echo "the session tiers' restic cache is not in the home, which the archive's reduce step does not mount" >&2; exit 1; }
     # It is told its Job's deadline, to fail before it saying why.
-    grep -A1 'name: SESSION_TIER_SECONDS' <<<"$tiered" | grep -q 'value: "3600"' && grep -q 'activeDeadlineSeconds: 3600' <<<"$tiered" ||
+    grep -A1 'name: SESSION_TIER_SECONDS' <<<"$tiered" | grepq 'value: "3600"' && grep -q 'activeDeadlineSeconds: 3600' <<<"$tiered" ||
         { echo "the session tiers' Job does not tell session-tier its deadline" >&2; exit 1; }
     # A read-back keeps room free on the node's disk.
-    grep -A1 'name: SESSION_SCRATCH_RESERVE' <<<"$tiered" | grep -q 'value: "12Gi"' ||
+    grep -A1 'name: SESSION_SCRATCH_RESERVE' <<<"$tiered" | grepq 'value: "12Gi"' ||
         { echo "session-tier is not told what a read-back leaves free on the node's disk" >&2; exit 1; }
     # A cold copy leaves the dependency directories out (sessions.coldExclude),
     # names only; none, and it is copied whole.
-    grep -A1 'name: SESSION_COLD_EXCLUDE' <<<"$tiered" | grep -q 'value: "node_modules .pnpm-store"' &&
+    grep -A1 'name: SESSION_COLD_EXCLUDE' <<<"$tiered" | grepq 'value: "node_modules .pnpm-store"' &&
         tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=[]' |
-        grep -A1 'name: SESSION_COLD_EXCLUDE' | grep -q 'value: ""' ||
+        grep -A1 'name: SESSION_COLD_EXCLUDE' | grepq 'value: ""' ||
         { echo "session-tier is not told sessions.coldExclude, or an empty one" >&2; exit 1; }
     ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=["a/b"]' >/dev/null 2>&1 ||
         { echo "a sessions.coldExclude that is a path, not a name, was taken" >&2; exit 1; }
     # Copies one at a time, each restic with few connections to the store;
     # the nightly backup's restic too.
-    grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grep -q 'value: "1"' &&
+    grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grepq 'value: "1"' &&
         [ "$(grep -A1 'name: BACKUP_CONNECTIONS' <<<"$tiered" | grep -c 'value: "2"')" = 2 ] ||
         { echo "the dispatcher is not told how many session-tier Jobs run at once, or session-tier and the backup how many connections restic opens" >&2; exit 1; }
     few="$(tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set sessions.tierJobs=3 --set backup.connections=4)"
-    grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$few" | grep -q 'value: "3"' &&
+    grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$few" | grepq 'value: "3"' &&
         [ "$(grep -A1 'name: BACKUP_CONNECTIONS' <<<"$few" | grep -c 'value: "4"')" = 2 ] ||
         { echo "sessions.tierJobs or backup.connections is not what the chart gives" >&2; exit 1; }
     # backup.env may set it instead, once (review N4).
@@ -2012,13 +2019,13 @@ defn="$(mktemp -d)"
     }
     apply() { CARMAN_INSTALLATION="$defn/d" scripts/deploy.sh none definition apply --file "$defn/message"; }
     propose "An agent is added" 'printf "agents:\n  - name: desk\n" > values.yaml'
-    head -1 "$defn/message" | grep -q "^A proposed change to the installation's definition: An agent is added$" || { echo "a proposal's first line does not say what it is" >&2; exit 1; }
+    head -1 "$defn/message" | grepq "^A proposed change to the installation's definition: An agent is added$" || { echo "a proposal's first line does not say what it is" >&2; exit 1; }
     quiet apply || { echo "a proposal that applies is refused" >&2; exit 1; }
-    [ "$(git -C "$defn/d" log -1 --format='%an|%s')" = "agent desk|An agent is added" ] && git -C "$defn/d" log -1 --format=%B | grep -q '^Proposed-in: ' ||
+    [ "$(git -C "$defn/d" log -1 --format='%an|%s')" = "agent desk|An agent is added" ] && git -C "$defn/d" log -1 --format=%B | grepq '^Proposed-in: ' ||
         { echo "an applied proposal does not keep its author and message, with where it came from" >&2; exit 1; }
     # The clone, brought up to date, has nothing of its own left: its commit is deployed.
     git -C "$defn/d" bundle create -q "$defn/b" HEAD --branches
-    AGENT_DEFINITION_BUNDLE="$defn/b" sh deploy/agent/agent-definition update "$defn/c" | grep -q "0 commit(s) of yours" || { echo "a clone is not brought up to date" >&2; exit 1; }
+    AGENT_DEFINITION_BUNDLE="$defn/b" sh deploy/agent/agent-definition update "$defn/c" | grepq "0 commit(s) of yours" || { echo "a clone is not brought up to date" >&2; exit 1; }
     for refused in "git's own:echo x >> .gitignore" "this machine's:echo t > dispatcher.env; git add -f dispatcher.env" "a link:ln -s /etc/passwd tools/link" "a new top-level:echo x > bench.env" "another new top-level:echo x > notes"; do
         before="$(git -C "$defn/d" rev-parse HEAD)"
         propose "${refused%%:*}" "${refused#*:}"
@@ -2088,9 +2095,9 @@ if command -v tmux >/dev/null; then
         look() { pod list-sessions -F '#{session_name} #{session_attached} #{session_windows} #{window_name} #{status}' | sed 's/^view-[0-9]* /view /' | sort | tr '\n' ';'; }
         for _ in $(seq 300); do seen="$(look)"; [ "$seen" = "main 0 2 first on;view 1 1 first off;view 1 1 second off;" ] && break; sleep 0.1; done
         [ "$seen" = "main 0 2 first on;view 1 1 first off;view 1 1 second off;" ] || { echo "agent-view: two clients do not see two windows, each in a view of its own that holds only it: $seen" >&2; exit 1; }
-        pod show-options -t main prefix | grep -q None && { echo "agent-view takes the prefix from the pod's own session" >&2; exit 1; }
+        pod show-options -t main prefix | grepq None && { echo "agent-view takes the prefix from the pod's own session" >&2; exit 1; }
         for v in $(pod list-sessions -F '#{session_name}' | grep '^view-'); do
-            pod show-options -t "$v" prefix | grep -q None || { echo "a view has a prefix key" >&2; exit 1; }
+            pod show-options -t "$v" prefix | grepq None || { echo "a view has a prefix key" >&2; exit 1; }
         done
         # Its window closes: the view ends with it, as left, and the other
         # view and the pod's session stay as they were. Then the same the
@@ -2301,8 +2308,8 @@ open plain "$fake"
     [ "$(grep -n -e '^dispatcher opening made ' -e '^new-window .* -n made ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] ||
     { echo "agent-open does not tell the dispatcher who opens a session, before it opens it: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
 who() { AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" sh deploy/agent/agent-open --who; }
-who | grep -q '^made  *opened by session s-1 (director), 20[0-9-]*T[0-9:]*Z$' && who | grep -q '^theirs  *opened by the owner, from host mac (carman go --new), ' &&
-    who | grep -q '^plain  *opened by a shell in the pod, no session said, ' ||
+who | grepq '^made  *opened by session s-1 (director), 20[0-9-]*T[0-9:]*Z$' && who | grepq '^theirs  *opened by the owner, from host mac (carman go --new), ' &&
+    who | grepq '^plain  *opened by a shell in the pod, no session said, ' ||
     { echo "agent-open --who does not say who opened each session and when: $(who)" >&2; rm -rf "$fake"; exit 1; }
 # Opened again by another, and at the pod's start: the first opener stays.
 first="$(who | grep '^made ')"
@@ -2315,13 +2322,13 @@ DISPATCHER_SESSION=s-2 open made "$fake"; : > "$fake/calls"; open --all
     { echo "agent-open --all run in a session says it is the pod's start: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
 # An entry from before openers were kept says so.
 printf '%s\t%s\t%s\n' before "$fake" "" >> "$fake/list"
-who | grep -q '^before  *opened by nobody on record (before openers were kept)$' || { echo "agent-open --who: an entry from before: $(who)" >&2; rm -rf "$fake"; exit 1; }
+who | grepq '^before  *opened by nobody on record (before openers were kept)$' || { echo "agent-open --who: an entry from before: $(who)" >&2; rm -rf "$fake"; exit 1; }
 # Forgetting and closing say who, and --close ends the window.
 : > "$fake/calls"
 DISPATCHER_SESSION=s-1 open --forget plain
 FAKE_WINDOWS=made DISPATCHER_SESSION=s-1 open --close made
 grep -q '^dispatcher closing plain --how forgotten (agent-open --forget).* \[session s-1\]$' "$fake/calls" && grep -q '^dispatcher closing made --how closed (agent-open --close) \[session s-1\]$' "$fake/calls" &&
-    grep -q '^kill-window -t main:=made$' "$fake/calls" && ! who | grep -q -e '^made ' -e '^plain ' && who | grep -q '^theirs ' ||
+    grep -q '^kill-window -t main:=made$' "$fake/calls" && ! who | grepq -e '^made ' -e '^plain ' && who | grepq '^theirs ' ||
     { echo "agent-open does not say who forgets or closes a session, or --close does not end its window and forget it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
 # The pod's start (ADR 0129): agent-open --start-one opens a
 # session the dispatcher says was open when the last pod went, on its
@@ -2337,7 +2344,7 @@ export AGENT_ATTACH_DIR="$fake/attach"
 AGENT_OPEN_HOW="the pod's start: it was busy when the last pod went" open --start-one went "$fake/w" conv-1 claude-opus-5-5
 [ "$(grep -n -e "^dispatcher opening went --how the pod's start: it was busy when the last pod went\$" -e '^new-window ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] &&
     grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5' 'start'\$" "$fake/calls" &&
-    who | grep -q "^went  *opened by the pod's start, from the dispatcher's record" && [ "$(awk -F '\t' '$1 == "went" {print $2 "|" $3}' "$fake/list")" = "$fake/w|" ] ||
+    who | grepq "^went  *opened by the pod's start, from the dispatcher's record" && [ "$(awk -F '\t' '$1 == "went" {print $2 "|" $3}' "$fake/list")" = "$fake/w|" ] ||
     { echo "agent-open --start-one does not open a session on its conversation and model, say so first, and remember it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
 : > "$fake/calls"; code=0
 FAKE_WINDOWS=went open --start-one went "$fake/w" conv-1 - || code=$?
@@ -2346,11 +2353,11 @@ FAKE_WINDOWS=went open --start-one went "$fake/w" conv-1 - || code=$?
 : > "$fake/calls"
 DISPATCHER_SESSION=s-3 DISPATCHER_SESSION_NAME=director open --start-one byhand "$fake/w" conv-3 -
 grep -q '^dispatcher opening byhand --how agent-open --start, run in a session \[session s-3\]$' "$fake/calls" &&
-    who | grep -q "^byhand  *opened by session s-3 (director), with agent-open --start" ||
+    who | grepq "^byhand  *opened by session s-3 (director), with agent-open --start" ||
     { echo "agent-open --start-one run in a session does not say that session opened it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
 code=0
 FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open --start-one gone "$fake/nowhere" conv-2 - >/dev/null 2>&1 || code=$?
-[ "$code" = 5 ] && ! grep -q -e 'new-window .* -n gone ' "$fake/calls" && ! who | grep -q '^gone ' ||
+[ "$code" = 5 ] && ! grep -q -e 'new-window .* -n gone ' "$fake/calls" && ! who | grepq '^gone ' ||
     { echo "agent-open --start-one opens a session whose directory is gone, or does not say so: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
 # Its window runs it on that conversation and that model, over the pod's.
 : > "$fake/harness"
@@ -2415,7 +2422,7 @@ printf 'no-repository\n' > "$fake/e.scope"
 printf 'repo:github.com/acme/a,repo:x/y\n' > "$fake/f.scope"
 [ "$(kept_scope "$fake/c.jsonl")" = repo:github.com/acme/billing ] && [ -z "$(kept_scope "$fake/d.jsonl")" ] &&
     [ -z "$(kept_scope "$fake/e.jsonl" 2>/dev/null)" ] && [ -z "$(kept_scope "$fake/f.jsonl" 2>/dev/null)" ] &&
-    kept_scope "$fake/e.jsonl" 2>&1 | grep -q 'holds no repository' &&
+    kept_scope "$fake/e.jsonl" 2>&1 | grepq 'holds no repository' &&
     # --hold starts the harness in tmux in a pod of its own: read.
     [ "$(grep -c '^    scope="$(kept_scope "$file")"$' deploy/agent/agent-resume)" -eq 2 ] &&
     [ "$(grep -c '\[ -z "$scope" \] || export CMEM_SCOPE="$scope"' deploy/agent/agent-resume)" -eq 3 ] ||
@@ -2823,7 +2830,7 @@ if command -v "${cc%% *}" >/dev/null 2>&1; then
     grep -v -e ' INFO ' -e ' WARN ' -e ' ERROR ' "$raced" | grep -E '^(ok|FAIL|---|panic:|WARNING: DATA RACE)' || true
     if grep -q 'DATA RACE' "$raced"; then
         echo "the race detector found a data race:" >&2
-        grep -A 30 'WARNING: DATA RACE' "$raced" | head -120 >&2
+        grep -A 30 'WARNING: DATA RACE' "$raced" | sed -n "1,120p" >&2
         rm -f "$raced"
         exit 1
     elif [ "$code" -ne 0 ] && grep -q -e '^--- FAIL' -e '^panic:' "$raced"; then

@@ -97,7 +97,7 @@ finish() {
     fi
 }
 trap finish EXIT
-"${kube[@]}" get configmap "$name-routines" -o 'jsonpath={.data}' | grep -qF 'trial-tick' || die "the trial's routines do not have trial-tick"
+"${kube[@]}" get configmap "$name-routines" -o 'jsonpath={.data}' | grepq -F 'trial-tick' || die "the trial's routines do not have trial-tick"
 
 # The owner's client, from this checkout, through a forwarded port.
 mkdir -p "$work/bin"

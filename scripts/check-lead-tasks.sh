@@ -357,8 +357,8 @@ for n in json.load(sys.stdin):
     # 2. The turn's end: the task's, or, where its finish was refused, the
     # session's idle record.
     for _ in $(seq 300); do
-        events lifecycle.task.finished | grep -qF "$task" && break
-        events lifecycle.session.idle | grep -qF "$session" && break
+        events lifecycle.task.finished | grepq -F "$task" && break
+        events lifecycle.session.idle | grepq -F "$session" && break
         sleep 3
     done
     idle="$(events lifecycle.session.idle | grep -F "$session" || true)"
@@ -373,7 +373,7 @@ for n in json.load(sys.stdin):
     # 3. What is on its volume: each origin's main, the allowed branch, and
     # the conversation.
     for _ in $(seq 60); do
-        "${kube[@]}" get pods -l "session=$session,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -qE '^(Pending|Running)$' || break
+        "${kube[@]}" get pods -l "session=$session,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grepq -E '^(Pending|Running)$' || break
         sleep 3
     done
     vol="$(volume_of "$(events lifecycle.session.volume | grep -F "$session" | tail -1)")"

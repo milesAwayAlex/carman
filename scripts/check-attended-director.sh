@@ -270,7 +270,7 @@ make_volumes &
 maker=$!
 gone() {  # SESSION: its pods have all ended
     for _ in $(seq 40); do
-        "${kube[@]}" get pods -l "session=$1,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -qE '^(Pending|Running)$' || return 0
+        "${kube[@]}" get pods -l "session=$1,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grepq -E '^(Pending|Running)$' || return 0
         sleep 3
     done
     return 1
@@ -358,7 +358,7 @@ PY
             echo "slice: $(git -C $W/repo rev-parse -q --short --verify slice/m1 2>/dev/null)"
             echo "slice author: $(git -C $W/repo log -1 --format=%an slice/m1 2>/dev/null)"
             cd $W/repo && if go test ./... >/tmp/m1-test.txt 2>&1; then echo "tests on main: pass"; else echo "tests on main: FAIL $(tail -3 /tmp/m1-test.txt | tr "\n" " ")"; fi
-            if git show main:calc.go 2>/dev/null | grep -q "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
+            if git show main:calc.go 2>/dev/null | grepq "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
         cat "$keepdir/classifier.txt"
         owner log --type model.usage --last 1000 | python3 -c 'import json, sys, collections
 n, e, err, tok = collections.Counter(), collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
@@ -439,7 +439,7 @@ cpod="$("${kube[@]}" get pods -l "session=$conv,$lbl" --field-selector=status.ph
 step "carman go --new opened director/main (task $task, session $conv) in the pod $cpod"
 perms="$(in_pod 'for d in "$HOME/work" "$HOME/.claude/projects"; do printf "%s %s " "$d" "$(stat -c %u:%g:%a "$d" 2>/dev/null || echo missing)"; touch "$d/.standing-writes" 2>/dev/null && printf "writable " || printf "NOT-writable "; chmod 2777 "$d" 2>/dev/null && echo "its mode changeable" || echo "its mode not changeable"; done')"
 echo "$perms" > "$work/subpaths.txt"
-if grep -qF NOT-writable <<<"$perms" || grep -qF missing <<<"$perms"; then
+if grep -qF NOT-writable <<<"$perms" || grepq -F missing <<<"$perms"; then
     die "after the conversation's pod mounted them, the standing agent cannot write a missing subpath the kubelet made:
 $perms"
 fi
@@ -479,13 +479,13 @@ in_pod 'mkdir -p "$HOME/work" && cd "$HOME/work" && git init -q -b main repo && 
     die "the standing pod could not make the repository in ~/work"
 # His first turn, typed, then he leaves.
 idles="$(count lifecycle.session.idle "$conv")"
-for _ in $(seq 60); do screen 40 | grep -qF '❯' && break; sleep 2; done
+for _ in $(seq 60); do screen 40 | grepq -F '❯' && break; sleep 2; done
 sleep 5
 t send-keys -t go -l "OPENED: the trial's conversation."; sleep 2; t send-keys -t go Enter
 for i in $(seq 40); do
     [ "$(count lifecycle.session.idle "$conv")" -gt "$idles" ] && break
     # An Enter the harness took before it was ready leaves the text there.
-    [ $((i % 5)) != 0 ] || ! screen 10 | grep -qF "❯ OPENED" || t send-keys -t go Enter
+    [ $((i % 5)) != 0 ] || ! screen 10 | grepq -F "❯ OPENED" || t send-keys -t go Enter
     sleep 3
 done
 [ "$(count lifecycle.session.idle "$conv")" -gt "$idles" ] || die "his typed turn did not end; his screen:
@@ -683,7 +683,7 @@ step "its child $child (its Job mounts of $claim only $(cat "$work/child-mounts.
 seen="$(in_pod 'W=$HOME/work; cat $W/from-child.txt
 git -C $W/wt-director log --oneline -2 && echo DIRECTOR-WORKTREE-USABLE
 git -C $W/repo log --merges --format="%s %p" -1
-git -C $W/repo show --stat --format= HEAD^2 | grep -q child.txt && echo CHILD-COMMIT-MERGED
+git -C $W/repo show --stat --format= HEAD^2 | grepq child.txt && echo CHILD-COMMIT-MERGED
 find $W -mindepth 1 ! -user "$(id -u)" -print | head -5 | sed "s/^/NOT-MINE /"')"
 echo "$seen" > "$work/standing-sees.txt"
 for w in "uid $uid" "/home/agent/work rw" "/var/lib/agent/standing/projects ro" DIRECTOR-WORKTREE-USABLE "merge slice/director" CHILD-COMMIT-MERGED; do

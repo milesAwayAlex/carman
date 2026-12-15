@@ -97,7 +97,7 @@ await lifecycle.session.pod "$session" >/dev/null
 pod="$("${kube[@]}" get pods -l "session=$session,trial=$name" -o 'jsonpath={.items[0].metadata.name}')"
 cmd="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.containers[0].command}')"
 grep -qF 'supervise' <<<"$cmd" || die "the session's pod does not run the supervisor first: $cmd"
-"${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.volumes[*].persistentVolumeClaim.claimName}' | grep -qF "session-$session" ||
+"${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.volumes[*].persistentVolumeClaim.claimName}' | grepq -F "session-$session" ||
     die "the session's pod does not mount its volume"
 step "its pod $pod runs the supervisor on the volume session-$session"
 
@@ -135,8 +135,8 @@ step "the pod ended after the grace and the session is hot"
 sent="$(owner send "session/$session" 'Are you there?')"
 for _ in $(seq 60); do [ "$(count lifecycle.session.pod "$session")" -ge 2 ] && break; sleep 2; done
 [ "$(count lifecycle.session.pod "$session")" -ge 2 ] || die "the message did not start a pod for the session"
-for _ in $(seq 60); do events lifecycle.session.turn | grep -F "$session" | grep -qF '"resume":true' && break; sleep 2; done
-events lifecycle.session.turn | grep -F "$session" | grep -qF '"resume":true' || die "the new pod did not resume the conversation"
+for _ in $(seq 60); do events lifecycle.session.turn | grep -F "$session" | grepq -F '"resume":true' && break; sleep 2; done
+events lifecycle.session.turn | grep -F "$session" | grepq -F '"resume":true' || die "the new pod did not resume the conversation"
 step "a message woke it in a new pod, which resumed the conversation"
 id="$(sed -n 's/^\([0-9]\{4\}-[0-9]\{4\}-[0-9a-f]*\).*/\1/p' <<<"$sent" | head -1)"
 if [ -n "$id" ]; then
