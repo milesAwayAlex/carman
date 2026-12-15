@@ -148,6 +148,9 @@ type codexItem struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
 	Output  json.RawMessage `json:"output"`
+	// Of a compaction (the summary a conversation goes on from, which
+	// Codex sends back as the stand-in gave it).
+	Encrypted string `json:"encrypted_content"`
 }
 
 // codexConversation reads a request's input as the first API's messages:
@@ -181,6 +184,31 @@ func codexConversation(input []codexItem) []standInMsg {
 		case "function_call_output", "custom_tool_call_output", "tool_search_output":
 			m := add("user")
 			m.results = append(m.results, codexResult(it.Output))
+		case "compaction", "compaction_summary":
+			// The stand-in's own summary (codexSummary), after the
+			// messages Codex keeps (the first among them, with its script):
+			// the tools the script has had and their results, so that a
+			// turn compacted in its middle goes on with the script's next
+			// line, and the when-lines, which script the conversation
+			// after it too.
+			var text []string
+			var results []string
+			uses := 0
+			for _, line := range strings.Split(it.Encrypted, "\n") {
+				if m := standInAskedLine.FindStringSubmatch(line); m != nil {
+					uses, _ = strconv.Atoi(m[1])
+				} else if r, ok := strings.CutPrefix(line, standInResultPrefix); ok {
+					results = append(results, r)
+				} else {
+					text = append(text, line)
+				}
+			}
+			if uses > 0 {
+				add("assistant").uses += uses
+			}
+			m := add("user")
+			m.results = append(m.results, results...)
+			m.text += strings.Join(text, "\n") + "\n"
 		}
 	}
 	return msgs
@@ -248,6 +276,18 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 	if session != "" {
 		s.lastSession = session
 	}
+	// A compaction's request (Codex's remote compaction, core's
+	// compact_remote_v2): its input ends with the trigger, and its answer
+	// must carry a compaction item, the summary the conversation goes on
+	// from.
+	compaction := len(req.Input) > 0 && req.Input[len(req.Input)-1].Type == "compaction_trigger"
+	if compaction {
+		s.count("compaction")
+		if s.compactions == nil {
+			s.compactions = map[string]int{}
+		}
+		s.compactions[account]++
+	}
 	refused, minutes, reset := s.codexHeaders(w.Header(), account)
 	if account != "" {
 		if s.byAccount == nil {
@@ -286,13 +326,17 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 	s.mu.Unlock()
 	msgs := codexConversation(req.Input)
 	first := standInFirst(msgs)
-	said, use := standInNext(msgs, given, false, false)
+	said, use := standInNext(msgs, given, compaction, compaction)
 	stamp := strconv.FormatInt(s.now().UnixNano(), 36)
 	id := "resp_standin_" + stamp
 	var item string // the item answered, done
 	var events [][2]string
 	ev := func(kind, data string) { events = append(events, [2]string{kind, data}) }
-	if call, ok := standInCodexCall(use, req.Tools); ok {
+	if compaction {
+		// The summary in the clear: the stand-in reads it back.
+		item = fmt.Sprintf(`{"type":"compaction","id":"cmp_standin_%s","encrypted_content":%s}`, stamp, jsonString(codexSummary(msgs, given)))
+		ev("response.output_item.added", `{"type":"response.output_item.added","output_index":0,"item":`+item+`}`)
+	} else if call, ok := standInCodexCall(use, req.Tools); ok {
 		callID := "call_standin_" + stamp
 		if call.custom {
 			item = fmt.Sprintf(`{"type":"custom_tool_call","id":"ctc_standin_%s","status":"completed","call_id":%q,"name":%q,"input":%s}`, stamp, callID, call.name, jsonString(call.input))
@@ -371,6 +415,39 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 		}
 	}
 	send("response.completed", `{"type":"response.completed","response":`+response("completed", item, usage)+`}`)
+}
+
+// standInAskedLine and standInResultPrefix are a compaction's summary's
+// lines for the tools the script has had and each one's result.
+var standInAskedLine = regexp.MustCompile(`^stand-in: asked ([0-9]+)$`)
+
+const standInResultPrefix = "stand-in: result "
+
+// codexSummary is the stand-in's answer to a compaction's request: "ok",
+// how many tools the conversation has had and their results (which Codex
+// drops with the turns it compacts, while it keeps the messages from the
+// user, the script among them), and the when-lines, each on a line.
+func codexSummary(msgs []standInMsg, given []standInWhen) string {
+	asked := 0
+	out := []string{"ok"}
+	var results []string
+	for _, m := range msgs {
+		if m.role == "assistant" {
+			asked += m.uses
+		}
+		for _, r := range m.results {
+			results = append(results, standInResultPrefix+r)
+		}
+	}
+	out = append(out, fmt.Sprintf("stand-in: asked %d", asked))
+	out = append(out, results...)
+	whens, _ := standInWhens(msgs, given)
+	for _, w := range whens {
+		if w.line != "" { // a given line is the stand-in's, not the conversation's
+			out = append(out, w.line)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // jsonPlain is a value as JSON as a person would write it (no escapes of

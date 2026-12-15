@@ -32,6 +32,9 @@ type Exec struct {
 	// Kind is the harness the session is on (its profile's, as the Job
 	// carried it): the first harness where empty (ADR 0148).
 	Kind harness.Kind
+	// CompactWithin bounds a compaction without a turn (Codex's, through
+	// its app-server); the seam's bound where zero.
+	CompactWithin time.Duration
 
 	// term is the harness it has open at a person's terminal.
 	term tmuxState

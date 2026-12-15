@@ -89,9 +89,9 @@ func TestR2CodexHostHooksFileIsTheImagesDispatcherHook(t *testing.T) {
 
 // TestR2CodexHostNixLaysTheHostsHooks: the Nix package that writes the same file
 // with the hook's store path (nix/packages/dispatcher-codex-hooks.nix) is
-// in the flake and has what the example has: the five events, the timeouts
-// (5 seconds, 3 at SessionEnd), no limit on what is added except at Stop and
-// SessionEnd, no matcher.
+// in the flake and has what the example has: the six events, the timeouts
+// (5 seconds, 3 at SessionEnd), no limit on what is added except at Stop,
+// PostCompact and SessionEnd, no matcher.
 func TestR2CodexHostNixLaysTheHostsHooks(t *testing.T) {
 	raw, err := os.ReadFile("../../nix/packages/dispatcher-codex-hooks.nix")
 	if err != nil {
@@ -100,15 +100,15 @@ func TestR2CodexHostNixLaysTheHostsHooks(t *testing.T) {
 	src := string(raw)
 	for _, want := range []string{
 		`command = "${exe} hook codex"`, "timeout = 5;", "timeout = 3;", "additionalContextLimit = 0;",
-		"SessionStart = always;", "UserPromptSubmit = always;", "PostToolUse = always;", "Stop = [", "SessionEnd = [",
+		"SessionStart = always;", "UserPromptSubmit = always;", "PostToolUse = always;", "Stop = [", "PostCompact = [", "SessionEnd = [",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the Nix package lacks %q", want)
 		}
 	}
-	// The limit is on the three events that add context, and not on Stop or
-	// SessionEnd; the 3 seconds are SessionEnd's alone.
-	if strings.Count(src, "additionalContextLimit = 0;") != 1 || strings.Count(src, `removeAttrs hook [ "additionalContextLimit" ]`) != 2 ||
+	// The limit is on the three events that add context, and not on Stop,
+	// PostCompact or SessionEnd; the 3 seconds are SessionEnd's alone.
+	if strings.Count(src, "additionalContextLimit = 0;") != 1 || strings.Count(src, `removeAttrs hook [ "additionalContextLimit" ]`) != 3 ||
 		strings.Count(src, "timeout = 3;") != 1 || !regexp.MustCompile(`(?s)SessionEnd = \[.*timeout = 3;`).MatchString(src) {
 		t.Errorf("the Nix package's limits and timeouts are not the example's")
 	}
