@@ -56,7 +56,7 @@ func TestR7TheQueueHoldsOnlyWhenNoAccountHasRoom(t *testing.T) {
 	}
 	l := meter.Logged{Held: "c", Placing: "a", Placeable: []string{"a", "c", "b"}, Accounts: map[string]meter.LoggedAccount{
 		"a": roomStanding(0.1, 0.39), "b": roomStanding(0, 0), "c": roomStanding(0, 0)}}
-	hold := queueHoldOf(readingsOn, func(context.Context) (meter.Logged, error) { return l, nil }, pacing, 0.85, now)
+	hold := queueHoldOf(readingsOn, func(context.Context) (meter.Logged, error) { return l, nil }, pacing, 0.85, now, false)
 
 	// As seen: a ahead of its line, c and b at nothing.
 	if held, why := hold(ctx, "plain"); held {
@@ -115,7 +115,7 @@ func TestR7TheQueueHoldsOnlyWhenNoAccountHasRoom(t *testing.T) {
 	// says (here higher than the bindings'), saying so.
 	l.Placeable, l.PlaceableNone = []string{"a"}, []string{""}
 	l.Accounts["a"] = roomStanding(0.87, 0.1)
-	hold90 := queueHoldOf(readingsOn, func(context.Context) (meter.Logged, error) { return l, nil }, pacing, 0.9, now)
+	hold90 := queueHoldOf(readingsOn, func(context.Context) (meter.Logged, error) { return l, nil }, pacing, 0.9, now, false)
 	if held, why := hold90(ctx, "plain"); !held || !strings.HasPrefix(why, "no account has room for a new session by the bindings' rule") || !strings.HasSuffix(why, "the one a session would go to is account a") {
 		t.Errorf("no room by the bindings, a under the queue's ceiling: held=%v %q", held, why)
 	}

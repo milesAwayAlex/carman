@@ -82,6 +82,9 @@ type limitsLog struct {
 	readings, changes, usage, bindings, agents, asides []dispatch.Record
 	// rates are the prices recorded, for the watcher's first look.
 	rates []dispatch.Record
+	// second are the second provider's readings and use (ADR 0148, slice
+	// C6), priced apart: none of them is in readings or usage.
+	secondReadings, secondUsage []dispatch.Record
 }
 
 // limitsInputs makes the estimate's readings and spending of the log's
@@ -163,14 +166,71 @@ func limitsInputs(l limitsLog, prices map[string]limits.Price) ([]limits.Reading
 	return rs, ss
 }
 
-// limitsOf is the estimate of the log at now, and the pace where asked.
+// secondInputs are the estimate's readings and spending of the second
+// provider: of its one account (secondAccount), its use priced as its
+// provider's models are (limits.DollarsOf). Its readings name their
+// account, as its records of use do: no switch or binding is reckoned.
+func secondInputs(l limitsLog, prices map[string]limits.Price) ([]limits.Reading, []limits.Spend) {
+	account, recs := secondAccount(l.secondReadings)
+	var rs []limits.Reading
+	for _, r := range recs {
+		var rd reading
+		if json.Unmarshal(r.Data, &rd) != nil {
+			continue
+		}
+		for name, w := range rd.Info.Windows {
+			if w.ResetsAt == 0 {
+				continue
+			}
+			model := ""
+			if !sharedWindows[name] {
+				model = rd.Model
+			}
+			rs = append(rs, limits.Reading{At: r.Time, Account: account, Window: name, Model: model,
+				Used: w.Utilization, Resets: w.resets(), Status: w.Status})
+		}
+	}
+	label := account
+	if label == meter.ProviderCodex && len(recs) > 0 && accountOf(recs[len(recs)-1]) == "" {
+		label = "" // the installation gave the account no label: its use names none
+	}
+	var ss []limits.Spend
+	for _, u := range l.secondUsage {
+		var m meter.Record
+		if json.Unmarshal(u.Data, &m) != nil || m.Model == "" || len(m.Tokens) == 0 || m.Agent == "" || m.Account != label {
+			continue
+		}
+		at := m.From.Add(m.To.Sub(m.From) / 2)
+		if at.IsZero() {
+			at = u.Time
+		}
+		ss = append(ss, limits.Spend{At: at, Account: account, Model: m.Model, Dollars: limits.DollarsOf(m.Provider, m.Model, m.Tokens, prices)})
+	}
+	return rs, ss
+}
+
+// limitsOf is the estimate of the log at now, and the pace where asked:
+// each provider's on its own readings and spending (ADR 0148, slice C6);
+// the pace is the strongest model's, of the first provider.
 func limitsOf(l limitsLog, now time.Time, c limitsConfig) ([]limits.Rate, []limits.Reset, *limits.Pace) {
 	rs, ss := limitsInputs(l, c.prices)
 	rates, resets := limits.Estimate(rs, ss, now)
+	first := rates
+	if len(l.secondReadings) > 0 {
+		rs2, ss2 := secondInputs(l, c.prices)
+		r2, z2 := limits.Estimate(rs2, ss2, now)
+		for i := range r2 {
+			r2[i].Provider = meter.ProviderCodex
+		}
+		for i := range z2 {
+			z2[i].Provider = meter.ProviderCodex
+		}
+		rates, resets = append(rates, r2...), append(resets, z2...)
+	}
 	if !c.pace {
 		return rates, resets, nil
 	}
-	p := limits.PaceOf(rs, ss, rates, now, c.cfg)
+	p := limits.PaceOf(rs, ss, first, now, c.cfg)
 	return rates, resets, &p
 }
 
@@ -182,7 +242,16 @@ func limitsEvent(typ, id, subject string, at time.Time, v any) dispatch.Event {
 // rateID names a price by what it says and when: a price that comes back
 // after another is recorded again, and the same look after a restart is not.
 func rateID(r limits.Rate, at time.Time) string {
-	return fmt.Sprintf("%s/%s/%s/%.3g/%s/%d", r.Account, r.Window, r.Model, r.PerPoint, r.Confidence, at.Unix()/300)
+	return fmt.Sprintf("%s%s/%s/%s/%.3g/%s/%d", providerKey(r.Provider), r.Account, r.Window, r.Model, r.PerPoint, r.Confidence, at.Unix()/300)
+}
+
+// providerKey is a provider's part of a key of a price: none for the
+// first provider's, as before there was a second.
+func providerKey(provider string) string {
+	if provider == "" {
+		return ""
+	}
+	return provider + ":"
 }
 
 // limitsWatch is what has been recorded, so that only a change is.
@@ -202,7 +271,7 @@ func (w *limitsWatch) seed(recs []dispatch.Record) {
 		if json.Unmarshal(rec.Data, &r) != nil {
 			continue
 		}
-		k := r.Account + "/" + r.Window + "/" + r.Model
+		k := providerKey(r.Provider) + r.Account + "/" + r.Window + "/" + r.Model
 		if s, ok := seq[k]; !ok || rec.Seq > s {
 			w.rates[k], seq[k] = r, rec.Seq
 		}
@@ -217,10 +286,10 @@ func (w *limitsWatch) events(rates []limits.Rate, resets []limits.Reset, p *limi
 	}
 	var out []dispatch.Event
 	for _, z := range resets {
-		out = append(out, limitsEvent(TypeLimitsReset, fmt.Sprintf("%s/%s/%s/%d", z.Account, z.Window, z.Model, z.At.Unix()), z.Account, z.At, z))
+		out = append(out, limitsEvent(TypeLimitsReset, fmt.Sprintf("%s%s/%s/%s/%d", providerKey(z.Provider), z.Account, z.Window, z.Model, z.At.Unix()), z.Account, z.At, z))
 	}
 	for _, r := range rates {
-		k := r.Account + "/" + r.Window + "/" + r.Model
+		k := providerKey(r.Provider) + r.Account + "/" + r.Window + "/" + r.Model
 		last, seen := w.rates[k]
 		if seen && last.Confidence == r.Confidence && (last.PerPoint == r.PerPoint ||
 			last.PerPoint > 0 && math.Abs(r.PerPoint/last.PerPoint-1) < 0.1) {
@@ -286,6 +355,12 @@ func loadLimits(last func(context.Context, string, int) ([]dispatch.Record, erro
 				return l, err
 			}
 		}
+		if l.secondReadings, err = lastOf(ctx, last, TypeUsageObserved, meter.ProviderCodex, limitsReadings); err != nil {
+			return l, err
+		}
+		if l.secondUsage, err = lastOf(ctx, last, meter.TypeModelUsage, meter.ProviderCodex, limitsUsage); err != nil {
+			return l, err
+		}
 		return l, nil
 	}
 }
@@ -331,6 +406,7 @@ func limitsCmd(ctx context.Context, c *api.Client, flags map[string][]string) er
 			return err
 		}
 	}
+	l.secondReadings, l.secondUsage = ofProvider(l.readings, meter.ProviderCodex), ofProvider(l.usage, meter.ProviderCodex)
 	l.readings, l.usage = firstProvider(l.readings), firstProvider(l.usage)
 	rates, resets, p := limitsOf(l, time.Now(), cfg)
 	if _, ok := flags["json"]; ok {
@@ -354,7 +430,11 @@ func limitsCmd(ctx context.Context, c *api.Client, flags map[string][]string) er
 		if z.Model != "" {
 			w += " (" + z.Model + ")"
 		}
-		fmt.Printf("reset outside the installation: %s %s fell from %.0f%% to %.0f%% at %s, its reset still %s\n", z.Account, w, z.From*100, z.To*100,
+		account := z.Account
+		if z.Provider != "" {
+			account = z.Provider + " account " + z.Account
+		}
+		fmt.Printf("reset outside the installation: %s %s fell from %.0f%% to %.0f%% at %s, its reset still %s\n", account, w, z.From*100, z.To*100,
 			z.At.UTC().Format("01-02 15:04"), z.Resets.UTC().Format("01-02 15:04"))
 	}
 	if p != nil {

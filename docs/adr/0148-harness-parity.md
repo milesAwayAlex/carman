@@ -342,6 +342,62 @@ source has it (the table after decision 14 says which is which):
   builds this, what plans for the first provider reads none of the second
   provider's readings and use (A5), so that a Codex week spent holds
   nothing of the first's.
+  Slice C6 built it (2026-12-15). What it settled on the way, each
+  reversible:
+  - **The reading of the plan's usage path** is the meter's record, not
+    the job's: the job (`USAGE_CODEX`, given where `egress.codex` is on)
+    asks the path through the proxy each run with no harness and no model
+    (`dispatcher reading --codex`), and the meter, which answers it to that
+    job's pods alone, records the windows as `usage.observed` with the
+    provider and the account's label, of no model. So the reading needs no
+    token of the dispatcher's and names the account the job does not know.
+    `limit_reached` is a refusal of the plan's until the fullest window's
+    reset (of windows equally full, the later; a reset said only in
+    seconds from now taken so), with no HTTP status, so that it is not taken for an answer past
+    a limit. The meter is given the reading agent (`METER_READING_AGENT`)
+    wherever the usage reading and Codex are both on; before, only with
+    several accounts of the first provider, so that the path was refused
+    to every pod of an installation with one.
+  - **Whose windows hold work**: its first attempt's tier's harness's. An
+    item's tier; a task's payload's `TASK_TIER`, none for its `TASK_MODEL`,
+    else a routine's own ladder's tier, else its class's ladder as written
+    (`CMEM_ROUTINE_LADDER`), else its entry's tier (`AGENT_TIER`). A model
+    named with no tier is the first provider's, as decision 1 runs it.
+  - **The same rules on the other provider's readings**: the week against
+    its line, the five-hour window at the plan's ceiling, a refusal; the
+    admission rule's threshold or curve. Codex's refusals are its plan's,
+    of every model: the latest reading of the account, of any model or
+    none, says whether work on Codex waits, since the plan's windows are
+    all that the headers and the usage path name.
+  - **One account**: the second provider's account is that of its latest
+    reading (its label may change; a label it had before is not read),
+    named `codex` where the installation gives none, and is always the one
+    held: nothing is chosen, switched or lost by being elsewhere.
+    `dispatcher plan` says it after the first provider's (its standing,
+    room, the days ahead, what its resets leave), the priorities' shares
+    divide its room too, and `budget.plan` stays the first provider's
+    advice. `dispatcher limits` prices a point of its windows on its own
+    readings and use (`limits.rate` and `limits.reset` with `provider`);
+    the strongest model's pace is the first provider's.
+  - **Not per provider**, as they choose among the first provider's
+    accounts or are not planning: the bindings and the account rules,
+    `usage.room` and what reads it (the improvement loop's room), the
+    standing `dispatch status` prints.
+  - **Known limits** (the scoped review's): a message that goes on with a
+    conversation kept on the other harness (`cmem turn` keeps a kept
+    thread's harness where the message names no tier) is held on the
+    windows of its entry's tier, not its conversation's; a refusal of one
+    Codex model (a model with a limit of its own) holds every Codex tier
+    until its reset or the next answer that is not refused; and a refusal
+    is judged from the last 200 readings of Codex's among up to 1,600 of
+    the log's, so that one with no later reading can fall out of sight
+    before its reset (the reading job reads the plan each hour). The
+    second provider's readings are read at most every ten seconds for the
+    queue's hold and the admission rule.
+  - **The stand-in** keeps the second API's standing apart once one is
+    set for it (`"provider": "codex"` at `/stand-in/standing`), so that a
+    trial can hold each provider's work alone; until then it answers with
+    the first's, as before.
 - **The stand-in** speaks the second API as well (the stream's events
   with a `usage`, the standing headers, the model list, a refusal of each
   kind, scripted tool calls in that API's shape), and `stand-in compare`
@@ -1675,9 +1731,10 @@ requests and weighted tokens a day.
   hooks' shapes and the headers are the vendor's to change. The pin and
   `check-codex.sh` on a schedule are the answer; a required signing of
   requests would end header injection, and with it this design.
-- **Pacing.** The planning arithmetic will know the Codex account's
-  windows (slice C6), but what a point of them costs is measured only by
-  the evaluation's run.
+- **Pacing.** The planning arithmetic knows the Codex account's windows
+  (slice C6), but what a full five-hour window costs of its week is taken
+  as the first provider's until enough of its readings measure it, and
+  what a point of them buys is measured only by the evaluation's run.
 - **Whether the instructions carry.** The platform's instructions,
   skills and task protocol were written for one family of models. The
   matrix proves the mechanics on the stand-in; the evaluation's first

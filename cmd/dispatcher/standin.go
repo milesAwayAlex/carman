@@ -96,7 +96,8 @@ import (
 // check:
 //
 //	POST /stand-in/standing   {"status": "allowed|allowed_warning|rejected", "windows": {"5h": {"utilization": 0.4, "reset_in": 3600}, ...}}
-//	                          with "account" and "overage": "allowed", that account is answered past a limit, each answer saying rejected
+//	                          with "account" and "overage": "allowed", that account is answered past a limit, each answer saying rejected;
+//	                          with "provider": "codex", the second API's standing alone, apart from the first's from then on
 //	GET  /stand-in/seen       what it has been asked: requests, by model, refused for the credential, the last caller's
 //	POST /stand-in/script     [{"when": "TEXT", "use": "TOOL", "input": {...}}]: when-lines given from outside the
 //	                          conversation, so that its messages do not ask for the tools (a classifier reads them)
@@ -113,14 +114,18 @@ type standIn struct {
 	bare           int
 	now            func() time.Time
 
-	mu       sync.Mutex
-	status   string
-	windows  map[string]standWindow
-	requests int
-	byModel  map[string]int
-	tokens   map[string]map[string]int // by model: input_tokens, output_tokens, as answered
-	denied   int
-	lastUA   string
+	mu      sync.Mutex
+	status  string
+	windows map[string]standWindow
+	// The second API's own standing, once one is set for it (provider
+	// codex); until then it answers with the first's.
+	codexStatus  string
+	codexWindows map[string]standWindow
+	requests     int
+	byModel      map[string]int
+	tokens       map[string]map[string]int // by model: input_tokens, output_tokens, as answered
+	denied       int
+	lastUA       string
 	// What the harness says of its requests, as they arrive: how many of
 	// each class (x-claude-code-request-class), the compactions by the
 	// account they came on, and of the main thread's requests, in order,
@@ -293,6 +298,10 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Status   string                 `json:"status"`
 			Windows  map[string]standWindow `json:"windows"`
 			Overage  *string                `json:"overage"` // allowed: answered past a limit, on extra usage
+			// Provider codex: the standing of the second API alone (its
+			// plan's), apart from the first's from then on (ADR 0148,
+			// slice C6: each provider's windows hold its own work).
+			Provider string `json:"provider"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&set); err != nil {
 			apiError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -302,7 +311,17 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if set.Readings != "" {
 			s.refuseReadings = set.Readings == "refused"
 		}
-		if set.Account != "" {
+		if set.Provider == "codex" {
+			if s.codexWindows == nil {
+				s.codexStatus, s.codexWindows = "allowed", map[string]standWindow{}
+			}
+			if set.Status != "" {
+				s.codexStatus = set.Status
+			}
+			for k, v := range set.Windows {
+				s.codexWindows[k] = v
+			}
+		} else if set.Account != "" {
 			a := s.account(set.Account)
 			if set.Status != "" {
 				a.status = set.Status

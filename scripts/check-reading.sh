@@ -20,10 +20,19 @@
 #   scripts/trial.sh CONTEXT down                             afterwards
 #
 # No model is asked and nothing is spent.
+#
+# With HARNESS=codex (ADR 0148, slice C6), a part for Codex alone, in a
+# trial on Codex (TRIAL_AGENT_BASE) whose meter sends the plan's host to the
+# stand-in, with no harness and no model: the reading agent's pod asks the
+# plan's usage path through the meter (dispatcher reading --codex), which
+# records the answer as a reading of the plan (provider codex, no model,
+# the stand-in's Codex windows), and a limit reached as the plan's refusal;
+# another pod is refused it and nothing is recorded; the usage reading's
+# own job reads it too; and dispatcher plan says Codex's account on its own
+# readings. The steps above are the first harness's (the matrix's table).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'the reading job'\''s pod reads the plan'\''s usage path through the meter, and another pod is refused it (C6)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-reading: $*" >&2; exit 1; }
@@ -36,6 +45,128 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 step() { echo "ok: $*"; }
 has() { grep -qF -- "$2" <<<"$1" || die "expected \"$2\" in:
 $1"; }
+
+if [ "$HARNESS" = codex ]; then
+    [ -n "${TRIAL_AGENT_BASE:-}" ] || harness_skip "HARNESS=codex needs TRIAL_AGENT_BASE, the image a trial on Codex lays Codex over"
+    part='the reading job'\''s pod reads the plan'\''s usage path through the meter, and another pod is refused it (C6)'
+    die() { harness_part "$part" fail "$*"; echo "check-reading: $*" >&2; exit 1; }
+    values="$(mktemp)"
+    cat > "$values" <<'YAML'
+usage:
+  enabled: true
+  schedule: "0 0 1 1 *"
+  model: claude-haiku-5-5
+  skipModels: [claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2]
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 768Mi}
+egress:
+  model:
+    idle: 5s
+    longest: 20s
+  codex:
+    account: plan-a
+YAML
+    TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+    rm -f "$values"
+    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+    "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
+    image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
+    for p in "caller caller" "reader usage"; do
+        set -- $p
+        "${kube[@]}" apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${pre}$1
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}$1", agent: "$2"}
+spec:
+  containers:
+    - name: main
+      image: $image
+      command: ["sleep", "3600"]
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+      env:
+        - {name: HTTPS_PROXY, value: "http://${pre}egress:3128"}
+        - {name: EGRESS_CA, value: /etc/agent/egress/ca.crt}
+      volumeMounts: [{name: ca, mountPath: /etc/agent/egress, readOnly: true}]
+  volumes:
+    - name: ca
+      configMap: {name: ${pre}egress-ca}
+YAML
+    done
+    "${kube[@]}" wait --for=condition=ready "pod/${pre}caller" "pod/${pre}reader" --timeout=120s >/dev/null
+    sleep 2   # the network knows a new pod a moment after it starts
+    owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
+    codex_readings() { owner log --type usage.observed --last 200 2>/dev/null | grep -F '"provider":"codex"' || true; }
+    standing() { "${kube[@]}" exec "${pre}caller" -- wget -q -O - --header 'content-type: application/json' --post-data "$1" "http://${pre}model:8080/stand-in/standing" >/dev/null; }
+    read_as() { "${kube[@]}" exec "${pre}$1" -- dispatcher reading --codex 2>&1 || true; }
+    await_reading() {  # WORDS: a reading of the plan with them, newer than the count given
+        local before="$1" words="$2"
+        for _ in $(seq 30); do
+            [ "$(codex_readings | wc -l)" -gt "$before" ] && codex_readings | tail -n +"$((before + 1))" | grep -qF -- "$words" && return 0
+            sleep 2
+        done
+        die "no new reading of Codex's plan saying $words; the last: $(codex_readings | tail -2 | cut -c1-400)
+the meter's log: $("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=15 2>&1)"
+    }
+
+    # 1. By hand, as the reading job's pod: read and recorded.
+    standing '{"provider":"codex","status":"allowed","windows":{"5h":{"utilization":0.33,"reset_in":9000},"7d":{"utilization":0.44,"reset_in":300000}}}'
+    n="$(codex_readings | wc -l)"
+    out="$(read_as reader)"
+    grep -qF "five_hour 33%" <<<"$out" && grep -qF "seven_day 44%" <<<"$out" || die "the reading agent's pod was not answered the plan's standing: $out"
+    await_reading "$n" '"agent":"usage"'
+    rec="$(codex_readings | tail -1)"
+    grep -qF '"account":"plan-a"' <<<"$rec" && grep -qF '"model":""' <<<"$rec" && grep -qF '"utilization":0.33' <<<"$rec" && grep -qF '"utilization":0.44' <<<"$rec" ||
+        die "the reading is not the plan's, of account plan-a and no model, with its windows: $(cut -c1-400 <<<"$rec")"
+    step "the reading agent's pod asked the plan's usage path through the meter, with no harness and no model: $out; recorded as a reading of the plan (provider codex, account plan-a, no model)"
+
+    # 2. Another pod is refused it, and nothing is recorded.
+    n="$(codex_readings | wc -l)"
+    out="$(read_as caller)"
+    grep -qF "403" <<<"$out" && grep -qF "reading job's to ask" <<<"$out" || die "another agent's pod was not refused the plan's standing: $out"
+    sleep 8
+    [ "$(codex_readings | wc -l)" = "$n" ] || die "a refused ask was recorded: $(codex_readings | tail -1 | cut -c1-300)"
+    step "another agent's pod was refused the plan's standing (403), and nothing was recorded"
+
+    # 3. A limit reached is the plan's refusal, until its reset.
+    standing '{"provider":"codex","status":"rejected","windows":{"5h":{"utilization":1,"reset_in":3600,"status":"rejected"}}}'
+    n="$(codex_readings | wc -l)"
+    out="$(read_as reader)"
+    grep -qF "LIMIT REACHED (five_hour)" <<<"$out" || die "a limit reached was not said: $out"
+    await_reading "$n" '"refused":{"limit":"five_hour"'
+    step "a limit reached is read as the plan's refusal: $out"
+    standing '{"provider":"codex","status":"allowed","windows":{"5h":{"utilization":0.35,"reset_in":9000,"status":"allowed"}}}'
+
+    # 4. The job itself.
+    n="$(codex_readings | wc -l)"
+    owner submit "${pre}agent-usage" "reading-$(date +%H%M%S)" >/dev/null
+    for _ in $(seq 90); do
+        [ "$(codex_readings | wc -l)" -gt "$n" ] && break
+        sleep 2
+    done
+    # Recorded before the job says so: give it a moment to print.
+    for _ in $(seq 15); do
+        job="$("${kube[@]}" logs -l "app=agent-usage,trial=$name" --tail=40 2>&1 || true)"
+        grep -qF "read the plan's standing of Codex" <<<"$job" && break
+        sleep 2
+    done
+    [ "$(codex_readings | wc -l)" -gt "$n" ] || die "the usage reading's job did not read the plan's standing; it said:
+$job"
+    grep -qF "read the plan's standing of Codex" <<<"$job" || die "the job did not say it read the plan's standing: $job"
+    step "the usage reading's own job read the plan's standing of Codex: $(grep -F "read the plan's standing of Codex" <<<"$job" | tail -1)"
+
+    # 5. The plan reckons Codex's account on its own readings.
+    plan="$(owner plan)"
+    grep -qF "the plan of Codex's plan" <<<"$plan" && grep -qF "account plan-a (held by the proxy" <<<"$plan" || die "the plan does not say Codex's account:
+$plan"
+    step "dispatcher plan says Codex's account on its own readings: $(grep -F 'account plan-a (held' <<<"$plan" | sed 's/^ *//' | cut -c1-160)"
+    harness_part "$part" pass
+    echo "Codex's plan is read by the reading job alone, in the trial $name. Take it down with: scripts/trial.sh $context down"
+    harness_end
+    exit 0
+fi
 
 # The reading on, of its own model alone, and started by nothing but this.
 values="$(mktemp)"
@@ -125,7 +256,7 @@ if [ -n "${TRIAL_AGENT_BASE:-}" ]; then
         [ "$(of first)" -ge 1 ] && [ "$(of second)" -ge 1 ] && break
         sleep 2
     done
-    job="$("${kube[@]}" logs -l "app=${pre}agent-usage" --tail=40 2>&1 || true)"
+    job="$("${kube[@]}" logs -l "app=agent-usage,trial=$name" --tail=40 2>&1 || true)"
     [ "$(of first)" -ge 1 ] && [ "$(of second)" -ge 1 ] || die "the job did not read both accounts (first: $(of first), second: $(of second) readings); it said:
 $job
 the meter's log:
