@@ -1858,7 +1858,7 @@ mkdir -p "$pt/bin" "$pt/checks"
 for c in kubectl helm buildctl; do printf '#!/bin/sh\necho "%s $*" >> "%s/touched"\nexit 1\n' "$c" "$pt" > "$pt/bin/$c"; done
 # helm template renders the chart and touches no cluster (check-backup-copy
 # reads the backup's commands so): the real helm's, where there is one.
-if realhelm="$(command -v helm)"; then
+if realhelm="$(type -P helm)"; then
     printf '#!/bin/sh\n[ "$1" = template ] && exec "%s" "$@"\necho "helm $*" >> "%s/touched"\nexit 1\n' "$realhelm" "$pt" > "$pt/bin/helm"
 fi
 chmod +x "$pt/bin/"*
