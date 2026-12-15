@@ -2,8 +2,9 @@
 # Decision 9's managed hook on Codex, tried against the pinned release in
 # pods as the platform makes them (M8; ADR 0148, decision 9, slice B5). A
 # trial whose agent image has the pinned Codex and the image's managed layer
-# (/etc/codex) runs two jobs with every tool, in bypass: one whose entry
-# denies a command, a path and fetching, one under no deny rule. In each
+# (/etc/codex) runs three jobs in bypass: two with every tool, one whose
+# entry denies a command, a path and fetching, one under no deny rule; and
+# one held to what its tools name (slice C4). In each
 # pod deploy/codex-trial/codex-permit-try runs turns of `codex exec` against
 # the stand-in in that pod. No model is asked and the trial holds no
 # sign-in.
@@ -19,7 +20,9 @@
 # answer blocks the call, and the hooks stay on whatever a home or a
 # command line says; a nested Codex with another home or other settings,
 # and one started by child-harness, is held alike. And when, under no deny
-# rule, the same line runs.
+# rule, the same line runs. And when the restricted job is told its
+# limits, runs what its tools name and is refused the rest, a Codex child
+# of its pod held alike (codex-permit-try's --restricted part).
 set -euo pipefail
 
 . "$(dirname "$0")/harness.sh"
@@ -68,4 +71,5 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": s
 }
 run_pod codex-permit
 run_pod codex-permit-free
-echo "ok: decision 9's managed hook holds a Codex in bypass to its entry's deny rules in the trial $name, as the five conditions are written down. Take the trial down with: scripts/trial.sh $context down"
+run_pod codex-restricted
+echo "ok: decision 9's managed hook holds a Codex in bypass to its entry's deny rules, and a restricted entry to what its tools name, in the trial $name, as written down. Take the trial down with: scripts/trial.sh $context down"

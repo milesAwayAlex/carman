@@ -19,3 +19,14 @@ agents:
     resources:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {memory: 1Gi}
+  # Slice C4: a job held to what its tools name, run by codex-permit-try
+  # --restricted.
+  - name: codex-restricted
+    command: [codex-permit-try, --restricted]
+    tools:
+      memory: true
+      commands: ["git status"]
+      read: [/etc/codex]
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
