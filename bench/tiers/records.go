@@ -203,7 +203,7 @@ func (r *Repo) mainAt(t time.Time) string {
 }
 
 var (
-	reMainInto   = regexp.MustCompile(`^Merge (?:remote-tracking branch '|branch ')?(?:origin/)?(?:main|master)'? into `)
+	reMainInto   = regexp.MustCompile(`^Merge (?:remote-tracking branch '|branch ')?(?:origin/)?(?:main|master)'?(?: \([^)]*\))? into `)
 	reMainsMerge = regexp.MustCompile(`^Merge (?:remote-tracking branch '|branch ')?(?:origin/)?slice/[^ ':]+'?(?:$|:| (?:into (?:main|master)\b)?)`)
 )
 
