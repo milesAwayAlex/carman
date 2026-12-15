@@ -47,7 +47,10 @@
 #
 # A run the plan's limit stopped (its session idle and `limited`) is
 # cancelled, waited out to the reset and made again from the start: it
-# counts neither way and its wait is in no time. --bound holds the trial's
+# counts neither way and its wait is in no time. So is a case the trials'
+# allowance at the installation's meter refused (egress.model.trials.tokens:
+# a day's tokens for all trials, spent), every 30 minutes for a day, each
+# time in a new trial; a case the meter refuses the model of is stopped. --bound holds the trial's
 # agent to so many weighted tokens a day at the trial's meter (dispatcher
 # limit). Each run's record (run.json: the meter's tokens and list-price
 # dollars, wall time, turns, cut turns, compactions, hand-overs, progress
@@ -163,8 +166,8 @@ out="${out:-${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/tiers/$(date -u +%Y%m%d-%H%
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 IFS=, read -r -a idlist <<<"$ids"
-if [ ${#idlist[@]} -gt 1 ]; then
-    [ -z "$keep" ] || die "--keep keeps one case's trial: name one case"
+if [ ${#idlist[@]} -gt 1 ] || { [ -z "${BENCH_TIERS_CASE:-}" ] && [ -z "$dry" ] && [ -z "$keep" ]; }; then
+    [ ${#idlist[@]} -eq 1 ] || [ -z "$keep" ] || die "--keep keeps one case's trial: name one case"
     # Each case in a trial of its own, one after another: a trial's
     # dispatcher holds every task made in it, and a run may list them.
     rest=() failed=0
@@ -174,8 +177,24 @@ if [ ${#idlist[@]} -gt 1 ]; then
         *) rest+=("${all_args[0]}"); all_args=("${all_args[@]:1}") ;;
         esac
     done
+    # A case the trials' allowance at the meter refused (a day's tokens
+    # for all trials, spent) is made again, from the start in a new trial,
+    # when it may have come back: like a stop at the plan's limit, it
+    # counts neither way.
     for id in "${idlist[@]}"; do
-        "$PWD/scripts/bench-tiers.sh" run "$context" "${rest[@]}" --case "$id" --out "$out" || { failed=$((failed + 1)); say "$id: the run did not finish"; }
+        tries=0
+        while :; do
+            rc=0
+            BENCH_TIERS_CASE=1 "$PWD/scripts/bench-tiers.sh" run "$context" "${rest[@]}" --case "$id" --out "$out" || rc=$?
+            [ "$rc" -eq 75 ] || break
+            tries=$((tries + 1))
+            if [ "$tries" -ge 48 ]; then
+                rc=1; say "$id: the trials' allowance did not come back within a day"; break
+            fi
+            say "$id: the trials' allowance at the meter is spent; again in 30 minutes (try $tries)"
+            sleep 1800
+        done
+        [ "$rc" -eq 0 ] || { failed=$((failed + 1)); say "$id: the run did not finish"; }
     done
     [ "$failed" -eq 0 ] || die "$failed of ${#idlist[@]} cases did not finish; results in $out/$arm"
     exit 0
@@ -447,6 +466,7 @@ for id in "${idlist[@]}"; do
         if [ -n "$refused" ]; then
             owner task cancel "$task" "the trial's meter refuses the model" >/dev/null || true
             state="refused: ${refused#the egress proxy refuses this call to the model: }"
+            case "$refused" in *egress.model.trials.tokens*) capped=1 ;; esac
             break
         elif [ -z "$limited" ]; then
             case "$state" in done | failed | cancelled) ;; *)
@@ -532,3 +552,4 @@ PY
     say "$id: $(python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); print("%s, %d weighted tokens of %s, $%.2f, %d turns, %ds, finished by %s" % (r["state"], r["weighted"], sys.argv[2], r["dollars"], r["turns"], r["wall_seconds"], r["finished_by"] or "nobody"))' "$d/run.json" "$(field "$c" budget)")"
 done
 say "results in $out/$arm"
+[ -z "${capped:-}" ] || exit 75
