@@ -30,7 +30,7 @@ set -euo pipefail
 harness_side claude \
     'the files and a headless job (B1)' \
     'a prompt typed into a standing session (C2)' \
-    'a restricted job (C4)'
+    'a restricted job (C4 holds it, a skill read under it against the stand-in in check-codex-permit.sh; this part on the real model with the column'\''s others)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-skills: $*" >&2; exit 1; }

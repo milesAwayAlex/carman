@@ -678,7 +678,14 @@ Built so far:
   offers held to the seam's table by `scripts/test.sh`; the hold is of
   the honest path (ADR 0148, decision 9, says what a session can do
   about it; `scripts/check-codex-permit.sh CONTEXT` tries the five
-  conditions).
+  conditions). A restricted entry (`tools: memory` or a map) is held
+  the same way to an allowance beside the rules (slice C4,
+  `internal/harness/restricted.go`): what its tools name and nothing
+  else, the reading programs on paths inside its directories, its
+  limits told at `SessionStart`; a change that lets the hook allow more
+  (a reading program, a flag, a message command) is a change to what
+  such an entry can do, and its refused tables in `restricted_test.go`
+  grow with it.
   Beside the memory's, the managed hooks run `dispatcher hook codex`
   (slice B2): a headless session on Codex is registered, busy and idle,
   and handed its messages after each tool call and, at its turn's end, as

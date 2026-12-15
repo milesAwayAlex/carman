@@ -12,8 +12,10 @@
 # objects carry its name as a prefix.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'what a restricted routine'\''s start is given: the managed rules made from its tools (C4)'
+# On Codex (ADR 0148, slice C4) what holds the surveyor is the managed
+# hook's allowance, made by the chart from its tools; the hook is asked of
+# it here. Its routine's start on a Codex rung is slice C7's.
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-improve: $*" >&2; exit 1; }
@@ -67,11 +69,32 @@ env="$("${kube[@]}" get cronjob "${pre}agent-watch" -o 'jsonpath={range .spec.jo
     die "no CronJob for the surveyor in the trial"
 flags="$(env -i PATH="$PATH" HOME="$HOME" CGO_ENABLED=0 DISPATCHER_URL=http://dispatcher:8379 sh -c 'while IFS= read -r kv; do export "$kv"; done; exec "$@"' sh \
     CGO_ENABLED=0 go run ./cmd/cmem routine --flags <<<"$env")"
-has "$flags" "'--permission-mode' 'dontAsk'"
-has "$flags" "'--allowedTools' 'Bash(dispatcher improve)' 'Bash(dispatcher improve *)' '--append-system-prompt'"
-lacks "$flags" "Bash(dispatcher *)"
-lacks "$flags" "Bash(cmem"
-step "the surveyor's harness may run dispatcher improve and nothing else"
+if [ "$HARNESS" = claude ]; then
+    has "$flags" "'--permission-mode' 'dontAsk'"
+    has "$flags" "'--allowedTools' 'Bash(dispatcher improve)' 'Bash(dispatcher improve *)' '--append-system-prompt'"
+    lacks "$flags" "Bash(dispatcher *)"
+    lacks "$flags" "Bash(cmem"
+    step "the surveyor's harness may run dispatcher improve and nothing else"
+else
+    # The allowance as the pod has it, root's file, asked of the hook.
+    rules="$(mktemp)" && trap 'rm -f "$rules"' EXIT
+    "${kube[@]}" get configmap "${pre}agent-codex-permit" -o 'jsonpath={.data.watch\.json}' > "$rules"
+    has "$(cat "$rules")" '"restricted":{'
+    go build -o "$rules.hook" ./cmd/dispatcher && trap 'rm -f "$rules" "$rules.hook"' EXIT
+    ask() {  # LINE: what the hook answers for it in the surveyor's pod
+        python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s", "cwd": "/", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}}))' "$1" |
+            "$rules.hook" hook codex --permit --rules "$rules"
+    }
+    for line in "dispatcher improve list" "dispatcher improve add --json -"; do
+        lacks "$(ask "$line")" '"deny"'
+    done
+    for line in "dispatcher send agent/builder hi" "cmem recall x" "dispatcher improve list; cat /etc/passwd" "dispatcher improve \$(id)" "dispatcher run --detach -- sh"; do
+        has "$(ask "$line")" "held to what its tools name"
+    done
+    told="$(echo '{"session_id":"s","cwd":"/","hook_event_name":"SessionStart","source":"startup"}' | "$rules.hook" hook codex --permit --rules "$rules")"
+    has "$told" 'dispatcher improve'
+    step "on Codex the surveyor's managed hook lets dispatcher improve through and refuses the rest (messages, the memory, a read after it, a substitution), and tells the session so at its start"
+fi
 
 # The list starts with what is known: the seed, written down by the owner.
 out="$(owner improve import docs/improvements/seed.json)"; has "$out" "wrote down"

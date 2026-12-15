@@ -451,7 +451,7 @@ out later. *Each vendor's SDK*: a second supervisor.
   |---|---|
   | Model and effort (the tier's) | `model`, `model_reasoning_effort` in `config.toml` |
   | The platform's hooks | Managed hooks (`/etc/codex`, laid by the image, so that no trust is asked), calling `cmem hook codex` and `dispatcher hook codex` |
-  | Instructions | No file is written for either harness: a routine's prompt, and memory's text by the hook at the start. What the first harness is told by a flag Codex lacks (a restricted run's limits) goes into `$CODEX_HOME/AGENTS.md`; a repository's `CLAUDE.md` is read through Codex's fallback file names, and a home's own instruction file is given beside |
+  | Instructions | No file is written for either harness: a routine's prompt, and memory's text by the hook at the start. What the first harness is told by a flag Codex lacks (a restricted run's limits) the managed hook tells the session at its start (slice C4, which found no file to need); a repository's `CLAUDE.md` is read through Codex's fallback file names, and a home's own instruction file is given beside |
   | Skills (ADR 0089) | The same tree linked into `$CODEX_HOME/skills`, a user's own by that name staying |
   | MCP servers | `[mcp_servers]` in `config.toml`, from the same JSON |
   | Plugins | Decision 10 |
@@ -854,7 +854,7 @@ job).
 | Effective mode | On a Codex tier |
 |---|---|
 | `bypassPermissions` | Bypass. Equal |
-| `dontAsk` (a restricted job, with `tools: memory` or a map) | Bypass in Codex, held by the managed hook below, which denies what the rules do not allow. Refused until slice C4's check passes |
+| `dontAsk` (a restricted job, with `tools: memory` or a map) | Bypass in Codex, held by the managed hook below, which denies what the rules do not allow (slice C4, below) |
 | `auto` | Codex's automatic review, where the sandbox starts (slice A7). Otherwise refused, unless released for that tier (below) |
 | `acceptEdits`, `default`, `manual`, `plan`, and `dontAsk` anywhere else | Refused. Whether Codex's own asking works at a terminal with no sandbox is tried in slice C3; until a record says what each becomes, none is started |
 | Any other | Refused |
@@ -1096,8 +1096,7 @@ are in the home's settings, which that shell can edit before it starts
 a harness of its own. For such an entry the two are equal, and slice B5
 takes the entry under a deny rule off the list. For an entry whose
 shell is not free (slice C4) the same way in has to be closed by what
-its commands are held to, and C4 weighs it again before any such entry
-starts on Codex.
+its commands are held to: C4 found that it is (below).
 
 **The layer under the hook** is Codex's own command rules, tried as
 this decision said: a forbidden prefix in root's requirements (`[rules]
@@ -1146,6 +1145,64 @@ how far a rule on files or fetching is held (`child-harness` says it at
 a child's start; a job's own start and a session's say it in the run's
 log: `harness.Permit.Notes`).
 
+**What slice C4 holds.** A restricted entry (`tools: memory`, or a map)
+on a Codex tier runs in bypass under the same hook, which reads an
+allowance beside the rules (`restricted` in `/etc/codex/permit.json`,
+laid by the chart from the entry's `tools:`, with the requirements of
+an entry under a deny rule: the typed shell, the hosted search and the
+session's own hooks off) and refuses every call it does not name,
+saying why and what the entry may do; the session is told the same at
+its start by the hook (`SessionStart`), in place of the first harness's
+flag. What it names:
+
+- *Commands*: the memory's (`cmem`, and `cmem routine-result` always),
+  a map's `run` and `commands` by their first words, and for messages
+  `dispatcher peers`, `send`, `reply`, `inbox` and `message` (not the
+  whole client, whose `run` and `slot run` start other commands; the
+  first harness allows `dispatcher *`, which is wider). A line is read
+  both as bash and as dash (the model may name either as the shell), and
+  every simple command in it must be named; a line with anything the
+  shell works out (a variable but the home at a path's beginning, a
+  substitution, a pattern, braces, a here document whose body expands),
+  an assignment, or a command named by a path is refused.
+- *Reading*: the known reading programs (`cat`, `head`, `tail`, `wc`,
+  `nl`, `ls`, `grep`, `rg`, `sort`, `uniq`, `cut`, `tr`, `stat`, `find`
+  without its acting tests, `sed` only as `sed -n 'A,Bp'`), each flag
+  known (an unknown one refuses the line), every path inside a `read:`
+  directory, a directory for writing, the installation's definition, or
+  the skills (`/etc/agent/skills`, `/tmp/agent-skills`, which Codex's
+  home links to). A path is followed as the kernel follows it: links
+  where they stand, `..` after them, nothing through `/proc` (whose
+  `self` is the hook's). A relative path must be inside from the call's
+  directory and from every directory a `cd` of the line names, since
+  the hook cannot tell which the shell is in.
+- *Writing*: only with the patch tool, inside the directories for
+  writing (none for `tools: memory`; the chart gives a map none today),
+  and redirections into them; to `/dev/null` anywhere.
+- *Other tools*: an MCP tool the map names, by Codex's name for it; the
+  viewer on a readable path; the plan and the goals. The rest (image
+  generation, agents, fetching, MCP resources) is refused.
+
+The way past the hook B5 wrote down, a session that sets the
+environment of a Codex it starts (`BASH_ENV`, `ENV`, `SHELL`, `HOME`),
+is not within such an entry's commands: no assignment, `env` or
+`export` is named, no command it names starts a Codex, the platform's
+own start passes none of these on, and a file such a variable could
+name is written only through the patch tool or a redirection inside
+the directories for writing. `child-harness` from such a pod starts a
+Codex held alike (above). Tried against the pinned release in a trial
+(`check-codex-permit.sh`, its restricted job, against the stand-in): the
+limits told; the memory, a named command, reading (with a `cd` and a
+pipe) and a skill through Codex's home run; a file outside, `ls ../..`,
+a read outside after one inside, a search outside, a substitution,
+`/proc`, `..` after a `cd`, a nested shell and a patch refused, the
+model told why, the next call running; a Codex with another home and
+the hooks switched off held alike; `child-harness` refusing `-c` and
+its child held. `check-improve.sh`'s Codex column asks the hook of the surveyor's
+allowance as a trial's chart lays it. The restricted part of
+`check-skills.sh` runs on the real model with that column's other
+parts, and `check-trial-agents.sh`'s first part, a routine, is C7's.
+
 **How each kind of rule is translated.** Codex has a shell and a patch
 tool where the first harness has tools of its own for reading,
 searching, editing and fetching. A rule about a tool Codex lacks is
@@ -1176,9 +1233,11 @@ therefore not met by the tool's absence:
 **`child-harness` on a Codex tier.** From a pod whose effective mode is
 bypass: a Codex in bypass, under the hook with the pod's deny rules
 where it has any (B5). From any other pod, whichever harness its
-session is on: refused until C4, then a Codex under the managed hook
-with the pod's rules, the flags that widen a mode or replace the
-configuration refused as they are for the first harness today; and from
+session is on: from a restricted pod (C4), a Codex under the managed
+hook with the pod's allowance, given nothing beyond its prompt but
+`--json`, `--ephemeral`, `--skip-git-repo-check` and `--color` (no
+`-c`, profile, image or output file: what the seam says of the tier,
+`dispatcher harness child`, carries `restricted` for it); and from
 a pod in `auto`, refused unless the sandbox starts or the entry releases
 that tier. The pod's effective mode is read as this decision defines it
 (the chart's default where the entry names none), not from the variable
@@ -1369,11 +1428,12 @@ otherwise changes the slice, and this record if a decision rested on it.
   Codex is not known to. The meter's record stands in.
 - **Auto mode**, until the sandbox starts in a pod, and **the other modes
   decision 9 refuses**, until a record says what each becomes.
-- **Restricted agents**, if slice C4 finds that what decision 9's hook
-  cannot hold (a session that sets the environment of a Codex it
-  starts) is within what a restricted entry's commands allow. Entries
-  with a free shell under deny rules start on Codex from slice B5, held
-  as far as the first harness holds them.
+- **Restricted routines** (the dreamer, a surveyor, an answerer) on a
+  ladder's rung, until slice C7. Restricted jobs and agents start on
+  Codex from slice C4: what decision 9's hook cannot hold (a session that
+  sets the environment of a Codex it starts) is not within what their
+  commands allow. Entries with a free shell under deny rules start on
+  Codex from slice B5, held as far as the first harness holds them.
 - **A plugin's hooks, commands and agents** (decision 10).
 - **The import of the first harness's own memories** (`cmem import`),
   which is about that harness's files.
@@ -1432,7 +1492,7 @@ and no harness; **none**, no harness and no provider.
 | `check-lead-tasks.sh` | SI, M | A lead agent's tasks, budgets, children and notices (parts 1 to 4 and 7); parts 5 and 6, which need the standing session (C2); part 8, no nested harness outside the entry's mode, with a Codex child of a lead on the first harness as well (B5 built that; for a lead on Codex it runs with the check's other parts: B3a, B4); part 9 and `model`, auto mode, only where the sandbox starts (A7) | B3a, B3b, B4, B5, C2, A7 |
 | `check-queue.sh` | SI | An item on a Codex tier runs and ends (B4); an item is held on its own provider's windows, each way: a Codex item while the first provider answers, and the reverse (C6) | B4, C6 |
 | `check-run-report.sh` | SI | A run's own report from `exec --json` set against the meter's record: plain, with a subagent, left running, cut short, each in the form Codex has it | B4 |
-| `check-trial-agents.sh` | M | Two agents writing to each other, the meter for trials refusing strays and models not allowed, for the second provider (A5, B4); its first part, a routine of an agent held to one command, started by a rule (C4); a new part on both harnesses, a job with every tool refused a command its installation denies (B5 built it; on Codex it runs with the check's other jobs once the installation's meter for trials knows Codex: A5, deployed; against the stand-in the same is tried on both harnesses in `check-trial-messages.sh`, and the hold itself in `check-codex-permit.sh`) | A5, B4, B5, C4 |
+| `check-trial-agents.sh` | M | Two agents writing to each other, the meter for trials refusing strays and models not allowed, for the second provider (A5, B4); its first part, a routine of an agent held to one command, started by a rule (a restricted routine: C7, as C4 found); a new part on both harnesses, a job with every tool refused a command its installation denies (B5 built it; on Codex it runs with the check's other jobs once the installation's meter for trials knows Codex: A5, deployed; against the stand-in the same is tried on both harnesses in `check-trial-messages.sh`, and the hold itself in `check-codex-permit.sh`) | A5, B4, B5, C7 |
 | `check-cut.sh` | SI | A standing session's cut turn inferred from Codex's events, recorded as `session.cut` and told to go on | C2 |
 | `check-unheard.sh` | SI | A standing Codex session woken by the typed line (its only wake), not while a person is at it or a line is half typed | C2 |
 | `check-timed.sh` | SI | A timed message waking an idle standing session | C2 |
@@ -1441,7 +1501,7 @@ and no harness; **none**, no harness and no provider.
 | `check-attended.sh` | SI, M | The owner's conversations on a Codex tier; the plugin part with a plugin's skills and MCP servers; `model` (auto mode) only where the sandbox starts | C3, C5, A7 |
 | `check-attended-director.sh` | SI, M | The directing conversation on a Codex tier; its auto-mode parts only where the sandbox starts | C3, A7 |
 | `check-reading.sh` | P | A new part, for Codex alone: the reading job's pod takes the reading from the plan's usage path through the meter, with no harness and no model, and another pod is refused it. The script's own steps (the reading's harness against two made-up accounts) are the first harness's | C6 |
-| `check-improve.sh` | none | What a restricted routine's start is given on Codex (the managed rules made from its `tools:`), beside the flags it asserts today | C4 |
+| `check-improve.sh` | none | What a restricted routine's start is given on Codex (the managed rules made from its `tools:`: the surveyor's allowance as the trial's chart lays it, asked of the hook), beside the flags it asserts today | C4 |
 | `check-backup-copy.sh` | none | A made-up Codex home: its conversations copied and restored, its placeholder sign-in and caches not | C2 |
 | `check-session-tier.sh`, `check-session-tier-trial.sh` | none | The session volume's layout with Codex's home beside the first harness's | B3b |
 | `check-dispatcher-admission.sh` | none | The policies' paths for Codex's home on a session's volume | B3b |

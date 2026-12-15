@@ -867,6 +867,24 @@ release for its tools and holds them to the seam's table
 (`dispatcher harness codex-tools`; where the pod it runs in may start
 no Codex session, by the record of them in `internal/harness/testdata`).
 
+Built (slice C4): a restricted entry (`tools: memory`, or a map) on a
+Codex tier runs in bypass under the same hook, held to an allowance the
+chart lays beside its rules (`restricted` in `/etc/codex/permit.json`,
+from its `tools:`; `internal/harness/restricted.go`): the memory's
+command, a map's `run` and `commands` by their first words, five of the
+dispatcher's message commands where it takes messages, the known
+reading programs on paths inside its `read:` directories, the
+definition and the skills (links followed as the kernel follows them,
+a relative path from every directory the line can be in), the patch
+tool inside directories for writing, the MCP tools it names; a line is
+read as bash and as dash, and anything the shell works out, an
+assignment or a command named by a path refuses it. The hook tells the
+session its limits at `SessionStart`. `child-harness` from such a pod
+starts a Codex held alike and gives it no `-c` or other setting. The
+way past the hook a free shell has (the environment of a Codex it
+starts) is not within those commands. `scripts/check-codex-permit.sh`
+tries it with a restricted job against the stand-in.
+
 Built (slice B2): `dispatcher hook codex`, the dispatcher's hook on
 Codex, in the image's managed hooks beside the memory's: at
 `SessionStart` it registers the session and hands it what waits, at
