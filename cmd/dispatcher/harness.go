@@ -173,7 +173,7 @@ type sessionAt struct {
 //     with it, at the entry's effort where the entry's tier is Codex's.
 //   - On Codex with no id, the conversation the pod keeps for the name
 //     (harness.CodexSessionOf), if Codex's home has it.
-//   - Codex is refused as decision 9 says for this pod (harness.SessionMode).
+//   - Codex is refused as decision 9 says for this pod (harness.StandingMode).
 func sessionStart(word, name, id string, getenv func(string) string) (sessionAt, error) {
 	set, err := modeltier.Parse(getenv("AGENT_TIERS"))
 	if err != nil {
@@ -236,7 +236,7 @@ func sessionStart(word, name, id string, getenv func(string) string) (sessionAt,
 	if at.ID == "" {
 		at.ID, at.File = harness.CodexSessionOf(getenv("HOME"), cxHome, name)
 	}
-	if _, err := harness.SessionMode(harness.Codex, tier, harness.PodFromEnv(getenv)); err != nil {
+	if _, err := harness.StandingMode(harness.Codex, tier, harness.PodFromEnv(getenv)); err != nil {
 		return sessionAt{}, err
 	}
 	if !harness.Codex.TakesEffort(at.Effort) {

@@ -68,13 +68,13 @@ func ChildMode(k Kind, tier string, p Pod) (string, error) {
 	return podMode(k, ChildHarness, tier, p, "child")
 }
 
-// SessionMode is the mode a standing session of the pod's entry
+// StandingMode is the mode a standing session of the pod's entry
 // (agent-open) runs in on harness k, started on the tier named, or why it
 // is refused (decision 9): as ChildMode, for the kind of start Standing.
 // Codex runs in bypass where the entry's effective mode is bypass, or auto
 // and the entry releases that tier; under a deny rule it is refused until
 // B5; a mode that asks a person, until a later record.
-func SessionMode(k Kind, tier string, p Pod) (string, error) {
+func StandingMode(k Kind, tier string, p Pod) (string, error) {
 	return podMode(k, Standing, tier, p, "standing session")
 }
 

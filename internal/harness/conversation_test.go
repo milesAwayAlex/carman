@@ -26,7 +26,7 @@ func codexHomeWith(t *testing.T, id, body, index string) (home, file string) {
 
 const cutID = "01a278a3-2c17-7832-895c-d397e7d7de26"
 
-func recorded(t *testing.T) string {
+func recordedCut(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/codex-cut-turn.jsonl")
 	if err != nil {
@@ -45,7 +45,7 @@ func TestM8TheConversationIsReadThroughTheSeam(t *testing.T) {
 {"id":"other","thread_name":"another","updated_at":"2026-12-15T07:39:00Z"}
 {"id":"` + cutID + `","thread_name":"renamed","updated_at":"2026-12-15T07:40:00Z"}
 `
-	home, file := codexHomeWith(t, cutID, recorded(t), index)
+	home, file := codexHomeWith(t, cutID, recordedCut(t), index)
 	projects := t.TempDir()
 	os.MkdirAll(filepath.Join(projects, "-work-other"), 0o700)
 	claude := filepath.Join(projects, "-work-other", "c-1.jsonl")
@@ -69,7 +69,7 @@ func TestM8TheConversationIsReadThroughTheSeam(t *testing.T) {
 		}
 	}
 	// A later turn's model and effort are the last turn's.
-	later := recorded(t) + `{"timestamp":"2026-12-15T07:40:00Z","type":"turn_context","payload":{"turn_id":"t2","cwd":"/work/project","model":"gpt-5.6-sol","effort":"high"}}` + "\n"
+	later := recordedCut(t) + `{"timestamp":"2026-12-15T07:40:00Z","type":"turn_context","payload":{"turn_id":"t2","cwd":"/work/project","model":"gpt-5.6-sol","effort":"high"}}` + "\n"
 	home2, _ := codexHomeWith(t, cutID, later, "")
 	if c, _ := Find(home2, "", cutID); c.Model != "gpt-5.6-sol" || c.Effort != "high" || c.Name != "" {
 		t.Errorf("the last turn: %+v", c)
@@ -90,14 +90,14 @@ func TestM8TheConversationIsReadThroughTheSeam(t *testing.T) {
 // begun since, or ended well, is no cut; nor is the plan's limit, which
 // going on does not help.
 func TestM8ACutTurnIsReadFromCodexsConversation(t *testing.T) {
-	_, file := codexHomeWith(t, cutID, recorded(t), "")
+	_, file := codexHomeWith(t, cutID, recordedCut(t), "")
 	key, words, ok := CodexCut(file)
 	if !ok || key != "01a278a3-2c5f-7ad2-9461-aca176c960ab" ||
 		words != "stream disconnected before completion: Transport error: network error: error decoding response body (other)" {
 		t.Fatalf("the recorded cut: %q %q %v", key, words, ok)
 	}
 	end := func(rest string) string {
-		_, f := codexHomeWith(t, cutID, recorded(t)+rest, "")
+		_, f := codexHomeWith(t, cutID, recordedCut(t)+rest, "")
 		return f
 	}
 	if _, _, ok := CodexCut(end(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}` + "\n")); ok {
@@ -133,7 +133,7 @@ func TestM8ACutTurnIsReadFromCodexsConversation(t *testing.T) {
 // has that conversation.
 func TestM8ANamedCodexSessionsConversationIsKept(t *testing.T) {
 	home := t.TempDir()
-	codexHome, file := codexHomeWith(t, cutID, recorded(t), "")
+	codexHome, file := codexHomeWith(t, cutID, recordedCut(t), "")
 	if id, _ := CodexSessionOf(home, codexHome, "notes"); id != "" {
 		t.Fatalf("a name never kept: %s", id)
 	}
@@ -177,12 +177,12 @@ func TestM8AStandingSessionOnCodexStartsAsThePodAllows(t *testing.T) {
 		{Pod{}, "", "does not say its entry's effective mode"},
 	}
 	for _, c := range cases {
-		mode, err := SessionMode(Codex, "work-codex", c.p)
+		mode, err := StandingMode(Codex, "work-codex", c.p)
 		if mode != c.mode || (c.says == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%+v: %q %v", c.p, mode, err)
 		}
 	}
-	if mode, err := SessionMode(Claude, "work", Pod{Effective: AutoMode, DenyRules: true}); mode != AutoMode || err != nil {
+	if mode, err := StandingMode(Claude, "work", Pod{Effective: AutoMode, DenyRules: true}); mode != AutoMode || err != nil {
 		t.Errorf("the first harness: %q %v", mode, err)
 	}
 	if err := Refused(Codex, Standing); err != nil {
