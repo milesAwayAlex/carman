@@ -81,6 +81,15 @@ func (f *fakeLog) Last(context.Context, string, int) ([]dispatch.Record, error) 
 	return f.recs[len(f.recs)-1:], nil
 }
 
+func (f *fakeLog) Event(_ context.Context, id string) (dispatch.Record, bool, error) {
+	for _, r := range f.recs {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return dispatch.Record{}, false, nil
+}
+
 func (f *fakeLog) Before(_ context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error) {
 	var out []dispatch.Record
 	for i := len(f.recs) - 1; i >= 0 && len(out) < n; i-- {
@@ -154,9 +163,10 @@ func TestR10Notices(t *testing.T) {
 	if err != nil || p.Env["TASK_TITLE"] != "agent-z did not run" {
 		t.Errorf("payload %+v, %v", p, err)
 	}
-	// A notice outlasts the egress proxy's restart: its task is tried again
-	// three times, a minute or more apart, and the dispatcher takes it.
-	if s := f.submitted[0]; s.Retries != 3 || s.RetryAfter < time.Minute || s.Check() != nil {
+	// A notice outlasts an outage of the way to the owner: its task is
+	// tried again five times, the wait doubling from a minute or more, and
+	// the dispatcher takes it (ADR new-lost-notice).
+	if s := f.submitted[0]; s.Retries != 5 || s.RetryAfter < time.Minute || !s.RetryDoubles || s.Check() != nil {
 		t.Errorf("the notice's task is tried again %d times, %s apart: %v", s.Retries, s.RetryAfter, s.Check())
 	}
 }
@@ -695,7 +705,8 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		kube.TypeRunMissed:      kube.RunMissed{CronJob: id, Schedule: huge, TimeZone: huge, Tick: at, Grace: huge},
 		dispatch.TypeNotStarted: dispatch.Transition{Attempt: id, StartBy: &at},
 		dispatch.TypeOverran:    dispatch.Transition{Attempt: id + "#3"},
-		dispatch.TypeFailed:     nil, // a notice's own failure is logged, not told
+		dispatch.TypeFailed:     nil, // a notice's own failure is recorded, and told in the next (unsent.go)
+		dispatch.TypeDone:       nil, // a notice's own end, taken in by unsent.go
 		dispatch.TypeMissed:     dispatch.Transition{Tick: &at, Skipped: 1 << 30},
 		TypeMessage:             map[string]any{"id": id, "from": "session/" + id, "agent": huge, "name": huge, "to": "owner", "body": huge},
 		TypeModelSwitched:       map[string]any{"session": id, "name": huge, "agent": huge, "from": huge, "to": huge, "words": huge, "default": true, "tell": true, "at": at},
@@ -844,8 +855,9 @@ func (e *explained) Explain(context.Context, string) (dispatch.TaskStatus, error
 
 // TestR10_ANoticeThatDidNotGoOutIsLoggedOnce: a notice's failed attempt is
 // a warning, since its task may be tried again; the notice is logged as not
-// gone out once its task ends failed (not again after an overrun, logged
-// as such). Neither is a notice, nor is another task's end.
+// gone out once its task ends failed, after an overrun too, and recorded
+// (notice.failed, ADR new-lost-notice). Neither is a notice, nor is another
+// task's end.
 func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeLog{}
@@ -867,13 +879,20 @@ func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 		switch {
 		case strings.Contains(line, "level=WARN") && strings.Contains(line, `msg="a notice's attempt failed"`):
 			warned++
-		case strings.Contains(line, "level=ERROR") && strings.Contains(line, `msg="a notice did not go out"`) && strings.Contains(line, "task=notice/e1"):
+		case strings.Contains(line, "level=ERROR") && strings.Contains(line, `msg="a notice did not go out"`) &&
+			(strings.Contains(line, "task=notice/e1") || strings.Contains(line, "task=notice/e2")):
 			failed++
 		case strings.Contains(line, "level=ERROR"):
 			t.Errorf("logged %s", line)
 		}
 	}
-	if warned != 2 || failed != 1 || len(f.withheld()) != 0 || len(f.submitted) != 0 {
+	recorded := 0
+	for _, r := range f.recs {
+		if r.Type == TypeFailed {
+			recorded++
+		}
+	}
+	if warned != 2 || failed != 2 || recorded != 2 || len(f.withheld()) != 0 || len(f.submitted) != 0 {
 		t.Errorf("%d attempts warned of, %d notices logged as not gone out, %d notices; log:\n%s", warned, failed, len(f.withheld()), out.String())
 	}
 }

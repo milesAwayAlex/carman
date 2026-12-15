@@ -305,7 +305,11 @@ Built so far:
   0096, proposed), unless the owner names them in
   `dispatcher.noticeReaders` (empty as shipped): those read the words of
   every notice to him and of every message sent to him (ADR
-  0134, proposed; not Slack itself). In a conversation of its that the owner resumed, the
+  0134, proposed; not Slack itself). A notice task's attempt is bounded
+  within its Job's deadline and tried again for about an hour, its wait
+  doubling; one that still fails is `notice.failed` (`failed` in the
+  list) and named in the next notice that goes, or one of its own after
+  15 minutes, and never sent again (ADR new-lost-notice, proposed). In a conversation of its that the owner resumed, the
   dreamer records his answers as his word (`cmem note --human`), memory
   asking the dispatcher, with the pod's own token, who opened that
   conversation; refused in a scheduled run or a run for a message (ADR
