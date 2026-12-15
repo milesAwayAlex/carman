@@ -24,9 +24,11 @@
 #             in the answer, and Codex's count of the turn's use is the
 #             stand-in's (no model; TRIAL_MODEL not needed)
 #   compare   Codex asks the plan's backend through the installation's meter
-#             for trials and the stand-in, and their shapes are set side by
-#             side: not yet, until the meter for trials knows the second
-#             provider (slice A5)
+#             for trials (TRIAL_MODEL; it knows the second provider where the
+#             installation has egress.codex on, ADR 0148, slice A5) and the
+#             stand-in, and their shapes are set side by side, as for the
+#             first harness (dispatcher stand-in compare --harness codex);
+#             without TRIAL_MODEL it is not run, and says why (n/a)
 #
 # It ends 0 when every part passes, 1 when one fails, and 3 (not yet) when
 # none fails and one is not built.
@@ -88,11 +90,25 @@ if [ "$harness" = codex ]; then
     # The parts, each with its state; the pod goes whatever they come to.
     turn=pass
     "${kube[@]}" exec "${pre}compare" -- dispatcher ready -- dispatcher stand-in try --harness codex --stand-in "http://${pre}model:8080" || turn=fail
+    compare=n/a status=0
+    if [ -n "$api" ]; then
+        # The plan's backend as the installation's meter for trials passes
+        # it (counted there as trial/NAME/compare), and the stand-in.
+        "${kube[@]}" exec "${pre}compare" -- dispatcher stand-in compare --harness codex --api "$api" --stand-in "http://${pre}model:8080" || status=$?
+        compare=pass
+        [ "$status" -eq 0 ] || compare=fail
+    fi
     "${kube[@]}" delete pod "${pre}compare" --wait=false >/dev/null
     harness_part turn "$turn"
-    harness_part compare 'not yet' 'the meter for trials does not know the second provider: A5'
+    if [ "$compare" = n/a ]; then
+        harness_part compare n/a "skipped: no TRIAL_MODEL, the installation's meter for trials, to ask the plan's backend through"
+    else
+        harness_part compare "$compare"
+    fi
     [ "$turn" = pass ] || die "a real Codex did not complete a scripted turn against the stand-in (above); the trial $name is left up: scripts/trial.sh $context down"
-    echo "a real Codex completed a scripted turn against the stand-in, in the trial $name; its comparison with the backend is not yet. Take it down with: scripts/trial.sh $context down"
+    [ "$status" -ne 4 ] || die "the stand-in says something the plan's backend does not (above); change cmd/dispatcher/standin_responses.go to the backend's shape"
+    [ "$status" -eq 0 ] || die "the plan's backend and the stand-in could not be compared (above)"
+    echo "a real Codex completed a scripted turn against the stand-in, in the trial $name$([ "$compare" = n/a ] || echo ", and the stand-in's answers are the plan's backend's in shape"). Take it down with: scripts/trial.sh $context down"
     harness_end
     exit 0
 fi

@@ -90,7 +90,7 @@ case "$which" in both) harnesses=(claude codex) ;; *) harnesses=("$which") ;; es
 # trial rather than standing it up).
 matrix_default='
 both  | check-stand-in.sh CONTEXT                 | TRIAL_AGENT_BASE TRIAL_MODEL |
-both  | check-trial-proxy.sh CONTEXT              |                              |
+both  | check-trial-proxy.sh CONTEXT              | TRIAL_AGENT_BASE             |
 both  | check-proxy-reach.sh CONTEXT              | TRIAL_AGENT_BASE             |
 both  | check-skills.sh CONTEXT                   | TRIAL_AGENT_BASE TRIAL_MODEL |
 both  | check-trial-messages.sh CONTEXT           | TRIAL_AGENT_BASE             |

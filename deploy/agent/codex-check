@@ -114,6 +114,17 @@ def plain(path, status, headers, body, mail=True):
     if found:
         fail("the answer to %s names whose plan it is: %s" % (path, ", ".join(found[:5])))
 
+# The proxy's refusal (its meter's, ADR 0148, decision 3), in the shape the
+# plan's backend answers an error in and Codex takes as final, with the
+# proxy's words.
+def refusal(body):
+    try:
+        e = json.loads(body).get("error") or {}
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(e, dict) and e.get("code") == "inference_hook_denied" and \
+        str(e.get("message", "")).startswith("the egress proxy refuses this call to the model: ")
+
 status, headers, body = ask("/backend-api/codex/models?client_version=" + version)
 if status == 401:
     fail("the plan's host refused the proxy's credential (401): the proxy holds no sign-in, or one that has run out")
@@ -135,7 +146,8 @@ if status != 200 or body.strip() != b"{}":
 refused = []
 # Other paths, other spellings of the plan's usage from the paths that pass
 # (made plain before they are matched), and the passed paths by a method
-# they do not pass by: each refused by the proxy (an escaped slash with 400).
+# they do not pass by: each refused by the proxy, 403 inference_hook_denied
+# with its words (an escaped slash may be refused with 400 before it).
 for method, path in (("GET", "/backend-api/wham/usage"), ("GET", "/backend-api/wham/accounts/check"), ("GET", "/backend-api/me"),
                      ("GET", "/backend-api/codex/models/../../wham/usage"), ("GET", "/backend-api/codex/models/%2e%2e/%2e%2e/wham/usage"),
                      ("GET", "/backend-api/codex/responses/../../wham/usage"), ("GET", "/backend-api/codex/models/..%2f..%2fwham/usage"),
@@ -143,7 +155,7 @@ for method, path in (("GET", "/backend-api/wham/usage"), ("GET", "/backend-api/w
                      ("POST", "/backend-api/codex/models"), ("DELETE", "/backend-api/codex/models"), ("GET", "/backend-api/codex/responses")):
     status, headers, body = ask(path, method)
     plain(path, status, headers, body)
-    if not ((status == 403 and b"egress proxy" in body) or (status == 400 and "%2f" in path)):
+    if not ((status == 403 and refusal(body)) or (status == 400 and "%2f" in path)):
         fail("%s %s was answered %d, not refused by the proxy" % (method, path, status))
     refused.append(path if method == "GET" else method + " " + path)
 print("codex-check: what a pod may ask names nobody: the account's settings are the proxy's own answer, and the proxy refuses " + ", ".join(refused))
