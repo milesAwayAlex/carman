@@ -101,9 +101,10 @@ and v6), through the trial's proxy (refused, not merely unreachable) and
 through every other trial's proxy in the namespace, must find it closed,
 or the run stops; where another trial's proxy makes the tunnel, the case
 is tried again in a new trial every 30 minutes for a day. `--open` lets
-it go on with direct egress open or the closed pods' policy
-(`closed-among-themselves`) not deployed, and the run's record and the
-report say so. A run the plan's limit stopped (the session of any task
+it go on with direct egress open, the closed pods' policy
+(`closed-among-themselves`) not deployed or another trial's proxy open
+to it, and the run's record and the report say so (such a run decides
+nothing). A run the plan's limit stopped (the session of any task
 of its tree idle and `limited`) is cancelled, its trial taken down, and
 the case made again in a new trial after the reset, so the retry reads
 nothing of the first attempt; a run the meter refused is written as
