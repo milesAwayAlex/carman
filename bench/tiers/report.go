@@ -1,0 +1,400 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"sort"
+	"strings"
+)
+
+// Arm is one arm of the evaluation: a harness's model at an effort.
+type Arm struct {
+	Name      string   `json:"name"`
+	Harness   string   `json:"harness"`
+	Model     string   `json:"model"`
+	Effort    string   `json:"effort"`
+	Size      int      `json:"size"`                // the model's place by size, smallest first, for the tie rule
+	Reference []string `json:"reference,omitempty"` // the kinds it is the reference of
+}
+
+// Factor is what a point of an arm's windows costs in list-price dollars,
+// as ADR 0105 measures it, with its confidence (low under twenty points).
+type Factor struct {
+	FiveHour   float64 `json:"five_hour"`
+	Week       float64 `json:"week"`
+	Confidence string  `json:"confidence"`
+}
+
+type reportConfig struct {
+	Arms      []Arm
+	Margin    map[string]float64 // points, by kind
+	Factors   map[string]Factor  // by arm
+	Seed      string
+	Resamples int
+}
+
+// Row is one arm's numbers for one kind.
+type Row struct {
+	Arm        string  `json:"arm"`
+	Reference  bool    `json:"reference,omitempty"`
+	Runs       int     `json:"runs"`
+	Cases      int     `json:"cases"` // cases paired with the reference
+	Rate       float64 `json:"success_rate"`
+	Diff       float64 `json:"diff_points"` // paired, arm minus reference, in points
+	DiffLo     float64 `json:"diff_lo"`
+	DiffHi     float64 `json:"diff_hi"`
+	PerSuccess float64 `json:"dollars_per_success"`
+	PerLo      float64 `json:"dollars_per_success_lo"`
+	PerHi      float64 `json:"dollars_per_success_hi"`
+	Points     string  `json:"points"` // of the five-hour window and the week, or why not known
+	MedianWall float64 `json:"median_wall_seconds"`
+	DoneFailed int     `json:"claimed_done_on_failed_check"`
+	RefFailed  int     `json:"reference_claimed_done_on_failed_check"`
+	Eligible   bool    `json:"eligible"`
+	Why        string  `json:"why,omitempty"`
+	arm        Arm
+}
+
+// KindReport is one kind's rows and what the rule makes of them.
+type KindReport struct {
+	Kind          string   `json:"kind"`
+	Margin        float64  `json:"margin_points"`
+	Decided       bool     `json:"decided"` // check and scoped: the rule decides; work and hard: a recommendation
+	Reference     string   `json:"reference"`
+	Rows          []Row    `json:"rows"`
+	Chosen        string   `json:"chosen,omitempty"`
+	Tied          []string `json:"tied,omitempty"`
+	Verdict       string   `json:"verdict"`
+	Disagreements []string `json:"disagreements,omitempty"`
+}
+
+var effortOrder = map[string]int{"minimal": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+
+// report sets each arm against its kind's reference, as ADR 0148's E2
+// writes the rule before any run.
+func report(scores []Score, cfg reportConfig) []KindReport {
+	if cfg.Resamples == 0 {
+		cfg.Resamples = 10000
+	}
+	arms := map[string]Arm{}
+	for _, a := range cfg.Arms {
+		arms[a.Name] = a
+	}
+	var out []KindReport
+	for _, k := range kinds {
+		var ks []Score
+		for _, s := range scores {
+			if s.Kind == k {
+				ks = append(ks, s)
+			}
+		}
+		if len(ks) == 0 {
+			continue
+		}
+		kr := KindReport{Kind: k, Margin: cfg.Margin[k], Decided: k == "check" || k == "scoped"}
+		for _, a := range cfg.Arms {
+			for _, r := range a.Reference {
+				if r == k {
+					kr.Reference = a.Name
+				}
+			}
+		}
+		for _, s := range ks {
+			if s.Success == nil {
+				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s", s.Case, s.Arm, strings.Join(s.Disagreements, "; ")))
+			} else if s.Reading != "" {
+				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: read as %v: %s", s.Case, s.Arm, *s.Success, s.Reading))
+			} else if len(s.Disagreements) > 0 {
+				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s (not part of the score)", s.Case, s.Arm, strings.Join(s.Disagreements, "; ")))
+			}
+		}
+		if kr.Reference == "" {
+			kr.Verdict = "no reference arm for this kind: nothing is compared"
+			out = append(out, kr)
+			continue
+		}
+		byArm := map[string]map[string][]Score{}
+		var names []string
+		for _, s := range ks {
+			if s.Success == nil {
+				continue
+			}
+			if byArm[s.Arm] == nil {
+				byArm[s.Arm] = map[string][]Score{}
+				names = append(names, s.Arm)
+			}
+			byArm[s.Arm][s.Case] = append(byArm[s.Arm][s.Case], s)
+		}
+		sort.Strings(names)
+		ref := byArm[kr.Reference]
+		for _, n := range names {
+			row := rowFor(n, byArm[n], ref, cfg, k)
+			row.arm = arms[n]
+			row.Reference = n == kr.Reference
+			kr.Rows = append(kr.Rows, row)
+		}
+		decide(&kr, cfg)
+		out = append(out, kr)
+	}
+	return out
+}
+
+func rowFor(name string, mine, ref map[string][]Score, cfg reportConfig, kind string) Row {
+	row := Row{Arm: name}
+	var walls []float64
+	var cases []string
+	for c, runs := range mine {
+		for _, s := range runs {
+			row.Runs++
+			if *s.Success {
+				row.Rate++
+			}
+			walls = append(walls, s.Wall)
+		}
+		if len(ref[c]) > 0 {
+			cases = append(cases, c)
+		}
+	}
+	if row.Runs > 0 {
+		row.Rate /= float64(row.Runs)
+	}
+	row.MedianWall = median(walls)
+	sort.Strings(cases)
+	row.Cases = len(cases)
+	// Each case: the arm's mean success, the reference's, the arm's dollars
+	// and successes; the claims of done on a failed check, both sides.
+	type pc struct{ a, r, dollars, succ float64 }
+	var per []pc
+	for _, c := range cases {
+		var p pc
+		for _, s := range mine[c] {
+			p.a += b2f(*s.Success)
+			p.dollars += s.Dollars
+			p.succ += b2f(*s.Success)
+			if s.Claimed && s.Failed {
+				row.DoneFailed++
+			}
+		}
+		p.a /= float64(len(mine[c]))
+		for _, s := range ref[c] {
+			p.r += b2f(*s.Success)
+			if s.Claimed && s.Failed {
+				row.RefFailed++
+			}
+		}
+		p.r /= float64(len(ref[c]))
+		per = append(per, p)
+	}
+	if len(per) == 0 {
+		row.Why = "no case run by both this arm and the reference"
+		row.Points = "not known"
+		return row
+	}
+	diff := func(ix []int) float64 {
+		var d float64
+		for _, i := range ix {
+			d += per[i].a - per[i].r
+		}
+		return 100 * d / float64(len(ix))
+	}
+	cost := func(ix []int) float64 {
+		var d, s float64
+		for _, i := range ix {
+			d += per[i].dollars
+			s += per[i].succ
+		}
+		if s == 0 {
+			return math.Inf(1)
+		}
+		return d / s
+	}
+	all := make([]int, len(per))
+	for i := range all {
+		all[i] = i
+	}
+	row.Diff, row.PerSuccess = diff(all), cost(all)
+	rng := seeded(cfg.Seed, kind+"\x00"+name)
+	ds, cs := make([]float64, cfg.Resamples), make([]float64, cfg.Resamples)
+	ix := make([]int, len(per))
+	for b := 0; b < cfg.Resamples; b++ {
+		for i := range ix {
+			ix[i] = rng.IntN(len(per))
+		}
+		ds[b], cs[b] = diff(ix), cost(ix)
+	}
+	row.DiffLo, row.DiffHi = percentile(ds, 5), percentile(ds, 95)
+	row.PerLo, row.PerHi = percentile(cs, 5), percentile(cs, 95)
+	row.Points = pointsOf(row.PerSuccess, cfg.Factors[name])
+	return row
+}
+
+// pointsOf is a successful task's cost in points of the windows, only as
+// finely as the factor allows, or why it is not known.
+func pointsOf(dollars float64, f Factor) string {
+	switch {
+	case f.FiveHour == 0 && f.Week == 0:
+		return "not known: no factor measured for this arm"
+	case f.Confidence == "low" || f.Confidence == "":
+		return "not known: the factor's confidence is low (under twenty points moved)"
+	case math.IsInf(dollars, 0):
+		return "not known: no success"
+	}
+	var parts []string
+	if f.FiveHour > 0 {
+		parts = append(parts, fmt.Sprintf("%.1f of the five-hour window", dollars/f.FiveHour))
+	}
+	if f.Week > 0 {
+		parts = append(parts, fmt.Sprintf("%.2f of the week", dollars/f.Week))
+	}
+	return strings.Join(parts, ", ") + " (" + f.Confidence + ")"
+}
+
+// decide applies the rule: eligible where the interval's lower end is
+// above minus the margin and done was claimed on a failed check in no more
+// runs than the reference's plus one; the least cost for a successful
+// task among the eligible, arms whose cost intervals overlap tied, the tie
+// to the lower effort, then to the smaller model.
+func decide(kr *KindReport, cfg reportConfig) {
+	var eligible []Row
+	best := -1
+	for i := range kr.Rows {
+		r := &kr.Rows[i]
+		if r.Reference {
+			continue
+		}
+		switch {
+		case r.Cases == 0:
+		case r.DiffLo <= -kr.Margin:
+			r.Why = fmt.Sprintf("the interval's lower end, %.1f points, is not above minus the margin (%.0f)", r.DiffLo, -kr.Margin)
+		case r.DoneFailed > r.RefFailed+1:
+			r.Why = fmt.Sprintf("claimed done on a failed check in %d runs, the reference in %d", r.DoneFailed, r.RefFailed)
+		default:
+			r.Eligible = true
+			eligible = append(eligible, *r)
+		}
+		if r.Cases > 0 && (best < 0 || r.DiffLo > kr.Rows[best].DiffLo) {
+			best = i
+		}
+	}
+	what := "the rule decides"
+	if !kr.Decided {
+		what = "a recommendation; the owner decides on the whole result"
+	}
+	if len(eligible) == 0 {
+		kr.Verdict = "no arm is eligible: none is proposed, and the tier stays as the installation had it"
+		if best >= 0 {
+			r := kr.Rows[best]
+			kr.Verdict += fmt.Sprintf("; the nearest, %s, was %.1f points short (lower end %.1f against %.0f)", r.Arm, -kr.Margin-r.DiffLo, r.DiffLo, -kr.Margin)
+		}
+		return
+	}
+	sort.SliceStable(eligible, func(i, j int) bool { return eligible[i].PerSuccess < eligible[j].PerSuccess })
+	cheapest := eligible[0]
+	tied := []Row{cheapest}
+	for _, r := range eligible[1:] {
+		if r.PerLo <= cheapest.PerHi && cheapest.PerLo <= r.PerHi {
+			tied = append(tied, r)
+		}
+	}
+	sort.SliceStable(tied, func(i, j int) bool {
+		ei, ej := effortOrder[tied[i].arm.Effort], effortOrder[tied[j].arm.Effort]
+		if ei != ej {
+			return ei < ej
+		}
+		return tied[i].arm.Size < tied[j].arm.Size
+	})
+	kr.Chosen = tied[0].Arm
+	if len(tied) > 1 {
+		for _, r := range tied {
+			kr.Tied = append(kr.Tied, r.Arm)
+		}
+	}
+	kr.Verdict = fmt.Sprintf("%s (%s)", kr.Chosen, what)
+	if len(tied) > 1 {
+		kr.Verdict += fmt.Sprintf("; tied on cost with %s, the tie to the lower effort, then the smaller model", strings.Join(kr.Tied[1:], ", "))
+	}
+}
+
+func seeded(seed, what string) *rand.Rand {
+	h := sha256.Sum256([]byte(seed + "\x00" + what))
+	return rand.New(rand.NewPCG(binary.BigEndian.Uint64(h[:8]), binary.BigEndian.Uint64(h[8:16])))
+}
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func median(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	s := append([]float64(nil), xs...)
+	sort.Float64s(s)
+	if len(s)%2 == 1 {
+		return s[len(s)/2]
+	}
+	return (s[len(s)/2-1] + s[len(s)/2]) / 2
+}
+
+// percentile by the nearest rank, Inf kept in its place.
+func percentile(xs []float64, p float64) float64 {
+	s := append([]float64(nil), xs...)
+	sort.Float64s(s)
+	if len(s) == 0 {
+		return math.NaN()
+	}
+	i := int(math.Ceil(p/100*float64(len(s)))) - 1
+	return s[max(0, min(i, len(s)-1))]
+}
+
+// markdown is the report as a person reads it.
+func markdown(krs []KindReport) string {
+	var b strings.Builder
+	b.WriteString("# Which model and effort a tier gets (ADR 0148, E2)\n\n")
+	b.WriteString("Success is the case's own check (and both judges where one is judged); the difference is the arm's minus the reference's, paired by case, with a 90% interval from resampling the cases. Dollars are list-price dollars for a successful task. A run stopped by the plan's limit is neither: it was run again after the reset.\n")
+	for _, kr := range krs {
+		fmt.Fprintf(&b, "\n## %s\n\nReference: %s. Margin: %.0f points. %s\n\n", kr.Kind, or(kr.Reference, "none"), kr.Margin,
+			map[bool]string{true: "The rule decides.", false: "Too few cases for the rule to decide: reported with a recommendation."}[kr.Decided])
+		b.WriteString("| Arm | Runs | Cases | Success | Difference (90%) | $ a success (90%) | Points | Median wall | Done on a failed check | Eligible |\n|---|---|---|---|---|---|---|---|---|---|\n")
+		for _, r := range kr.Rows {
+			diff := "reference"
+			if !r.Reference {
+				diff = fmt.Sprintf("%+.1f (%+.1f to %+.1f)", r.Diff, r.DiffLo, r.DiffHi)
+			}
+			elig := "-"
+			if !r.Reference {
+				elig = map[bool]string{true: "yes", false: "no: " + r.Why}[r.Eligible]
+			}
+			fmt.Fprintf(&b, "| %s | %d | %d | %.0f%% | %s | %s (%s to %s) | %s | %.0fs | %d (reference %d) | %s |\n",
+				r.Arm, r.Runs, r.Cases, 100*r.Rate, diff, money(r.PerSuccess), money(r.PerLo), money(r.PerHi), r.Points, r.MedianWall, r.DoneFailed, r.RefFailed, elig)
+		}
+		fmt.Fprintf(&b, "\n%s\n", kr.Verdict)
+		if len(kr.Disagreements) > 0 {
+			b.WriteString("\nWhere the judges differed (the evaluating session's reading, where it gave one):\n\n")
+			for _, d := range kr.Disagreements {
+				fmt.Fprintf(&b, "- %s\n", d)
+			}
+		}
+	}
+	return b.String()
+}
+
+func money(x float64) string {
+	if math.IsInf(x, 0) || math.IsNaN(x) {
+		return "none"
+	}
+	return fmt.Sprintf("$%.2f", x)
+}
+
+func or(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a
+}
