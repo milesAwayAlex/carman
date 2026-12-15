@@ -265,7 +265,7 @@ build_agent_image() {
         cp "$work/build/codex/codex" "$work/build/codex/codex-code-mode-host" "$dir/bin/"
         cp "$work/build/codex/codex-resources/bwrap" "$dir/bin/codex-resources/bwrap"
         for f in codex-trial codex-hook-record codex-seccomp; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
-        cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md deploy/codex-trial/seccomp-default "$dir/lib/codex-trial/"
+        cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md deploy/codex-trial/seccomp-default adapters/codex/hooks.json "$dir/lib/codex-trial/"
     fi
     cp -R "$src/routines" "$dir/routines"
     printf 'FROM %s\nCOPY bin/ /usr/local/bin/\nCOPY lib/ /usr/local/lib/\nCOPY routines/ /routines/\n' "$TRIAL_AGENT_BASE" > "$dir/Dockerfile"

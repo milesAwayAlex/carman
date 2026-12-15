@@ -182,6 +182,10 @@ For harnesses (what puts memory in front of an agent without it asking):
         keeps 10,000 characters per hook, so the index is cut to that; to give
         a session more, list the hook N times at session start as --part 1 to
         --part N and set CMEM_INDEX_PARTS=N.
+  cmem hook codex
+        The same for Codex (adapters/codex). The index is one text, as long
+        as CMEM_INDEX_PARTS parts; a failed command is told from its output
+        at PostToolUse; a reply memory bears on goes on as a blocked Stop.
 
 Service:
   cmem serve [--listen ADDR] [--library DIR]

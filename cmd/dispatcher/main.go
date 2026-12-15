@@ -7,7 +7,7 @@
 //	dispatcher status [ID]                what runs, what waits and why, the last runs
 //	dispatcher log [--after N] [--type T] [--limit N] [--last N]
 //	dispatcher notices [--last N] [--json]   the notices to the owner: who raised each and why
-//	dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE TEXT   record a call of notify-owner
+//	dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] [--way W] [--first-failed WHY] TITLE TEXT   record a call of notify-owner
 //	dispatcher dump > FILE                the database, as SQL that psql restores
 //	HARNESS | dispatcher reading [--model M] [--every HOURS]   record a model's standing from a harness's stream-json
 //	dispatcher reading --due              the models of USAGE_MODELS (MODEL=HOURS,...) to read this hour
@@ -110,8 +110,9 @@ dispatcher log [--after N] [--type T] [--limit N] [--last N]
 dispatcher notices [--last N] [--json]    the notices to the owner, the latest last: those the dispatcher sent or
                                           withheld, with who or what raised each and why, and the calls of the
                                           installation's notify-owner that agents and jobs made themselves
-dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE TEXT
-                                          record a call of notify-owner (the image's wrapper of it does, after it ran)
+dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] [--way W] [--first-failed WHY] TITLE TEXT
+                                          record a call of notify-owner (the image's wrapper of it does, after it ran),
+                                          with the way it says it sent it and why its first way failed
 dispatcher notice --maker [--urgency U] [--importance I] [--link URL] TITLE TEXT
                                           before notify-owner runs (its wrapper asks): from a session of a task
                                           another session made, send it to that session instead and say so

@@ -155,7 +155,12 @@ of its own, the event that made it send it (`because` on the message);
 and a call of the installation's `notify-owner` that an agent or a job
 makes itself as `notice.called`, recorded by the image's wrapper of that
 command after it ran, by the caller's token, failing open; what the
-caller says in it is its claim. Before it runs the command, the wrapper
+caller says in it is its claim. The dispatcher's own notice task's call
+is recorded so too, beside its `notice.sent`, and each record says the
+way the command says it sent the notice and why its first way failed
+(`way`, `first_failed`: the command writes them to the file
+`NOTIFY_OWNER_RESULT` names), so a fallback is seen in the log and in
+`dispatcher notices`. Before it runs the command, the wrapper
 asks the dispatcher whether a maker takes the notice (`dispatcher notice
 --maker`, `/v1/notices/maker`; ADR 0138): from a pod made
 for a session of a task another session made (the session the pod
@@ -492,7 +497,11 @@ namespace refuses it, and its own rules do not hold it, which is why the
 destination's rules, not the stranger's, are what closes the
 installation. Every pod that is a client waits once at its start
 (`dispatcher ready`) until the dispatcher, the memory and the proxy
-answer.
+answer. The proxy waits out a slow way out rather than refusing it: 30
+seconds for a host outside to take a connection, and for its name to be
+found, by that name alone and not first under each of the pod's search
+domains (the meter's own connections likewise); a client's own timeouts
+still bound each request.
 
 ### A trial's own proxy and meter (ADR 0068, proposed)
 
@@ -580,7 +589,8 @@ before the token runs out.
 ### Two harnesses at parity (ADR 0148, proposed)
 
 A design and a plan of slices; slices A1 and A2 (the matrix's runner)
-are built (below). The harness is a property
+are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
+hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
 rung, a queue item, `dispatcher task create --tier`) takes Codex with no
@@ -681,7 +691,11 @@ a routine's prompt says so. What happens outside enters two ways. A
 watch (`dispatcher.watches`) is a job with no model on the dispatcher's
 schedule: `dispatcher source` asks a URL or runs a command, keeps what a
 filter keeps and tells the dispatcher its digest; the dispatcher records
-`watch.changed` when the digest differs from the last it remembers. A
+`watch.changed` when the digest differs from the last it remembers. Its
+`timeout` (2m unless said, at most 20m) bounds the look, and its Job and
+task are sized to it, so a large page on a slow way out is held by
+naming a longer one; a look its timeout cut says how much of the answer
+came and how fast. A
 hook (`dispatcher.hooks`) is a door at `/v1/hooks/NAME`, where a call is
 recorded as `hook.received` only when its body is signed with the hook's
 secret. Neither keeps the source's text: a value from outside is kept,
@@ -2136,6 +2150,23 @@ that gap (ADR 0016):
 | `PostToolUseFailure` | Flashback on the command and its error |
 | `Stop` | Flashback on the agent's own reply. If memory has something close, the turn continues once so the agent can revise before the user reads it |
 
+`cmem hook codex` does the same on Codex's events (ADR 0148, decision 6;
+`adapters/codex`). Codex hands a hook the same fields, and differs in
+three places: it keeps all of what a hook adds when the hook's entry says
+`"additionalContextLimit": 0`, so the index is one text, as long as the
+parts would be together; it has no event for a failed tool call and hands
+`PostToolUse` the shell's output with no exit code, so a failure is told
+from the words programs print for one and searched with the command and
+those lines; and it takes no added context at `Stop`, so the reply is
+held by a blocked `Stop`, whose reason Codex makes the next prompt of the
+same turn, headless too, once (`stop_hook_active`). The binary builds
+that output itself, as it does every hook's, and never blocks a `Stop` a
+second time whatever the service answers. The fields of the input and
+the shape of each event's output are the harness seam's
+(`internal/harness`, `hook.go`). A real turn of the pinned
+release has each moment in the conversation Codex keeps
+(`deploy/codex-trial`'s `cmem-hook` run, `scripts/check-codex-hook.sh`).
+
 The `Stop` trigger exists because of a real case: an agent recommended a
 practice that had already failed for its user, and only the user remembered.
 The user's question shared almost no words with the lesson; the agent's
@@ -2173,7 +2204,8 @@ which are the weakest parts. Three things are meant to keep that manageable:
 
 - Listing episodes for the dreamer.
 - Picking up hand-added notes without a restart.
-- Adapters for a second harness (M8).
+- The second harness's adapter on a person's own machine as a place (ADR
+  0148, slice C9); its hook is built (`adapters/codex`).
 
 ### Roles around the store
 

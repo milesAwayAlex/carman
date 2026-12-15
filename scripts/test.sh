@@ -149,8 +149,10 @@ grep -q 'dispatcher send --kind routine-questions owner -' deploy/agent/run-rout
 # notify-owner as the image hands it on (R10): the installation's command
 # runs, and its exit code is the one returned; the call is then recorded
 # through the dispatcher's client, with that exit code, the backup job by
-# its role's token. A record that fails holds back nothing; the
-# dispatcher's own notice task, a dry run and help record nothing.
+# its role's token. A record that fails holds back nothing; a dry run
+# and help record nothing. The dispatcher's own notice task is recorded
+# too, never taken to a maker, and the way the command says it sent a
+# notice, and why its first way failed, are in the record.
 fake="$(mktemp -d)"
 printf '#!/bin/sh\necho "$@" > "%s/real"\nexit 3\n' "$fake" > "$fake/real-notify" && chmod +x "$fake/real-notify"
 # The stand-in of the dispatcher's client: asked first whether a maker
@@ -167,7 +169,14 @@ rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_DISPATCHER_EXIT=1 || rc=$?
 [ "$rc" = 3 ] && [ -s "$fake/real" ] && grep -q "not recorded" "$fake/err" ||
     { echo "deploy/agent/notify-owner: a record that fails changes the outcome (exit $rc) or is not said" >&2; rm -rf "$fake"; exit 1; }
 rm -f "$fake/recorded" "$fake/asked"; wrap TASK_ID=notice/message.sent/m1 || true
-[ ! -e "$fake/recorded" ] && [ ! -e "$fake/asked" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice, or taken to a maker" >&2; rm -rf "$fake"; exit 1; }
+[ "$(cat "$fake/recorded" 2>/dev/null)" = " notice --exit 3 --urgency today --importance high A title Some words" ] && [ ! -e "$fake/asked" ] ||
+    { echo "deploy/agent/notify-owner: the dispatcher's own notice task is not recorded, or is taken to a maker: '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
+printf '#!/bin/sh\n[ -n "$NOTIFY_OWNER_RESULT" ] && printf "way=second-bot\\nfirst_failed=HTTP 503 from slack.com: --upstream connect error\\n" > "$NOTIFY_OWNER_RESULT"\necho sent\n' > "$fake/fellback" && chmod +x "$fake/fellback"
+rm -f "$fake/recorded"; rc=0
+out="$(env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/fellback" DISPATCHER_URL=http://dispatcher.invalid TASK_ID=notice/job.ended/j1 deploy/agent/notify-owner --urgency now "A title" "Some words" 2>/dev/null)" || rc=$?
+[ "$rc" = 0 ] && [ "$out" = sent ] &&
+    [ "$(cat "$fake/recorded" 2>/dev/null)" = " notice --exit 0 --way=second-bot --first-failed=HTTP 503 from slack.com: --upstream connect error --urgency now A title Some words" ] ||
+    { echo "deploy/agent/notify-owner: the way a notice went is not recorded: exit $rc, printed '$out', recorded '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
 # A session of a task another session made (ADR 0138): the
 # dispatcher, asked first with the words as given, sends the notice to the
 # maker; the wrapper says so, exits 0, and neither runs the installation's
@@ -750,6 +759,15 @@ if command -v helm >/dev/null; then
     # watched, none of it; what the chart refuses.
     watch=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"b.example.com","key":"b"}]')
+    # A slow way out is waited out (a connect, a lookup), not refused at
+    # Envoy's 5s, and a host outside is looked up by its own name alone,
+    # not first under each of the pod's search domains: each cluster to a
+    # host outside, and both of the filter's and the cluster's DNS cache.
+    slowway="$("${watch[@]}" --show-only templates/egress.yaml)"
+    [ "$(grep -c '^ *connect_timeout: 30s$' <<<"$slowway")" = 3 ] && [ "$(grep -c '^ *dns_query_timeout: 30s$' <<<"$slowway")" = 2 ] &&
+        [ "$(grep -c 'dns_resolver_options: {no_default_search_domain: true}' <<<"$slowway")" = 4 ] &&
+        ! grep -q 'dns_cache_config: {' <<<"$slowway" ||
+        { echo "the proxy gives up on a slow way out at Envoy's defaults, or looks a host up under the pod's search domains" >&2; exit 1; }
     one="$("${watch[@]}" --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1/answers","open":["/v1/models"],"atMost":40,"every":3600,"headers":["x-used-percent"],"usage":["input_tokens","output_tokens"]}]')"
     grep -q 'token_bucket: {max_tokens: 40, tokens_per_fill: 40, fill_interval: 3600s}' <<<"$one" && grep -q 'match: {path_separated_prefix: "/v1/answers", headers: \[{name: ":method", string_match: {exact: POST}}\]}' <<<"$one" &&
         [ "$(grep -c 'request_headers_to_remove: \["accept-encoding"\]' <<<"$one")" = 1 ] ||
@@ -1343,6 +1361,17 @@ if command -v helm >/dev/null; then
     grep -q 'command: \["dispatcher", "ready", "--", "dispatcher", "source"\]' <<<"$job" && ! grep -qE 'CLAUDE_CODE_OAUTH_TOKEN|CMEM_TOKEN|secretKeyRef' <<<"$job" ||
         { echo "a watch's job is not the watch alone: it has a credential, or does not run the watch" >&2; exit 1; }
     "${watched[@]}" --show-only templates/dispatcher.yaml | grep -F '\"class\":\"watch-page\"' >/dev/null || { echo "the chart does not schedule a watch" >&2; exit 1; }
+    # A watch's timeout sizes its Job and its task (a large page on a slow
+    # way out): its look, and room to start and to tell the dispatcher.
+    slow=("${watched[@]/\"url\"/\"timeout\":\"15m\",\"url\"}")
+    slowjob="$("${slow[@]}" --show-only templates/dispatched.yaml | awk '/name: watch-page$/,0')"
+    slowtask="$("${slow[@]}" --show-only templates/dispatcher.yaml | grep -F '\"class\":\"watch-page\"')"
+    grep -q 'activeDeadlineSeconds: 1080$' <<<"$slowjob" && grep -qF '\"timeout\":\"1200s\"' <<<"$slowtask" &&
+        grep -q 'activeDeadlineSeconds: 600$' <<<"$job" ||
+        { echo "a watch's timeout does not size its Job and its task" >&2; exit 1; }
+    for bad in 25m 5ms; do
+        ! "${watched[@]/\"url\"/\"timeout\":\"$bad\",\"url\"}" >/dev/null 2>&1 || { echo "the chart renders a watch with timeout $bad" >&2; exit 1; }
+    done
     if "${watched[@]}" --set-json 'agents=[{"name":"watch-page","routines":["x"]}]' >/dev/null 2>&1; then
         echo "the chart renders an agent named as a watch's job is" >&2
         exit 1
