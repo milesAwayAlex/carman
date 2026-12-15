@@ -586,6 +586,41 @@ CRANE
     else
         skip "warm-harness without an install (AGENT_HARNESS_INSTALL_SECONDS=0): no jq"
     fi
+    # codex-fetch tries a download again whatever its error, a name that did
+    # not resolve included (seen 2026-12-15: curl's --retry takes exit 6 for
+    # final, and the image's build failed); the archives it fetched are kept
+    # (CODEX_FETCH_CACHE) for the next build, and taken from there.
+    home="$(mktemp -d)" && mkdir "$home/bin" "$home/up"
+    sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+    printf 'tag t1\n' > "$home/release"
+    for what in codex codex-code-mode-host bwrap; do
+        printf '#!/bin/sh\necho %s\n' "$what" > "$home/up/$what-x86_64-unknown-linux-musl"
+        tar -czf "$home/up/$what-x86_64-unknown-linux-musl.tar.gz" -C "$home/up" "$what-x86_64-unknown-linux-musl"
+        printf '%s amd64 x86_64-unknown-linux-musl %s\n' "$what" "$(sum "$home/up/$what-x86_64-unknown-linux-musl.tar.gz")" >> "$home/release"
+    done
+    # The stand-in for curl: its first two tries fail as a resolver that
+    # does not answer makes them fail, the rest give the archive asked for.
+    cat > "$home/bin/curl" <<CURL
+#!/bin/sh
+while [ \$# -gt 1 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
+echo "\$1" >> "$home/tries"
+[ "\$(grep -c '' "$home/tries")" -gt "\$(cat "$home/fails")" ] || { echo "curl: (6) Could not resolve host: github.com" >&2; exit 6; }
+cp "$home/up/\${1##*/}" "\$out"
+CURL
+    chmod +x "$home/bin/curl"
+    fetch() { : > "$home/tries"; echo "$1" > "$home/fails"; PATH="$home/bin:$PATH" CODEX_RELEASE="$home/release" CODEX_FETCH_ARCH=amd64 CODEX_FETCH_CACHE="$home/cache" \
+        CODEX_FETCH_WAITS="0 0 0 0 0" deploy/agent/codex-fetch "$2" 2>"$home/err"; }
+    said="$(fetch 2 "$home/a")" && [ "$said" = "$home/a/codex" ] && [ "$("$home/a/codex")" = codex ] &&
+        [ "$("$home/a/codex-resources/bwrap")" = bwrap ] && [ "$(grep -c '' "$home/tries")" = 5 ] &&
+        [ "$(grep -c 'curl exit 6); trying again' "$home/err")" = 2 ] && [ "$(ls "$home/cache" | grep -c '')" = 3 ] ||
+        { echo "codex-fetch does not get through two failures of the resolver, or keep the archives: $said; $(cat "$home/tries" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    said="$(fetch 99 "$home/b")" && [ "$("$home/b/codex-code-mode-host")" = codex-code-mode-host ] && [ ! -s "$home/tries" ] ||
+        { echo "codex-fetch does not take the archives it kept: $said; $(cat "$home/tries" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home/cache"
+    fetch 99 "$home/c" >/dev/null && { echo "codex-fetch succeeds where no download comes" >&2; rm -rf "$home"; exit 1; }
+    [ "$(grep -c '' "$home/tries")" = 6 ] && [ ! -e "$home/c/codex" ] ||
+        { echo "codex-fetch does not give up after its waits, or lays something: $(cat "$home/tries" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home"
     # R2: every settings file agent-env writes loads in the harness the
     # image has, in each kind of start: the harness drops a file with one
     # value it refuses, hooks and permission rules alike (2026-12-15). Its

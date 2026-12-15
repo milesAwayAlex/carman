@@ -124,9 +124,13 @@ if why="$(agent_harness_uninstalled)"; then
     exit 0
 fi
 
+# Each request is tried again on any error, a name that did not resolve
+# included, for about two minutes (1 s, 2 s, ... 64 s apart): the resolver
+# can fail for a while when the line is full.
+retry=(--retry 7 --retry-all-errors --retry-max-time 150)
 # What the channel has now: the file its installer reads.
 case "$channel" in
-stable | latest) version="$(curl -fsS --max-time 30 "$releases/$channel" 2>/dev/null)" ;;
+stable | latest) version="$(curl -fsS --max-time 30 "${retry[@]}" "$releases/$channel" 2>/dev/null)" ;;
 *) version="$channel" ;;
 esac
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { version=""; fail "the $channel channel's version could not be read from $releases"; }
@@ -151,8 +155,10 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work" "$tag_errs"' EXIT
 # What a pod's start runs, in a home of its own.
 mkdir -p "$work/home"
-if ! curl -fsSL --max-time 120 https://claude.ai/install.sh 2>"$work/install.log" |
-    HOME="$work/home" bash -s "$channel" >>"$work/install.log" 2>&1; then
+# The installer is kept in a file first: a try again of a download into a
+# pipe would add to what bash had already been given.
+if ! curl -fsSL --max-time 120 "${retry[@]}" -o "$work/install.sh" https://claude.ai/install.sh 2>"$work/install.log" ||
+    ! HOME="$work/home" bash "$work/install.sh" "$channel" >>"$work/install.log" 2>&1; then
     fail "the harness's installer did not finish: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
 fi
 bin="$(readlink -f "$work/home/.local/bin/claude" 2>/dev/null)"
