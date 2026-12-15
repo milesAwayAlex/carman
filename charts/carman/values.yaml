@@ -352,7 +352,7 @@ dispatcher:
   #       headers: {User-Agent: Mozilla}
   #       keep: '\$[0-9.]+ / 1 hour' # every match is kept; empty keeps all
   #       atLeast: 1000              # fewer kept: the reading fails, and is no change
-  #       timeout: 2m
+  #       timeout: 2m                # the look's bound, at most 20m; its Job and task are sized to it
   watches: []
   # A hook: a door at /v1/hooks/NAME for a source that can call in, where
   # the installation has a way in to the dispatcher's service. A call is
