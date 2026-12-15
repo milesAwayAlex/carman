@@ -25,18 +25,34 @@
 # and TRIAL_AGENT_BASE an image with the harness, the installation's warm
 # image. It spends a little of the account: some tens of requests to the
 # cheapest model.
+#
+# With HARNESS=codex (M8; ADR 0148, slice C2), in parts. A prompt typed into
+# a standing session (parts 1, 2 and 5): the desk's entry names a Codex
+# tier, released from auto mode for it, and its sessions are Codex's TUI,
+# with the skills linked into Codex's home. No model is asked: a trial
+# cannot reach one for Codex until the installation's meter for trials
+# knows Codex (ADR 0148, A5), so the session is the stand-in's, and the
+# prompt, pasted into its window as a person pastes one, scripts a command
+# that reads the skills' files. What is tried is what the platform gives
+# the session: both skills listed to it and their files read in its turn,
+# each in its conversation (whose file the harness seam names). The files
+# and a headless job (B1; a job on Codex is B4's) and a restricted job (C4)
+# are not yet. TRIAL_MODEL is not used.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'the files and a headless job (B1)' \
-    'a prompt typed into a standing session (C2)' \
-    'a restricted job (C4)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-skills: $*" >&2; exit 1; }
 context="${1:-}"
 [ -n "$context" ] || die "say: TRIAL_MODEL=URL TRIAL_AGENT_BASE=IMAGE scripts/check-skills.sh CONTEXT"
-[ -n "${TRIAL_MODEL:-}" ] && [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_MODEL, the installation's listener for trials, and TRIAL_AGENT_BASE, an image with the harness"
+if [ "$HARNESS" = codex ]; then
+    [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an image with the harness"
+    harness_part 'the files and a headless job (B1)' 'not yet'
+    harness_part 'a restricted job (C4)' 'not yet'
+else
+    [ -n "${TRIAL_MODEL:-}" ] && [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_MODEL, the installation's listener for trials, and TRIAL_AGENT_BASE, an image with the harness"
+fi
 name="$(scripts/trial.sh "$context" name)"
 pre="$name-"
 namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
@@ -48,6 +64,25 @@ $1"; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 values="$work/values.yaml" def="$work/definition"
+if [ "$HARNESS" = codex ]; then
+    cat > "$values" <<'YAML'
+backup: {enabled: false}
+tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+agents:
+  - name: desk
+    interactive: true
+    model: work-codex
+    permissionModeFor: {work-codex: bypassPermissions}
+    storage: 1Gi
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 768Mi}
+skills:
+  desk-words:
+    for: [desk]
+YAML
+else
 cat > "$values" <<'YAML'
 backup: {enabled: false}
 agents:
@@ -73,6 +108,7 @@ skills:
 dispatcher:
   maxRunning: 3
 YAML
+fi
 mkdir -p "$def/skills/trial-words" "$def/skills/desk-words"
 cat > "$def/skills/trial-words/SKILL.md" <<'MD'
 ---
@@ -94,7 +130,11 @@ description: The desk's own word in this installation's trial. Use when asked fo
 The desk's word is ZEUGMA.
 MD
 
-TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+if [ "$HARNESS" = codex ]; then
+    TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+else
+    TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+fi
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
 publish() { TRIAL_DEFINITION="$def" CARMAN_VALUES="$values" scripts/trial.sh "$context" deploy definition publish; }
 events() { owner log --type "$1" --last 100; }
@@ -135,6 +175,72 @@ in_pod 'test -e /tmp/agent-session-ready' || die "the pod's sessions were not re
 for _ in $(seq 60); do in_pod 'test -e /etc/agent/skills/all/trial-words__SKILL.md && test -e /etc/agent/skills/own/desk-words__SKILL.md' 2>/dev/null && break; sleep 3; done
 in_pod 'test -e /etc/agent/skills/all/trial-words__SKILL.md && test -e /etc/agent/skills/own/desk-words__SKILL.md' ||
     die "the standing pod's mounts do not have the published skills: $(in_pod 'ls -la /etc/agent/skills/all /etc/agent/skills/own' 2>&1)"
+if [ "$HARNESS" = codex ]; then
+    # The skills' home is Codex's; a skill of the user's own there.
+    skills='${CODEX_HOME:-$HOME/.codex}/skills'
+    in_pod "mkdir -p \"$skills/mine\" && echo \"the user's\" > \"$skills/mine/SKILL.md\""
+    # The conversation of a session as the harness seam names it: its file.
+    conversation() { in_pod 'id="$(cat "$HOME/.config/agent/codex-sessions/'"$1"'" 2>/dev/null)" && [ -n "$id" ] && dispatcher harness conversation "$id"' 2>/dev/null | sed -n 2p; }
+    # A prompt pasted into a session's window as a person pastes one (Codex
+    # takes a newline in a paste as part of the prompt), then sent.
+    pasted() {  # SESSION TEXT
+        printf '%s' "$2" | "${kube[@]}" exec -i "$pod" -- sh -c 't() { "$(cat /tmp/agent-tmux)" -S "/tmp/tmux-$(id -u)/default" "$@"; }
+t load-buffer -b check - && t paste-buffer -p -d -b check -t "main:='"$1"'" && sleep 1 && t send-keys -t "main:='"$1"'" Enter'
+    }
+    # Waits until the session's conversation has every word, and prints its file.
+    holds() {  # SESSION WORD...
+        local session="$1" file="" missing w; shift
+        for _ in $(seq 60); do
+            file="$(conversation "$session")" missing=""
+            if [ -n "$file" ]; then
+                for w in "$@"; do in_pod "grep -qF -- '$w' '$file'" 2>/dev/null || missing="$missing $w"; done
+                [ -n "$missing" ] || { echo "$file"; return 0; }
+            fi
+            sleep 3
+        done
+        die "the conversation of $session (${file:-none named by the seam}) does not hold:$missing"
+    }
+    idle() { for _ in $(seq 60); do owner peers 2>/dev/null | grep -qE "^desk/$1 .*idle" && return 0; sleep 2; done; die "desk/$1 did not come to be idle: $(owner peers | grep -E "^desk/$1 " || true)"; }
+    read_cmd() { printf 'cat'; for f in "$@"; do printf ' "%s/%s"' "$skills" "$f"; done; }
+    in_pod 'agent-open words "$HOME/work"' >/dev/null
+    for _ in $(seq 30); do in_pod "test -L \"$skills/trial-words\" && test -L \"$skills/desk-words\"" 2>/dev/null && break; sleep 2; done
+    in_pod "test -f \"$skills/trial-words/second.md\" && test -f \"$skills/desk-words/SKILL.md\"" ||
+        die "Codex's home does not have the skills linked: $(in_pod "ls -la \"$skills\"" 2>&1)"
+    idle words
+    cmd="$(read_cmd trial-words/SKILL.md trial-words/second.md desk-words/SKILL.md | sed 's/"/\\"/g')"
+    pasted words "The trial's three words are asked for: SKILLS-ASKED. Read them from the skills listed to you.
+stand-in: when \"SKILLS-ASKED\" use Bash {\"command\": \"$cmd\"}"
+    file="$(holds words '- trial-words: (file:' '- desk-words: (file:' HELIOTROPE QUINCUNX ZEUGMA)"
+    idle words
+    [ "$(in_pod "cat \"$skills/mine/SKILL.md\"")" = "the user's" ] || die "the user's own skill in Codex's home was changed"
+    step "a session on Codex opened in the standing pod was listed both skills, and the command its pasted prompt scripted read the files of both, the one beside a skill too (its conversation, $file); the user's own skill is as it was"
+
+    # 5. A change and a drop, with no restart.
+    started="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.startTime}')"
+    sed -i.bak 's/HELIOTROPE/PALIMPSEST/' "$def/skills/trial-words/SKILL.md" && rm "$def/skills/trial-words/SKILL.md.bak"
+    rm -r "$def/skills/desk-words"
+    sed -i.bak '/^skills:/,/^    for:/d' "$values" && rm "$values.bak"
+    said="$(publish)"
+    has "$said" "agents have the skill trial-words (changed)"
+    has "$said" "agents no longer have the skill desk-words: the definition has none"
+    for _ in $(seq 60); do in_pod 'grep -q PALIMPSEST /etc/agent/skills/all/trial-words__SKILL.md && ! test -e /etc/agent/skills/own/desk-words__SKILL.md' 2>/dev/null && break; sleep 3; done
+    in_pod 'agent-open after "$HOME/work"' >/dev/null
+    for _ in $(seq 30); do in_pod "grep -q PALIMPSEST \"$skills/trial-words/SKILL.md\" && ! test -L \"$skills/desk-words\"" 2>/dev/null && break; sleep 2; done
+    in_pod "grep -q PALIMPSEST \"$skills/trial-words/SKILL.md\" && ! test -L \"$skills/desk-words\" && test -f \"$skills/mine/SKILL.md\"" ||
+        die "a session opened after the change does not have it, or the dropped skill is still in Codex's home: $(in_pod "ls -la \"$skills\"" 2>&1)"
+    idle after
+    cmd="$(read_cmd trial-words/SKILL.md | sed 's/"/\\"/g')"
+    pasted after "The trial's word is asked for: SKILL-ASKED-AGAIN.
+stand-in: when \"SKILL-ASKED-AGAIN\" use Bash {\"command\": \"$cmd\"}"
+    file="$(holds after '- trial-words: (file:' PALIMPSEST)"
+    in_pod "! grep -qF -- '- desk-words: (file:' '$file'" || die "the dropped skill is still listed to a session opened after: $file"
+    [ "$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.startTime}')" = "$started" ] || die "the standing pod was restarted"
+    step "a skill changed and a skill dropped were published with no pod restarted: a session on Codex opened after read the changed word, and the dropped skill is neither in Codex's home nor listed to it"
+    harness_part 'a prompt typed into a standing session (C2)' pass
+    echo "the installation's skills reach a standing session on Codex, in the trial $name. Take it down with: scripts/trial.sh $context down"
+    harness_end
+    exit 0
+fi
 in_pod 'mkdir -p "$HOME/.claude/skills/mine" && echo "the user'"'"'s" > "$HOME/.claude/skills/mine/SKILL.md"'
 in_pod 'agent-open --model claude-haiku-5-5 words "$HOME/work"' >/dev/null
 for _ in $(seq 30); do in_pod 'test -L "$HOME/.claude/skills/trial-words" && test -L "$HOME/.claude/skills/desk-words"' 2>/dev/null && break; sleep 2; done

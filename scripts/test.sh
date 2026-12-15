@@ -1889,7 +1889,7 @@ cells="$(awk '/^check +codex/ {on = 1; next} on && /^$/ {exit} on && !/^    / {p
 # A check whose side of Codex's is built wants its inputs, which are not
 # given here: skipped, and nothing run. (Or passed: those with no cluster.)
 case "$cells" in "n/a yet " | "n/a skipped yet " | "n/a pass skipped yet " | "n/a pass yet ") ;; *) ptfail "on codex every cell is not yet or n/a, or skipped for want of an input; the cells were: $cells" ;; esac
-grep -qF '    codex: not yet  the files and a headless job (B1)' <<<"$table" || ptfail "check-skills.sh's parts are not named under its row"
+grep -qF "    codex: not yet  auto mode's classifier on the model (A7)" <<<"$table" || ptfail "check-lead-tasks.sh model's part is not named under its row"
 grep -qF 'check-account.sh on codex: the choice between several accounts' <<<"$table" || ptfail "an n/a cell's reason is not said"
 code=0; HARNESS=other scripts/check-queue.sh none >/dev/null 2>&1 || code=$?
 [ "$code" = 2 ] || ptfail "a check run with HARNESS=other ended $code, not 2"

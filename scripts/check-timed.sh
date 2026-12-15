@@ -14,10 +14,15 @@
 #
 # TRIAL_AGENT_BASE is an image with the harness, the installation's warm
 # image for one. Nothing is asked of a model and nothing is spent.
+#
+# With HARNESS=codex (M8; ADR 0148, slice C2) the desk's entry names a Codex
+# tier, released from auto mode for it (permissionModeFor), and its
+# session is Codex's TUI: it has no listener, so peers shows it idle and
+# not listening, and the timed message wakes it by the line the pod's
+# watcher types into its window.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'a timed message waking an idle standing session (C2)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-timed: $*" >&2; exit 1; }
@@ -33,7 +38,25 @@ has() { grep -qF -- "$2" <<<"$1" || die "expected \"$2\" in:
 $1"; }
 
 values="$(mktemp)"
-cat > "$values" <<'YAML'
+if [ "$HARNESS" = codex ]; then
+    # Codex's session has no listener: idle is all peers can say of it.
+    quiet=""
+    cat > "$values" <<'YAML'
+tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+agents:
+  - name: desk
+    interactive: true
+    model: work-codex
+    permissionModeFor: {work-codex: bypassPermissions}
+    storage: 1Gi
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 768Mi}
+YAML
+else
+    quiet="not listening"
+    cat > "$values" <<'YAML'
 agents:
   - name: desk
     interactive: true
@@ -43,6 +66,7 @@ agents:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {memory: 768Mi}
 YAML
+fi
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="${TRIAL_VALUES:-$values}" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 pod="${pre}agent-desk-0"
@@ -65,12 +89,12 @@ await_peer() {  # WORDS [NOT-WORDS] [SECONDS]
     done
     die "peers did not come to say \"$1\"${2:+ without \"$2\"} of desk/timer; it says: $(peer)"
 }
-await_peer "idle" "not listening" 90 >/dev/null
+await_peer "idle" "$quiet" 90 >/dev/null
 # The session's whole id: peers gives its start, the pod's record of its
 # harness the rest. Its commands, as it runs them.
 short="$(owner peers 2>/dev/null | grep -E '^desk/timer ' | grep -oE 'session/[0-9a-f-]+' | head -1 | cut -d/ -f2)"
 [ -n "$short" ] || die "peers names no session desk/timer: $(peer)"
-sid="$(in_pod "ls /tmp/agent-harness | grep -- '^$short' | head -1")"
+sid="$(in_pod "ls /tmp/agent-harness | grep -xE -- '$short[0-9a-f-]*' | head -1")"
 [ -n "$sid" ] || die "no id for the session desk/timer: $(peer)"
 as_session() { in_pod "DISPATCHER_SESSION=$sid dispatcher $1"; }
 
@@ -113,10 +137,11 @@ has "$out" '"how":"sent"'
 has "$out" "message.delivered"
 has "$out" "Sent at the time its sender asked for"
 grep -qE '"how":"(wake|prompt|stop)"' <<<"$out" || die "the message was not taken by the session's hooks: $out"
-await_peer "idle" "not listening" >/dev/null
+[ "$HARNESS" != codex ] || has "$(in_pod 'cat /tmp/agent-attend.log')" "a line was typed into its window"
+await_peer "idle" "$quiet" >/dev/null
 out="$(owner message "$oid")"
 has "$out" "(cancelled)"
 ! grep -qF "message.sent" <<<"$out" || die "the cancelled message was sent: $out"
 has "$(as_session timed)" "no message waits"
 step "at its time the message was sent and the idle session took it; the cancelled one was not sent"
-echo "check-timed: all passed; scripts/trial.sh $context down takes the trial down"
+echo "check-timed: all passed on $HARNESS; scripts/trial.sh $context down takes the trial down"

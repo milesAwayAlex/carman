@@ -25,10 +25,18 @@
 #
 # TRIAL_AGENT_BASE is an image with the harness, the installation's warm
 # image for one. Nothing is asked of a model and nothing is spent.
+#
+# With HARNESS=codex (M8; ADR 0148, decision 7, slice C2) the desk's entry
+# names a Codex tier, released from auto mode for it, and its session is
+# Codex's TUI. No hook of Codex's waits, so it never has a listener: peers
+# shows it idle and not listening from its first turn's end, and the line
+# the pod's watcher types is its only wake, at once (part 1, with no
+# listener to end). Parts 2 to 4 are as above: the client at its window,
+# and the half-typed line, which the watcher tells from Codex's empty
+# prompt by asking the harness seam.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'a standing session woken by the typed line (C2)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-unheard: $*" >&2; exit 1; }
@@ -44,7 +52,28 @@ has() { grep -qF -- "$2" <<<"$1" || die "expected \"$2\" in:
 $1"; }
 
 values="$(mktemp)"
-cat > "$values" <<'YAML'
+# What peers says of an idle session that hears: Codex's never does.
+quiet="not listening"
+[ "$HARNESS" != codex ] || quiet=""
+if [ "$HARNESS" = codex ]; then
+    cat > "$values" <<'YAML'
+tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+agents:
+  - name: desk
+    interactive: true
+    model: work-codex
+    permissionModeFor: {work-codex: bypassPermissions}
+    storage: 1Gi
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 768Mi}
+dispatcher:
+  messages:
+    waitNotice: 1m
+YAML
+else
+    cat > "$values" <<'YAML'
 agents:
   - name: desk
     interactive: true
@@ -57,6 +86,7 @@ dispatcher:
   messages:
     waitNotice: 1m
 YAML
+fi
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 pod="${pre}agent-desk-0"
@@ -107,7 +137,7 @@ the watcher's log: $(in_pod 'tail -15 /tmp/agent-attend.log' 2>&1)"
 }
 # The session's id, and the ids of its listeners: the processes of the idle
 # waiter that have the session's harness above them.
-session() { in_pod 'ls /tmp/agent-harness | grep -v -e "^attend" -e "^\." | head -1'; }
+session() { in_pod 'ls /tmp/agent-harness | grep -v -e "^attend" -e "\." | head -1'; }
 listeners() {
     in_pod 'h="$(cut -d" " -f1 "/tmp/agent-harness/'"$1"'")"
 for p in $(pgrep -f "dispatcher hook claude-code --wait"); do
@@ -120,6 +150,13 @@ done' | tr '\n' ' '
 }
 deafen() {  # ends the session's listeners by their ids, and waits until it shows
     local ids
+    if [ "$HARNESS" = codex ]; then
+        # Codex's session has none to end: no hook of its waits.
+        ids="$(in_pod 'pgrep -f "dispatcher hook .*-[-]wait" || true' | tr '\n' ' ')"
+        [ -z "${ids// /}" ] || die "a listener runs beside the Codex session ($ids)"
+        await_peer "idle, not listening" >/dev/null
+        return 0
+    fi
     ids="$(listeners "$sid")"
     [ -n "${ids// /}" ] || die "the session has no listener to end; peers says: $(peer)"
     in_pod "kill $ids"
@@ -139,18 +176,27 @@ the watcher's log: $(in_pod 'tail -15 /tmp/agent-attend.log' 2>&1)"
 }
 send() { owner send desk/notes "$1"; }   # prints: ID STATE: DETAIL
 
-await_peer "idle" "not listening" 90 >/dev/null
+if [ "$HARNESS" = codex ]; then
+    await_peer "idle, not listening" "" 90 >/dev/null
+else
+    await_peer "idle" "not listening" 90 >/dev/null
+fi
 sid="$(session)"
 [ -n "$sid" ] || die "the pod has no record of the session's harness (/tmp/agent-harness)"
-first="$(send 'Say ok.')"
-has "$first" " delivered"
-has "$first" "(wake)"
-await_peer "idle" "not listening" >/dev/null
-step "a session with its listener is woken by a message: ${first%% *}"
+if [ "$HARNESS" = codex ]; then
+    deafen
+    step "the Codex session, idle after its first turn, has no listener: peers says idle, not listening"
+else
+    first="$(send 'Say ok.')"
+    has "$first" " delivered"
+    has "$first" "(wake)"
+    await_peer "idle" "not listening" >/dev/null
+    step "a session with its listener is woken by a message: ${first%% *}"
 
-# 1. Its listener ended by its id: shown, said, put right.
-deafen
-step "its listener, ended by its process id, is not put back by the harness: peers says idle, not listening"
+    # 1. Its listener ended by its id: shown, said, put right.
+    deafen
+    step "its listener, ended by its process id, is not put back by the harness: peers says idle, not listening"
+fi
 sent="$(send 'Say ok again.')"
 id="${sent%% *}"
 if ! grep -qF " delivered" <<<"$sent"; then
@@ -160,9 +206,14 @@ fi
 out="$(await_message "$id" '"how":"prompt"' 60)"
 has "$out" "not listening"
 has "$(in_pod 'cat /tmp/agent-attend.log')" "a line was typed into its window"
-await_peer "idle" "not listening" >/dev/null
-[ -n "$(listeners "$sid" | tr -d ' ')" ] || die "the turn the line started left the session with no listener"
-step "a message for it says it does not listen; the pod's watcher typed a line into its window, the turn's hook took the message ($id), and the session listens again"
+if [ "$HARNESS" = codex ]; then
+    await_peer "idle, not listening" >/dev/null
+    step "a message for it says it does not listen; the pod's watcher typed a line into its window at once, its only wake, and the turn's hook took the message ($id)"
+else
+    await_peer "idle" "not listening" >/dev/null
+    [ -n "$(listeners "$sid" | tr -d ' ')" ] || die "the turn the line started left the session with no listener"
+    step "a message for it says it does not listen; the pod's watcher typed a line into its window, the turn's hook took the message ($id), and the session listens again"
+fi
 
 # 2. A client looks at the window: nothing is typed, the sender is told.
 tmux_pod='t() { "$(cat /tmp/agent-tmux)" -S "/tmp/tmux-$(id -u)/default" "$@"; }'
@@ -186,7 +237,7 @@ has "$(status_of "$id")" "message.waited"
 step "after the time set its sender is told once that it waits, and why"
 in_pod '"$(cat /tmp/agent-tmux)" -L person kill-server'
 await_message "$id" '"how":"prompt"' 60 >/dev/null
-await_peer "idle" "not listening" >/dev/null
+await_peer "idle" "$quiet" >/dev/null
 step "once the client has gone, the line is typed and the message taken ($id)"
 
 # 3. A line left half typed: not sent off with the watcher's.
@@ -201,7 +252,7 @@ await_message "$id" '"how":"prompt"' 60 >/dev/null
 step "a line left half typed in its window is not sent off with the watcher's; cleared, the line is typed ($id)"
 
 if [ -z "${CHECK_EXPIRY:-}" ]; then
-    echo "a session that does not hear is noticed and put right, in the trial $name (the part that lets a token expire was not asked for: CHECK_EXPIRY=1). Take it down with: scripts/trial.sh $context down"
+    echo "a session that does not hear is noticed and put right, on $HARNESS, in the trial $name (the part that lets a token expire was not asked for: CHECK_EXPIRY=1). Take it down with: scripts/trial.sh $context down"
     exit 0
 fi
 

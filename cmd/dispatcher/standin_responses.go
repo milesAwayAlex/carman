@@ -326,7 +326,7 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 		return fmt.Sprintf(`{"id":%q,"object":"response","created_at":%d,"status":%q,"model":%q,"output":[%s],"usage":%s}`, id, created, status, req.Model, output, usage)
 	}
 	cut := false
-	if m := standInCut.FindStringSubmatch(first); m != nil {
+	if m := standInCut.FindStringSubmatch(standInFromUser(msgs)); m != nil {
 		n, _ := strconv.Atoi(m[1])
 		s.mu.Lock()
 		s.cuts++

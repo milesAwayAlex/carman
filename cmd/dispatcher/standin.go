@@ -60,7 +60,10 @@ import (
 //
 // drops the connection in the middle of the first N answers the stand-in
 // gives to conversations with that line, after a part of the answer has
-// gone out, as a proxy that restarts does.
+// gone out, as a proxy that restarts does. That line is read from every
+// message from the user, not the first alone: a standing session on Codex
+// begins with the platform's line (agent-open), and a check's message that
+// cuts it comes after.
 //
 //	dispatcher stand-in                     the service
 //	dispatcher stand-in compare --api URL --stand-in URL [--harness claude|codex]
@@ -514,7 +517,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		stop = "tool_use"
 	}
 	const usage = `{"input_tokens":%d,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"output_tokens":%d,"service_tier":"standard"}`
-	if m := standInCut.FindStringSubmatch(first); m != nil && !req.Stream {
+	if m := standInCut.FindStringSubmatch(standInFromUser(msgs)); m != nil && !req.Stream {
 		// A whole answer is cut too: the harness asks for one when its
 		// streams keep failing.
 		n, _ := strconv.Atoi(m[1])
@@ -558,7 +561,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	event("content_block_delta", `{"type":"content_block_delta","index":0,"delta":`+blockDelta+`}`)
-	if m := standInCut.FindStringSubmatch(first); m != nil {
+	if m := standInCut.FindStringSubmatch(standInFromUser(msgs)); m != nil {
 		// The connection is dropped with the answer under way, as a proxy
 		// that restarts drops it: the first N answers of the conversation.
 		n, _ := strconv.Atoi(m[1])
@@ -670,6 +673,19 @@ type standInMsg struct {
 
 // standInFirst is the text of a conversation's first message, where its
 // script is.
+// standInFromUser is the text of every message from the user, one after
+// another.
+func standInFromUser(msgs []standInMsg) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		if m.role == "user" {
+			b.WriteString(m.text)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
 func standInFirst(msgs []standInMsg) string {
 	if len(msgs) == 0 {
 		return ""
