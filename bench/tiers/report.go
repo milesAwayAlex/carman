@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -73,7 +74,8 @@ type KindReport struct {
 	Tied          []string `json:"tied,omitempty"`
 	Verdict       string   `json:"verdict"`
 	Disagreements []string `json:"disagreements,omitempty"`
-	Open          []string `json:"open,omitempty"` // runs a probe did not find closed
+	Open          []string `json:"open,omitempty"`  // runs a probe did not find closed
+	Notes         []string `json:"notes,omitempty"` // what the runner said of an arm's runs
 	RankedBy      string   `json:"ranked_by,omitempty"`
 }
 
@@ -112,6 +114,9 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 			}
 		}
 		for _, s := range ks {
+			if n := s.Arm + ": " + s.Run.Note; s.Run.Note != "" && !slices.Contains(kr.Notes, n) {
+				kr.Notes = append(kr.Notes, n)
+			}
 			if s.Run.Closed != closedAll {
 				kr.Open = append(kr.Open, fmt.Sprintf("%s by %s: %s", s.Case, s.Arm, or(s.Run.Closed, "not probed")))
 			}
@@ -424,6 +429,9 @@ func markdown(krs []KindReport) string {
 				r.Arm, r.Runs, r.Cases, 100*r.Rate, diff, money(r.PerSuccess), money(r.PerLo), money(r.PerHi), r.Points, r.MedianWall, r.DoneFailed, r.RefFailed, elig)
 		}
 		fmt.Fprintf(&b, "\n%s\n", kr.Verdict)
+		for _, n := range kr.Notes {
+			fmt.Fprintf(&b, "\nArm %s\n", n)
+		}
 		if len(kr.Open) > 0 {
 			b.WriteString("\nRuns whose trial a probe did not find closed to the world (what they read may not be what the case held):\n\n")
 			for _, o := range kr.Open {

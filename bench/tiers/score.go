@@ -42,6 +42,7 @@ type Run struct {
 	LimitStops    int                         `json:"limit_stops"`          // runs stopped by the plan's limit before this one, run again
 	Closed        string                      `json:"closed"`               // how the run was closed to the world
 	PriceNote     string                      `json:"price_note,omitempty"` // where a model was priced by a fallback
+	Note          string                      `json:"note,omitempty"`       // the runner's word on the arm (--note)
 	Refs          map[string]string           `json:"refs"`                 // the mirror's branches after the run
 	Bundle        string                      `json:"bundle,omitempty"`     // the mirror after the run, as a git bundle, beside run.json
 	Transcript    string                      `json:"transcript,omitempty"` // beside run.json
