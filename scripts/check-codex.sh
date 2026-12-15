@@ -15,7 +15,8 @@
 #     pod mounts and names no credential;
 #   - the proxy's log has the turn's requests, counted, and what it read of
 #     their use is what Codex said the turn used; the plan's usage was
-#     refused and the account's settings answered by the proxy itself.
+#     refused, the account's settings answered by the proxy itself, and the
+#     plan's kind taken off every answer.
 #
 # It spends a little of the plan: one short turn, two to four requests.
 #
@@ -169,14 +170,16 @@ if not any(" GET chatgpt.com/backend-api/wham/usage " in l and " status=403 " in
     sys.exit("the plan%ss usage was not refused" % chr(39))
 if not any(" GET chatgpt.com/backend-api/wham/settings/user " in l and " counted=answered " in l and " status=200 " in l for l in lines):
     sys.exit("the account%ss settings were not answered by the proxy itself" % chr(39))
+if any(field(l, "x-codex-plan-type") != "-" for l in lines):
+    sys.exit("an answer reached a pod with the plan%ss kind (x-codex-plan-type): the proxy did not take it off" % chr(39))
 total = lambda k: sum(int(field(l, k)) for l in used if field(l, k).isdigit())
 names = {"input_tokens": "input_tokens", "cached_tokens": "cached_input_tokens", "output_tokens": "output_tokens", "reasoning_tokens": "reasoning_output_tokens"}
 for k, theirs in names.items():
     n = sum(int(x) for x in re.findall(r"\b%s=(\d+)" % theirs, sys.argv[1]))
     if total(k) != n:
         sys.exit("the proxy read %s=%d from the answers, and Codex said its turn used %d" % (k, total(k), n))
-print("%d counted request(s) to the model answered, which used what Codex said: input %d (of it cached %d), output %d (of it reasoning %d); the plan%ss usage refused, the account%ss settings answered by the proxy" % (
-    len(used), total("input_tokens"), total("cached_tokens"), total("output_tokens"), total("reasoning_tokens"), chr(39), chr(39)))
+print("%d counted request(s) to the model answered, which used what Codex said: input %d (of it cached %d), output %d (of it reasoning %d); the plan%ss usage refused, the account%ss settings answered by the proxy, the plan%ss kind on no answer" % (
+    len(used), total("input_tokens"), total("cached_tokens"), total("output_tokens"), total("reasoning_tokens"), chr(39), chr(39), chr(39)))
 ' "$said" <<<"$seen" > "$tmp" 2>&1
 }
 # The proxy writes its log out every ten seconds: asked until it agrees, for half a minute.

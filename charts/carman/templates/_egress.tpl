@@ -51,8 +51,9 @@ slice A3 found it): the model, counted; the model list, which names no
 account; the account's settings, which name the person, answered here with
 what Codex takes in their place; and nothing else, the plan's own usage
 (the person, the account and the plan) among what is refused. The plan's
-kind is taken off every answer. */}}
-{{- $_ := set $out "watched" (list (dict "host" "chatgpt.com" "path" "/backend-api/codex/responses" "open" (list "/backend-api/codex/models") "answered" (dict "/backend-api/wham/settings/user" "{}") "strip" (list "x-codex-plan-type") "atMost" (int ($c.atMost | default 300)) "every" (int ($c.atMostEvery | default 86400)) "headers" (list "x-codex-primary-used-percent" "x-codex-primary-window-minutes" "x-codex-primary-reset-at" "x-codex-secondary-used-percent" "x-codex-secondary-window-minutes" "x-codex-secondary-reset-at") "usage" (list "input_tokens" "cached_tokens" "output_tokens" "reasoning_tokens"))) }}
+kind is taken off every answer; the log names the header, which shows it
+taken off ("-") before the line is written. */}}
+{{- $_ := set $out "watched" (list (dict "host" "chatgpt.com" "path" "/backend-api/codex/responses" "open" (list "/backend-api/codex/models") "answered" (dict "/backend-api/wham/settings/user" "{}") "strip" (list "x-codex-plan-type") "atMost" (int ($c.atMost | default 300)) "every" (int ($c.atMostEvery | default 86400)) "headers" (list "x-codex-primary-used-percent" "x-codex-primary-window-minutes" "x-codex-primary-reset-at" "x-codex-secondary-used-percent" "x-codex-secondary-window-minutes" "x-codex-secondary-reset-at" "x-codex-plan-type") "usage" (list "input_tokens" "cached_tokens" "output_tokens" "reasoning_tokens"))) }}
 {{- end }}
 {{- toJson $out }}
 {{- end -}}

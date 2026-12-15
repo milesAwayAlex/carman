@@ -814,7 +814,7 @@ if command -v helm >/dev/null; then
         grep -q 'match: {prefix: "/backend-api/codex/models"}' <<<"$cx" && [ "$(grep -c 'match: {prefix: "/backend-api/' <<<"$cx")" = 2 ] &&
         grep -A7 'name: "answered"' <<<"$cx" | grep -q 'match: {path: "/backend-api/wham/settings/user"}' &&
         grep -A7 'name: "answered"' <<<"$cx" | grep -q 'inline_string: "{}"' && ! grep -q '/backend-api/wham/usage' <<<"$cx" &&
-        grep -q 'response_headers_to_remove: \["x-codex-plan-type"\]' <<<"$cx" && ! grep -q 'x-codex-plan-type=' <<<"$cx" &&
+        grep -q 'response_headers_to_remove: \["x-codex-plan-type"\]' <<<"$cx" && grep -q 'x-codex-plan-type=%RESP(x-codex-plan-type)%' <<<"$cx" &&
         grep -q 'counted=%ROUTE_NAME% x-codex-primary-used-percent=%RESP(x-codex-primary-used-percent)%' <<<"$cx" ||
         { echo "egress.codex does not watch the plan's host as slice A3 found it must be" >&2; exit 1; }
     ! "${codex[@]}" --show-only templates/egress.yaml | grep -q 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
