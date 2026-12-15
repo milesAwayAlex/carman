@@ -24,6 +24,10 @@ type NoticeCall struct {
 	Session    string `json:"session,omitempty"`
 	Task       string `json:"task,omitempty"`
 	Exit       *int   `json:"exit,omitempty"`
+	// Way and FirstFailed: which way the command says the notice went,
+	// and why its first way failed (notice.Called).
+	Way         string `json:"way,omitempty"`
+	FirstFailed string `json:"first_failed,omitempty"`
 }
 
 // noticeCalled records a call of notify-owner as notice.called. Who called
@@ -40,6 +44,7 @@ func (s *Server) noticeCalled(_ http.ResponseWriter, r *http.Request, role Role)
 	rec := notice.Called{
 		Title: clip(req.Title, 300), Text: clip(req.Text, 4000), Urgency: clip(req.Urgency, 20), Importance: clip(req.Importance, 20),
 		Link: clip(req.Link, 500), By: string(role), Agent: c.Agent, Pod: c.Pod, Task: clip(req.Task, 200), Exit: req.Exit, At: s.now().UTC(),
+		Way: clip(req.Way, 40), FirstFailed: clip(req.FirstFailed, 400),
 	}
 	if c.Agent != "" {
 		rec.By += "/" + c.Agent
@@ -53,7 +58,7 @@ func (s *Server) noticeCalled(_ http.ResponseWriter, r *http.Request, role Role)
 		}
 	}
 	// The log keeps no credential, whatever the channel was given.
-	for _, f := range []*string{&rec.Title, &rec.Text, &rec.Link} {
+	for _, f := range []*string{&rec.Title, &rec.Text, &rec.Link, &rec.FirstFailed} {
 		if kind, found := secret.Find(*f); found {
 			*f = "[withheld from the log: it held what looks like " + kind + "]"
 			rec.Withheld = "what looks like " + kind

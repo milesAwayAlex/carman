@@ -47,7 +47,11 @@ the owner's machine, the backup job by its role's token), the session
 where the dispatcher knows it as the caller's (else as claimed), the task
 the caller said (`TASK_ID`), and the command's exit code. It fails open:
 a dispatcher not reached holds back no notice, and the installation's exit
-code is returned. The dispatcher's own notice task is not recorded twice.
+code is returned. The dispatcher's own notice task was at first not
+recorded (its `notice.sent` stood for it); it is now, beside that record,
+and every record says the way the command says it sent the notice and why
+its first way failed (`way`, `first_failed`, from the file
+`NOTIFY_OWNER_RESULT` names), so a fallback is seen in the log.
 Words that look like a credential are not kept in the log. The backup job
 did not have the installation's commands on its PATH (it does not source
 `agent-env`); it now runs the command from where it is mounted.
