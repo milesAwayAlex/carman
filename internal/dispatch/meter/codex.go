@@ -462,7 +462,7 @@ func (c *Codex) build() {
 			}
 			sse := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
 			served := askedFor(strings.TrimSpace(header.Get("Openai-Model")))
-			resp.Body = &responsesReading{body: resp.Body, sse: sse, shapes: c.Shapes, log: c.log(), cutInput: rq.cutInput, done: func(u answer) {
+			resp.Body = &responsesReading{body: resp.Body, said: sse, shapes: c.Shapes, log: c.log(), cutInput: rq.cutInput, done: func(u answer) {
 				if rq.body != nil {
 					c.Sessions.Turned(rq.session, rq.body.sent.Load())
 				}
@@ -870,14 +870,17 @@ func renewedJSON(b []byte) string {
 // not known, and an answer cut before its use is said is counted from
 // what came.
 //
-// An answer is a stream when its Content-Type says so or, whatever that
-// says, when its first bytes are a stream's (Codex reads any answer as
-// one); its use is read from its events as they pass, so a stream the
-// client closes after its last event has its use read all the same.
+// An answer is a stream when its first bytes are a stream's, whatever its
+// Content-Type says (Codex reads any answer as one; the plan's backend
+// sends none), and one JSON when they open one; its Content-Type decides
+// only what its first bytes do not. A stream's use is read from its
+// events as they pass, so a stream the client closes after its last event
+// has its use read all the same.
 type responsesReading struct {
 	body   io.ReadCloser
-	sse    bool // a stream: by its Content-Type, or by its first bytes
-	whole  bool // one JSON: by its first bytes
+	said   bool // its Content-Type says it is a stream
+	sse    bool // a stream: by its first bytes, or its Content-Type
+	whole  bool // one JSON: by its first bytes, or its Content-Type
 	shapes bool
 	log    *slog.Logger
 	// cutInput is the input of an answer cut before it said its use: not
@@ -928,10 +931,14 @@ func (r *responsesReading) feed(b []byte) {
 		if r.whole {
 			return
 		}
-		// Not said to be a stream: its first bytes say which it is.
-		stream, sure := streamStart(r.buf)
+		// Its first bytes say which it is; past a few blank ones, its
+		// Content-Type.
+		stream, sure := streamStart(r.buf, r.said)
 		if !sure {
-			return
+			if len(r.buf) < mostUnsure {
+				return
+			}
+			stream = r.said
 		}
 		if !stream {
 			r.whole = true
@@ -970,10 +977,15 @@ type codexResponse struct {
 // server-sent events, and a comment).
 var streamFields = [][]byte{[]byte("data:"), []byte("event:"), []byte("id:"), []byte("retry:"), []byte(":")}
 
+// mostUnsure is the most of an answer's first bytes, all blank, that are
+// held before its Content-Type decides what it is.
+const mostUnsure = 4 << 10
+
 // streamStart says whether an answer's first bytes are a stream's, and
 // whether they are enough to say: a stream's first line, after any blank
-// ones, is one of its fields; one JSON begins otherwise.
-func streamStart(b []byte) (stream, sure bool) {
+// ones, is one of its fields; one JSON opens with { or [; anything else is
+// what its Content-Type says (said).
+func streamStart(b []byte, said bool) (stream, sure bool) {
 	b = bytes.TrimLeft(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), " \t\r\n")
 	if len(b) == 0 {
 		return false, false
@@ -986,7 +998,10 @@ func streamStart(b []byte) (stream, sure bool) {
 			return false, false
 		}
 	}
-	return false, true
+	if b[0] == '{' || b[0] == '[' {
+		return false, true
+	}
+	return said, true
 }
 
 // eventKind is an event's type: its top-level "type", however the JSON is
@@ -1053,7 +1068,7 @@ func (r *responsesReading) line(l []byte) {
 	}
 	data = bytes.TrimSpace(data)
 	kind := eventKind(data)
-	if r.shapes && kind != "" {
+	if r.shapes && kind != "" && len(kind) <= 64 && len(r.events) < 64 {
 		if r.events == nil {
 			r.events = map[string]bool{}
 		}

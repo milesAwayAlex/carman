@@ -76,7 +76,7 @@ func readUntilCompleted(t *testing.T, front *httptest.Server, path string) strin
 	for {
 		l, err := br.ReadString('\n')
 		got.WriteString(l)
-		if strings.HasPrefix(l, "data:") && eventKind([]byte(strings.TrimSpace(strings.TrimPrefix(l, "data:")))) == "response.completed" {
+		if strings.HasPrefix(l, "data:") && strings.Contains(l, `"type":"response.completed"`) {
 			completed = true
 		}
 		if completed && strings.TrimRight(l, "\r\n") == "" {
@@ -132,21 +132,23 @@ func TestR10M8CodexClosedAfterCompleted(t *testing.T) {
 	}
 }
 
-// TestR10M8CodexStreamOrWhole: an answer is taken as a stream by its first
-// bytes when its Content-Type does not say so, and as one JSON otherwise;
-// a stream's last line is read though no newline ends it; an answer not
-// read as a stream never counts its bytes as output.
+// TestR10M8CodexStreamOrWhole: an answer is taken as a stream or as one
+// JSON by its first bytes, whatever its Content-Type says, which decides
+// only what they do not; a stream's last line is read though no newline
+// ends it; an answer not read as a stream never counts its bytes as
+// output.
 func TestR10M8CodexStreamOrWhole(t *testing.T) {
 	for _, c := range []struct {
-		in           string
-		stream, sure bool
+		in                 string
+		said, stream, sure bool
 	}{
-		{"", false, false}, {"\n\r\n ", false, false}, {"da", false, false}, {"data:", true, true},
-		{"\xef\xbb\xbfevent: x", true, true}, {"\n\nevent", false, false}, {": ping\n", true, true},
-		{"id: 1", true, true}, {`{"id":"r"}`, false, true}, {"<html>", false, true}, {"d{", false, true},
+		{"", true, false, false}, {"\n\r\n ", false, false, false}, {"da", false, false, false}, {"data:", false, true, true},
+		{"\xef\xbb\xbfevent: x", false, true, true}, {"\n\nevent", false, false, false}, {": ping\n", false, true, true},
+		{"id: 1", false, true, true}, {`{"id":"r"}`, false, false, true}, {`{"id":"r"}`, true, false, true},
+		{" [1]", true, false, true}, {"<html>", false, false, true}, {"<html>", true, true, true}, {"d{", false, false, true},
 	} {
-		if stream, sure := streamStart([]byte(c.in)); stream != c.stream || sure != c.sure {
-			t.Errorf("streamStart(%q) = %v %v", c.in, stream, sure)
+		if stream, sure := streamStart([]byte(c.in), c.said); stream != c.stream || sure != c.sure {
+			t.Errorf("streamStart(%q, %v) = %v %v", c.in, c.said, stream, sure)
 		}
 	}
 	for in, want := range map[string]string{
@@ -171,6 +173,19 @@ func TestR10M8CodexStreamOrWhole(t *testing.T) {
 	_, _ = io.ReadAll(r)
 	if !got.read || got.cut || got.model != "gpt-6.2-sol" || got.tokens["input_tokens"] != 6 || got.tokens["cache_read_input_tokens"] != 4 || got.tokens["output_tokens"] != 2 {
 		t.Errorf("sniffed stream: %+v", got)
+	}
+	// One JSON under a stream's Content-Type is read whole.
+	r = &responsesReading{body: io.NopCloser(strings.NewReader(`{"id":"r","model":"gpt-5.5","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)), said: true, done: func(u answer) { got = u }}
+	_, _ = io.ReadAll(r)
+	if !got.read || got.cut || got.tokens["input_tokens"] != 10 || got.tokens["output_tokens"] != 2 {
+		t.Errorf("a whole answer said to be a stream: %+v", got)
+	}
+	// Blank first bytes are held up to mostUnsure; past it, the
+	// Content-Type decides.
+	r = &responsesReading{body: io.NopCloser(strings.NewReader(strings.Repeat("\n", mostUnsure) + completed + "\n")), said: true, done: func(u answer) { got = u }}
+	_, _ = io.ReadAll(r)
+	if !got.read || !r.sse || got.tokens["output_tokens"] != 2 {
+		t.Errorf("a stream after blank lines: %+v", got)
 	}
 	// One JSON the client cut: its input estimated, none of its bytes
 	// counted as output.
