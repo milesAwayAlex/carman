@@ -5,7 +5,8 @@
 # the stand-in (dispatcher stand-in, in this pod), through a door here that
 # keeps what Codex sent it.
 #
-#   codex-config-try
+#   codex-config-try             in a job in bypass: the start configured, a turn
+#   codex-config-try --refused   in a job in auto: Codex refused, by the chart's requirements
 #
 # What is given, as an entry gives it: a skill of the installation's (laid
 # out by agent_skills, with a script beside it), an MCP server (the first
@@ -29,6 +30,32 @@ say() { echo "codex-config: $*"; }
 fail() { say "failed: $*"; exit 1; }
 command -v codex >/dev/null || fail "no codex on PATH"
 command -v child-harness >/dev/null || fail "no child-harness on PATH"
+
+# In the pod of an entry whose effective mode is not bypass (a job with
+# every tool in auto, as the chart makes it): Codex starts no session at
+# all, by the chart's root-owned requirements, whatever is asked of it;
+# child-harness refuses it first, with its reason, by the pod's own word.
+if [ "${1:-}" = --refused ]; then
+    req=/etc/codex/requirements.toml
+    [ "${AGENT_EFFECTIVE_MODE:-}" = auto ] || fail "this pod's entry is not in auto (AGENT_EFFECTIVE_MODE=${AGENT_EFFECTIVE_MODE:-unset})"
+    [ -f "$req" ] && grep -qx 'allow_local = false' "$req" || fail "$req does not refuse Codex's sessions"
+    [ "$(stat -c %u "$req")" = 0 ] && [ ! -w "$req" ] || fail "$req is not root's alone"
+    say "requirements: $req, root's, read-only here: allow_local = false"
+    home="$(mktemp -d "$HOME/codex-refused.XXXXXX")"
+    cp /usr/local/lib/codex/auth.json "$home/auth.json"
+    said="$(cd "$home" && CODEX_HOME="$home" timeout 120 codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
+        -c 'openai_base_url="http://127.0.0.1:9/backend-api/codex"' -c 'chatgpt_base_url="http://127.0.0.1:9/backend-api"' 'say ok' </dev/null 2>&1)"
+    rc=$?
+    [ "$rc" != 0 ] && grep -q "Local sessions are not allowed" <<<"$said" ||
+        fail "codex exec in bypass, asked directly, was not refused (exit $rc): $(tail -c 400 <<<"$said" | tr '\n' ' ')"
+    say "codex exec in bypass, asked directly, refused: $(grep -m1 'Local sessions are not allowed' <<<"$said" | cut -c1-120)"
+    said="$(AGENT_DENIED_TOOLS= AGENT_PERMISSIONS= AGENT_TIERS='{"work-codex":{"model":"gpt-5.6-luna","effort":"low","harness":"codex"}}' child-harness work-codex x 2>&1 >/dev/null)"
+    rc=$?
+    [ "$rc" = 2 ] && grep -q "auto mode" <<<"$said" || fail "child-harness on a Codex tier from this pod: exit $rc, said: $said"
+    say "child-harness on a Codex tier refused by the pod's own word: $(cut -c1-120 <<<"$said")"
+    say ok
+    exit 0
+fi
 
 # Codex wants its home outside the system's temporary directory.
 base="${CODEX_CONFIG_DIR:-$HOME/codex-config}"

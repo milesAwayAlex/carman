@@ -1,9 +1,12 @@
 # Codex's settings that are the image's, whatever the entry (ADR 0148,
 # decision 5, slice B1): laid in /etc/codex as managed_config.toml, owned
 # by root, which Codex puts above a home's config.toml and above settings
-# on its command line (-c), so that a nested Codex has them as well. What
-# changes with the entry is written into each start's CODEX_HOME
-# (dispatcher harness codex-home).
+# on its command line (-c), for the keys set here, so that a nested Codex
+# has them as well. What changes with the entry is written into each
+# start's CODEX_HOME (dispatcher harness codex-home). The hooks are not
+# read from this file but from hooks.json beside it, as the system layer's
+# (/etc/codex is that layer's directory, whether or not it has a
+# config.toml), whose hooks Codex runs with no trust asked.
 
 # There is one memory, cmem, reached by the hooks (codex-hooks.json, laid
 # as /etc/codex/hooks.json); nothing is sent about its use; it does not
@@ -18,6 +21,9 @@ enabled = false
 enabled = false
 
 [features]
+# The hooks run, whatever a home or a command line says (-c features.hooks
+# = false does not switch them off).
+hooks = true
 # Codex's own memory.
 memories = false
 # Codex's own plugins, their marketplace and its apps: closed at the proxy

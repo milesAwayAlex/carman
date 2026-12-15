@@ -313,6 +313,20 @@ are this one reckoning. */ -}}
 {{- else }}{{ toString (.permissionMode | default "bypassPermissions") }}{{ end }}
 {{- end -}}
 
+{{- /* Whether an entry's pods refuse every session of Codex's (ADR 0148,
+decision 9, slice B1): "1" where its pods have a free shell and its
+effective mode is not bypass, and it releases no tier to bypass
+(permissionModeFor). There Codex, which runs only in bypass here, may not
+run at all: /etc/codex/requirements.toml, root's, says allow_local =
+false, which Codex reads above every home and command line. A restricted
+job (dontAsk, held by its harness to the commands it names) and an entry
+in bypass are not held so. */ -}}
+{{- define "agent.codexRefused" -}}
+{{- $mode := include "agent.effectiveMode" . }}
+{{- $restrictedJob := and (eq $mode "dontAsk") (not .interactive) (ne (toString (.lifecycle | default "")) "attended") }}
+{{- if and (ne $mode "bypassPermissions") (not $restrictedJob) (empty (.permissionModeFor | default dict)) }}1{{ end }}
+{{- end -}}
+
 {{- /* The refusal of a start (dict "seam" SEAM "starts" LIST "who"
 WORDS): the first row of the seam's list, in its order, of harness codex
 and one of the starts. */ -}}
