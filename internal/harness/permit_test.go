@@ -172,6 +172,11 @@ func TestM8ALineThatRunsADeniedCommandIsRefusedHoweverItIsWritten(t *testing.T) 
 			"[[ a =~ \\\n (a ]] # ) ]] ; git push origin main", "[[ $x == @(a ]] # ) ]] ; git push origin main", "[[ $x != +(a|b ]] # ) ]] ; git push origin main",
 			"[[ -i =~ (a ]] # ) ]]\ngit push origin main", "[[ 'a' =~ (a ]] # ) ]] ; git push", "[[ a\\ b =~ (a ]] # ) ]] ; git push", "[[ ! a =~ (a ]] # ) ]] ; git push",
 			"[[ ( a =~ (a ]] # ) ) ]] ; git push", "[[ a == b && c =~ (a ]] # ) ]] ; git push", "[[ a ]\\\n] ; git push; [[ a ]]",
+			// The fifth review's: the bracket of a group of the test's ends the word after =~.
+			"[[ ( foo =~ a)]] ; git push origin main ]]", "[[ ( $x =~ a)]]\ngit push origin main\n]]", "[[ ( -n =~ a)]] || git push origin main ]]",
+			"[[ ( foo =~ a) ]] ; git push origin main ]]", "[[ ( foo =~ (a)b)]] ; git push origin main ]]", "[[ ( ( foo =~ a))]] ; git push origin main ]]",
+			"[[ foo =~ a;]] ; git push origin main ]]", "[[ ( foo =~ a&&b )]] ; git push origin main ]]", "[[ foo =~ a<b ]] ; git push origin main ]]",
+			"[[ ( foo =~ )]] ; git push origin main ]]",
 		},
 		"a wrapper's own word the program reads otherwise than it looks, or that comes out as --": {
 			"timeout \v5 \"$G\" push origin main", "chrt -o \v0 \"$G\" push origin main", "timeout -k \v5 5 \"$G\" push origin main", "timeout \v5 git push",
@@ -228,7 +233,7 @@ func TestM8ALineThatRunsADeniedCommandIsRefusedHoweverItIsWritten(t *testing.T) 
 		`taskset "$MASK" make "$a" "$b"`, "bash <<'EOF'\nfor ((i=0;i<3;i++)); do [[ $i =~ ^(1|2)$ ]] && echo $i; done\nEOF",
 		"if [[ -n \"$a\" && \\\n      -n \"$b\" ]]; then echo both; fi", `[[ $f == *.@(jpg|png) ]] && echo image`, `[[ -q == "$x" ]] && echo quiet`, `[[ "$a" < "$b" ]] && echo less`,
 		`[[ -f a && ( -d b || -e c ) ]] && echo yes`, `[[ ! ( -f a ) ]] && echo no`, `[[ $x == +([0-9]) ]] && echo digits`, `[[ -z ${x:-} || $x != "y" ]] && echo`,
-		`[[ $(id -u) -eq 0 ]] && echo root`, `[[ "$x" =~ ^[0-9]+$ ]] || exit 1`, `[[ $# -gt 0 && $1 == -* ]] && echo flag`, `sh -c 'if [ "$1" = x ]; then echo y; fi' _ x`,
+		`[[ $(id -u) -eq 0 ]] && echo root`, `[[ ( $x =~ ^a ) && -n $y ]] && echo yes`, `[[ ( $x =~ ^(a|b)$) ]] && echo yes`, `[[ $x =~ a|b ]] && echo yes`, `[[ "$x" =~ ^[0-9]+$ ]] || exit 1`, `[[ $# -gt 0 && $1 == -* ]] && echo flag`, `sh -c 'if [ "$1" = x ]; then echo y; fi' _ x`,
 		`flock "$lock" -c "make $t"`, `bash "$DIR"/run.sh`, `flock -c'make build' /tmp/lock`, `flock /tmp/lock -c "make $t"`, `flock "$lock" make build`, `find . -name '*.orig' -exec rm {} \;`, `env -u FOO -i make`, `let x=1+2`, `mapfile -t lines < file`,
 	} {
 		if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why != "" {

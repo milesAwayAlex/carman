@@ -836,7 +836,7 @@ exec` in bypass against the stand-in):
    `declare`), where dash reads
    a line otherwise than bash beyond the two forms above, and a command
    the rule's own words do not match (`git -C DIR push` under `Bash(git
-   push *)`). Four independent reviews each ran several hundred
+   push *)`). Five independent reviews each ran several hundred
    thousand lines made by rule through the hook and through bash with a
    `git` that records a push. What the first found
    (a cluster of a shell's flags before `-c`, a wrapper's long flags, a
@@ -855,17 +855,24 @@ exec` in bypass against the stand-in):
    case), and what the fourth found, three of them opened by the fixes
    to the third (`=~` after a first word made of a substitution, a
    flag-like word or a line carried on; a vertical tab before a
-   duration; a lock's file that comes out as `--`). A `[[ ]]` test is
+   duration; a lock's file that comes out as `--`), and the fifth's one,
+   as old as the reader (the bracket of a group of the test's glued to
+   the word after `=~`, which bash ends there). A `[[ ]]` test is
    read by a reader of its own, word by word through the places of a
    term as bash's reader of a test goes through them: `=~` is the
    operator where it stands after a term's first word, and there only;
-   a pattern's group (`@(a|b)`) is its word's. What that reader is not
+   the word after it ends, outside its own brackets, where a word ends
+   to the shell, but at `(` and `|`; a pattern's group (`@(a|b)`) is
+   its word's. What that reader is not
    sure bash reads the same is refused: a `#` where a word begins, `=~`
    after a word that may be an operator on one word (`-n`, and any `-x`),
    a bracket where no group may begin, a blank inside a pattern's
-   group, a line carried on next to a word. A random run of 450,000
-   tests against bash finds none that hides a command, and 915 in
-   150,000 on the reader before it.
+   group, a line carried on next to a word. The author's own random
+   runs against bash (450,000 tests made of the pieces bash's reader
+   tells apart, and 200,000 of `=~` against the test's own groups)
+   find none that hides a command, where they found 915 in 150,000 and
+   1,150 in 200,000 on the readers before; that is what was tried, not
+   a proof, and the last of these fixes no review has seen.
 4. *It fails closed where Codex lets it.* Codex's default is to let a
    call through when a hook fails; with `onFailure: block` on the hook
    (the image's hooks file) a hook that ends badly, is killed or runs

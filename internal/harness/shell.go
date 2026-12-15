@@ -965,12 +965,16 @@ func (p *shellParser) cond() error {
 		}
 		c := p.src[p.pos]
 		if regex {
-			if !first && depth == 0 && (c == ' ' || c == '\t' || c == '\n') {
+			// The word after =~ ends, outside its own brackets, at a blank
+			// and at any character that ends a word to the shell but ( and
+			// |, which are the word's there: a ) is then the bracket of a
+			// group of the test's.
+			if !first && depth == 0 && c != '(' && c != '|' && isShellMeta(c) {
 				regex, state = false, condDone
 				continue
 			}
 			if first && c != ' ' && c != '\t' {
-				if c == '#' || c == '\n' || (p.at("]]") && after(2)) {
+				if c == '#' || c == '\n' || (p.at("]]") && after(2)) || (c != '(' && c != '|' && isShellMeta(c)) {
 					return errors.New("a [[ ]] whose =~ has no plain word after it is not parsed")
 				}
 				first = false
