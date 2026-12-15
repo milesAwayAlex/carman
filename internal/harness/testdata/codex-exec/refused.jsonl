@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a2784b-e259-7102-b986-49b76551a779"}
+{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/5 (unexpected status 415 Unsupported Media Type: the stand-in reads no request in zstd: give Codex [features] enable_request_compression = false, url: http://127.0.0.1:18080/backend-api/codex/responses)"}
+{"type":"error","message":"Reconnecting... 5/5 (unexpected status 415 Unsupported Media Type: the stand-in reads no request in zstd: give Codex [features] enable_request_compression = false, url: http://127.0.0.1:18080/backend-api/codex/responses)"}
+{"type":"error","message":"unexpected status 415 Unsupported Media Type: the stand-in reads no request in zstd: give Codex [features] enable_request_compression = false, url: http://127.0.0.1:18080/backend-api/codex/responses"}
+{"type":"turn.failed","error":{"message":"unexpected status 415 Unsupported Media Type: the stand-in reads no request in zstd: give Codex [features] enable_request_compression = false, url: http://127.0.0.1:18080/backend-api/codex/responses"}}

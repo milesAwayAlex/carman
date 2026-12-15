@@ -152,7 +152,12 @@ capped, and can be reverted as a unit:
         Carry out a routine (a prompt file) through the harness. A write that
         memory refused and that was never made is tried again with the
         refusal in hand, by the next model on the ladder, until the ladder or
-        the budget ends. Runs on this machine.
+        the budget ends. A rung on a tier of Codex's runs on Codex. Runs on
+        this machine.
+  cmem turn --which|--message MSG [--session ID]
+        In an agent's pod: the harness a run for a message goes on, or
+        (--message) that run on Codex: the message taken, a turn of Codex
+        on it, its use recorded, its answer sent. agent-resume runs it.
   cmem routine-result [TEXT]
         In a routine's run: state its result (TEXT, or standard input): the
         first line what came of it, the rest the report. It is the run's
@@ -247,7 +252,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		"flag": c.flag, "record": c.record, "add": c.add, "supersede": c.supersede,
 		"index": c.index, "flashback": c.flashback, "hook": c.hook, "check": c.check,
 		"retire": c.retire, "consolidate": c.consolidate, "import": c.importMemory, "scope": c.scope,
-		"routine": c.routine, "routine-result": c.routineResult, "routine-questions": c.routineQuestions, "relabel": c.relabel, "backup": c.backup, "restore": c.restore,
+		"routine": c.routine, "routine-result": c.routineResult, "routine-questions": c.routineQuestions, "turn": c.turn, "relabel": c.relabel, "backup": c.backup, "restore": c.restore,
 	}
 	run, ok := commands[args[0]]
 	if !ok {
@@ -258,6 +263,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
 			return 0
+		}
+		var code *exitCode
+		if errors.As(err, &code) {
+			return code.code
 		}
 		fmt.Fprintf(stderr, "cmem %s: %v\n", args[0], err)
 		return 1
@@ -285,6 +294,9 @@ type command struct {
 	// resultFile is where a routine's run keeps the result its harness
 	// states (cmem routine-result), named to it as CMEM_ROUTINE_RESULT.
 	resultFile string
+	// rung is the ladder's rung the routine's attempt runs on (its model,
+	// effort, tier and harness).
+	rung rung
 }
 
 // timeZero asks for what is current now.
