@@ -289,7 +289,7 @@ type Session struct {
 	// began is no older (a pod's recovery of one it did not keep looks
 	// no further back, ADR 0148, decision 8).
 	FirstPod time.Time `json:"first_pod,omitzero"`
-	Volume       string `json:"volume,omitempty"`
+	Volume   string    `json:"volume,omitempty"`
 	// Pod is the pod that runs it now, as its runner last heard; empty
 	// when none does. Only that pod reports on it.
 	Pod string `json:"pod,omitempty"`
