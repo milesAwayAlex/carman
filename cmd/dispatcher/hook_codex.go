@@ -251,11 +251,21 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		// it, within the hook's time (a gate not answered lets the turn
 		// end; the supervisor ends what runs at its own second refusal).
 		if !nested {
-			if block, reason := gateWithin(ctx, session, in.TranscriptPath); block {
+			// The gate is local (the supervisor's socket) and answers in
+			// milliseconds: it is not left only what a slow take spared.
+			gctx := ctx
+			if dl, ok := ctx.Deadline(); ok && time.Until(dl) < gateAtLeast {
+				var gcancel context.CancelFunc
+				gctx, gcancel = context.WithTimeout(context.Background(), gateAtLeast)
+				defer gcancel()
+			}
+			if block, reason := gateWithin(gctx, session, in.TranscriptPath); block {
 				say(reason)
 				return nil
 			} else if reason != "" {
 				fmt.Fprintln(os.Stderr, reason)
+			} else if gctx.Err() != nil {
+				fmt.Fprintln(os.Stderr, "dispatcher hook codex: the session's supervisor did not answer the gate in time; the turn ends")
 			}
 		}
 		_ = present(message.Idle)
@@ -285,6 +295,10 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	}
 	return nil
 }
+
+// gateAtLeast is the time the gate at Stop is given however long the take
+// before it took: within the 4 s of the hook's own bound and Codex's 5.
+const gateAtLeast = 750 * time.Millisecond
 
 // gateWithin asks the session's supervisor at Stop whether the turn may end
 // (gateAsk), no longer than ctx allows: Codex kills a hook at its timeout,

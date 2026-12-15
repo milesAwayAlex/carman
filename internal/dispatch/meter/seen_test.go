@@ -36,7 +36,7 @@ func TestR10ARecordSaysWhatItSawOfEachSession(t *testing.T) {
 // id (Codex's Session-Id) is said by conversation, its last time and
 // prompt, for the session's record to tell its main one; its weight is
 // the session's whatever the conversation; at most MaxConversations, the
-// rest counted over; one naming the session's own id, or none, is not.
+// one that answered longest ago put out for a new one and counted over; one naming the session's own id, or none, is not.
 func TestR10M8RecordSaysEachConversationOfASession(t *testing.T) {
 	const id = "0f8fad5b-d9cb-469f-a165-70867728950e"
 	const conv = "019b0000-0000-7000-8000-00000000000a"
@@ -65,6 +65,22 @@ func TestR10M8RecordSaysEachConversationOfASession(t *testing.T) {
 	}
 	if len(s.Conversations) != MaxConversations || s.ConversationsOver != 4 {
 		t.Fatalf("conversations %d, over %d", len(s.Conversations), s.ConversationsOver)
+	}
+	// Past the bound the conversation that answered longest ago is put
+	// out, so a main conversation that answers again after starting more
+	// subagents than the bound is kept, though it asked first.
+	r.To = t0.Add(2 * time.Minute)
+	r.seeIn(id, conv, turn)
+	for i := range MaxConversations + 3 {
+		r.To = t0.Add(3 * time.Minute)
+		r.seeIn(id, fmt.Sprintf("fan-%d", i), map[string]int64{"input_tokens": 1})
+		if i == MaxConversations-2 {
+			r.To = t0.Add(4 * time.Minute)
+			r.seeIn(id, conv, turn) // main answers between its subagents
+		}
+	}
+	if c := s.Conversations[conv]; c == nil || !c.Last.Equal(t0.Add(4*time.Minute)) || len(s.Conversations) != MaxConversations {
+		t.Fatalf("the main conversation put out by its subagents: %+v %d", c, len(s.Conversations))
 	}
 	// A session see did not take (not of the harness's shape) says none.
 	r.seeIn("s-1", conv, turn)

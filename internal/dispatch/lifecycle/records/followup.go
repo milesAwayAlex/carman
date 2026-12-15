@@ -191,11 +191,15 @@ func (s *Service) followUp(ctx context.Context, task, by, msg string, charge boo
 		// the harness chose (Codex's) is not on the new volume, and the
 		// follow-up begins another, the one case where a session has a
 		// second conversation (ADR 0148, decision 8). On any other tier
-		// the conversation comes back with the volume, and stays.
+		// the conversation comes back with the volume, and stays. The
+		// last request and prompt were the lost conversation's: cleared
+		// with it, so that no compaction is asked for a conversation
+		// that has not begun (the new one's are taken once it is on
+		// record).
 		data := map[string]any{"by": by, "message": msg, "session": l, "tier": ss.Tier, "budget": fu.Budget, "charged": fu.Charged}
 		if ss.Tier == TierForgotten && ss.Conversation != "" {
 			data["conversation_cleared"] = ss.Conversation
-			ss.Conversation = ""
+			ss.Conversation, ss.LastRequest, ss.PromptTokens = "", time.Time{}, 0
 		}
 		ss.Changed = now
 		if err := tx.PutSession(ss); err != nil {

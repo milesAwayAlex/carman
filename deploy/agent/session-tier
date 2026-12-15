@@ -742,12 +742,14 @@ for d, dirs, files in os.walk(whole):
         transcripts.append(rel)
         dirs[:] = []
         continue
-    if rel == "codex" or os.path.basename(rel) == ".codex":
-        codex_homes.append(rel)
-        dirs[:] = []
-        continue
+    # A repository first: one cloned as codex/ (or .codex) is work, not
+    # Codex's home.
     if ".git" in dirs or ".git" in files:
         repos.append(rel)
+        dirs[:] = []
+        continue
+    if rel == "codex" or os.path.basename(rel) == ".codex":
+        codex_homes.append(rel)
         dirs[:] = []
         continue
     for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:

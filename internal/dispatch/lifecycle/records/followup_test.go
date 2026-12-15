@@ -424,7 +424,10 @@ func TestR6AFollowUpFromForgottenClearsTheHarnesssConversation(t *testing.T) {
 			ctx := context.Background()
 			tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "fix it", Done: "d", Agent: "platform", Budget: 1000, Deadline: c.now().Add(time.Hour)}))
 			first := running(t, s, tk, "session-vol-1")
-			must[Session](t)(s.SessionEvent(ctx, first.ID, "conversation", nil, func(x *Session) error { x.Conversation = conv; return nil }))
+			must[Session](t)(s.SessionEvent(ctx, first.ID, "conversation", nil, func(x *Session) error {
+				x.Conversation, x.LastRequest, x.PromptTokens = conv, c.now(), 150_000
+				return nil
+			}))
 			finishOwn(t, s, tk, "fixed")
 			must[Session](t)(s.SessionEvent(ctx, first.ID, "tier", nil, func(x *Session) error { x.Tier, x.Pod = tier, ""; return nil }))
 			c.add(2 * time.Hour)
@@ -439,15 +442,15 @@ func TestR6AFollowUpFromForgottenClearsTheHarnesssConversation(t *testing.T) {
 				}
 			}
 			if tier == TierForgotten {
-				if ss.Conversation != "" || ss.Resumed == nil || ss.Resumed.From != TierForgotten {
-					t.Fatalf("resumed from forgotten, the record keeps the conversation %q (%+v)", ss.Conversation, ss.Resumed)
+				if ss.Conversation != "" || !ss.LastRequest.IsZero() || ss.PromptTokens != 0 || ss.Resumed == nil || ss.Resumed.From != TierForgotten {
+					t.Fatalf("resumed from forgotten, the record keeps the conversation %q, its last request %v and prompt %d (%+v)", ss.Conversation, ss.LastRequest, ss.PromptTokens, ss.Resumed)
 				}
 				if !strings.Contains(data, `"conversation_cleared":"`+conv+`"`) {
 					t.Fatalf("the follow-up's event does not say the conversation was cleared: %s", data)
 				}
 				return
 			}
-			if ss.Conversation != conv || strings.Contains(data, "conversation_cleared") {
+			if ss.Conversation != conv || ss.PromptTokens != 150_000 || strings.Contains(data, "conversation_cleared") {
 				t.Fatalf("resumed from %s, the conversation is %q; event %s", tier, ss.Conversation, data)
 			}
 		})

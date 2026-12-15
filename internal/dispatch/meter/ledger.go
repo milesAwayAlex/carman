@@ -105,8 +105,9 @@ type SessionSeen struct {
 	// its conversation: ADR 0148, decision 8), its last answer's time and
 	// prompt in the record: which of them is the session's main
 	// conversation the meter does not know, and the session's record does
-	// (Session.Conversation). At most MaxConversations; the answers of the
-	// rest are counted in ConversationsOver. Their weight is in Weighted,
+	// (Session.Conversation). At most MaxConversations: a new one past
+	// them takes the place of the one that answered longest ago, each so
+	// put out counted in ConversationsOver. Their weight is in Weighted,
 	// whatever the conversation.
 	Conversations     map[string]*ConversationSeen `json:"conversations,omitempty"`
 	ConversationsOver int64                        `json:"conversations_over,omitempty"`
@@ -121,9 +122,10 @@ type ConversationSeen struct {
 
 // MaxConversations is how many conversations of one session a record
 // says: its main one, and a few of its subagents', reviews' and nested
-// Codexes' (each a conversation of its own), which are never main. A
-// record is a few minutes of one pod, and the main conversation asks
-// before the subagents it starts, so it is among the first.
+// Codexes' (each a conversation of its own), which are never main. Past
+// them the one that answered longest ago is put out: the main
+// conversation answers again as soon as its subagents have, so a turn
+// that starts more than these keeps it.
 const MaxConversations = 8
 
 // MaxSeen is how many sessions one record says what it saw of; the rest
@@ -172,8 +174,14 @@ func (t *Record) seeIn(id, conversation string, tokens map[string]int64) {
 	c := s.Conversations[conversation]
 	if c == nil {
 		if len(s.Conversations) >= MaxConversations {
+			oldest := ""
+			for k, v := range s.Conversations {
+				if oldest == "" || v.Last.Before(s.Conversations[oldest].Last) || (v.Last.Equal(s.Conversations[oldest].Last) && k < oldest) {
+					oldest = k
+				}
+			}
+			delete(s.Conversations, oldest)
 			s.ConversationsOver++
-			return
 		}
 		if s.Conversations == nil {
 			s.Conversations = map[string]*ConversationSeen{}
