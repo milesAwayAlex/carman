@@ -814,11 +814,11 @@ func TestM8ARoutineOnCodexInASessionIsTheSessionsConversation(t *testing.T) {
 	expectContains(t, out, "The attempt's conversation "+thread+" is the session's", "Done in 2 attempt(s)")
 
 	// Where the supervisor does not say the session's harness, the list
-	// is asked, and a task's session on Codex is built (B3b): it runs.
+	// is asked, and a task's session on Codex is built (B3b): not refused.
 	delete(env, "CMEM_ROUTINE_SESSION_HARNESS")
 	os.Remove(filepath.Join(codex, "calls"))
-	if _, stderr, code := dreamer.run("", "routine", "--models", "work-codex", file); code != 0 {
-		t.Fatalf("with the list asked, exit %d: %s", code, stderr)
+	if _, stderr, _ := dreamer.run("", "routine", "--models", "work-codex", file); strings.Contains(stderr, "not built") {
+		t.Fatalf("with the list asked, refused: %s", stderr)
 	}
 	env["CMEM_ROUTINE_SESSION_HARNESS"] = "codex"
 

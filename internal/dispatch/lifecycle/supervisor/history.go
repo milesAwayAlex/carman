@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/harness"
 )
 
 // Where a task's history is kept on its sessions' volume (ADR
@@ -89,7 +90,7 @@ func transcriptOf(dir, session string) string {
 // home names, if the mark and the file are there: the newest of its files,
 // plain or compressed, as Codex itself takes the newest.
 func codexTranscript(home, session string) []string {
-	id := marks(home)[session]
+	id := harness.CodexMarks(home)[session]
 	if !codexID.MatchString(id) {
 		return nil
 	}
