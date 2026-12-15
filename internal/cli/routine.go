@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/api"
+	"carman/internal/harness"
 	"carman/internal/memory"
 	"carman/internal/modeltier"
 	"carman/internal/secret"
@@ -232,6 +233,25 @@ func (c *command) runTiers(u *runUsage) {
 	if u.TierAsked == "" {
 		u.TierAsked = modeltier.None
 	}
+}
+
+// harnessRefused says why this run is not started: the tier it was asked
+// for (TASK_TIER, else its entry's AGENT_TIER where no model was given)
+// is of a harness a run, or a restricted one, is not built on yet.
+func (c *command) harnessRefused() error {
+	set, err := modeltier.Parse(c.getenv("AGENT_TIERS"))
+	if err != nil || len(set) == 0 {
+		return nil
+	}
+	asked := c.getenv("TASK_TIER")
+	if asked == "" && c.getenv("TASK_MODEL") == "" {
+		asked = c.getenv("AGENT_TIER")
+	}
+	starts := []harness.Start{harness.Job}
+	if c.getenv("CMEM_ROUTINE_TOOLS") != "all" {
+		starts = append(starts, harness.Restricted, harness.RestrictedRoutine)
+	}
+	return harness.Refused(set.Harness(asked), starts...)
 }
 
 var kindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -726,6 +746,7 @@ func (c *command) routine(args []string) (err error) {
 		Task: c.getenv("TASK_ID"), Session: c.conversation, Started: started, Tokens: map[string]int64{}}
 	// A routine's run is of its routine's kind.
 	used.Effort, used.Kind = c.runEffort(), runKind(used.Routine)
+	used.HarnessName = string(harness.Claude)
 	last := "" // the last attempt's report, finished or not
 	// Where the harness states the routine's result (ADR 0114):
 	// beside the report a session's supervisor reads, else a directory of
@@ -768,6 +789,12 @@ func (c *command) routine(args []string) (err error) {
 			}
 		}
 	}()
+	// A run asked for on a tier of a harness whose runs are not built
+	// is refused, said in its record, never run on the first harness
+	// (ADR 0148, decision 1).
+	if err := c.harnessRefused(); err != nil {
+		return err
+	}
 	// refused is why the last rung ended, where the harness would have
 	// changed the model there and may not.
 	refused := ""
@@ -1017,6 +1044,9 @@ type runUsage struct {
 	// 0106).
 	TierAsked    string `json:"tier_asked,omitempty"`
 	TierAnswered string `json:"tier_answered,omitempty"`
+	// HarnessName is the harness its attempts ran on (ADR 0148): the
+	// first harness, the only one a run starts until slice B4.
+	HarnessName string `json:"harness_name,omitempty"`
 	// answered is the model that answered the last attempt.
 	answered string
 	Attempts int `json:"attempts"`
@@ -1085,6 +1115,7 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 		Started: started.UTC(), Ended: time.Now().UTC(), Outcome: "done", Tokens: map[string]int64{}}
 	// A run for a message is of the kind the message carried, if it did.
 	used.Effort, used.Kind = c.runEffort(), runKind(c.getenv("TASK_KIND"))
+	used.HarnessName = string(harness.Claude)
 	out, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "cmem routine: the run's output is not readable: %v\n", err)

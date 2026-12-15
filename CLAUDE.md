@@ -659,7 +659,11 @@ Not built yet: the way in from a laptop to a service on a shared cluster,
 more than one machine of the owner's (one place per installation),
 opening a session again on the owner's machine,
 the task-stream benchmark (M7), a second harness (M8; tried in a trial,
-and its plan of slices to parity is ADR 0148, proposed), and
+and its plan of slices to parity is ADR 0148, proposed: a tier names its
+harness, `tiers.NAME.harness: codex`, and every kind of start on one is
+refused at the render and at its making, with its reason, from the list
+in `internal/harness` that each slice shortens;
+`scripts/check-tier-harness.sh CONTEXT`), and
 for agents that
 do work outside memory: rules that chain or keep events for later (ADR
 0063), and a way for the

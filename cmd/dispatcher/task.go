@@ -417,6 +417,10 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	if t.TierAsked != "" {
 		fmt.Fprintf(w, ", tier %s", t.TierAsked)
 	}
+	if t.HarnessName != "" && t.HarnessName != "claude" {
+		// The first harness is not said (ADR 0148).
+		fmt.Fprintf(w, ", harness %s", t.HarnessName)
+	}
 	if t.Scope != "" {
 		fmt.Fprintf(w, ", scope %s", t.Scope)
 	}
@@ -495,6 +499,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		}
 		if p := s.Profile; p.TierAnswered != "" {
 			fmt.Fprintf(w, " (tier %s, asked %s)", p.TierAnswered, p.TierAsked)
+		}
+		if h := s.Profile.HarnessName; h != "" && h != "claude" {
+			fmt.Fprintf(w, ", harness %s", h)
 		}
 		if s.Compactions > 0 {
 			fmt.Fprintf(w, ", compacted %d times", s.Compactions)

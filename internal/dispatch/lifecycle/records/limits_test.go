@@ -600,3 +600,47 @@ func TestR7ATaskRecordsTheTierItWasAskedFor(t *testing.T) {
 		t.Fatalf("a decision child by the hard tier: %+v", d)
 	}
 }
+
+// TestM8ATaskOnACodexTierIsRefusedWithItsReason (ADR 0148, decision 1): a
+// task records its tier's harness, the first harness where it names none
+// or names a model; a task on a Codex tier is refused at its making, with
+// the reason the seam's list gives, by --tier, by a tier's name as its
+// model, and as a child; an attended agent's too; a child inherits its
+// parent's harness as it was made, whatever the tier says since.
+func TestM8ATaskOnACodexTierIsRefusedWithItsReason(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.MaxLive = 100
+	s.Tiers = modeltier.Set{"work": {Model: "opus", Effort: "high", Harness: "claude"}, "check": {Model: "haiku"},
+		"work-codex": {Model: "gpt-6.3-astra", Effort: "high", Harness: "codex"}}
+	s.Attended = map[string][]string{"studio": nil}
+	ctx := context.Background()
+	mk := func(in NewTask) (Task, error) {
+		in.Title, in.Done = "x", "d"
+		if in.Agent == "" {
+			in.Agent = "platform"
+		}
+		return s.Create(ctx, owner, in)
+	}
+	for _, in := range []NewTask{{Tier: "work"}, {Tier: "check"}, {Model: "opus"}, {}} {
+		if k := must[Task](t)(mk(in)); k.HarnessName != "claude" {
+			t.Fatalf("%+v: harness %q", in, k.HarnessName)
+		}
+	}
+	for _, in := range []NewTask{{Tier: "work-codex"}, {Model: "work-codex"}, {Tier: "work-codex", Agent: "studio"}} {
+		_, err := mk(in)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex: sessions of tasks, and queue items' tasks, are not built yet") {
+			t.Fatalf("%+v: %v", in, err)
+		}
+	}
+	root := must[Task](t)(mk(NewTask{Tier: "work", Budget: 10_000}))
+	running(t, s, root, "vol-c")
+	if _, err := child(t, s, root, "on codex", NewTask{Tier: "work-codex"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex") {
+		t.Fatalf("a child on a Codex tier: %v", err)
+	}
+	// The tier redefined since: a child that inherits keeps the harness
+	// its parent was made on.
+	s.Tiers["work"] = modeltier.Tier{Model: "opus", Effort: "high", Harness: "codex"}
+	if k := must[Task](t)(child(t, s, root, "inherits", NewTask{})); k.HarnessName != "claude" || k.TierAsked != "work" {
+		t.Fatalf("a child naming nothing: %+v", k)
+	}
+}

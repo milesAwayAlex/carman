@@ -150,6 +150,10 @@ type Task struct {
 	// Effort are then that tier's as it was (ADR 0106). Not the
 	// storage tier of its sessions.
 	TierAsked string `json:"tier_asked,omitempty"`
+	// HarnessName is the harness its sessions run on: its tier's
+	// (claude, codex), the first harness where it names none (ADR 0148,
+	// decision 1). Empty on a task made before; read as claude.
+	HarnessName string `json:"harness_name,omitempty"`
 	// Budget is in weighted tokens (ADR 0064), zero for none; a child's
 	// is reserved out of its parent's at its creation and what it did not
 	// spend goes back when it finishes. Deadline is zero for none.
@@ -584,12 +588,16 @@ type Profile struct {
 	// where the task named no model; TierAnswered the tier whose model and
 	// effort these are, "none" where none's are. Both empty where the
 	// installation has no tiers (ADR 0106).
-	TierAsked    string   `json:"tier_asked,omitempty"`
-	TierAnswered string   `json:"tier_answered,omitempty"`
-	Flags        []string `json:"flags,omitempty"`
-	MCP          []string `json:"mcp,omitempty"`
-	Cwd          string   `json:"cwd,omitempty"`
-	Home         string   `json:"home,omitempty"`
+	TierAsked    string `json:"tier_asked,omitempty"`
+	TierAnswered string `json:"tier_answered,omitempty"`
+	// HarnessName is the kind of harness it runs (claude, codex; ADR
+	// 0148): Harness above is the harness's version, read in places as
+	// "it has started", and stays that.
+	HarnessName string   `json:"harness_name,omitempty"`
+	Flags       []string `json:"flags,omitempty"`
+	MCP         []string `json:"mcp,omitempty"`
+	Cwd         string   `json:"cwd,omitempty"`
+	Home        string   `json:"home,omitempty"`
 	// Scope is its memory's scope: its task's, else its agent's entry's;
 	// empty for none (ADR 0111).
 	Scope string `json:"scope,omitempty"`

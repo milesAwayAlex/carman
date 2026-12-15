@@ -189,19 +189,121 @@ on an error that says so. For every agent's harness. */ -}}
 
 {{- /* The tiers (ADR 0106), checked, as JSON for the pods
 (AGENT_TIERS) and the dispatcher (DISPATCHER_TIERS); nothing where there
-are none. */ -}}
+are none. A tier names its harness (ADR 0148, decision 1): claude where
+it names none, or codex, which needs the installation's Codex account
+(egress.codex.enabled, decision 2); its effort is one its harness takes,
+and its name starts with no vendor's model prefix (files/harness.json,
+which internal/harness embeds too). The definition's other places that
+name a tier are checked for its harness first (harness.check). */ -}}
 {{- define "tiers.json" -}}
+{{- $seam := .Files.Get "files/harness.json" | fromJson }}
 {{- $out := dict }}
 {{- range $name, $t := (.Values.tiers | default dict) }}
-{{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,31}$" $name)) (hasPrefix "claude-" $name) }}{{ fail (printf "tiers: %q is not a tier's name (a short lowercase word, not a model's)" $name) }}{{ end }}
-{{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL}" $name) }}{{ end }}
-{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model and an effort" $name $k) }}{{ end }}{{ end }}
+{{- $prefixed := false }}{{ range $seam.modelPrefixes }}{{ if hasPrefix . $name }}{{ $prefixed = true }}{{ end }}{{ end }}
+{{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,31}$" $name)) $prefixed }}{{ fail (printf "tiers: %q is not a tier's name (a short lowercase word, not a model's: none of %s first)" $name (join ", " $seam.modelPrefixes)) }}{{ end }}
+{{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL, harness: claude|codex}" $name) }}{{ end }}
+{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort and a harness" $name $k) }}{{ end }}{{ end }}
 {{- if not (regexMatch "^[A-Za-z0-9][][A-Za-z0-9._:-]*$" (toString ($t.model | default ""))) }}{{ fail (printf "tiers.%s: model %q is not a model's name" $name (toString ($t.model | default ""))) }}{{ end }}
 {{- if hasKey $.Values.tiers (toString $t.model) }}{{ fail (printf "tiers.%s: model %q is a tier's name; a tier names a model" $name (toString $t.model)) }}{{ end }}
-{{- with $t.effort }}{{ if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "tiers.%s: effort %q is not one of low, medium, high, xhigh, max" $name .) }}{{ end }}{{ end }}
-{{- $_ := set $out $name (dict "model" (toString $t.model) "effort" ($t.effort | default "")) }}
+{{- $h := toString ($t.harness | default "claude") }}
+{{- if not (hasKey $seam.efforts $h) }}{{ fail (printf "tiers.%s: harness %q is not one of %s" $name $h (join ", " (keys $seam.efforts | sortAlpha))) }}{{ end }}
+{{- with $t.effort }}{{ if not (has (toString .) (index $seam.efforts $h)) }}{{ fail (printf "tiers.%s: effort %q is not one the %s harness takes: %s" $name (toString .) $h (join ", " (index $seam.efforts $h))) }}{{ end }}{{ end }}
+{{- if and (eq $h "codex") (not (dig "codex" "enabled" false ($.Values.egress | default dict))) }}{{ fail (printf "tiers.%s: harness codex, and the installation has no Codex account (egress.codex.enabled; ADR 0148, decision 2)" $name) }}{{ end }}
+{{- $entry := dict "model" (toString $t.model) "effort" ($t.effort | default "") }}
+{{- if $t.harness }}{{ $_ := set $entry "harness" $h }}{{ end }}
+{{- $_ := set $out $name $entry }}
 {{- end }}
+{{- include "harness.check" . }}
 {{- if $out }}{{ toJson $out }}{{ end }}
+{{- end -}}
+
+{{- /* Where the definition names a tier of a harness other than the first,
+a start of a kind not built on it is refused at the render, by the seam's
+list (files/harness.json, ADR 0148, decision 1), with its reason: an
+agent's model or ladder (a standing session, an attended conversation, a
+task's session or a job, restricted or under deny rules, with plugins, in
+a mode the harness has no counterpart for), the dreamer's ladders, the
+queue's model and strongest. An entry's permissionModeFor names tiers and
+says bypassPermissions (decision 9). And the strongest (queue.strongest,
+else the tier hard) is a tier or a tier's model. */ -}}
+{{- define "harness.check" -}}
+{{- $seam := .Files.Get "files/harness.json" | fromJson }}
+{{- $tiers := .Values.tiers | default dict }}
+{{- $codex := list }}
+{{- range $name, $t := $tiers }}{{ if and (kindIs "map" $t) (eq (toString ($t.harness | default "")) "codex") }}{{ $codex = append $codex $name }}{{ end }}{{ end }}
+{{- $deny := or (.Values.agent.deniedTools | default list) (dig "deny" list (.Values.agent.permissions | default dict)) }}
+{{- range $a := (.Values.agents | default list) }}
+{{- if kindIs "map" $a }}
+{{- $who := printf "agent %s" (toString $a.name) }}
+{{- $release := $a.permissionModeFor | default dict }}
+{{- if not (kindIs "map" $release) }}{{ fail (printf "%s: permissionModeFor is {TIER: bypassPermissions}, the tiers whose sessions run in bypass though its mode is auto (ADR 0148, decision 9)" $who) }}{{ end }}
+{{- range $tier, $mode := $release }}
+{{- if not (hasKey $tiers $tier) }}{{ fail (printf "%s: permissionModeFor names %q, which is no tier of the installation's (%s)" $who $tier (join ", " (keys $tiers | sortAlpha))) }}{{ end }}
+{{- if ne (toString $mode) "bypassPermissions" }}{{ fail (printf "%s: permissionModeFor.%s is %q; its only value is bypassPermissions (ADR 0148, decision 9)" $who $tier (toString $mode)) }}{{ end }}
+{{- end }}
+{{- $names := ternary (compact (list (toString ($a.model | default "")))) ($a.models | default list) (default false $a.interactive) }}
+{{- range $name := $names }}
+{{- if has (toString $name) $codex }}
+{{- $life := toString ($a.lifecycle | default "") }}
+{{- $starts := list }}
+{{- if $a.interactive }}{{ $starts = append $starts "standing" }}
+{{- else if eq $life "attended" }}{{ $starts = concat $starts (list "attended" "task-session") }}
+{{- else if eq $life "sessions" }}{{ $starts = append $starts "task-session" }}
+{{- else }}{{ $starts = append $starts "job" }}{{ end }}
+{{- $restricted := and (not $a.interactive) (ne (toString ($a.tools | default "memory")) "all") }}
+{{- if $restricted }}{{ $starts = append $starts "restricted" }}{{ if not $life }}{{ $starts = append $starts "restricted-routine" }}{{ end }}{{ end }}
+{{- if or $deny (dig "deny" list ($a.permissions | default dict)) }}{{ $starts = append $starts "deny-rule" }}{{ end }}
+{{- if $a.plugins }}{{ $starts = append $starts "plugins" }}{{ end }}
+{{- /* The effective mode (decision 9): its own, else auto for a standing
+or attended agent, bypass for a job with tools: all, dontAsk for a
+restricted job; and what it makes on Codex (internal/harness ModeStart). */}}
+{{- $mode := "bypassPermissions" }}
+{{- if or $a.interactive (eq $life "attended") }}{{ $mode = toString ($a.permissionMode | default "auto") }}
+{{- else if $restricted }}{{ $mode = "dontAsk" }}
+{{- else }}{{ $mode = toString ($a.permissionMode | default "bypassPermissions") }}{{ end }}
+{{- $released := eq (toString (index $release (toString $name) | default "")) "bypassPermissions" }}
+{{- if and (eq $mode "auto") (not $released) }}{{ $starts = append $starts "auto" }}
+{{- else if not (or (eq $mode "bypassPermissions") (eq $mode "auto") (and (eq $mode "dontAsk") $restricted)) }}{{ $starts = append $starts "asks-person" }}{{ end }}
+{{- include "harness.refuse" (dict "seam" $seam "starts" $starts "who" (printf "%s: %s" $who (toString $name))) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .Values.dreamer }}
+{{- $ladders := list (.models | default list) }}
+{{- range $_, $l := (.modelsFor | default dict) }}{{ $ladders = append $ladders $l }}{{ end }}
+{{- range $l := $ladders }}{{ range $name := $l }}{{ if has (toString $name) $codex }}
+{{- include "harness.refuse" (dict "seam" $seam "starts" (list (ternary "task-session" "job" (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions")) "restricted" "restricted-routine") "who" (printf "dreamer: %s" (toString $name))) }}
+{{- end }}{{ end }}{{ end }}
+{{- end }}
+{{- with .Values.dispatcher.queue }}
+{{- range $name := list (toString (.model | default "")) (toString (.strongest | default "")) }}{{ if has $name $codex }}
+{{- include "harness.refuse" (dict "seam" $seam "starts" (list "task-session" "job") "who" (printf "dispatcher.queue: %s" $name)) }}
+{{- end }}{{ end }}
+{{- end }}
+{{- $strongest := include "tier.strongest" . }}
+{{- if and $strongest $tiers }}
+{{- $known := hasKey $tiers $strongest }}
+{{- range $_, $t := $tiers }}{{ if and (kindIs "map" $t) (eq (toString $t.model) $strongest) }}{{ $known = true }}{{ end }}{{ end }}
+{{- if not $known }}{{ fail (printf "dispatcher.queue.strongest: %q is no tier and no tier's model; an item or a child is hard when it names the strongest tier's model (ADR 0148, decision 1)" $strongest) }}{{ end }}
+{{- end }}
+{{- end -}}
+
+{{- /* The refusal of a start (dict "seam" SEAM "starts" LIST "who"
+WORDS): the first row of the seam's list, in its order, of harness codex
+and one of the starts. */ -}}
+{{- define "harness.refuse" -}}
+{{- range .seam.notBuilt }}
+{{- if and (eq .harness "codex") (has .start $.starts) }}{{ fail (printf "%s is a tier of harness codex: harness codex: %s (until slice %s of ADR 0148)" $.who .reason .until) }}{{ end }}
+{{- end }}
+{{- end -}}
+
+{{- /* The strongest (ADR 0148, decision 1): dispatcher.queue.strongest,
+else the tier hard where there is one, else nothing. A tier's name or a
+model's. */ -}}
+{{- define "tier.strongest" -}}
+{{- $q := .Values.dispatcher.queue | default dict }}
+{{- if $q.strongest }}{{ $q.strongest }}{{ else if hasKey (.Values.tiers | default dict) "hard" }}hard{{ end }}
 {{- end -}}
 
 {{- /* A name given where a model is named (dict "root" $ "name" NAME): the
@@ -283,7 +385,7 @@ routines, its schedule, what it may do) on an interactive agent, and an
 interactive agent's own (its home, the model its sessions start on) on a
 job. */ -}}
 {{- define "entries.known" -}}
-{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "account" "toolCache" "permissions" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "permissionModeFor" "account" "toolCache" "permissions" }}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "maxLive" "taskBudget" "workFrom" "sharedWork" }}
 {{- $standing := list "storage" "model" }}
 {{- $words := concat $both $job $standing }}

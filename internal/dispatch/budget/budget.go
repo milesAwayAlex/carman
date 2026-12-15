@@ -18,6 +18,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 	"carman/internal/scopetag"
 )
@@ -81,6 +82,10 @@ type Change struct {
 	// model, and its effort unless Effort says one. Recorded resolved:
 	// Model the tier's model, Tier its name.
 	Tier string `json:"tier,omitempty"`
+	// HarnessName is the harness its run is on (ADR 0148, decision 1):
+	// its tier's, the first harness for a model named or none; set by the
+	// dispatcher as it records an item added or its model changed.
+	HarnessName string `json:"harness_name,omitempty"`
 	// Effort is the effort its run is started with, when the owner says.
 	Effort string `json:"effort,omitempty"`
 	// Kind is a short label of what it is, for its run's record.
@@ -122,7 +127,10 @@ type Item struct {
 	// Tier is the tier it was added for, where it named one: Model and
 	// Effort are then that tier's as it was.
 	Tier string `json:"tier,omitempty"`
-	Kind string `json:"kind,omitempty"`
+	// HarnessName is the harness it runs on: its tier's as it was, claude
+	// where it named none (ADR 0148). Empty on an item added before.
+	HarnessName string `json:"harness_name,omitempty"`
+	Kind        string `json:"kind,omitempty"`
 	// Scope is the repository its run's memory is about, where it named
 	// one: its session's CMEM_SCOPE.
 	Scope string `json:"scope,omitempty"`
@@ -353,16 +361,36 @@ func (g Grant) Capped(asked int64) (int64, error) {
 }
 
 // strong says whether an item is for the strongest model: marked hard,
-// or naming the queue's strongest or a model of the strongest family.
+// or naming the model of the strongest tier (ADR 0148, decision 1: no
+// family's word makes it so).
 func (s *Service) strong(hard bool, model string) bool {
 	model = strings.TrimPrefix(model, "-")
-	return hard || message.SameModel(model, s.Strongest) || strings.Contains(strings.ToLower(model), "fable")
+	return hard || message.SameModel(model, s.Strongest)
 }
 
 // tierOf reads a tier's name given for an item, as its Tier or its Model:
 // Model becomes the tier's model and Effort its effort, unless one was
 // said, and Tier the name. A model named is no tier.
+//
+// The item's harness is its tier's, and an item on a harness its run is
+// not built on yet is refused (ADR 0148, decision 1): its run is a task's
+// session or a message run, whichever its agent's work is.
 func (s *Service) tierOf(ch *Change) error {
+	ch.HarnessName = ""
+	if err := s.resolveTier(ch); err != nil {
+		return err
+	}
+	if ch.ID == "" || ch.Model != "" {
+		k := s.Tiers.Harness(ch.Tier)
+		if err := harness.Refused(k, harness.TaskSession, harness.Job); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		ch.HarnessName = string(k)
+	}
+	return nil
+}
+
+func (s *Service) resolveTier(ch *Change) error {
 	if ch.Tier != "" {
 		if err := s.Tiers.Known(ch.Tier); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -468,6 +496,9 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				}
 				if c.Model != "" {
 					it.Model, it.Tier = strings.TrimPrefix(c.Model, "-"), c.Tier
+				}
+				if c.HarnessName != "" {
+					it.HarnessName = c.HarnessName
 				}
 				if c.Effort != "" {
 					it.Effort = c.Effort

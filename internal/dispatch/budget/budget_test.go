@@ -292,7 +292,7 @@ func TestR2AnAgentsDayIsNotRacedPast(t *testing.T) {
 }
 
 // R7: an agent's item for the strongest model (marked hard, or naming the
-// queue's strongest or a model of the strongest family) is let only
+// model of the strongest tier) is let only
 // within the hard items its grant gives, and counts against both counts;
 // any other model it may name.
 func TestR7AnAgentsHardItemsAreCounted(t *testing.T) {
@@ -305,7 +305,7 @@ func TestR7AnAgentsHardItemsAreCounted(t *testing.T) {
 	}
 	hard := true
 	plain := message.Caller{Agent: "plain", Pod: "plain-0"}
-	for _, ch := range []Change{{Hard: &hard}, {Model: "strong-1"}, {Model: "claude-fable-5-2"}, {Model: "-strong-1"}, {Model: "strong-1-20261201"}, {Model: "strong-1[1m]"}} {
+	for _, ch := range []Change{{Hard: &hard}, {Model: "strong-1"}, {Model: "-strong-1"}, {Model: "strong-1-20261201"}, {Model: "strong-1[1m]"}} {
 		ch.Priority, ch.Title = "work", "x"
 		if _, err := s.Change(ctx, plain, ch); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsHardItems") {
 			t.Fatalf("an agent with no hard items added %+v: %v", ch, err)
@@ -314,9 +314,14 @@ func TestR7AnAgentsHardItemsAreCounted(t *testing.T) {
 	if it, err := s.Change(ctx, plain, Change{Priority: "work", Title: "x", Model: "cheap-1"}); err != nil || it.Model != "cheap-1" {
 		t.Fatalf("another model: %+v %v", it, err)
 	}
+	// A family's word is no longer hard (ADR 0148, decision 1): only the
+	// strongest's model is.
+	if it, err := s.Change(ctx, plain, Change{Priority: "work", Title: "x", Model: "claude-fable-5-2"}); err != nil || it.Model != "claude-fable-5-2" {
+		t.Fatalf("a model of the family once taken for the strongest: %+v %v", it, err)
+	}
 	// One hard item; a second, by any of the ways, is refused, and a plain
 	// one still goes until the day's three.
-	if _, err := s.Change(ctx, agent, Change{Priority: "work", Title: "hard", Model: "claude-fable-5-2"}); err != nil {
+	if _, err := s.Change(ctx, agent, Change{Priority: "work", Title: "hard", Model: "strong-1"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Change(ctx, agent, Change{Priority: "work", Title: "again", Hard: &hard}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsHardItems: 1") {
@@ -827,5 +832,37 @@ func TestR9AnItemRecordsWhoseWordsItTracesTo(t *testing.T) {
 				t.Errorf("an item moved: %+v", it.Root)
 			}
 		}
+	}
+}
+
+// M8: an item records its tier's harness (ADR 0148, decision 1), the
+// first harness where it names none or a model; an item on a Codex tier
+// is refused when it is added, or when its model is changed to one, with
+// the seam's reason.
+func TestM8AnItemOnACodexTierIsRefusedWithItsReason(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	s.Tiers = modeltier.Set{"work": {Model: "plain", Effort: "high"}, "work-codex": {Model: "gpt-6.3-astra", Effort: "high", Harness: "codex"}}
+	if _, err := s.Set(ctx, owner, Priority{Name: "platform", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []Change{{Tier: "work"}, {Model: "other"}, {}} {
+		ch.Priority, ch.Title = "platform", "x"
+		if it, err := s.Change(ctx, owner, ch); err != nil || it.HarnessName != "claude" {
+			t.Fatalf("%+v: %+v %v", ch, it, err)
+		}
+	}
+	for _, ch := range []Change{{Tier: "work-codex"}, {Model: "work-codex"}} {
+		ch.Priority, ch.Title = "platform", "x"
+		if _, err := s.Change(ctx, owner, ch); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex: sessions of tasks, and queue items' tasks, are not built yet") {
+			t.Fatalf("%+v: %v", ch, err)
+		}
+	}
+	a, _ := s.Change(ctx, owner, Change{Priority: "platform", Title: "a", Tier: "work"})
+	if _, err := s.Change(ctx, owner, Change{ID: a.ID, Tier: "work-codex"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex") {
+		t.Fatalf("a model changed to a Codex tier's: %v", err)
+	}
+	if b, err := s.Change(ctx, owner, Change{ID: a.ID, Title: "renamed"}); err != nil || b.HarnessName != "claude" {
+		t.Fatalf("a change that names no model keeps the harness: %+v %v", b, err)
 	}
 }

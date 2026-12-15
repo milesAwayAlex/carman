@@ -361,6 +361,9 @@ func TestR7AMessageRunRecordsTheTierThatAnswered(t *testing.T) {
 		if u := got[0]; u.TierAsked != "work" || u.TierAnswered != c.answered || len(u.Switched) != 1 {
 			t.Errorf("answered by %v: asked %q, answered %q, switched %v; want work, %s", c.answers, u.TierAsked, u.TierAnswered, u.Switched, c.answered)
 		}
+		if u := got[0]; u.HarnessName != "claude" {
+			t.Errorf("a message run's record says harness %q, not claude (ADR 0148, M8)", u.HarnessName)
+		}
 	}
 }
 
@@ -553,5 +556,73 @@ func TestR7OnlyTheHarnessOwnWordIsARefusedSwitch(t *testing.T) {
 		if got := sameModel(c.asked, c.ran); got != c.same {
 			t.Errorf("asked %s, answered %s: the same %v, want %v", c.asked, c.ran, got, c.same)
 		}
+	}
+}
+
+// TestM8ARunOnACodexTierIsRefused (ADR 0148, decision 1): a run asked
+// for on a Codex tier, by its message or item or by its entry, is refused
+// with the seam's reason, a restricted one too; one on the first
+// harness's tier or a model is not; a run's record says its harness.
+func TestM8ARunOnACodexTierIsRefused(t *testing.T) {
+	tiers := `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","effort":"high","harness":"codex"}}`
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"AGENT_TIER": "work", "CMEM_ROUTINE_TOOLS": "all"}, ""},
+		{map[string]string{"TASK_TIER": "work-codex", "AGENT_TIER": "work", "CMEM_ROUTINE_TOOLS": "all"}, "harness codex: jobs' runs, message runs and ladders' rungs are not built yet"},
+		{map[string]string{"AGENT_TIER": "work-codex", "CMEM_ROUTINE_TOOLS": "all"}, "harness codex: jobs'"},
+		{map[string]string{"AGENT_TIER": "work-codex", "TASK_MODEL": "claude-opus-5-5", "CMEM_ROUTINE_TOOLS": "all"}, ""},
+		{map[string]string{"AGENT_TIER": "work-codex"}, "harness codex: jobs'"},
+		{map[string]string{"AGENT_TIER": "work-codex", "AGENT_TIERS": ""}, ""},
+	} {
+		if _, ok := c.env["AGENT_TIERS"]; !ok {
+			c.env["AGENT_TIERS"] = tiers
+		}
+		cmd := &command{getenv: func(k string) string { return c.env[k] }}
+		err := cmd.harnessRefused()
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%v: %v, want %q", c.env, err, c.want)
+		}
+	}
+}
+
+// TestM8ARoutineOnACodexTierStartsNoHarness (ADR 0148, decision 1): a
+// routine's run asked for on a Codex tier starts no attempt on the first
+// harness: it ends, not finished, with the seam's reason, in its record.
+func TestM8ARoutineOnACodexTierStartsNoHarness(t *testing.T) {
+	var got []runUsage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var e api.EmitRequest
+		json.NewDecoder(r.Body).Decode(&e)
+		var u runUsage
+		if json.Unmarshal(e.Data, &u) == nil && u.Outcome != "" {
+			got = append(got, u)
+		}
+		io.WriteString(w, `{"id":"x"}`)
+	}))
+	defer srv.Close()
+	started := 0
+	realRunHarness := runHarness
+	defer func() { runHarness = realRunHarness }()
+	runHarness = func(c *command, model, p string) attempt {
+		started++
+		return attempt{report: "done"}
+	}
+	file := filepath.Join(t.TempDir(), "r.md")
+	os.WriteFile(file, []byte("Do it."), 0o600)
+	env := map[string]string{"DISPATCHER_URL": srv.URL, "DISPATCHER_TOKEN": "agent-token", "AGENT_NAME": "review", "CMEM_ROUTINE_TOOLS": "all",
+		"AGENT_TIERS": `{"work":{"model":"claude-opus-5-5"},"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`, "AGENT_TIER": "work-codex"}
+	_, stderr, code := (shell{t, env}).run("", "routine", "--models", "gpt-6.3-astra", file)
+	if code == 0 || started != 0 || !strings.Contains(stderr, "harness codex: jobs' runs") {
+		t.Fatalf("exit %d, %d attempts: %s", code, started, stderr)
+	}
+	if len(got) != 1 || got[0].Outcome != "not finished" || !strings.Contains(got[0].Error, "harness codex") || got[0].HarnessName != "claude" {
+		t.Fatalf("the run's record: %+v", got)
+	}
+	env["AGENT_TIER"] = "work"
+	// (Memory is not set up here, so the run ends after its attempt.)
+	if _, stderr, _ := (shell{t, env}).run("", "routine", "--models", "claude-opus-5-5", file); started != 1 || strings.Contains(stderr, "harness codex") {
+		t.Fatalf("on the first harness's tier: %d attempts: %s", started, stderr)
 	}
 }

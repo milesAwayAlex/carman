@@ -375,3 +375,26 @@ func TestR7TheQueuesModelsMayBeTiers(t *testing.T) {
 		t.Errorf("no tiers: %+v", c)
 	}
 }
+
+// TestR7TheStrongestIsATiersModel (ADR 0148, decision 1): the strongest
+// model is the one of the tier the chart names (DISPATCHER_STRONGEST),
+// whether or not the queue runs; a chart that names none leaves the
+// queue's.
+func TestR7TheStrongestIsATiersModel(t *testing.T) {
+	tiers := modeltier.Set{"work": {Model: "plain", Effort: "high"}, "hard": {Model: "strong", Effort: "max"}}
+	for _, c := range []struct {
+		raw  string
+		qc   queueConfig
+		want string
+	}{
+		{"hard", queueConfig{}, "strong"},
+		{" hard ", queueConfig{Strongest: "other"}, "strong"},
+		{"some-model", queueConfig{}, "some-model"},
+		{"", queueConfig{Strongest: "strong"}, "strong"},
+		{"", queueConfig{}, ""},
+	} {
+		if got := strongestOf(c.raw, tiers, c.qc); got != c.want {
+			t.Errorf("%q, queue %q: %q, want %q", c.raw, c.qc.Strongest, got, c.want)
+		}
+	}
+}

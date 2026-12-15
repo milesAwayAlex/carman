@@ -10,13 +10,17 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"carman/internal/harness"
 )
 
-// Tier is one tier: the model its work runs on and the effort its harness
-// is started with (empty: the harness's own).
+// Tier is one tier: the model its work runs on, the effort its harness
+// is started with (empty: the harness's own), and the harness (ADR 0148,
+// decision 1): claude where it names none.
 type Tier struct {
-	Model  string `json:"model"`
-	Effort string `json:"effort,omitempty"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort,omitempty"`
+	Harness string `json:"harness,omitempty"`
 }
 
 // Set is the installation's tiers by name.
@@ -27,14 +31,14 @@ type Set map[string]Tier
 const None = "none"
 
 var (
-	nameRe  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
-	dated   = regexp.MustCompile(`^-[0-9]{8}$`)
+	nameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	dated  = regexp.MustCompile(`^-[0-9]{8}$`)
 )
 
 // Parse reads the tiers as the chart gives them (AGENT_TIERS,
-// DISPATCHER_TIERS): a JSON object of name to {model, effort}. Empty is
-// no tiers.
+// DISPATCHER_TIERS): a JSON object of name to {model, effort, harness}.
+// Empty is no tiers. A tier's name starts with no vendor's model prefix,
+// and its effort is one its harness takes.
 func Parse(raw string) (Set, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
@@ -44,16 +48,42 @@ func Parse(raw string) (Set, error) {
 		return nil, fmt.Errorf("tiers: %w", err)
 	}
 	for name, t := range s {
+		if !nameRe.MatchString(name) || modelPrefixed(name) {
+			return nil, fmt.Errorf("tiers: %q is not a tier's name (a short lowercase word, not a model's: none of %s first)", name, strings.Join(harness.ModelPrefixes, ", "))
+		}
+		k, err := harness.Of(t.Harness)
+		if err != nil {
+			return nil, fmt.Errorf("tiers: %s: %v", name, err)
+		}
 		switch {
-		case !nameRe.MatchString(name) || strings.HasPrefix(name, "claude-"):
-			return nil, fmt.Errorf("tiers: %q is not a tier's name (a short lowercase word, not a model's)", name)
 		case strings.TrimSpace(t.Model) == "":
 			return nil, fmt.Errorf("tiers: %s names no model", name)
-		case !efforts[t.Effort]:
-			return nil, fmt.Errorf("tiers: %s: effort %q is not one of low, medium, high, xhigh, max", name, t.Effort)
+		case !k.TakesEffort(t.Effort):
+			return nil, fmt.Errorf("tiers: %s: effort %q is not one the %s harness takes: %s", name, t.Effort, k, strings.Join(harness.Efforts[k], ", "))
 		}
+		t.Harness = string(k)
+		s[name] = t
 	}
 	return s, nil
+}
+
+func modelPrefixed(name string) bool {
+	for _, p := range harness.ModelPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// Harness is the harness a name given where a model is named runs on: its
+// tier's, where it is a tier's name; the first harness for a model named
+// directly (decision 1), and for nothing named.
+func (s Set) Harness(name string) harness.Kind {
+	if t, ok := s[name]; ok && t.Harness != "" {
+		return harness.Kind(t.Harness)
+	}
+	return harness.Claude
 }
 
 // Resolve reads a name given where a model is named. A tier's name gives
