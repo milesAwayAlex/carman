@@ -108,24 +108,30 @@ func TestM8ARefusedEverywhereMovesATaskToItsTiersElse(t *testing.T) {
 
 // M8 (slice C8): a task whose turns were cut by errors of the model's API
 // as often as Revive wakes it is moved to its tier's else where Revive
-// would escalate it; one whose failures were not cuts is escalated as
-// before.
+// would escalate it; one whose failures were not cuts, or not all of them
+// (review M2), is escalated as before.
 func TestM8ACutOutMovesATaskToItsTiersElse(t *testing.T) {
 	h := newFalling(t)
 	ctx := context.Background()
 	cut := h.task(t, "cut").Sessions[0]
 	other := h.task(t, "other").Sessions[0]
+	broken := h.task(t, "broken").Sessions[0]
 	h.failed(t, cut, "p1", "API Error: 529 overloaded", true)
 	h.failed(t, other, "p2", "the harness ended: signal 9", false)
+	h.failed(t, broken, "p3", "API Error: 529 overloaded", true)
 	for i, wait := range []time.Duration{2 * time.Minute, 8 * time.Minute, 32 * time.Minute} {
 		if n := h.fallBack(t, 0); n != 0 {
 			t.Fatalf("moved before try %d", i+1)
 		}
 		h.revive(t, wait)
-		for _, s := range []struct{ id, pod, words string }{{cut, "p1", "API Error: 529 overloaded"}, {other, "p2", "the harness ended: signal 9"}} {
+		between := "API Error: 529 overloaded"
+		if i == 1 {
+			between = "the harness ended: signal 9"
+		}
+		for _, s := range []struct{ id, pod, words string }{{cut, "p1", "API Error: 529 overloaded"}, {other, "p2", "the harness ended: signal 9"}, {broken, "p3", between}} {
 			h.pod(s.pod, s.id)
 			h.report(t, s.pod, Report{Session: s.id, Kind: KindTurn})
-			h.report(t, s.pod, Report{Session: s.id, Kind: KindIdle, Failed: true, Reason: s.words, Cut: s.id == cut})
+			h.report(t, s.pod, Report{Session: s.id, Kind: KindIdle, Failed: true, Reason: s.words, Cut: strings.HasPrefix(s.words, "API Error")})
 			h.report(t, s.pod, Report{Session: s.id, Kind: KindHot})
 		}
 	}
@@ -134,12 +140,12 @@ func TestM8ACutOutMovesATaskToItsTiersElse(t *testing.T) {
 	}
 	s, _, _ := h.records.Session(ctx, cut)
 	tk, _, _ := h.records.Task(ctx, s.Task)
-	if s.Ended.IsZero() || tk.TierAsked != "work-codex" || !strings.Contains(tk.Handovers[len(tk.Handovers)-1].Text, "were cut by errors of the model's API 4 times in a row") {
+	if s.Ended.IsZero() || tk.TierAsked != "work-codex" || !strings.Contains(tk.Handovers[len(tk.Handovers)-1].Text, "were cut by the model's API not answering 4 times in a row") {
 		t.Fatalf("the cut task: %+v", tk)
 	}
 	h.revive(t, 32*time.Minute)
-	if len(h.escalated) != 1 || !strings.Contains(h.escalated[0], "signal 9") {
-		t.Fatalf("escalated %v; want the other alone", h.escalated)
+	if len(h.escalated) != 2 {
+		t.Fatalf("escalated %v; want the other and the broken one", h.escalated)
 	}
 }
 
@@ -158,7 +164,7 @@ func TestM8ANewWorkStartsOnTheElseWhileRefused(t *testing.T) {
 	if tk.TierAsked != "work-codex" || s.Profile.HarnessName != "codex" || s.Profile.Model != "gpt-6.3-astra" {
 		t.Fatalf("a new task while refused: %+v %+v", tk, s.Profile)
 	}
-	if n := len(h.told); n == 0 || !strings.Contains(h.told[n-1], "started task "+tk.ID+" (while refused) on tier work-codex, its tier work's else") {
+	if n := len(h.told); n == 0 || !strings.Contains(h.told[n-1], "put task "+tk.ID+" (while refused) on tier work-codex, its tier work's else") {
 		t.Fatalf("the owner was not told: %v", h.told)
 	}
 }
@@ -167,18 +173,25 @@ func TestM8ANewWorkStartsOnTheElseWhileRefused(t *testing.T) {
 // answering, not the task's own error.
 func TestM8AACutIsTheProvidersNotTheTasks(t *testing.T) {
 	for words, want := range map[string]bool{
-		"API Error: 529 overloaded":                                             true,
-		"API Error: 500 Internal server error":                                  true,
-		"API Error: Connection error.":                                          true,
-		"(The turn failed: stream disconnected) (response_stream_disconnected)": true,
-		"API Error: 400 prompt is too long":                                     false,
-		"API Error: 401 authentication_error":                                   false,
-		"API Error":                                                             false,
-		"(The turn failed: too long) (context_window_exceeded)":                 false,
+		"API Error: 529 overloaded":                                              true,
+		"API Error: 500 Internal server error":                                   true,
+		"API Error: Connection error.":                                           true,
+		"(The turn failed: stream disconnected) (response_stream_disconnected)":  true,
+		"API Error: 400 prompt is too long":                                      false,
+		"API Error: 401 authentication_error":                                    false,
+		"API Error":                                                              false,
+		"API Error: 429 rate_limit_error":                                        false,
+		"API Error: 402 the egress proxy refuses this call to the model: budget": false,
+		"API Error: 503 the egress proxy refuses this call to the model: down":   false,
+		"(The turn failed: denied) (inference_hook_denied)":                      false,
+		"(The turn failed: too long) (context_window_exceeded)":                  false,
 	} {
-		s := Session{TurnCut: true, Retries: Retries, TurnFailed: time.Unix(10, 0), RetriedAt: time.Unix(5, 0), TurnError: words}
+		s := Session{TurnCut: true, TurnCuts: Retries + 1, Retries: Retries, TurnFailed: time.Unix(10, 0), RetriedAt: time.Unix(5, 0), TurnError: words}
 		if got := cutOut(s); got != want {
 			t.Errorf("%q: cut %v, want %v", words, got, want)
+		}
+		if s.TurnCuts = Retries; cutOut(s) {
+			t.Errorf("%q: cut out after %d cuts", words, Retries)
 		}
 	}
 }

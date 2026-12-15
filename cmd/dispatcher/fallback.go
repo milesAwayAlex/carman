@@ -143,3 +143,29 @@ func refusedIn(rs []dispatch.Record, model string, at time.Time) (time.Time, str
 	}
 	return time.Time{}, "", false
 }
+
+// sessionTier is the tier of the session a task starts or wakes, as its
+// profile says, where the task is a session's and the records are there;
+// "" otherwise. The admission rule judges such a task on that tier's
+// provider, not its class's: a session the rule moved, or started on a
+// tier's else, is on the else's (review of slice C8, S1).
+func sessionTier(ctx context.Context, sessions *sessionRunning, task dispatch.TaskSpec) string {
+	if sessions == nil {
+		return ""
+	}
+	rec := sessions.records.Load()
+	if rec == nil {
+		return ""
+	}
+	var p struct {
+		Env map[string]string `json:"env"`
+	}
+	if json.Unmarshal(task.Payload, &p) != nil || p.Env[runner.EnvSession] == "" || p.Env["TASK_TIER"] != "" {
+		return ""
+	}
+	s, ok, err := rec.Session(ctx, p.Env[runner.EnvSession])
+	if err != nil || !ok {
+		return ""
+	}
+	return s.Profile.TierAsked
+}

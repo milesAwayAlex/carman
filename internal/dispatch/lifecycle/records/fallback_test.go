@@ -13,9 +13,10 @@ import (
 type Tier = modeltier.Tier
 
 // M8, R6 (ADR 0148, decision 12, slice C8): the dispatcher moves a task by
-// its tier's else as the owner's word: to the strongest model's tier and a
-// decision child too, recorded as the rule's; its moves count toward the
-// hand-overs' cap as a session's do.
+// its tier's else as the owner's word, to the strongest model's tier too,
+// recorded as the rule's; not a decision child. Its moves count toward the
+// hand-overs' cap as a session's do, and at the cap it is refused and the
+// session lives (review M1).
 func TestM8AMoveByRuleIsTheOwnersWordAndCounted(t *testing.T) {
 	s, m, _, _, _ := acrossService(t)
 	s.Tiers["work"] = Tier{Model: "opus", Effort: "high", Else: "work-codex"}
@@ -63,14 +64,17 @@ func TestM8AMoveByRuleIsTheOwnersWordAndCounted(t *testing.T) {
 	running(t, s, k, "vol-k")
 	k = must[Task](t)(s.MoveByRule(ctx, k.ID, "work-codex", "work", "back"))
 	running(t, s, k, "vol-k")
-	k = must[Task](t)(s.MoveByRule(ctx, k.ID, "work", "work-codex", "once more"))
-	if k.State == Open || len(k.Sessions) != 3 {
-		t.Fatalf("the rule's third move past a cap of two is not held: %+v", k)
+	if _, err := s.MoveByRule(ctx, k.ID, "work", "work-codex", "once more"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "the rule does not move it") {
+		t.Fatalf("the rule's third move past a cap of two is not refused: %v", err)
+	}
+	k, _, _ = s.Store.Task(ctx, k.ID)
+	if last, _, _ := s.Store.Session(ctx, k.Sessions[len(k.Sessions)-1]); k.State != Open || len(k.Sessions) != 3 || !last.Ended.IsZero() {
+		t.Fatalf("refused at the cap, the task or its session changed: %+v %+v", k, last)
 	}
 	d := must[Task](t)(child(t, s, root, "DECIDE: x", NewTask{Decide: true, Brief: "data"}))
 	running(t, s, d, "vol-d")
-	if d = must[Task](t)(s.MoveByRule(ctx, d.ID, d.TierAsked, s.Tiers.Else(d.TierAsked), "the strongest's provider refuses")); d.HarnessName != "codex" {
-		t.Fatalf("a decision child by rule: %+v", d)
+	if _, err := s.MoveByRule(ctx, d.ID, d.TierAsked, s.Tiers.Else(d.TierAsked), "the strongest's provider refuses"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a decision child moved by rule: %v", err)
 	}
 }
 

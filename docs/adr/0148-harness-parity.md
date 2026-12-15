@@ -1650,14 +1650,17 @@ harnesses in one trial). What it settled on the way, each reversible:
 - **"Cut the five times of ADR 0080"**: ADR 0080's count is a standing
   session's; a task's session whose turn fails is woken again by Revive
   (`Retries`, three) and then escalated. The rule moves such a task where
-  Revive would escalate it, when each failure was a cut: an error of the
-  model's API, not a limit (`turn_cut` on the session: Codex's code, the
-  first harness's result beginning `API Error`) of the provider's own: a
-  server's error, overload, a connection or stream cut, a rate refused
-  (`API Error: 5xx`, `408`, `429`; Codex's connection, stream and server
-  codes), not the task's (a prompt too long, a bad request, a refused
-  credential), which escalates as before. Its provider need not refuse;
-  the else's must not.
+  Revive would escalate it, when each failure was a cut (`turn_cuts` on
+  the session counts them in a row; any other failure, and a good turn,
+  make it none): an error of the model's API, not a limit (Codex's code,
+  the first harness's result beginning `API Error`), of the provider's
+  not answering: a server's error, overload, a connection or stream cut
+  (`API Error: 5xx`, `408`; Codex's connection, stream and server codes).
+  Not the task's own (a prompt too long, a bad request, a refused
+  credential: a 4xx), not a rate refused (429: the refusal reading and the
+  switches are for those), not the platform's own refusal (the egress
+  proxy's words, its 402, Codex's `inference_hook_denied`); those escalate
+  as before. Its provider need not refuse; the else's must not.
 - **Every account** of the first provider is every account the log knows,
   the one held and those the bindings may place a session of the model on,
   where that is two or more (the meter's switch and bindings send work to
@@ -1673,22 +1676,29 @@ harnesses in one trial). What it settled on the way, each reversible:
   plan's latest reading (slice C6).
 - **The move** is the move of slice C1, made by `dispatcher`
   (`records.MoveByRule`): the owner's word, so it may name the strongest
-  model's tier and move a decision child; its moves count toward the
-  hand-overs' cap as a session's do, so that work sent back and forth by
-  refusals that alternate is held as such a session's is. Its hand-over
-  and event say `rule`, and its reason the refusal's. So an else written
-  on the strongest model's tier moves a decision child off it, and a task
-  the owner moved by hand to a tier with an else is moved again when that
-  tier's provider refuses: the else is his word for the tier, not for the
-  task. The records check, in the move's own transaction, that the
+  model's tier. Not a decision child: it was put on the strongest model to
+  decide, and the else's model deciding in its place is not the tier's
+  work done elsewhere; it waits for the reset (only the owner moves it).
+  Its moves count toward the hand-overs' cap as a session's do, and at the
+  cap, or where a budget or deadline would hold the next session, the
+  rule's move is refused before anything ends: the session lives and
+  waits for the reset, so work sent back and forth by refusals that
+  alternate stops where it is. Its hand-over and event say `rule`, and its
+  reason the refusal's. A task the owner moved by hand to a tier with an
+  else is moved again when that tier's provider refuses: the else is his
+  word for the tier, not for the task. The owner's line says what came of
+  the move: a session on the else, one waiting for room, or none (its
+  start failed and the task was escalated). The records check, in the move's own transaction, that the
   session is still of the tier whose else is named and its turn still
   failed, not in a turn, nobody at its terminal and no follow-up on.
 - **New work** is a task whose first session is to be made: its tier (the
   one asked, else its agent's, where it names no model) is changed to the
   else before that session is made (`records.StartOnElse`,
   `lifecycle.task.fallback`; the task's model, effort, tier and harness,
-  as a hand-over to a tier changes them), so that the admission rule and
-  the queue then judge it on the else's provider. A task whose first
+  as a hand-over to a tier changes them). The admission rule judges a
+  session's start and wakes on the session's own tier (its profile's),
+  not its class's, so a session on the else is judged on the else's
+  provider. A task whose first
   session was made before the refusal (one waiting for its start's place)
   is not moved: it starts when its own provider admits it. A queue item
   for an agent whose runs are not tasks, a job's ladder and a routine's
@@ -1698,6 +1708,17 @@ harnesses in one trial). What it settled on the way, each reversible:
   where it was, and `fallback.held` is recorded once for the task and the
   else. The owner is told each act in a line from the dispatcher; a
   refusal that keeps on is told once per task, by its act.
+- **Known limits**, from the hard review of the slice, left for a later
+  slice: the owner's queue judges an item on its own tier's provider, so
+  its items wait out a refusal rather than start on the else (only tasks
+  made directly, children and a message's tasks start there); a new task
+  is put on the else before it is known to have room, and keeps that tier
+  when room comes after the refusal has ended; nothing stops the rule
+  sending work to an else that is itself broken but not refusing; any
+  refusal past the next wake moves, however near its reset; the first
+  provider's refusal is read from the latest readings the log keeps per
+  account; and a session's start judged on the first provider is judged
+  on its class's ladder's model.
 - **Back** is by hand, as decision 12 says: when the refusal ends, a moved
   task stays on the else and new work goes to its own tier again.
 

@@ -153,9 +153,10 @@ func (s *Service) move(ctx context.Context, a actor, id, tier, why string, guard
 	if err := a.mayMove(t); err != nil {
 		return Task{}, err
 	}
-	if t.Decision && !a.owns && !a.rule {
+	if t.Decision && !a.owns {
 		// Put on the strongest model to decide what its parent could not:
-		// only the owner moves it to a model that may not.
+		// only the owner moves it to a model that may not; not the rule
+		// either, whose else would decide in its place (review of slice C8).
 		return Task{}, fmt.Errorf("%w: task %s is a decision child; only the owner moves it", ErrForbidden, t.ID)
 	}
 	from := latest(t)
@@ -218,6 +219,16 @@ func (s *Service) move(ctx context.Context, a actor, id, tier, why string, guard
 			return "", nil, err
 		}
 		capAt := !a.owns && s.capped(*t)
+		if a.rule && (capAt || lw != "") {
+			// The rule's move does not end a session that would go on after
+			// the refusal to leave its task held: at the cap, or where a
+			// budget or deadline would hold the next, it is refused and the
+			// session lives (review of slice C8, M1).
+			if capAt {
+				return "", nil, fmt.Errorf("%w: task %s has been handed over or moved %d times since it was last let go on (sessions.handover.max: %d): the rule does not move it", ErrInvalid, t.ID, len(t.Handovers)-t.HandoverBase, s.maxHandovers())
+			}
+			return "", nil, fmt.Errorf("%w: task %s's next session would be held (%s): the rule does not move it", ErrInvalid, t.ID, lwords)
+		}
 		roomless := false
 		if !pod && lw == "" && !capAt {
 			if roomless, err = s.noRoom(tx, t, waiting, now); err != nil {

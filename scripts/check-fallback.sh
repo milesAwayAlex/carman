@@ -243,6 +243,6 @@ assert c["tier_asked"] == "work-codex" and any(i["who"] == "dispatcher" and "its
 PY
 told="$(owner log --type message.sent --last 300)"
 grep -F "The dispatcher moved task $a" <<<"$told" >/dev/null || die "the owner was not told of the move: $told"
-grep -F "The dispatcher started task $c" <<<"$told" >/dev/null || die "the owner was not told of the start on the else: $told"
+grep -F "The dispatcher put task $c" <<<"$told" >/dev/null || die "the owner was not told of the start on the else: $told"
 step "each act is on the tasks' records and the owner was told each in a line"
 echo "check-fallback: the fallback by rule, in the trial $name"

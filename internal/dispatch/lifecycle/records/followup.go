@@ -184,7 +184,7 @@ func (s *Service) followUp(ctx context.Context, task, by, msg string, charge boo
 		}
 		ss.Ended, ss.EndReason, ss.HandoverAsked, ss.Cut = time.Time{}, "", nil, ""
 		ss.TurnFailed, ss.TurnError, ss.Retries, ss.RetriedAt, ss.TurnPod = time.Time{}, "", 0, time.Time{}, ""
-		ss.TurnLimited, ss.TurnResets, ss.TurnCut = false, time.Time{}, false
+		ss.TurnLimited, ss.TurnResets, ss.TurnCut, ss.TurnCuts = false, time.Time{}, false, 0
 		ss.FollowUp = fu
 		ss.Resumed = &Resumed{At: now, By: by, Was: t.State, First: first, Budget: fu.Budget, From: ss.Tier}
 		// The conversation the harness chose (Codex's) comes back with the

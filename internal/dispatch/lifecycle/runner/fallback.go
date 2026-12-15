@@ -119,7 +119,7 @@ func (r *Runner) startOnElse(ctx context.Context, class string, t Task) Task {
 		r.fallbackHeld(ctx, t.ID, tier, other, err)
 		return t
 	}
-	r.tellOwner(ctx, fmt.Sprintf("The dispatcher started task %s (%s) on tier %s, its tier %s's else (ADR 0148): %s, %s.",
+	r.tellOwner(ctx, fmt.Sprintf("The dispatcher put task %s (%s) on tier %s, its tier %s's else (ADR 0148), to start there: %s, %s.",
 		t.ID, clip(t.Title, 80), other, tier, ref.Why, ref.until()))
 	return u
 }
@@ -169,7 +169,7 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 			if other = r.ModelTiers.Else(tier); other == "" || tier == modeltier.None || pass.of(ctx, other) != nil {
 				continue
 			}
-			why = fmt.Sprintf("its turns on tier %s were cut by errors of the model's API %d times in a row: %s", tier, s.Retries+1, clip(s.TurnError, 200))
+			why = fmt.Sprintf("its turns on tier %s were cut by the model's API not answering %d times in a row: %s", tier, s.TurnCuts, clip(s.TurnError, 200))
 		default:
 			continue
 		}
@@ -178,13 +178,23 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 			r.fallbackHeld(ctx, t.ID, tier, other, err)
 			continue
 		}
-		n++
-		next := ""
-		if k := len(moved.Sessions); k > 0 && moved.Sessions[k-1] != s.ID {
-			next = ", session " + short(moved.Sessions[k-1])
+		// What came of it: a session on the else, one waiting for room or
+		// storage, or none (its start failed and the task was escalated).
+		outcome := ""
+		switch k := len(moved.Sessions); {
+		case k > 0 && moved.Sessions[k-1] != s.ID:
+			n++
+			outcome = ", session " + short(moved.Sessions[k-1])
+		case moved.State == records.Waiting && moved.Waits != "":
+			n++
+			outcome = ", its session there to start when there is room (" + clip(moved.Waits, 120) + ")"
+		default:
+			r.tellOwner(ctx, fmt.Sprintf("The dispatcher moved task %s (%s) from tier %s to %s, its else (ADR 0148), and no session started there: the task is %s%s. Why it moved: %s.",
+				t.ID, clip(t.Title, 80), tier, other, moved.State, waitsOf(moved), why))
+			continue
 		}
 		r.tellOwner(ctx, fmt.Sprintf("The dispatcher moved task %s (%s) from tier %s to %s%s, its else (ADR 0148): %s.",
-			t.ID, clip(t.Title, 80), tier, other, next, why))
+			t.ID, clip(t.Title, 80), tier, other, outcome, why))
 	}
 	return n, errors.Join(errs...)
 }
@@ -195,25 +205,32 @@ func nextWake(s Session) time.Time {
 	return latest(s.TurnFailed, s.RetriedAt).Add(RetryWait(min(s.Retries, Retries-1)))
 }
 
-// cutOut says a session's turns were cut by errors of the model's API (not
-// a limit) as many times as Revive tries, the last since its last try.
+// cutOut says a session's turns were cut by the provider's not answering
+// once and then on each of Revive's tries (TurnCuts, counted as each
+// failed turn is reported; any other failure between starts it again),
+// the last since its last try.
 func cutOut(s Session) bool {
-	if s.TurnLimited || s.Retries < Retries || s.TurnFailed.Before(s.RetriedAt) {
+	if s.TurnLimited || s.TurnCuts <= Retries || s.TurnFailed.Before(s.RetriedAt) {
 		return false
 	}
-	if _, limited := message.LimitReset(s.TurnError, s.TurnFailed); limited {
-		return false
-	}
-	return s.TurnCut && providerSide.MatchString(s.TurnError)
+	_, limited := message.LimitReset(s.TurnError, s.TurnFailed)
+	return !limited && providerCut(s.TurnError)
 }
 
-// providerSide are the words of a failed turn whose error was the
-// provider's not answering (a server's error, overload, a connection or
-// stream cut, a rate refused), not the task's own (a prompt too long, a
-// request the API found bad, a credential refused): the first harness's
-// "API Error: STATUS" and Codex's code, as the supervisor puts it in
-// brackets after its words (review of slice C8, A1).
-var providerSide = regexp.MustCompile(`^\s*API Error(: (5[0-9][0-9]|408|429)\b|: (Connection error|Request timed out|terminated|Overloaded))|\((http_connection_failed|response_stream_connection_failed|response_stream_disconnected|internal_server_error|server_overloaded|response_too_many_failed_attempts)\)`)
+// providerCut says the words of a turn its harness said was cut were the
+// provider's not answering: a server's error (5xx), a request timed out,
+// overload, a connection or stream cut. Not the task's own (a prompt too
+// long, a request the API found bad, a credential refused: a 4xx), not a
+// rate or limit refused (429: the meter's switch and the owner's are for
+// those, and the refusal reading), and not the platform's own refusal (the
+// egress proxy's words, its 402, Codex's inference_hook_denied): the
+// first harness's "API Error: STATUS" and Codex's code, as the supervisor
+// puts it in brackets after its words (review of slice C8, A1 and M2).
+func providerCut(words string) bool {
+	return !strings.Contains(words, "the egress proxy refuses") && providerSide.MatchString(words)
+}
+
+var providerSide = regexp.MustCompile(`^\s*API Error(: (5[0-9][0-9]|408)\b|: (Connection error|Request timed out|terminated|Overloaded))|\((http_connection_failed|response_stream_connection_failed|response_stream_disconnected|internal_server_error|server_overloaded|response_too_many_failed_attempts)\)`)
 
 // fallbackHeld records, once for a task and its else, that the rule could
 // not send it there, and why: the records refused (the agent's pods do not
@@ -243,4 +260,12 @@ func (r *Runner) tellOwner(ctx context.Context, line string) {
 		}, line)
 		_ = r.Tell(ctx, message.Owner, line)
 	}
+}
+
+// waitsOf is a task's wait in words after a colon, "" where it says none.
+func waitsOf(t Task) string {
+	if t.Waits == "" {
+		return ""
+	}
+	return ": " + clip(t.Waits, 160)
 }

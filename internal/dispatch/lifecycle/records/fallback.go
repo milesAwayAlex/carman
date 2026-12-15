@@ -50,6 +50,9 @@ func (s *Service) StartOnElse(ctx context.Context, id, asked, from, tier, why st
 		if len(t.Sessions) > 0 {
 			return "", nil, fmt.Errorf("%w: task %s has a session already: a move is for it", ErrInvalid, t.ID)
 		}
+		if t.Decision {
+			return "", nil, fmt.Errorf("%w: task %s is a decision child; only the owner moves it", ErrForbidden, t.ID)
+		}
 		now := tx.Now()
 		before := cmp.Or(t.TierAsked, "its agent's")
 		data := map[string]any{"from": t.TierAsked, "tier": on.tier, "model": on.model, "harness_name": string(on.harness),
