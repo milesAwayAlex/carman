@@ -730,6 +730,20 @@ with a Codex arm (M8), and a fixed set of an installation's past tasks
 by kind, scored against the tier's present model, cost reckoned in
 list-price dollars for a successful task and, where they can be
 measured, in points of the plan's windows.
+The second is built (slice E2, `bench/tiers` and `scripts/bench-tiers.sh`):
+a selector that draws the set and its reserve from the dispatcher's
+records by a written rule (the same records and seed, the same set), a
+case kept as two parts apart (what a run is given, what scores it; the
+runner is never told where the second is), the mirror and the library cut
+at the case's time, one arm a trial closed to the world (every pod
+labelled `closed-to-world`, which the sandbox's policy `to-the-world`
+leaves out, and the trial's proxy closed to every address), the scorers
+(the answer's parts, known faults fixed by a later commit of the branch
+reviewed, the repository's check and the reference's tests on the run's
+branch, decisions and other findings by two blind judges through a seam
+no model is wired to yet) and the report with the record's rule. It is
+not one of the matrix's rows: it measures, it does not compare the
+harnesses' mechanics.
 
 Built (slice A1): `tiers.NAME.harness` in the chart and
 `internal/modeltier`, a tier's name starting with no vendor's model

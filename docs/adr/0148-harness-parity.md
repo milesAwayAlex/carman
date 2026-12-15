@@ -1430,6 +1430,41 @@ its measured cost a case and said before they start, and the
 evaluation's trial is held by the meter for trials to that many
 requests and weighted tokens a day.
 
+**What slice E2 settled where this was silent** (each reversible;
+`bench/tiers/README.md` has the whole rule):
+
+- A case's starting commit is the repository's default branch as it
+  stood when the task was made (its last commit before then), unless the
+  brief names one; a branch the brief names is served as it stood then,
+  where it had commits of its own. Its repository is the task's scope
+  (its session's, where the task names none), else the one repository
+  the brief names; a task with neither is left out.
+- A check's reference answer, a decision's outcome and a review's known
+  faults are admitted only where a later record settles them: a later
+  task's brief that names the task, or (for faults) a later commit of the
+  branch reviewed that changed the lines a must-fix or should-fix cited.
+  A build is scored only where its result changed a test. Earlier tasks a
+  brief names are given to the run as they stood then; a later one, a
+  commit made after, or an ADR not yet numbered leaves the case out. No
+  brief is cut back yet.
+- Memory cut at a time is the library (a git repository) at its last
+  commit before the task's start, with any note whose own time is later
+  taken out. A kept copy of the library is the caller's to fetch.
+- The trial is closed by every pod of it labelled `closed-to-world`, which
+  the sandbox's policy `to-the-world` (the only way out it gives) leaves
+  out, and by its proxy closed to every address; the first harness's
+  search and fetch tools are denied, Codex's web search is off. A Go
+  repository's modules at the case's commit are served beside the mirror,
+  since the trial reaches no module proxy. The score part is kept outside
+  every pod's mounts and the definition's copy; the runner is never told
+  where.
+- A review succeeds where it finds at least half its known faults (a
+  claim naming the fault's file and a line within ten of it); a build,
+  where the repository's check passes on the run's branch, alone and
+  with the reference's test files laid over it. Every success needs the
+  budget kept. The judges are a seam (a command each, one of each
+  family); wiring them to models is E3's.
+
 ## What this does not settle
 
 - **The terms.** The owner decided for his own sign-in and plan. ADR
