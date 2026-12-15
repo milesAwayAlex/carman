@@ -509,12 +509,15 @@ passed = [o for o in others if through(o) == "open"]
 print(proxy + ", " + direct + (", other proxies open: " + " ".join(passed) if passed else ""))' "$host" "${pre}egress" "$proxies" 2>/dev/null || echo "not probed")"
 "${kube[@]}" delete pod "${pre}probe" --wait=false >/dev/null 2>&1 || true
 say "the trial $name is up: $probe; $policy"
+# Until the sandbox keeps closed pods from the namespace's others, a case
+# waits for a time no other trial's proxy is open to it; with --open (a
+# run that decides nothing, said so), it goes on and says so.
 case "$probe" in
 *"other proxies open"*)
-    # Until the sandbox keeps closed pods from the namespace's others, a
-    # case waits for a time no other trial's proxy is open to it.
     say "another trial's proxy takes this trial's calls out: $probe"
-    exit 77 ;;
+    [ -n "$open" ] || exit 77 ;;
+esac
+case "${probe%%, other proxies open*}" in
 "proxy closed, direct egress closed") ;;
 "proxy closed, direct egress open") [ -n "$open" ] || die "direct egress is open from the trial (the sandbox's policy to-the-world is not deployed, or not enforced); --open runs it so, and says so" ;;
 *) die "the trial is not closed: $probe" ;;
