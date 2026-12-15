@@ -288,8 +288,11 @@ func (s *Supervisor) recoverConversation(ctx context.Context) {
 			others[id] = true
 		}
 	}
-	var after time.Time
-	if h, ok := handoverTo(s.reply.Task, s.Session); ok {
+	// Begun in a pod of this session: after its first pod started (by
+	// then the pod of the session before had ended, the volume's lock),
+	// else, on a record from before that was kept, after the hand-over.
+	after := s.reply.FirstPod
+	if h, ok := handoverTo(s.reply.Task, s.Session); ok && h.At.After(after) {
 		after = h.At
 	}
 	id, err := harness.CodexRecover(home, func(id string, began time.Time) bool {

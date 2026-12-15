@@ -153,6 +153,44 @@ func TestM8CodexSessionNewPodResumesByTheIDKeptOrFoundAgain(t *testing.T) {
 	}
 }
 
+// M8 (hard review M2): a conversation on the volume that this session's
+// pods did not begin is not taken as its own: none is looked for in a
+// session's first pod (a volume passed at a hand-over holds the session
+// before's, and its commands' unmarked ones, begun after the hand-over),
+// whose first turn is a first turn; a later pod takes none begun before
+// the session's first pod started. (The made-up Codex names its own
+// conversation as each first turn begins it.)
+func TestM8CodexSessionRecoversNoConversationItDidNotBegin(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "harness", "testdata", "codex-session-rollout-two-turns.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lay := func(s *Supervisor) {
+		p := filepath.Join(s.Dir, "codex", "sessions", "2026", "12", "14", "rollout-2026-12-14T23-06-29-"+conv+".jsonl")
+		os.MkdirAll(filepath.Dir(p), 0o750)
+		os.WriteFile(p, b, 0o640)
+	}
+	t.Setenv("CODEX_HOME", "")
+
+	s, d, h := newCodexSupervisor(t, runner.Start)
+	d.reply.First = true
+	lay(s)
+	wait(t, run(t, s), 5*time.Second)
+	turns := h.all()
+	if len(turns) != 1 || turns[0].Resume || turns[0].Conversation != "" || !strings.Contains(turns[0].Prompt, "Change the thing.") {
+		t.Fatalf("the first pod's turns = %+v", turns)
+	}
+
+	s, d, h = newCodexSupervisor(t, runner.Woken)
+	d.reply.FirstPod = time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC) // after the conversation began
+	lay(s)
+	d.send(message.Message{ID: "m1", From: "owner", Body: "are you there?"})
+	wait(t, run(t, s), 5*time.Second)
+	if turns := h.all(); len(turns) != 1 || turns[0].Resume {
+		t.Fatalf("a later pod resumed a conversation begun before the session's first pod: %+v", turns)
+	}
+}
+
 // M8: a turn on Codex that failed says how on record: cut by an error of
 // the model's API, or refused for the plan's limit with its reset, each as
 // a failed turn the dispatcher wakes again (or holds until the reset).

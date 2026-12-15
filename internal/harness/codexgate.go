@@ -72,7 +72,10 @@ var codexNotification = regexp.MustCompile(`(?s)<subagent_notification>\s*(\{.*?
 
 // CodexSubagentsInFlight are the subagents a conversation's file (Codex's
 // rollout) says began and does not say have ended, in the order they
-// began. A line that does not read is passed over.
+// began, of the last turn a `codex exec` began (its task_started, turn
+// trigger exec): a subagent runs inside its codex process and ends with
+// it, and one in flight when an earlier process ended (or was killed) is
+// told ended nowhere in the file. A line that does not read is passed over.
 func CodexSubagentsInFlight(r io.Reader) ([]CodexSubagent, error) {
 	began := map[string]CodexSubagent{}
 	var order []string
@@ -82,6 +85,21 @@ func CodexSubagentsInFlight(r io.Reader) ([]CodexSubagent, error) {
 		line := sc.Bytes()
 		spawn := bytes.Contains(line, []byte(`"CollabAgentToolCall"`))
 		told := bytes.Contains(line, []byte("subagent_notification"))
+		if bytes.Contains(line, []byte(`"task_started"`)) {
+			var st struct {
+				Type    string `json:"type"`
+				Payload struct {
+					Type        string `json:"type"`
+					Attribution struct {
+						Trigger string `json:"turn_trigger"`
+					} `json:"turn_attribution"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(line, &st) == nil && st.Type == "event_msg" && st.Payload.Type == "task_started" && st.Payload.Attribution.Trigger == "exec" {
+				began, order = map[string]CodexSubagent{}, nil
+			}
+			continue
+		}
 		if !spawn && !told {
 			continue
 		}

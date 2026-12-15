@@ -425,7 +425,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.mu.Lock()
 		s.conversation = reply.HarnessConversation
 		s.mu.Unlock()
-		if reply.HarnessConversation == "" {
+		// A session's first pod has none to find: what is on the volume
+		// is the sessions' before it, or their commands' (review M2).
+		if reply.HarnessConversation == "" && !reply.First {
 			s.recoverConversation(ctx)
 		}
 	}

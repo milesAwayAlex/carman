@@ -64,4 +64,28 @@ func TestM8TheSubagentsInFlightAreReadFromTheConversation(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ID != "a2" || got[0].Prompt != "two" {
 		t.Errorf("got %+v, %v; want a2 alone", got, err)
 	}
+	// The conversation goes on in a later `codex exec` (its turn's
+	// task_started, as recorded, trigger exec): the subagent the earlier
+	// process left in flight, never told ended, ended with that process;
+	// one the later turn spawns is in flight. A turn of another trigger
+	// (a compaction's, the app-server's) is no new process's.
+	rec, err := os.ReadFile("testdata/codex-gate/rollout-subagent-running.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := strings.Split(string(rec), "\n")[1]
+	if !strings.Contains(started, `"turn_trigger":"exec"`) {
+		t.Fatalf("the recorded turn's start: %s", started)
+	}
+	other := strings.Replace(started, `"turn_trigger":"exec"`, `"turn_trigger":"app_server"`, 1)
+	later := string(rec) + started + "\n"
+	if got, _ := CodexSubagentsInFlight(strings.NewReader(later)); len(got) != 0 {
+		t.Errorf("a subagent of an earlier codex exec is in flight in a later one: %+v", got)
+	}
+	if got, _ := CodexSubagentsInFlight(strings.NewReader(string(rec) + other + "\n")); len(got) != 1 {
+		t.Errorf("a turn of another trigger forgot the subagent in flight: %+v", got)
+	}
+	if got, _ := CodexSubagentsInFlight(strings.NewReader(later + two)); len(got) != 1 || got[0].ID != "a2" {
+		t.Errorf("the later turn's own: %+v", got)
+	}
 }

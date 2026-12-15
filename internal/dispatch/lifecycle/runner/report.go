@@ -142,6 +142,10 @@ type PodReply struct {
 	// conversation, as kept (Session.Conversation; Codex: ADR 0148,
 	// decision 8): a turn resumes it where it is given.
 	HarnessConversation string `json:"harness_conversation,omitempty"`
+	// FirstPod is when the session's first pod started
+	// (Session.FirstPod): a pod that recovers its conversation takes none
+	// begun before.
+	FirstPod time.Time `json:"first_pod,omitzero"`
 }
 
 // MaxCmd is how much of a command line goes on record, in its events and
@@ -492,6 +496,9 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 			}
 			// Each pod's word on why it runs in bypass.
 			x.ReleasedTier = released
+			if first && x.FirstPod.IsZero() {
+				x.FirstPod = now
+			}
 			if wake == Attach {
 				// The wake a person asked for has come.
 				x.Wakes = slices.DeleteFunc(x.Wakes, func(w Wake) bool { return w.Kind == Attach })
@@ -520,7 +527,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	if err != nil {
 		return nil, err
 	}
-	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first, HarnessConversation: ss.Conversation}
+	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first, HarnessConversation: ss.Conversation, FirstPod: ss.FirstPod}
 	if t, ok, err := r.Records.Task(ctx, ss.Task); err == nil && ok {
 		reply.Task = t
 		reply.Conversation = r.conversationOf(ctx, t)
