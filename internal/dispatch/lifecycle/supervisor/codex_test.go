@@ -394,7 +394,7 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 	s, _, _ := newCodexSupervisor(t, runner.Start)
 	t.Setenv("CODEX_HOME", "")
 	wait(t, run(t, s), 5*time.Second)
-	if got := marks(filepath.Join(s.Dir, "codex"))[sid]; got != conv {
+	if got := harness.CodexMarks(filepath.Join(s.Dir, "codex"))[sid]; got != conv {
 		t.Fatalf("the mark: %q", got)
 	}
 
@@ -434,7 +434,7 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 	if len(turns) != 1 || turns[0].Conversation != "" || turns[0].Resume {
 		t.Fatalf("the next session took the conversation of the one before: %+v", turns)
 	}
-	if got := marks(filepath.Join(dir, "codex")); got[s.Session] != h.name || got[sid] != conv {
+	if got := harness.CodexMarks(filepath.Join(dir, "codex")); got[s.Session] != h.name || got[sid] != conv {
 		t.Fatalf("marks %v", got)
 	}
 }

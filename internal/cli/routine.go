@@ -313,7 +313,9 @@ func (c *command) rungs(models string, given bool) ([]rung, error) {
 // is on a harness a run, a restricted one, or a run in its pod's mode,
 // is not built on yet (ADR 0148, decisions 1, 9 and 11), or the run is a
 // session's (CMEM_ROUTINE_SESSION) on a harness whose sessions of tasks
-// are not built (its tier, TASK_TIER, or a rung's). Every rung is asked
+// are not built (its tier, TASK_TIER, or a rung's), or a rung is on
+// another harness than the session's (CMEM_ROUTINE_SESSION_HARNESS, its
+// supervisor's word). Every rung is asked
 // before any attempt starts: nothing falls back to the first harness
 // silently, and no rung is skipped for its harness.
 func (c *command) harnessRefused(ladder []rung) error {
@@ -339,6 +341,17 @@ func (c *command) harnessRefused(ladder []rung) error {
 		pod.Effective = c.getenv("CMEM_ROUTINE_PERMISSION_MODE")
 		if pod.Effective == "" {
 			pod.Effective = harness.Bypass
+		}
+	}
+	if h := c.getenv("CMEM_ROUTINE_SESSION_HARNESS"); h != "" && session {
+		// A routine run as a session's first turn is the session's one
+		// conversation, on the session's harness (its supervisor says
+		// which): a rung on another would begin a conversation the session
+		// never goes on in.
+		for _, r := range ladder {
+			if string(r.kind) != h {
+				return fmt.Errorf("%s: a rung on %s, and this routine runs as the first turn of a session on %s, whose conversation is on that harness alone", r.name, r.kind, h)
+			}
 		}
 	}
 	for _, r := range ladder {
@@ -420,27 +433,74 @@ var runHarness = func(c *command, model, prompt string) attempt {
 // has let this pod's entry have; the prompt on standard input; its home
 // (CODEX_HOME) laid out by the pod's start, the image's managed hooks and
 // settings above it. A routine's run begins a conversation of its own
-// each attempt, as on the first harness. What it used is the
+// each attempt, as a job's on the first harness does. In a lifecycle
+// session (CMEM_ROUTINE_SESSION) the attempts are one conversation, the
+// session's, as on the first harness: the first begins it and marks it
+// the session's under the session's CODEX_HOME as soon as Codex has
+// written it (codexMark), and the next goes on in it on its own model
+// (conversationBegun), told only what is left; the session's supervisor
+// learns it after the run. What it used is the
 // conversation's whole use as its last turn said it, and its subagents'
 // from their conversations' files (basis whole); where no turn
 // completed, what its file counted (basis stream: what was answered
 // before it was cut). Codex says no dollars: the attempt's cost is
 // nothing, and the task's budget at the meter is its bound.
 func runCodex(c *command, model, prompt string) attempt {
-	args, err := harness.CodexExec{Model: model, Effort: c.rung.effort}.Args()
+	home := codexHome(c.getenv)
+	resume := ""
+	var before map[string]int64
+	if c.resume && c.codexThread != "" {
+		// The session's conversation, which an attempt before began: gone
+		// on in, on this rung's model; what it held before is not this
+		// attempt's use.
+		resume = c.codexThread
+		if conv, err := harness.FindCodexConversation(home, resume); err == nil {
+			before = conv.Total
+		}
+	}
+	args, err := harness.CodexExec{Model: model, Effort: c.rung.effort, Resume: resume}.Args()
 	if err != nil {
 		return attempt{report: "cmem routine: " + err.Error(), failed: true}
 	}
 	cmd := exec.CommandContext(c.ctx, "codex", args...)
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = append(os.Environ(), harness.CodexEnv...)
-	cmd.Env = append(cmd.Env, "CMEM_ROUTINE_MODEL="+model)
+	// The home its conversations are read and marked under is the one it
+	// keeps them in.
+	cmd.Env = append(cmd.Env, "CMEM_ROUTINE_MODEL="+model, "CODEX_HOME="+home)
 	if c.resultFile != "" {
 		cmd.Env = append(cmd.Env, "CMEM_ROUTINE_RESULT="+c.resultFile)
 	}
+	var mark *codexMark
+	if session := c.getenv("CMEM_ROUTINE_SESSION"); session != "" {
+		// A routine run as a lifecycle session's first turn (ADR 0103): the
+		// session is named to the dispatcher's hook, as its supervisor's
+		// turns name it (the image's managed settings keep the name from
+		// Codex's commands), and the attempt's conversation is marked the
+		// session's as soon as it is one a later turn can go on in.
+		cmd.Env = append(cmd.Env, "DISPATCHER_HOOK_SESSION="+session, "DISPATCHER_SESSION="+session)
+		if resume == "" {
+			mark = &codexMark{home: home, session: session}
+		}
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	stdout := &eachLine{}
+	if mark != nil {
+		stdout.each = mark.line
+	}
+	cmd.Stdout = stdout
+	err = cmd.Run()
+	out := stdout.buf.Bytes()
+	if mark != nil {
+		mark.try()
+		switch {
+		case mark.err != nil:
+			fmt.Fprintf(c.stderr, "cmem routine: the attempt's conversation %s is not marked the session's under %s: %v\n", mark.named, home, mark.err)
+		case mark.marked != "":
+			fmt.Fprintf(c.stdout, "The attempt's conversation %s is the session's (marked under %s).\n", mark.marked, home)
+		}
+	}
 	t := harness.ReadCodexExec(out, time.Now())
 	a := attempt{report: t.Result, failed: err != nil || t.Failed, limit: t.Limit, reset: t.Reset}
 	if t.Failed && t.Error != "" {
@@ -449,13 +509,76 @@ func runCodex(c *command, model, prompt string) attempt {
 	if a.failed && a.report == "" {
 		a.report = strings.TrimSpace(stderr.String())
 	}
-	home := codexHome(c.getenv)
-	use, basis := codexRunUse(home, t, nil)
+	if resume != "" && t.Thread != "" && t.Thread != resume {
+		// Codex went on in another conversation than the session's: not
+		// the session's, and said.
+		a.failed = true
+		a.report = strings.TrimSpace(fmt.Sprintf("(Codex went on in conversation %s, not the session's %s; ADR 0148, decision 8)", t.Thread, resume) + "\n\n" + a.report)
+		before = nil
+	}
+	use, basis := codexRunUse(home, t, before)
 	if len(use) > 0 {
 		a.usage, _ = json.Marshal(use)
 		a.basis = basis
 	}
 	return a
+}
+
+// codexMark marks, for a routine run as a lifecycle session's first turn
+// on Codex, the conversation an attempt began as the session's
+// (harness.WriteCodexMark, the mark the session's supervisor writes and
+// reads): once Codex has named it (thread.started) and its file is there,
+// for Codex names it before it writes the file and an id with no file is
+// no conversation a later turn can go on in. The next attempt goes on in
+// it; where none began one whose file is there (refused before its first
+// record), the next begins one and marks it, so the mark is the last
+// conversation begun. The session's supervisor learns it after the run,
+// and a pod after one cut finds it again by the mark.
+type codexMark struct {
+	home, session string
+	// named is the conversation the stream named; marked, the one marked.
+	named, marked string
+	err           error
+}
+
+func (m *codexMark) line(b []byte) {
+	if m.named == "" {
+		m.named = harness.CodexThreadStarted(b)
+	}
+	m.try()
+}
+
+func (m *codexMark) try() {
+	if m.named == "" || m.marked == m.named || m.err != nil {
+		return
+	}
+	if f, err := harness.FindCodexConversation(m.home, m.named); err == nil && f.File != "" {
+		if m.err = harness.WriteCodexMark(m.home, m.session, m.named); m.err == nil {
+			m.marked = m.named
+		}
+	}
+}
+
+// eachLine keeps what is written to it and hands each whole line, as it
+// comes, to each (where there is one).
+type eachLine struct {
+	buf  bytes.Buffer
+	off  int
+	each func([]byte)
+}
+
+func (w *eachLine) Write(p []byte) (int, error) {
+	w.buf.Write(p)
+	for w.each != nil {
+		rest := w.buf.Bytes()[w.off:]
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			break
+		}
+		w.each(rest[:i])
+		w.off += i + 1
+	}
+	return len(p), nil
 }
 
 // codexHome is Codex's home here: CODEX_HOME, else ~/.codex.
@@ -1167,8 +1290,23 @@ const maxResult = 60 << 10
 
 // conversationBegun says whether the lifecycle session's conversation is
 // there to go on in: the harness keeps it as projects/DIR/ID.jsonl under
-// its configuration's directory.
+// its configuration's directory. On Codex, which chooses its
+// conversation's id, it is the one marked the session's under its
+// CODEX_HOME (an attempt before began it), where its file is there.
 func (c *command) conversationBegun() bool {
+	c.codexThread = ""
+	if c.rung.kind == harness.Codex {
+		home := codexHome(c.getenv)
+		id := harness.CodexMarks(home)[c.conversation]
+		if id == "" {
+			return false
+		}
+		if f, err := harness.FindCodexConversation(home, id); err != nil || f.File == "" {
+			return false
+		}
+		c.codexThread = id
+		return true
+	}
 	dir := c.getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
 		dir = filepath.Join(c.getenv("HOME"), ".claude")
