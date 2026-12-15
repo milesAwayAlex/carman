@@ -129,6 +129,10 @@ var seam = func() (s struct {
 	ModelPrefixes []string            `json:"modelPrefixes"`
 	Efforts       map[string][]string `json:"efforts"`
 	NotBuilt      []NotBuilt          `json:"notBuilt"`
+	Permit        struct {
+		Rules      map[string]string `json:"rules"`
+		CodexTools []CodexTool       `json:"codexTools"`
+	} `json:"permit"`
 }) {
 	if err := json.Unmarshal(seamJSON, &s); err != nil {
 		panic("internal/harness/harness.json: " + err.Error())

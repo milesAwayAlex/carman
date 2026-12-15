@@ -473,7 +473,7 @@ func runCodex(c *command, model, prompt string) attempt {
 	}
 	cmd := exec.CommandContext(c.ctx, "codex", args...)
 	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Env = append(os.Environ(), harness.CodexEnv...)
+	cmd.Env = harness.CodexEnviron(os.Environ())
 	// The home its conversations are read and marked under is the one it
 	// keeps them in.
 	cmd.Env = append(cmd.Env, "CMEM_ROUTINE_MODEL="+model, "CODEX_HOME="+home)
@@ -1113,6 +1113,16 @@ func (c *command) routine(args []string) (err error) {
 	}
 	if err := c.harnessRefused(ladder); err != nil {
 		return err
+	}
+	// Where a rung is Codex's and the pod's deny rules are held less far
+	// there than they read, the run's log says so (decision 9).
+	for _, r := range ladder {
+		if r.kind == harness.Codex {
+			for _, note := range harness.PodFromEnv(c.getenv).CodexNotes() {
+				fmt.Fprintf(c.stderr, "agent: %s\n", note)
+			}
+			break
+		}
 	}
 	// refused is why the last rung ended, where the harness would have
 	// changed the model there and may not.

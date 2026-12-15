@@ -564,8 +564,10 @@ func TestR7OnlyTheHarnessOwnWordIsARefusedSwitch(t *testing.T) {
 // TestM8ARungOnCodexIsAskedOfTheSeamFirst (ADR 0148, decisions 1, 9 and
 // 11): every rung of a routine's ladder on a Codex tier is asked of the
 // seam before any attempt starts: from a job in bypass it runs; under a
-// deny rule (B5), a restricted routine (C7), a job in auto not releasing
-// the tier (A7) the run is refused with the reason, naming the rung; a ladder of the
+// deny rule where the platform's hook has no file of the pod's rules (as
+// here: B5 holds one that has), a restricted routine (C7), a job in auto
+// not releasing the tier (A7) the run is refused with the reason, naming
+// the rung; a ladder of the
 // first harness's alone is not; tiers that do not read start nothing.
 func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 	tiers := `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","effort":"high","harness":"codex"}}`
@@ -577,7 +579,7 @@ func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 	}{
 		{"work-codex,work", nil, ""},
 		{"work,claude-opus-5-5", nil, ""},
-		{"work,work-codex", map[string]string{"AGENT_DENIED_TOOLS": "WebFetch"}, "work-codex: harness codex: an entry under a deny rule"},
+		{"work,work-codex", map[string]string{"AGENT_DENIED_TOOLS": "WebFetch"}, "work-codex: harness codex: this pod is under a deny rule that Codex cannot be held to"},
 		{"work,work-codex", map[string]string{"AGENT_DENIED_TOOLS": "WebFetch", "AGENT_TIERS": `{"work":{"model":"claude-opus-5-5"}}`}, ""},
 		{"work-codex", map[string]string{"CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "harness codex: restricted routines and the dreamer are not built yet"},
 		{"work-codex", map[string]string{"AGENT_EFFECTIVE_MODE": "auto"}, "harness codex: auto mode needs Codex's sandbox"},

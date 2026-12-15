@@ -14,8 +14,9 @@ import (
 // honest path with the reason. The hold is the chart's: where an entry's
 // effective mode is not bypass and it releases no tier, its pods have
 // /etc/codex/requirements.toml, root's, under which Codex starts no
-// session at all (agent.codexRefused); a deny rule is held on Codex only
-// from slice B5.
+// session at all (agent.codexRefused); a deny rule is held on Codex by
+// the managed hook (permit.go, slice B5), from root's file of the pod's
+// rules.
 type Pod struct {
 	// Effective is the entry's effective mode (AGENT_EFFECTIVE_MODE, the
 	// chart's reckoning of decision 9: its own, else auto for a standing
@@ -30,6 +31,9 @@ type Pod struct {
 	// DenyRules: the pod is under a deny rule (agent.deniedTools,
 	// agent.permissions' deny, its entry's own).
 	DenyRules bool
+	// Rules is root's file of the pod's rules for Codex (PermitFile where
+	// empty), which the managed hook holds a Codex child to (slice B5).
+	Rules string
 }
 
 // PodFromEnv reads a pod's word on its entry from its environment.
@@ -60,10 +64,10 @@ func PodFromEnv(getenv func(string) string) Pod {
 // child-harness on the tier named runs in, or why it is refused (decision
 // 9). On the first harness it is the pod's own matter (child-harness's
 // flags, the managed settings): nothing is refused here. On Codex: from a
-// pod whose effective mode is bypass, under no deny rule, Codex in bypass;
-// from a pod in auto that releases the tier, the same; from anything else
-// refused, with the reason the list gives: a deny rule until B5, a
-// restricted pod until C4, auto until A7, a mode that asks a person until
+// pod whose effective mode is bypass, Codex in bypass, under the managed
+// hook where the pod is under a deny rule; from a pod in auto that
+// releases the tier, the same; from anything else refused, with the
+// reason the list gives: a restricted pod until C4, auto until A7, a mode that asks a person until
 // a later record. A pod that does not say its mode is refused.
 func ChildMode(k Kind, tier string, p Pod) (string, error) {
 	if k == Claude {
@@ -78,8 +82,9 @@ func ChildMode(k Kind, tier string, p Pod) (string, error) {
 // JobMode is the mode a job's own run on the tier named runs in on
 // harness k from its pod (a routine's attempt, a ladder's rung, a message
 // run; decision 11), or why it is refused: on Codex, refused while a job
-// is not built there, then as ChildMode reckons it (a deny rule until
-// B5, a restricted job until C4, and its routine until C7, auto not
+// is not built there, then as ChildMode reckons it (under a deny rule
+// only where the managed hook has the pod's rules, a restricted job
+// until C4, and its routine until C7, auto not
 // released until A7, a mode that asks a person until a later record);
 // bypass otherwise. routine says it is a routine's run (cmem routine),
 // not a message run.
@@ -106,9 +111,17 @@ func startMode(k Kind, tier string, p Pod, what string) (string, error) {
 	if p.Effective == "" {
 		return "", fmt.Errorf("harness %s: this pod does not say its entry's effective mode (AGENT_EFFECTIVE_MODE; ADR 0148, decision 9), so no Codex %s is started from it", k, what)
 	}
+	// Under a deny rule the managed hook holds the child (slice B5): it
+	// reads root's file of the pod's rules, and where that is not there or
+	// holds a rule the seam cannot translate, the hook would refuse every
+	// call, so the child is not started and the reason is said here.
 	if p.DenyRules {
-		if err := Refused(k, DenyRule); err != nil {
-			return "", err
+		file := p.Rules
+		if file == "" {
+			file = PermitFile
+		}
+		if _, err := LoadPermit(file); err != nil {
+			return "", fmt.Errorf("harness %s: this pod is under a deny rule that Codex cannot be held to: %v (ADR 0148, decision 9)", k, err)
 		}
 	}
 	released := false

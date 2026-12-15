@@ -77,6 +77,47 @@ func (e CodexExec) Args() ([]string, error) {
 // words of a limit's reset are said in.
 var CodexEnv = []string{"TZ=UTC"}
 
+// codexNotPassed are the variables a start of the platform's never passes
+// on to a Codex: what the shell Codex runs its hooks through, or that
+// shell's loader, reads before the hook, which would silence the managed
+// hook (ADR 0148, decision 9, the limit).
+var codexNotPassed = []string{"BASH_ENV", "ENV", "LD_PRELOAD", "LD_AUDIT"}
+
+// CodexEnviron is the environment a start of the platform's gives Codex,
+// of its own (env, as os.Environ gives it): without codexNotPassed, with
+// CodexEnv.
+func CodexEnviron(env []string) []string {
+	out := make([]string, 0, len(env)+len(CodexEnv))
+next:
+	for _, kv := range env {
+		for _, name := range codexNotPassed {
+			if strings.HasPrefix(kv, name+"=") {
+				continue next
+			}
+		}
+		out = append(out, kv)
+	}
+	return append(out, CodexEnv...)
+}
+
+// CodexNotes are what a start of a Codex from this pod says of deny rules
+// that are held less far on Codex than they read (Permit.Notes): nothing
+// where the pod is under none.
+func (p Pod) CodexNotes() []string {
+	if !p.DenyRules {
+		return nil
+	}
+	file := p.Rules
+	if file == "" {
+		file = PermitFile
+	}
+	permit, err := LoadPermit(file)
+	if err != nil {
+		return nil
+	}
+	return permit.Notes()
+}
+
 // CodexTurn is what a `codex exec --json` stream says.
 type CodexTurn struct {
 	// Thread is the conversation's id (thread.started).

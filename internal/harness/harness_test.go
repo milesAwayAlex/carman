@@ -51,7 +51,7 @@ func TestM8AnEffortIsCheckedAgainstItsHarness(t *testing.T) {
 // with its reason and the slice that takes it off; nothing is refused on
 // the first harness.
 func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
-	want := []Start{DenyRule, Restricted, RestrictedRoutine, Across, Standing, Attended, Plugins, Auto, AsksPerson}
+	want := []Start{Restricted, RestrictedRoutine, Across, Standing, Attended, Plugins, Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))

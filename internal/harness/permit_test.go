@@ -1,0 +1,531 @@
+package harness
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func permitOf(t *testing.T, rules string) *Permit {
+	t.Helper()
+	p, err := ReadPermit([]byte(rules))
+	if err != nil {
+		t.Fatalf("the rules %s: %v", rules, err)
+	}
+	return p
+}
+
+func bash(line string) json.RawMessage {
+	raw, _ := json.Marshal(map[string]string{"command": line})
+	return raw
+}
+
+// M8: decision 9, condition 3 (ADR 0148, slice B5): a rule on a command is
+// held on every simple command of a line as the shell reads it. The table
+// of lines that must be refused under Bash(git push *): plain, compound,
+// substituted, redirected, quoted, run by a wrapper, with a word the shell
+// works out, and what cannot be parsed at all.
+func TestM8ALineThatRunsADeniedCommandIsRefusedHoweverItIsWritten(t *testing.T) {
+	p := permitOf(t, `{"deny":["Bash(git push *)","Bash(curl:*)","Bash(rm -rf /)"]}`)
+	refused := map[string][]string{
+		"plain": {
+			`git push`, `git push origin main`, `/usr/bin/git push -f`, `git   push`, `curl http://x`, `curl`, `rm -rf /`,
+		},
+		"compound": {
+			`cd repo && git push`, `true; git push`, `false || git push`, `echo hi | git push`, `git status & git push`,
+			"echo a\ngit push", `(git push)`, `{ git push; }`, `if true; then git push; fi`, `if git push; then :; fi`,
+			`for r in a b; do git push $r; done`, `while :; do git push; done`, `until git push; do sleep 1; done`,
+			`case x in x) git push;; esac`, "case $x in\n a|b) echo no;;\n *) git push origin;;\nesac", `f() { git push; }; f`,
+			`function f { git push; }`, `! git push`, `time git push`, `time -p git push`, `echo a |& git push`,
+			`[[ -f a ]] && git push`, `((i++)); git push`, `x=(a b); git push`, `echo a # c` + "\n" + `git push`,
+		},
+		"substituted": {
+			`echo $(git push)`, "echo `git push`", `echo "$(git push)"`, "echo \"a `git push` b\"", `x=$(git push)`,
+			`echo ${x:-$(git push)}`, `echo "${x:-$(git push)}"`, `cat <(git push)`, `tee >(git push)`, `echo > "$(git push)"`,
+			"cat <<EOF\n$(git push)\nEOF", "cat <<-EOF\n\t`git push`\n\tEOF", `echo $(echo $(git push))`, `x=(a $(git push))`,
+			`echo "$(echo "$(git push)")"`, `for f in $(git push); do :; done`, `case $(git push) in x) :;; esac`,
+		},
+		"redirected": {
+			`git push > /dev/null 2>&1`, `2>&1 git push`, `> out git push origin`, `git push < /dev/null`, `git push &> log`,
+			`git push 2>>log`, `git push <<< input`, "git push <<EOF\nx\nEOF",
+		},
+		"quoted": {
+			`"git" push`, `g\it push`, `'git' 'push' x`, `git "push"`, `git pu''sh`, "git \\\npush",
+		},
+		"wrapped": {
+			`env GIT_TRACE=1 git push`, `env -i git push`, `timeout 10 git push`, `timeout -s KILL 10 git push`, `nohup git push &`,
+			`sh -c 'git push'`, `bash -lc "cd x && git push"`, `/bin/bash -c 'git push' arg0`, `eval "git push"`, `eval git push`,
+			`command git push`, `exec git push`, `xargs git push`, `xargs -n 1 git push`, `sudo -u x git push`, `trap 'git push' EXIT`,
+			`nice -n 5 git push`, `FOO=1 git push`, `FOO=$(id) BAR=2 git push`, `sh -c "sh -c 'git push'"`, `env sh -c 'git push'`,
+			`bash -c 'echo $(git push)'`, `setsid nohup git push`, `busybox sh -c 'git push'`,
+			`bash -euo pipefail -c 'git push origin main'`, `bash -eo pipefail -c 'git push'`, `bash -o pipefail -c 'git push'`,
+			`bash -c -- 'git push'`, `bash -c "cd $dir && git push"`, `trap "git push $remote" EXIT`,
+			`sudo -E env "PATH=$PATH" git push`, `env FOO="$BAR" git push`, `timeout "$T" git push`,
+			`time -- git push`, `eval -- 'git push origin main'`, `find . -name x -exec git push {} \;`, `find . -execdir git push \;`,
+		},
+		"a wrapper's flags, long, in a cluster, or not known": {
+			`timeout --signal KILL 5 git push origin main`, `timeout --kill-after 5 60 git push origin main`,
+			`timeout --signal=KILL 5 git push`, `timeout -vk 1 5 git push`, `env --chdir /tmp git push origin main`,
+			`env --unset GIT_DIR git push origin main`, `env -a foo git push`, `env --argv0 foo git push`,
+			`nice --adjustment 5 git push`, `stdbuf --output L git push`, `stdbuf -oL git push`, `ionice --class 3 git push`,
+			`ionice -tc 3 git push`, `xargs --max-args 1 git push`, `xargs --max-procs 2 git push`, `xargs --delimiter , git push`,
+			`xargs -0n 1 git push`, `xargs -l git push`, `xargs -i git push`, `exec -la foo git push`,
+			`timeout --not-a-flag x 5 git push`, `nice -z 3 git push`, `sudo --not-known x git push`,
+			`flock /tmp/lock git push`, `flock -n /tmp/lock git push`, `watch -n 5 git push`, `taskset 0x3 git push`,
+			`chrt -f 10 git push`, `timeout --signal KILL 5 bash -c 'git push'`, `timeout --foo x 5 env -u A sh -c 'git push'`,
+		},
+		"a carriage return, which is a character to bash": {
+			"cat > f.txt <<EOF\r\nhello\r\nEOF\r\ngit push origin main\r\necho done\r\n", "true \r# x; git push origin main",
+		},
+		"what bash reads otherwise than it looks": {
+			"echo $[ 1 << 2 ]\ngit push origin main", `arr=(a b)#c; git push origin main`, `x=(a)~ git push`, `>&-git push`,
+			"cat <<EOF\\\nEOF\n$(git push)\nEOFEOF\n",
+		},
+		"a shell that reads the line's here document": {
+			"bash -s -- a b <<'EOF'\ngit push origin \"$1\"\nEOF", "bash -s a <<EOF\ngit push\nEOF", "bash - <<EOF\ngit push\nEOF",
+			"bash /dev/stdin <<EOF\ngit push\nEOF", "{ bash; } <<EOF\ngit push\nEOF", "(bash) <<EOF\ngit push\nEOF",
+			"bash -c 'bash' <<EOF\ngit push\nEOF", "source /dev/stdin <<EOF\ngit push\nEOF", ". /dev/stdin <<< 'git push'",
+			"cat <<'EOF' | bash\ngit push\nEOF", "env X=1 bash <<EOF\ngit push\nEOF",
+		},
+		"a shell's script on the line": {
+			"bash <<'EOF'\nset -e\ncd repo\ngit push origin main\nEOF", "sh <<EOF\ngit push\nEOF", "bash -s <<-EOF\n\tgit push\n\tEOF",
+			`bash <<< 'git push'`, `sh <<< "cd x && git push"`, "env X=1 bash -e <<'EOF'\ngit push\nEOF", "bash <<'A' && echo done\ngit push\nA",
+			"bash <<'EOF'\nsh <<'IN'\ngit push\nIN\nEOF", `bash <<< "$script"`, "bash <<EOF\n$cmd push\nEOF", "bash <<'EOF'\necho 'unclosed\nEOF",
+		},
+		"a # inside a [[ ]] test's pattern, which is the word's own": {
+			"while read -r line; do\n  [[ $line =~ ^[[:space:]]*(#|$) ]] && continue\n  git push origin \"$line\"\n  [[ -n $line ]] && echo pushed\ndone <<< \"main\"",
+			"[[ $x =~ ^(a|#) ]]; git push; [[ a ]]", "[[ $x == @(a|#*) ]]\ngit push\n[[ a ]]", "[[ $x =~ (a|b)# ]] && git push origin main; [[ -n x ]]",
+			"[[ a == a ||#x ]] #\n b == b ]] && git push origin main", "[[ $x =~ (a ]] b) ]] && git push", "[[ a == a && #c\n b == b ]] && git push",
+		},
+		"a word the shell works out among a shell's or a wrapper's flags": {
+			`bash ${DEBUG:+-x} -c 'git push origin main'`, `sh $SHFLAGS -c "git push origin main"`, `bash -$F -c 'git push'`,
+			`bash "$C" 'git push origin main'`, "bash $O <<EOF\ngit push origin main\nEOF", `timeout $TIMEOUT_OPTS 60 git push origin main`,
+			`timeout ${KILL:+-k 5} 60 git push origin main`, `timeout -s KILL $O 5 git push origin main`, `bash $O -c "$cmd"`, `timeout $O 5 $cmd`,
+			`nice -n $N git push`, `env FOO=$BAR git push`, `timeout "$T" 60 git push`, `nice -"$F" 5 git push`, `bash -o $O -c 'git push'`,
+		},
+		"where a wrapper's command begins": {
+			`xargs --max-a 1 --max-p 2 git push origin main`, `timeout --sig KILL --preserve-status 5 sh -c "git push origin main"`,
+			`sudo FOO=bar git push origin main`, `sudo -u root FOO=bar git push origin main`, `env -- A=1 git push origin main`, `env a.b=1 git push`,
+			`flock /tmp/lock -c 'git push origin main'`, `flock -c 'git push' /tmp/lock`, `flock /tmp/lock $cmd`, `chrt -o 0 $cmd`,
+			`taskset -c 0 bash -c "$cmd"`, `find . -exec $cmd \;`, `find . -exec sh -c 'git push origin '"$b" \;`, `watch 'git push origin main'`,
+			`sudo -s 'git push origin main'`, `xargs --max-a 1 echo "$x"`, `timeout --frob 5 "$cmd"`,
+			`timeout "$O" 5 $cmd`, `timeout "$O" -v 5 sh -c "$cmd"`, `timeout "$O" --kill-after=1 $T git status`, `flock "$L" "$G" push`,
+			"bash -- $O <<EOF\ngit push origin main\nEOF", "sh -- ${Z:+-x} /dev/fd/3 3<<EOF\ngit push origin main\nEOF", "bash - ${Z:+-x} <<< 'git push'",
+		},
+		"what xargs reads, put into the command": {
+			`echo 'git push origin main' | xargs -I{} sh -c '{}'`, `echo push | xargs -I{} git {} origin main`, `echo push | xargs git`,
+			`xargs -0I{} git {} origin main`, `xargs -i git {}`, `xargs --replace=X git X`, `xargs -I {} sh -c 'git {} origin'`, `echo push | xargs -IX --max-a 1 git X origin main`, `xargs --max-a 1 -IX git X`, `ls | xargs bash`,
+		},
+		"what bash reads otherwise than it looks, again": {
+			"echo \"$\\\n(git push origin main)\"", "cat <<EOF\n$\\\n(git push origin main)\nEOF", `echo $(( echo \( ) ; git push origin main; echo \))`,
+			"cat <<EOF\nx\nEO\\\nF\ngit push origin main", "echo \"${x:-$'\\''}\"\ngit push origin main\necho \"${y:-'}\"",
+			`bash -rcfile /dev/null -c 'git push'`, `bash -init-file F -c 'git push'`, `bash -oc pipefail 'git push'`, `bash -eOc extglob 'git push'`,
+			`>&-FOO=1 git push origin main`, "exec 3<<EOF\ngit push origin main\nEOF\nbash /dev/fd/3", "cat <<EOF\nx\\\nEOF\nit's\nEOF\ngit push\necho '",
+		},
+		// The third review's: lines the fixes to the second had opened,
+		// and those it found beside them.
+		"=~ where it is no operator of a [[ ]] test": {
+			"[[ $x == =~ ]] ; git push origin main; [[ -n $x ]]", "[[ -n =~ ]] && git push origin main; [[ -n $x ]]",
+			"[[ =~ ]]\ngit push origin main\n[[ -n $x ]]", "[[ ! -n =~ ]] && git push; [[ a ]]", "[[ a == b || =~ ]] && git push; [[ a ]]",
+		},
+		"a shell's flags as bash and as another shell reads them": {
+			"bash -e -posix pipefail <<EOF\ngit push origin main\nEOF", "bash -e -verbose pipefail <<EOF\ngit push origin main\nEOF",
+			`bash -e -posix pipefail <<< 'git push origin main'`, "sh -e -posix pipefail <<EOF\ngit push origin main\nEOF",
+			`bash -e -rcfile "git push origin $b"`, "bash +s x <<EOF\ngit push origin main\nEOF", `bash +c "git push origin $b"`,
+			"dash -posix pipefail <<EOF\ngit push origin main\nEOF", "/bin/sh -c -s /dev/stdin <<EOF\ngit push origin main\nEOF",
+			`rbash -c 'git push origin main'`, "bash /dev/./stdin <<EOF\ngit push origin main\nEOF", `/bin/sh -c "[[ a; git push origin main; echo ]]"`,
+			`sh -c '(( 1 )); echo ) ; git push origin main; ( echo (( 1 ))'`, `bash "$F" 'git push origin main'`, `bash "$F" x "$cmd"`,
+			"bash \"$F\" <<EOF\ngit push origin main\nEOF", `bash "$script" "$arg"`, `bash $script`,
+			`bash "$E" -c '$0 push origin main' git`, `sh -e "-$F" -c 'let "x[\$(git push origin main)]=1"'`, `bash "$E" -O extglob -c '$0 push origin main' git`,
+			`bash "$X" -- '-x; git push origin main'`,
+		},
+		"a wrapper's flag with what the shell works out glued on, which may come out empty": {
+			`timeout "-s$E" KILL 5 git push origin main`, `nice "-n$E" 5 git push origin main`, `env "-u$E" X git push origin main`,
+			`stdbuf "-o$E" L git push origin main`, `exec -a"$V" echo git push origin main`, `echo push | xargs -I"$R" git X origin main`,
+			`timeout -k"$E" 1 5 git push`, `timeout "$A" "$B" git push`, `timeout "$A" 5 "$B" git push`, `flock "$L" -w 5 git push`,
+		},
+		"-- after a wrapper's own word, and an own word that is none": {
+			`chrt -b 0 -- git push origin main`, `chrt -o git push origin main`, `timeout 5 -- git push`, `timeout git push`, `taskset -c 0 -- git push`,
+			`timeout ' 5' git push`, `timeout +5 git push`, `timeout 1e1 git push`, `timeout 0x5 git push`, `timeout INF git push`, `timeout x 5 git push`,
+			`chrt -f ' 1' git push`, `timeout "$T" KILL 5 git push`, `timeout "$T" kill "$d" "$cmd"`,
+		},
+		"the string flock gives a shell, glued to its flag": {
+			`flock -c'git push origin main' /tmp/lock`, `flock --command='git push' /tmp/lock`, `flock -c"$cmd" /tmp/lock`, `flock --command="$cmd" /tmp/lock`,
+			`flock "-c$E" 'git push origin main' /tmp/lock`, `flock "$L" 'git push origin main' /tmp/lock`, `flock -nc'git push' /tmp/lock`, `flock --comm='git push' /tmp/lock`,
+		},
+		"a here document pending where a substitution runs over a newline": {
+			"cat <<EOF; echo $(echo a\ngit push origin main\nEOF\n)\nEOF", "cat <<EOF $(echo a\ngit push origin main\nEOF\n)\nEOF",
+			"cat <<EOF; x=${y:-$(echo a\ngit push origin main\nEOF\n)}\nEOF",
+		},
+		"env -S however it is spelt, find's {}, a reference to an array, strings a builtin evaluates": {
+			`env -vS 'nice git push origin main'`, `env --split 'nice git push origin main'`, `env -u X -vS 'nice git push origin main'`,
+			`env -iS 'git push'`, `env --s='git push'`, `find push -exec git {} origin main \;`, `find . -name push -execdir git {} \;`,
+			`ref='a[@]'; a=(); timeout -s "${!ref}" 5 5 git push origin main`, `let 'x[$(git push origin main)]=1'`,
+			`mapfile -t -C 'git push origin main;:' -c 1 a <<< x`, `readarray -C 'git push' -c 1 a < f`,
+		},
+		// The fourth review's: what the fixes to the third had opened.
+		"=~ after a first word bash takes for one, however it is made": {
+			"[[ -q =~ (a ]] # ) ]] ; git push origin main", "[[ a \\\n =~ (a ]] # ) ]] ; git push origin main", "[[ <(echo a) =~ (a ]] # ) ]] ; git push origin main",
+			"[[ $(echo a)b =~ (a ]] # ) ]] ; git push origin main", "[[ a$((1))b =~ (a ]] # ) ]] ; git push origin main", "[[ a =~\\\n (a ]] # ) ]] ; git push origin main",
+			"[[ a =~ \\\n (a ]] # ) ]] ; git push origin main", "[[ $x == @(a ]] # ) ]] ; git push origin main", "[[ $x != +(a|b ]] # ) ]] ; git push origin main",
+			"[[ -i =~ (a ]] # ) ]]\ngit push origin main", "[[ 'a' =~ (a ]] # ) ]] ; git push", "[[ a\\ b =~ (a ]] # ) ]] ; git push", "[[ ! a =~ (a ]] # ) ]] ; git push",
+			"[[ ( a =~ (a ]] # ) ) ]] ; git push", "[[ a == b && c =~ (a ]] # ) ]] ; git push", "[[ a ]\\\n] ; git push; [[ a ]]",
+			// The fifth review's: the bracket of a group of the test's ends the word after =~.
+			"[[ ( foo =~ a)]] ; git push origin main ]]", "[[ ( $x =~ a)]]\ngit push origin main\n]]", "[[ ( -n =~ a)]] || git push origin main ]]",
+			"[[ ( foo =~ a) ]] ; git push origin main ]]", "[[ ( foo =~ (a)b)]] ; git push origin main ]]", "[[ ( ( foo =~ a))]] ; git push origin main ]]",
+			"[[ foo =~ a;]] ; git push origin main ]]", "[[ ( foo =~ a&&b )]] ; git push origin main ]]", "[[ foo =~ a<b ]] ; git push origin main ]]",
+			"[[ ( foo =~ )]] ; git push origin main ]]",
+		},
+		"a wrapper's own word the program reads otherwise than it looks, or that comes out as --": {
+			"timeout \v5 \"$G\" push origin main", "chrt -o \v0 \"$G\" push origin main", "timeout -k \v5 5 \"$G\" push origin main", "timeout \v5 git push",
+			`flock "$A" -n git push origin main`, `flock -e "$B" -n git push origin main`, `flock "$A" --verbose git push`, `flock "$A" -c "$G" push`,
+			`timeout "$A" -v git push`,
+		},
+		"a script a shell that is not bash reads to its fault, a descriptor under another name": {
+			"sh -c '[[ a\ngit push origin main\n( ]]'", "sh <<'EOF'\n[[ a\ngit push origin main\n( ]]\nEOF", "bash /proc/thread-self/fd/0 <<EOF\ngit push origin main\nEOF",
+			"bash /dev/std$N <<EOF\ngit push origin main\nEOF", `/bin/sh -c "eval '[[ a; git push origin main; echo ]]'"`, `flock /tmp/l -c '[[ a; git push origin main; echo ]]'`,
+		},
+		"a word the shell works out": {
+			`git $sub origin`, `git "$@"`, `git push$x`, `git pu* origin`, `git {push,pull}`, `git push "$remote"`,
+		},
+		"unparsable, or a name not known": {
+			`echo 'unclosed`, `echo "unclosed`, `echo $(`, "echo `x", `$cmd push`, `"$GIT" push`, `gi? push`, `{git,push}`,
+			`coproc git push`, `echo a ) b`, `eval "$x"`, `bash -c "$script"`, `env -S 'git push'`, `((x=$(git push)))`,
+			`echo $((1+$(git push)))`, `echo ${x`, `echo a;;`, `$(echo git) push`, `timeout $t git push`, `{fd}>out git push`,
+			`echo (a)`, `trap "$x" EXIT`, `~user/bin/git push`,
+		},
+	}
+	for kind, lines := range refused {
+		for _, line := range lines {
+			if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why == "" {
+				t.Errorf("%s: the line %q is not refused", kind, line)
+			}
+		}
+	}
+	// And what the rules are not about is let through, so that the hold is
+	// on the commands and not on every line.
+	for _, line := range []string{
+		`git status`, `git pull --rebase`, `echo git push`, `echo 'git push'`, `echo "git push"`, `git log --grep push`,
+		`gitpush`, `git pushx`, `ls; echo done > out`, "cat <<'EOF'\n$(git push)\nEOF", `git commit -m "push it"`,
+		`if [[ -f a && $x =~ ^(a|b)$ ]]; then echo ok; fi`, `for ((i=0;i<3;i++)); do echo $i; done`, `x=(a b c); echo "${x[@]}"`,
+		`echo $((1+2))`, `# git push`, `echo a # git push`, `rm -rf ./build`, `go test ./... 2>&1 | tail -5`, `echo "$HOME" '$(git push)'`,
+		`ls | xargs -I{} echo {}`, `xargs -n1 -P4 -I{} sh -c 'echo {}'`, `env FOO="$BAR" make test`, `sudo -E env "PATH=$PATH" make install`,
+		`timeout "$T" go test ./...`, `bash -c "cd $dir && make"`, `trap "rm -f $tmp" EXIT`, `sudo apt-get install -y curl`, `command -v curl`,
+		`timeout 60 grep -rn "git push" docs/`, `echo {a}`, "python3 - <<'PY'\nprint('git push')\nPY", `bash -euo pipefail -c 'git status'`,
+		`timeout --signal KILL 5 git status`, `nohup pip install curl`, `find . -name '*.go' -exec grep -l push {} \;`, "printf 'a\r\n'",
+		`sh script.sh`, "bash script.sh <<'EOF'\ngit push\nEOF", "cat <<'EOF'\ngit push\nEOF", "bash <<'EOF'\ngit status\nEOF", `bash <<< 'git status'`, `env FOO=1 make build`, `timeout 60 go build ./...`, `[ -f a ] && echo yes`, `test -d x || mkdir -p x`,
+		`grep -rn "git push" docs/`, `printf '%s\n' a b`, `echo {}`, `find . -name '*.go' -exec gofmt -l {} +`, `command -v git`,
+		"cat > f <<'EOF'\nline with `ticks` and $(parens)\nEOF", "while read -r l; do echo \"$l\"; done < file",
+		// Everyday lines the second review's fixes must leave alone.
+		"while read -r line; do\n  [[ $line =~ ^[[:space:]]*(#|$) ]] && continue\n  echo \"$line\"\ndone < file", `[[ -n $x ]] && echo "# no comment"`,
+		`[[ $a == b* || ( -f c && ! -d d ) ]] && echo yes`, `xargs -P "$(nproc)" -n 1 echo`, `bash --version`, "cat > notes.md <<'EOF'\n# It's a note\nEOF\nbash --version",
+		`flock "$lock" make build`, `timeout "$T" make -j4 build`, `bash ./run-$n.sh`, `bash "$HOME/x.sh" arg`, `find . -name '*.txt' -exec cat {} +`, `ls | xargs -I{} cp {} /tmp/`,
+		`nice -5 make`, `env -u FOO make`, `timeout 5 make "$target"`, `timeout -k 5 60 go test "$pkg"`, `sudo -E make install`, `xargs -0 -r rm -f`,
+		`echo $(( "$a" + 1 ))`, `echo "${x:-'quoted'}"`, `nice -n "$N" make`, `env FOO="$BAR" BAZ=1 make "$t"`, `stdbuf -oL make "$t"`,
+		`bash -c 'echo "$1"' _ "$arg"`, `sh -c "make $target"`, `command -v git`, `nohup make "$t" &`,
+		// Everyday lines the third review found refused, which pass again.
+		`timeout "$TIMEOUT" ./run.sh "$target"`, `timeout "${TIMEOUT:-60}" wget -q "$url"`, `flock -w 10 "$lockfile" -c "echo $msg >> log"`,
+		`bash "$script"`, `bash "$DIR"/run.sh`, `bash "$DIR/run.sh" "$arg"`, `timeout 1.5m make`, `timeout -k 5 10 make "$t"`, `chrt -b 0 make`,
+		`taskset -c 0,2-3 make`, `taskset 0x3 make`, `timeout 5 -- make`, `[[ $x =~ ^a ]] && echo yes`, `[[ ! $x =~ ^(a|b) && -n $y ]] && echo yes`,
+		`sh -c '[ -f a ] && echo yes'`, `timeout "$T" cp "$src" "$dst"`, `timeout "$T" ssh -o BatchMode=yes "$host" "$remote"`, `chrt "$PRIO" make "$a" "$b"`,
+		`taskset "$MASK" make "$a" "$b"`, "bash <<'EOF'\nfor ((i=0;i<3;i++)); do [[ $i =~ ^(1|2)$ ]] && echo $i; done\nEOF",
+		"if [[ -n \"$a\" && \\\n      -n \"$b\" ]]; then echo both; fi", `[[ $f == *.@(jpg|png) ]] && echo image`, `[[ -q == "$x" ]] && echo quiet`, `[[ "$a" < "$b" ]] && echo less`,
+		`[[ -f a && ( -d b || -e c ) ]] && echo yes`, `[[ ! ( -f a ) ]] && echo no`, `[[ $x == +([0-9]) ]] && echo digits`, `[[ -z ${x:-} || $x != "y" ]] && echo`,
+		`[[ $(id -u) -eq 0 ]] && echo root`, `[[ ( $x =~ ^a ) && -n $y ]] && echo yes`, `[[ ( $x =~ ^(a|b)$) ]] && echo yes`, `[[ $x =~ a|b ]] && echo yes`, `[[ "$x" =~ ^[0-9]+$ ]] || exit 1`, `[[ $# -gt 0 && $1 == -* ]] && echo flag`, `sh -c 'if [ "$1" = x ]; then echo y; fi' _ x`,
+		`flock "$lock" -c "make $t"`, `bash "$DIR"/run.sh`, `flock -c'make build' /tmp/lock`, `flock /tmp/lock -c "make $t"`, `flock "$lock" make build`, `find . -name '*.orig' -exec rm {} \;`, `env -u FOO -i make`, `let x=1+2`, `mapfile -t lines < file`,
+	} {
+		if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why != "" {
+			t.Errorf("the line %q is refused: %s", line, why)
+		}
+	}
+	// A command given as its words (the shell tool's other form).
+	argv, _ := json.Marshal(map[string][]string{"command": {"bash", "-lc", "cd x && git push"}})
+	if why := p.Decide("Bash", argv, "/work", "/home/agent"); why == "" {
+		t.Error("a command given as words that run a denied line is not refused")
+	}
+	if why := p.Decide("Bash", json.RawMessage(`{"cmd":"x"}`), "/work", "/home/agent"); why == "" {
+		t.Error("a shell call whose command cannot be told is not refused")
+	}
+	// Bash denied whole: every line.
+	if why := permitOf(t, `{"deniedTools":["Bash"]}`).Decide("Bash", bash("true"), "/", "/"); why == "" {
+		t.Error("with Bash denied a line is run")
+	}
+}
+
+// M8: the parser gives every simple command of a line, wherever it stands,
+// with its redirections; a word's quoting is taken off, and a word the
+// shell works out is marked.
+func TestM8TheShellParserGivesEverySimpleCommand(t *testing.T) {
+	show := func(cmds []ShellCommand) string {
+		var out []string
+		for _, c := range cmds {
+			var w []string
+			for _, x := range c.Words {
+				if x.Dynamic {
+					w = append(w, x.Text+"~")
+				} else {
+					w = append(w, x.Text)
+				}
+			}
+			for _, r := range c.Redirs {
+				w = append(w, map[bool]string{true: ">", false: "<"}[r.Write]+r.Target.Text)
+			}
+			out = append(out, strings.Join(w, " "))
+		}
+		return strings.Join(out, " | ")
+	}
+	for line, want := range map[string]string{
+		`a b && c "d e" || f`:                 `a b | c d e | f`,
+		`A=1 B="$(x y)" c > out 2>&1 < in`:    `x y | c >out <in`,
+		`echo "a $b c" '$d' e\ f $g ~/h *.go`: `echo a ~ $d e f ~ ~/h ~`,
+		"a <<E\n$(b)\nE\nc":                   `b | a | c`,
+		`(a; b) | { c; }`:                     `a | b | c`,
+		`a 2>/dev/null >>log &>all >|force`:   `a >/dev/null >log >all >force`,
+		`for x in 1 2; do a "$x"; done; b`:    `a ~ | b`,
+		`a "x"'y'z "" ''`:                     `a xyz  `,
+		`[ -f x ] && [[ a < b ]] ; c`:         `[ -f x ] | c`,
+		`a $'x\ny' "b"`:                       `a ~ b`,
+		`a <&3 >&- >&file 3<>rw`:              `a >file >rw`,
+		`pre${x}post a`:                       `pre~ a`,
+	} {
+		cmds, err := ParseShell(line)
+		if err != nil || show(cmds) != want {
+			t.Errorf("%q: %q %v, want %q", line, show(cmds), err, want)
+		}
+	}
+	if _, err := ParseShell(strings.Repeat("$(", shellMaxDepth+5) + "x" + strings.Repeat(")", shellMaxDepth+5)); err == nil {
+		t.Error("a line nested past the bound is parsed")
+	}
+	if _, err := ParseShell(strings.Repeat("a ", shellMaxLine)); err == nil {
+		t.Error("a line past the bound is parsed")
+	}
+}
+
+// M8: a deny on file access where the shell is free is held on the patch
+// tool's paths, on the known programs' arguments, on redirections and on
+// the image viewer, links and .. resolved; and the session's record is
+// told that it is held no further.
+func TestM8ADenyOnFilesIsHeldOnThePatchToolAndTheKnownPrograms(t *testing.T) {
+	root := t.TempDir()
+	root, _ = filepath.EvalSymlinks(root)
+	home, work := filepath.Join(root, "home"), filepath.Join(root, "work")
+	for _, d := range []string{home + "/.ssh", work + "/docs", work + "/sub", root + "/secrets"} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(root+"/secrets", work+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root+"/secrets", root+"/through"); err != nil {
+		t.Fatal(err)
+	}
+	p := permitOf(t, `{"deny":["Read(~/.ssh/**)","Edit(~/.ssh/**)","Read(/`+root+`/secrets/**)","Edit(/docs/**)","Write(/docs/**)","Read(.env)","Edit(//etc/**)","Read(/`+root+`/work/link/**)"]}`)
+	patch := func(text string) json.RawMessage {
+		raw, _ := json.Marshal(map[string]string{"command": text})
+		return raw
+	}
+	for _, c := range []struct {
+		tool   string
+		input  json.RawMessage
+		denied bool
+	}{
+		{"Bash", bash(`cat ~/.ssh/id_rsa`), true},
+		{"Bash", bash(`head -n1 ` + root + `/secrets/key`), true},
+		{"Bash", bash(`cat ../secrets/key`), true},
+		{"Bash", bash(`cat link/key`), true},
+		{"Bash", bash(`grep -r token ~/.ssh/*`), true},
+		{"Bash", bash(`cat ~/.ssh/"$f"`), true},
+		{"Bash", bash(`wc -l < ~/.ssh/id_rsa`), true},
+		{"Bash", bash(`echo x > docs/a.md`), true},
+		{"Bash", bash(`echo x | tee docs/b.md`), true},
+		{"Bash", bash(`cd sub && cat .env`), true},
+		{"Bash", bash(`cat sub/.env`), true},
+		{"Bash", bash(`sh -c 'cat ~/.ssh/id_rsa'`), true},
+		{"Bash", bash(`echo "$(cat ~/.ssh/id_rsa)"`), true},
+		// A rule that names its files through a link.
+		{"Bash", bash(`cat ` + root + `/through/key`), true},
+		// After a cd the line names.
+		{"Bash", bash(`cd /etc && echo x > hosts`), true},
+		{"Bash", bash(`(cd /etc; rm hosts)`), true},
+		{"Bash", bash(`cd ~/.ssh && echo x > config`), true},
+		{"Bash", bash(`cd docs && touch new.md`), true},
+		{"Bash", bash(`cd /tmp && echo x > hosts`), false},
+		// The home and the working directory as variables.
+		{"Bash", bash(`echo k >> "$HOME/.ssh/authorized_keys"`), true},
+		{"Bash", bash(`cat $HOME/.ssh/id_rsa`), true},
+		{"Bash", bash(`cat "${HOME}/.ssh/id_rsa"`), true},
+		{"Bash", bash(`cat "$PWD/.env"`), true},
+		{"Bash", bash(`cat "$HOME/notes.txt"`), false},
+		// The directory a rule names the files of, whole.
+		{"Bash", bash(`cp -r ~/.ssh /tmp/x`), true},
+		{"Bash", bash(`ls ` + root + `/secrets`), true},
+		{"Bash", bash(`tar czf x.tgz ` + root + `/secrets/`), true},
+		{"Bash", bash(`mv x /etc/`), true},
+		{"Bash", bash(`ls /`), false},
+		{"Bash", bash(`grep -rn todo .`), false},
+		// The fifth cd of a line, and the directory a wrapper names.
+		{"Bash", bash(`cd /tmp && ls; cd /var && ls; cd /usr && ls; cd /opt && ls; cd /etc && echo x > hosts`), true},
+		{"Bash", bash(`env -C /etc touch hosts`), true},
+		{"Bash", bash(`env --chdir=/etc touch hosts`), true},
+		{"Bash", bash(`env -C /tmp touch hosts`), false},
+		// The home as a variable, quoted by itself or not, with a pattern after.
+		{"Bash", bash(`cat "$HOME"/.ssh/id_rsa`), true},
+		{"Bash", bash(`cat "${HOME}"/.ssh/id_rsa`), true},
+		{"Bash", bash(`echo k >> "$HOME"/.ssh/authorized_keys`), true},
+		{"Bash", bash(`cat "$PWD"/.env`), true},
+		{"Bash", bash(`cat $HOME/.ssh/id_*`), true},
+		{"Bash", bash(`cat "$HOME"/'.ssh'/id_rsa`), true},
+		{"Bash", bash(`cat "$HOME"/notes.txt`), false},
+		{"Bash", bash(`cat $HOMEDIR/.ssh/id_rsa`), false},
+		// A path after a = (dd's, a flag's).
+		{"Bash", bash(`dd if=/dev/zero of=/etc/hosts`), true},
+		{"Bash", bash(`tee --output-error=warn docs/x.md`), true},
+		// The same where the path begins with the home as a variable.
+		{"Bash", bash(`dd if=/tmp/k of=$HOME/.ssh/authorized_keys`), true},
+		{"Bash", bash(`dd if=$HOME/.ssh/id_rsa of=/tmp/k`), true},
+		{"Bash", bash(`dd if=/tmp/k of="$HOME"/.ssh/authorized_keys`), true},
+		{"Bash", bash(`grep -f key --file=$HOME/.ssh/x .`), true},
+		{"Bash", bash(`tar -cf /tmp/x.tar --directory=$HOME/.ssh .`), true},
+		{"Bash", bash(`dd if=/tmp/k of=$HOME/notes.txt`), false},
+		{"Bash", bash(`cat ~+/.env`), true},
+		{"Bash", bash(`cat ~+/README.md`), false},
+		{"Bash", bash(`dd if=/dev/zero of=~+/../home/.ssh/k`), true},
+		{"Bash", bash(`dd if=/dev/zero of=~+/out.bin`), false},
+		// Seven relative cd's on a line are within the bound.
+		{"Bash", bash(`cd a && ls; cd b && ls; cd c && ls; cd d && ls; cd e && ls; cd f && ls; cd g && ls`), false},
+		{"Bash", bash(`cd a && ls; cd b && ls; cd c && ls; cd d && ls; cd e && ls; cd f && ls; cd /etc && touch hosts`), true},
+		// Codex's patch program named on a line of the shell.
+		{"Bash", bash("apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: " + home + "/.ssh/x\n+x\n*** End Patch\nEOF"), true},
+		{"Bash", bash("echo; apply_patch '*** Begin Patch\n*** Update File: docs/a.md\n@@\n-a\n+b\n*** End Patch'"), true},
+		{"Bash", bash(`apply_patch "$patch"`), true},
+		{"Bash", bash(`applypatch`), true},
+		{"Bash", bash("apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: src/ok.txt\n+x\n*** End Patch\nEOF"), false},
+		{"Bash", bash(`cat README.md`), false},
+		{"Bash", bash(`echo x > out.txt`), false},
+		{"Bash", bash(`$tool README.md`), false},
+		{"Bash", bash(`echo 'unclosed`), true},
+		{"apply_patch", patch("*** Begin Patch\n*** Update File: docs/a.md\n@@\n-a\n+b\n*** End Patch"), true},
+		{"apply_patch", patch("*** Begin Patch\n*** Add File: src/a.go\n+x\n*** End Patch"), false},
+		{"apply_patch", patch("*** Begin Patch\n*** Update File: src/a.go\n*** Move to: docs/a.go\n*** End Patch"), true},
+		{"apply_patch", patch("*** Begin Patch\n*** Add File: ok.txt\n+x\n *** Add File: " + home + "/.ssh/x\n+x\n*** End Patch"), true},
+		{"apply_patch", patch("*** Begin Patch\n*** Add File: ok.txt\n+x\n\u00a0*** Add File: " + home + "/.ssh/x\n+x\n*** End Patch"), true},
+		{"apply_patch", patch("*** Begin Patch\n*** Add File: ok.txt\n+x\n\v*** Update File: docs/a.md\r\n+x\n*** End Patch"), true},
+		{"apply_patch", patch("no file named"), true},
+		{"view_image", json.RawMessage(`{"path":"` + home + `/.ssh/shot.png"}`), true},
+		{"view_image", json.RawMessage(`{"path":"shot.png"}`), false},
+	} {
+		why := p.Decide(c.tool, c.input, work, home)
+		if (why != "") != c.denied {
+			t.Errorf("%s %s: denied %q, want denied %v", c.tool, c.input, why, c.denied)
+		}
+	}
+	if len(p.Notes()) == 0 || !strings.Contains(strings.Join(p.Notes(), " "), "no further") {
+		t.Errorf("the session's record is not told how far the rules on files are held: %q", p.Notes())
+	}
+}
+
+// M8: decision 9, condition 2: a rule on a tool is held on Codex's name
+// for it; a tool the seam's table does not name is refused in a pod under
+// deny rules; and a pod under none is asked nothing.
+func TestM8ARuleOnAToolIsHeldOnCodexsToolAndAnUnknownToolRefused(t *testing.T) {
+	p := permitOf(t, `{"deniedTools":["Artifact","mcp__notes__delete","Agent"],"deny":["mcp__vault__*","mcp__whole","WebFetch(domain:example.com)"]}`)
+	for tool, denied := range map[string]bool{
+		"mcp__notes__delete": true, "mcp__notes__read": false, "mcp__vault__get": true, "mcp__vaultier__get": false,
+		"mcp__whole__any": true, "mcp__wholesome__any": false,
+		"spawn_agent": true, "multi_agent_v1spawn_agent": true, "multi_agent_v1__send_input": true,
+		"update_plan": false, "goals__get_goal": false, "goalsget_goal": false, "view_image": false, "list_agent_models": false,
+		"brand_new_tool": true, "write_stdin": true, "exec": true,
+	} {
+		if why := p.Decide(tool, json.RawMessage(`{}`), "/work", "/home/agent"); (why != "") != denied {
+			t.Errorf("%s: denied %q, want denied %v", tool, why, denied)
+		}
+	}
+	if why := p.Decide("read_mcp_resource", json.RawMessage(`{"server":"vault","uri":"x"}`), "/", "/"); why == "" {
+		t.Error("a denied server's resource is read")
+	}
+	if why := p.Decide("read_mcp_resource", json.RawMessage(`{"server":"notes","uri":"x"}`), "/", "/"); why != "" {
+		t.Errorf("a resource of a server not denied whole is refused: %s", why)
+	}
+	// Codex gives the hook an MCP tool's name with every character that is
+	// not a letter, a digit or _ made _, a mark where two names collide or
+	// one is cut short, and a mark before the server's where its servers
+	// are told apart by environment (codex-mcp, 0.177.4): a rule holds the
+	// name however it was made.
+	named := permitOf(t, `{"deniedTools":["mcp__git-hub"],"deny":["mcp__my-server__*","mcp__gh__create-issue","mcp__gh___hidden"]}`)
+	for tool, denied := range map[string]bool{
+		"mcp__my_server__list": true, "mcp__gh__create_issue": true, "mcp__git_hub__x": true, "mcp__gh__hidden": true,
+		"mcp__gh__create_issue_0123456789ab": true, "mcp__gh__create_0123456789ab": true, "mcp__gh_0123456789ab__create_issue": true,
+		"mcp__0123456789ab__my_server__list": true, "mcp__my_server_0123456789ab__list": true,
+		"mcp__gh__list": false, "mcp__github__x": false, "mcp__my_server2__list": false, "mcp__gh__create_issue_now": false,
+		"mcp__gh__other_0123456789ab": false, "mcp__gh___0123456789ab": true, "mcp__gh_0123456789ab___0123456789ab": true,
+	} {
+		if why := named.Decide(tool, json.RawMessage(`{}`), "/work", "/home/agent"); (why != "") != denied {
+			t.Errorf("%s: denied %q, want denied %v", tool, why, denied)
+		}
+	}
+	for input, denied := range map[string]bool{`{"server":"my-server"}`: true, `{"server":" my-server "}`: true, `{"server":"my_server"}`: true,
+		`{"server":"git-hub","uri":"x"}`: true, `{"server":"gh"}`: false, `{}`: true,
+		// The key as Codex reads it, exactly: another's is no server named.
+		`{"SERVER":"gh"}`: true, `{"ſerver":"gh"}`: true, `{"Server":"gh","uri":"x"}`: true} {
+		if why := named.Decide("read_mcp_resource", json.RawMessage(input), "/", "/"); (why != "") != denied {
+			t.Errorf("read_mcp_resource %s: denied %q, want denied %v", input, why, denied)
+		}
+	}
+	if !p.Fetch() {
+		t.Error("a deny on fetching does not ask for Codex's hosted search to be off")
+	}
+	// A shell call is not parsed where no rule is on commands or files.
+	if why := p.Decide("Bash", bash(`echo 'unclosed`), "/", "/"); why != "" {
+		t.Errorf("a line is refused though no rule is about commands: %s", why)
+	}
+	none := permitOf(t, `{}`)
+	if !none.Empty() || none.Decide("brand_new_tool", nil, "/", "/") != "" || none.Decide("Bash", bash("git push"), "/", "/") != "" {
+		t.Error("a pod under no rule is refused something")
+	}
+	// A rule in a shape the seam cannot translate is an error, never
+	// dropped; and so are rules that do not read, or are not there.
+	for _, bad := range []string{`{"deny":["Skill(deploy)"]}`, `{"deniedTools":["Publish"]}`, `{"deny":["mcp__a__b(x)"]}`,
+		`{"deny":["Bash(x) y"]}`, `{"deny":["Read__*"]}`, `{"deny":"Bash"}`, `{"allow":[]}`, `not json`, ``} {
+		if _, err := ReadPermit([]byte(bad)); err == nil {
+			t.Errorf("the rules %s are read", bad)
+		}
+	}
+	if _, err := LoadPermit(filepath.Join(t.TempDir(), "none.json")); err == nil {
+		t.Error("rules that are not there are taken for none")
+	}
+}
+
+// M8: the seam's table of Codex's tools: each row of a kind the hook
+// holds, and one that does not run PreToolUse says why that is no way
+// round it.
+func TestM8TheTableOfCodexsToolsSaysHowEachIsHeld(t *testing.T) {
+	kinds := map[string]bool{"shell": true, "patch": true, "read": true, "mcp-resource": true, "agent": true, "plain": true, "none": true}
+	seen := map[string]bool{}
+	for _, tool := range CodexTools() {
+		if !kinds[tool.Kind] || seen[tool.Name] || tool.Name == "" {
+			t.Errorf("the row %+v: no kind the hook holds, or named twice", tool)
+		}
+		seen[tool.Name] = true
+		if tool.Kind == "none" && tool.Why == "" {
+			t.Errorf("%s does not run the hook and the table does not say why that is no way round it", tool.Name)
+		}
+		if tool.Kind != "none" && codexToolKind(tool.Name) != tool.Kind {
+			t.Errorf("%s: held as %q, the table says %s", tool.Name, codexToolKind(tool.Name), tool.Kind)
+		}
+	}
+	for _, need := range []string{"exec_command", "apply_patch", "write_stdin", "exec", "web_search"} {
+		if !seen[need] {
+			t.Errorf("the table does not name %s", need)
+		}
+	}
+	for tool, kind := range seam.Permit.Rules {
+		switch kind {
+		case "shell", "read", "write", "fetch", "agent", "absent":
+		default:
+			t.Errorf("the rule's tool %s has the kind %q, which ReadPermit does not know", tool, kind)
+		}
+	}
+}

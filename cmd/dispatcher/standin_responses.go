@@ -492,7 +492,8 @@ type codexCall struct {
 // Codex's own catalogue have it) a script that runs exec_command and gives
 // back its output; otherwise exec_command {"cmd": C}, shell_command
 // {"command": C} or shell {"command": ["bash", "-lc", C]}, the first of
-// those offered. Any other tool, in code mode, is called through exec.
+// those offered. Any other tool, in code mode, is called through exec,
+// with the input's "input" alone where that is all it has and is text.
 func standInCodexCall(use *standInUse, tools []json.RawMessage) (codexCall, bool) {
 	if use == nil {
 		return codexCall{}, false
@@ -539,6 +540,13 @@ func standInCodexCall(use *standInUse, tools []json.RawMessage) (codexCall, bool
 		return codexCall{}, false
 	}
 	if codeMode && standInToolName.MatchString(use.tool) {
+		// A tool that takes text (the patch tool): {"input": TEXT} is its
+		// text, as for a custom tool offered by name.
+		var in map[string]json.RawMessage
+		var text string
+		if json.Unmarshal(use.input, &in) == nil && len(in) == 1 && json.Unmarshal(in["input"], &text) == nil && in["input"] != nil {
+			return codexCall{name: "exec", input: "text(JSON.stringify(await tools." + use.tool + "(" + jsonString(text) + ")));", custom: true}, true
+		}
 		return codexCall{name: "exec", input: "text(JSON.stringify(await tools." + use.tool + "(" + string(use.input) + ")));", custom: true}, true
 	}
 	return codexCall{}, false

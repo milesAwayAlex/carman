@@ -6,7 +6,6 @@
     "codex": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
   },
   "notBuilt": [
-    {"harness": "codex", "start": "deny-rule", "reason": "an entry under a deny rule (agent.deniedTools, agent.permissions, its own) is not held yet", "until": "B5"},
     {"harness": "codex", "start": "restricted", "reason": "a restricted agent (tools: memory or a map) is not held yet", "until": "C4"},
     {"harness": "codex", "start": "restricted-routine", "reason": "restricted routines and the dreamer are not built yet", "until": "C7"},
     {"harness": "codex", "start": "across", "reason": "a hand-over or a move to another harness is not built yet", "until": "C1"},
@@ -15,5 +14,44 @@
     {"harness": "codex", "start": "plugins", "reason": "an entry's plugins are not carried yet", "until": "C5"},
     {"harness": "codex", "start": "auto", "reason": "auto mode needs Codex's sandbox, which does not start in a pod yet; an entry may release the tier with permissionModeFor: {TIER: bypassPermissions}", "until": "A7"},
     {"harness": "codex", "start": "asks-person", "reason": "a mode that asks a person has no counterpart yet", "until": "C3 and a later record"}
-  ]
+  ],
+  "permit": {
+    "_": "Decision 9's managed hook (slice B5). rules: how a deny rule about a tool of the first harness is held on Codex (shell, read, write, fetch, agent; absent: Codex has nothing like the tool); a tool not named here cannot be translated, and the chart fails the render of an entry that names a Codex tier under such a rule. codexTools: every tool the pinned release can call, by the name the model is given; kind none does not run PreToolUse (why says why that is no way round the hook, off the requirement that switches it off in a pod under deny rules). A test asks the release for its tools and fails on one not named here.",
+    "rules": {
+      "Bash": "shell",
+      "Read": "read", "Glob": "read", "Grep": "read", "LS": "read",
+      "Edit": "write", "Write": "write", "MultiEdit": "write", "NotebookEdit": "write",
+      "WebFetch": "fetch", "WebSearch": "fetch",
+      "Agent": "agent", "Task": "agent",
+      "Artifact": "absent", "TodoWrite": "absent", "AskUserQuestion": "absent", "EnterPlanMode": "absent", "ExitPlanMode": "absent",
+      "CronCreate": "absent", "CronDelete": "absent", "CronList": "absent", "RemoteTrigger": "absent", "ScheduleWakeup": "absent",
+      "DesignSync": "absent", "Workflow": "absent", "ReportFindings": "absent"
+    },
+    "codexTools": [
+      {"name": "exec", "kind": "none", "why": "code mode's script: an isolate with no file system and no network, whose every call of a tool passes the hook as that tool"},
+      {"name": "wait", "kind": "none", "why": "waits for a script of exec's and does nothing of its own"},
+      {"name": "web_search", "kind": "none", "off": "allowed_web_search_modes = [\"disabled\"]", "why": "the provider's own search, run there: switched off where a rule denies fetching or searching"},
+      {"name": "tool_search", "kind": "none", "why": "loads the descriptions of tools, each of which passes the hook when called"},
+      {"name": "write_stdin", "kind": "none", "off": "features.unified_exec = false", "why": "types into a command already running, which no hook sees: switched off in a pod under deny rules, with the shell that takes it"},
+      {"name": "exec_command", "kind": "shell"},
+      {"name": "shell_command", "kind": "shell"},
+      {"name": "shell", "kind": "shell"},
+      {"name": "apply_patch", "kind": "patch"},
+      {"name": "view_image", "kind": "read"},
+      {"name": "list_mcp_resources", "kind": "mcp-resource"},
+      {"name": "list_mcp_resource_templates", "kind": "mcp-resource"},
+      {"name": "read_mcp_resource", "kind": "mcp-resource"},
+      {"name": "list_agent_models", "kind": "plain"},
+      {"name": "update_plan", "kind": "plain"},
+      {"name": "goals__create_goal", "kind": "plain"},
+      {"name": "goals__get_goal", "kind": "plain"},
+      {"name": "goals__update_goal", "kind": "plain"},
+      {"name": "image_gen__imagegen", "kind": "plain"},
+      {"name": "multi_agent_v1__spawn_agent", "kind": "agent"},
+      {"name": "multi_agent_v1__send_input", "kind": "agent"},
+      {"name": "multi_agent_v1__resume_agent", "kind": "agent"},
+      {"name": "multi_agent_v1__wait_agent", "kind": "agent"},
+      {"name": "multi_agent_v1__close_agent", "kind": "agent"}
+    ]
+  }
 }

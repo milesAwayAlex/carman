@@ -214,8 +214,9 @@ func TestM8CodexSessionFailedTurnSaysHow(t *testing.T) {
 }
 
 // M8: a pod whose entry may not run Codex in bypass (decision 9: auto not
-// released for the tier, a deny rule until B5) runs no turn and says why;
-// one that releases the session's tier runs.
+// released for the tier; a deny rule where root's file of the pod's rules,
+// which the managed hook of slice B5 holds it to, is not there) runs no
+// turn and says why; one that releases the session's tier runs.
 func TestM8CodexSessionRefusedWhereItsModeIsNotBypass(t *testing.T) {
 	s, d, h := newCodexSupervisor(t, runner.Start)
 	t.Setenv("AGENT_EFFECTIVE_MODE", harness.AutoMode)
@@ -234,8 +235,8 @@ func TestM8CodexSessionRefusedWhereItsModeIsNotBypass(t *testing.T) {
 	s, _, h = newCodexSupervisor(t, runner.Start)
 	t.Setenv("AGENT_EFFECTIVE_MODE", harness.Bypass)
 	t.Setenv("AGENT_DENIED_TOOLS", "WebFetch")
-	if err := <-run(t, s); err == nil || len(h.all()) != 0 || !strings.Contains(err.Error(), "deny rule") {
-		t.Fatalf("under a deny rule: %v, turns %+v", err, h.all())
+	if err := <-run(t, s); err == nil || len(h.all()) != 0 || !strings.Contains(err.Error(), "under a deny rule that Codex cannot be held to") {
+		t.Fatalf("under a deny rule, with no file of its rules: %v, turns %+v", err, h.all())
 	}
 
 	s, _, h = newCodexSupervisor(t, runner.Start)

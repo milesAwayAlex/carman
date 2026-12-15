@@ -247,8 +247,10 @@ func TestM8ALimitWithNoResetSaidWaitsAndAnotherFailureIsNoLimit(t *testing.T) {
 }
 
 // M8: a task's session on a Codex tier whose entry's pods may not run
-// Codex (decision 9: auto not releasing the tier, a deny rule) is refused
-// at its making with the reason, before any pod; one in bypass is made.
+// Codex (decision 9: auto not releasing the tier) is refused at its
+// making with the reason, before any pod; one in bypass is made, under a
+// deny rule too: the managed hook holds it from a file only its pod can
+// read (slice B5), so that is the pod's to say.
 func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -258,7 +260,7 @@ func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
 		{map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, ""},
 		{map[string]string{"AGENT_EFFECTIVE_MODE": "auto", "AGENT_MODE_RELEASED": "work-codex"}, ""},
 		{map[string]string{"AGENT_EFFECTIVE_MODE": "auto"}, "auto mode"},
-		{map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions", "AGENT_DENIED_TOOLS": "WebFetch"}, "deny rule"},
+		{map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions", "AGENT_DENIED_TOOLS": "WebFetch"}, ""},
 		{map[string]string{}, ""}, // not said: left to the pod
 	} {
 		h := newHarness(t)

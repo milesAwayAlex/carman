@@ -91,6 +91,17 @@ def unusable() -> str:
             held = True
         if held:
             return f"{requirements} holds Codex here (allow_local = false: this pod's entry may not run it in bypass)"
+    # Under a deny rule the managed hook (HELD_COMMANDS) would hold the
+    # benchmark's sessions to it, in every arm.
+    permit = MANAGED / "permit.json"
+    if permit.exists():
+        try:
+            rules = json.loads(permit.read_text())
+            held = bool(rules.get("deny") or rules.get("deniedTools"))
+        except (OSError, ValueError, AttributeError):
+            held = True
+        if held:
+            return f"{permit} holds a Codex in this pod to deny rules, which the benchmark's sessions would be under"
     return ""
 
 
@@ -99,6 +110,12 @@ def unusable() -> str:
 # there needs its own switch here, or `cmem` is no longer `cmem` alone
 # (bench/transfer/test_codex.py holds deploy/agent/codex-hooks.json to it).
 MANAGED_COMMANDS = {"cmem hook codex": "CMEM_HOOK", "dispatcher hook codex": "DISPATCHER_HOOK"}
+
+# The managed hook that holds a pod's Codex to its entry's deny rules (ADR
+# 0148, decision 9; slice B5) has no switch, and must have none: nothing a
+# session sets may silence it. In a pod under no rule it asks and says
+# nothing, in any arm, and the benchmark runs in no other (unusable()).
+HELD_COMMANDS = {"/usr/local/bin/dispatcher hook codex --permit"}
 
 
 def managed_hook() -> bool:

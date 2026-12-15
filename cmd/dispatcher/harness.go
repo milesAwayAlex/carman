@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"carman/internal/harness"
@@ -15,11 +17,16 @@ import (
 // dispatcher harness ...: what shell asks the harness seam (ADR 0148,
 // decision 4), so that it names no harness itself.
 //
-//	dispatcher harness child NAME
+//	dispatcher harness child [--rules FILE] NAME
 //	    for child-harness: the harness, the model and the effort a child
 //	    started on NAME (a tier, or a model named directly, which runs on
 //	    the first harness) runs with, one a line; exit 2 with the reason
-//	    where this pod may not start it (decision 9)
+//	    where this pod may not start it (decision 9). --rules: the pod's
+//	    rules for Codex read from FILE and not root's, for a test: it
+//	    changes what this command says, not what the managed hook holds
+//	dispatcher harness codex-tools FILE
+//	    the tools Codex offered in the requests FILE keeps, held against
+//	    the seam's table of them (decision 9, condition 2)
 //	dispatcher harness codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE] [--placeholder FILE|none]
 //	    lays a start on Codex's files in its CODEX_HOME (decision 5); the
 //	    placeholder sign-in is CODEX_PLACEHOLDER, else the image's
@@ -35,13 +42,64 @@ func harnessCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 	switch args[0] {
 	case "child":
 		if len(pos) != 1 {
-			return errors.New("say: dispatcher harness child NAME")
+			return errors.New("say: dispatcher harness child [--rules FILE] NAME")
 		}
-		k, model, effort, err := childStart(pos[0], getenv)
+		rules := one(flags, "rules", harness.PermitFile)
+		k, model, effort, err := childStart(pos[0], rules, getenv)
 		if err != nil {
 			return &exitError{code: 2, err: err}
 		}
 		fmt.Fprintf(stdout, "%s\n%s\n%s\n", k, model, effort)
+		// Where the pod's deny rules are held less far on Codex than they
+		// read, the child's start says so (decision 9).
+		if k == harness.Codex {
+			if p, err := harness.LoadPermit(rules); err == nil {
+				for _, note := range p.Notes() {
+					fmt.Fprintf(stderr, "agent: %s\n", note)
+				}
+			}
+		}
+		return nil
+	case "codex-tools":
+		// The tools a Codex offered the model in the requests kept in FILE
+		// (JSON lines of method, path and body, as a check's door keeps
+		// them), held against the seam's table (decision 9, condition 2):
+		// it prints them, and ends 1 where one is not in the table.
+		if len(pos) != 1 {
+			return errors.New("say: dispatcher harness codex-tools FILE")
+		}
+		raw, err := os.ReadFile(pos[0])
+		if err != nil {
+			return err
+		}
+		var offered []string
+		seen := map[string]bool{}
+		turns := 0
+		for _, line := range strings.Split(string(raw), "\n") {
+			var r struct{ Method, Path, Body string }
+			if json.Unmarshal([]byte(line), &r) != nil || r.Method != "POST" || !strings.HasSuffix(strings.TrimRight(r.Path, "/"), "/responses") {
+				continue
+			}
+			names, err := harness.CodexOffered([]byte(r.Body))
+			if err != nil {
+				return err
+			}
+			turns++
+			for _, n := range names {
+				if !seen[n] {
+					seen[n] = true
+					offered = append(offered, n)
+				}
+			}
+		}
+		if turns == 0 || len(offered) == 0 {
+			return fmt.Errorf("%s holds no request of Codex's that offers a tool", pos[0])
+		}
+		sort.Strings(offered)
+		fmt.Fprintln(stdout, strings.Join(offered, " "))
+		if unnamed := harness.CodexUnnamed(offered); len(unnamed) > 0 {
+			return &exitError{code: 1, err: fmt.Errorf("Codex offers tools the seam's table (internal/harness/harness.json, permit.codexTools) does not name: %s; say for each how the managed hook holds it, or how it is switched off (ADR 0148, decision 9, condition 2)", strings.Join(unnamed, ", "))}
+		}
 		return nil
 	case "codex-home":
 		home := one(flags, "home", getenv("CODEX_HOME"))
@@ -80,7 +138,7 @@ func harnessCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 		}
 		return nil
 	}
-	return fmt.Errorf("dispatcher harness: no %q (child, codex-home)", args[0])
+	return fmt.Errorf("dispatcher harness: no %q (child, codex-home, codex-tools)", args[0])
 }
 
 // childStart is what child-harness starts on NAME from this pod: the
@@ -88,7 +146,7 @@ func harnessCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 // installation's (AGENT_TIERS), else NAME as a model on the first harness
 // with no effort; refused where the tier's harness may not be started
 // from this pod (harness.ChildMode).
-func childStart(name string, getenv func(string) string) (harness.Kind, string, string, error) {
+func childStart(name, rules string, getenv func(string) string) (harness.Kind, string, string, error) {
 	set, err := modeltier.Parse(getenv("AGENT_TIERS"))
 	if err != nil {
 		// Which harness a tier is cannot be told: nothing starts.
@@ -96,7 +154,9 @@ func childStart(name string, getenv func(string) string) (harness.Kind, string, 
 	}
 	k := set.Harness(name)
 	model, effort, tier := set.Resolve(name)
-	if _, err := harness.ChildMode(k, tier, harness.PodFromEnv(getenv)); err != nil {
+	pod := harness.PodFromEnv(getenv)
+	pod.Rules = rules
+	if _, err := harness.ChildMode(k, tier, pod); err != nil {
 		return "", "", "", err
 	}
 	return k, model, effort, nil

@@ -180,6 +180,10 @@ def main() -> int:
         check(refused.returncode != 0 and "features.memories" in refused.stderr, f"the arm builtin was not refused on Codex: {refused.stderr}")
         refused = run("run", "--harness", "codex", "--arms", "shared_crowded", "--cases", "kubectl-context")
         check(refused.returncode != 0 and "not run on Codex" in refused.stderr, "an arm of Claude Code's memory was not refused on Codex")
+        (managed / "permit.json").write_text('{"deniedTools": [], "deny": ["Bash(git push *)"]}\n')
+        refused = run("run", "--harness", "codex", "--arms", "none", "--cases", "kubectl-context")
+        check(refused.returncode != 0 and "deny rules" in refused.stderr, f"a pod under a deny rule was not refused: {refused.stderr}")
+        (managed / "permit.json").write_text('{"deniedTools": [], "deny": []}\n')
         (managed / "requirements.toml").write_text("allow_local = false\n")
         refused = run("run", "--harness", "codex", "--arms", "none", "--cases", "kubectl-context")
         check(refused.returncode != 0 and "allow_local" in refused.stderr, f"a pod that holds Codex was not refused: {refused.stderr}")
@@ -201,11 +205,13 @@ def main() -> int:
     check(reading is not None and set(reading) == {"five_hours", "week"}, f"the pilot's plan reading is {reading}")
 
     # Every command the image's managed hooks run has its switch in the arms,
-    # so that an arm with no hooks has none (codex_arm.MANAGED_COMMANDS).
+    # so that an arm with no hooks has none (codex_arm.MANAGED_COMMANDS), but
+    # the one that holds deny rules, which has none and does nothing in the
+    # benchmark's pod (codex_arm.HELD_COMMANDS).
     image = json.loads((HERE.parent.parent / "deploy" / "agent" / "codex-hooks.json").read_text())
     commands = {h["command"] for groups in image["hooks"].values() for g in groups for h in g["hooks"]}
-    check(commands <= set(codex_arm.MANAGED_COMMANDS),
-          f"the image's managed hooks run {sorted(commands - set(codex_arm.MANAGED_COMMANDS))}, which no arm switches off")
+    switched = set(codex_arm.MANAGED_COMMANDS) | codex_arm.HELD_COMMANDS
+    check(commands <= switched, f"the image's managed hooks run {sorted(commands - switched)}, which no arm switches off")
 
     for f in failures:
         print(f"M8 transfer benchmark on Codex: {f}", file=sys.stderr)

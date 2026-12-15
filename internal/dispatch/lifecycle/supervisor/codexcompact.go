@@ -33,7 +33,7 @@ type CompactHarness interface {
 // image's managed settings keep the hook's name out of its commands, so
 // that a Codex one of them starts is a session of its own (decision 7).
 func (e *Exec) codexEnv(t Turn) []string {
-	return append(append(os.Environ(), harness.CodexEnv...), "DISPATCHER_SESSION_NAME="+t.Name, "CODEX_HOME="+e.codexHome(),
+	return append(harness.CodexEnviron(os.Environ()), "DISPATCHER_SESSION_NAME="+t.Name, "CODEX_HOME="+e.codexHome(),
 		"DISPATCHER_HOOK_SESSION="+t.Session, "DISPATCHER_SESSION="+t.Session)
 }
 

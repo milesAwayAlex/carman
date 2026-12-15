@@ -361,11 +361,16 @@ func (c *command) codexMessageRun(msg, session string, p turnPlan) error {
 		dir, _ = os.Getwd()
 	}
 	fmt.Fprintf(c.stdout, "cmem turn: message %s for %s, on Codex, in %s, %s%s\n", msg, id, dir, orDefault(model, "Codex's default model"), map[bool]string{true: ", effort " + effort}[effort != ""])
+	// Where the pod's deny rules are held less far on Codex than they
+	// read, the run's log says so (decision 9).
+	for _, note := range harness.PodFromEnv(c.getenv).CodexNotes() {
+		fmt.Fprintf(c.stderr, "agent: %s\n", note)
+	}
 	started := time.Now().UTC()
 	cmd := exec.CommandContext(c.ctx, "codex", args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(text + "\n")
-	cmd.Env = append(os.Environ(), harness.CodexEnv...)
+	cmd.Env = harness.CodexEnviron(os.Environ())
 	// The session is named to the hook alone; the image's managed
 	// settings keep DISPATCHER_HOOK_SESSION from Codex's commands
 	// (ADR 0148, decision 7).

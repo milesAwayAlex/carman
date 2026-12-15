@@ -16,7 +16,7 @@
 # the MCP server's tool was among the turn's tools, the home's instructions
 # and a repository's CLAUDE.md were in what the model was sent, the sign-in
 # stayed the placeholder, and child-harness refused Codex from a pod in
-# auto, under a deny rule and restricted; and when, in the pod of a job in
+# auto and restricted; and when, in the pod of a job in
 # auto, Codex asked directly for a session in bypass is refused by the
 # chart's root-owned requirements (allow_local = false), and child-harness
 # refuses it by the pod's own word.

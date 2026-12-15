@@ -30,9 +30,9 @@ import (
 // SessionMode is the mode a task's session of an entry runs in on harness
 // k, on the tier its task asked for, from its pod's word on the entry
 // (decision 9): on the first harness the entry's own; on Codex bypass, or
-// refused with the list's reason (a deny rule until B5, a restricted entry
-// until C4, auto not released until A7, a mode that asks a person until a
-// later record). A pod that does not say its mode is refused.
+// refused with the list's reason (a restricted entry until C4, auto not
+// released until A7, a mode that asks a person until a later record); a
+// deny rule is no refusal, the managed hook holding it (slice B5). A pod that does not say its mode is refused.
 func SessionMode(k Kind, tier string, p Pod) (string, error) {
 	if k == Claude {
 		return p.Effective, nil

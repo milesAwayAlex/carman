@@ -274,7 +274,14 @@ on one harness, said once here (ADR 0148, decision 8). */}}
 {{- else }}{{ $starts = append $starts "job" }}{{ end }}
 {{- $restricted := and (not $a.interactive) (ne (toString ($a.tools | default "memory")) "all") }}
 {{- if $restricted }}{{ $starts = append $starts "restricted" }}{{ if not $life }}{{ $starts = append $starts "restricted-routine" }}{{ end }}{{ end }}
-{{- if or $deny (and (kindIs "map" $a.permissions) $a.permissions.deny) }}{{ $starts = append $starts "deny-rule" }}{{ end }}
+{{- /* Under a deny rule (decision 9, slice B5): Codex's managed hook holds
+the rules the seam can translate; one it cannot fails the render here. */}}
+{{- range $rule := (include "agent.denyRules" (dict "root" $ "agent" $a) | fromJson).all }}
+{{- $tool := regexFind "^[^(]+" (toString $rule) }}
+{{- if hasPrefix "mcp__" $tool }}
+{{- if contains "(" (toString $rule) }}{{ fail (printf "%s: %s is a tier of harness codex, and the deny rule %q holds an MCP tool to its input, which Codex's managed hook cannot (ADR 0148, decision 9)" $who (toString $name) (toString $rule)) }}{{ end }}
+{{- else if not (hasKey $seam.permit.rules $tool) }}{{ fail (printf "%s: %s is a tier of harness codex, and the deny rule %q is about a tool the seam cannot translate for Codex (ADR 0148, decision 9): its managed hook holds rules on %s, and on MCP tools by name" $who (toString $name) (toString $rule) (keys $seam.permit.rules | sortAlpha | join ", ")) }}{{ end }}
+{{- end }}
 {{- if $a.plugins }}{{ $starts = append $starts "plugins" }}{{ end }}
 {{- /* The effective mode (decision 9): its own, else auto for a standing
 or attended agent, bypass for a job with tools: all, dontAsk for a
@@ -349,12 +356,87 @@ permissions), which Codex does not keep, or its effective mode is not
 bypass and it releases no tier to bypass (permissionModeFor). There Codex,
 which runs only in bypass here, may not run at all:
 /etc/codex/requirements.toml, root's, says allow_local = false, which
-Codex reads above every home and command line. */ -}}
+Codex reads above every home and command line. A deny rule no longer
+refuses it (slice B5): the managed hook holds it (agent.codexRequirements,
+agent.denyRules). */ -}}
 {{- define "agent.codexRefused" -}}
 {{- $a := .agent }}
-{{- $denied := or .root.Values.agent.deniedTools (get (.root.Values.agent.permissions | default dict) "deny") (get ($a.permissions | default dict) "deny") }}
 {{- $held := ne (include "agent.effectiveMode" $a) "bypassPermissions" }}
-{{- if and (not (include "agent.restricted" $a)) (or $denied (and $held (empty ($a.permissionModeFor | default dict)))) }}1{{ end }}
+{{- if and (not (include "agent.restricted" $a)) $held (empty ($a.permissionModeFor | default dict)) }}1{{ end }}
+{{- end -}}
+
+{{- /* An entry's deny rules as Codex's managed hook reads them (ADR 0148,
+decision 9, slice B5), given the root and the entry: JSON with deniedTools
+(agent.deniedTools), deny (agent.permissions' deny and the entry's own:
+the rules the first harness is given as AGENT_DENIED_TOOLS and
+AGENT_PERMISSIONS) and all, both together, for the chart's own reading.
+Laid as /etc/codex/permit.json in every agent's pod, root's, on no volume
+of the session. */ -}}
+{{- define "agent.denyRules" -}}
+{{- $tools := .root.Values.agent.deniedTools | default list }}
+{{- $deny := list }}
+{{- range $p := list .root.Values.agent.permissions (get (.agent | default dict) "permissions") }}
+{{- if kindIs "map" $p }}{{ $deny = concat $deny (get $p "deny" | default list) }}{{ end }}
+{{- end }}
+{{- dict "deniedTools" $tools "deny" (uniq $deny) "all" (concat $tools (uniq $deny)) | toJson }}
+{{- end -}}
+
+{{- /* Which of Codex's requirements an entry's pods are given over the
+image's (the key of agent-codex-requirements), given the root and the
+entry: _refused.toml where Codex starts no session (agent.codexRefused);
+NAME.toml for an entry with a free shell under a deny rule
+(agent.codexHeld); nothing where the image's own stand. */ -}}
+{{- define "agent.codexRequirements" -}}
+{{- if include "agent.codexRefused" . }}_refused.toml
+{{- else if and (include "agent.denyRules" . | fromJson).all (not (include "agent.restricted" .agent)) }}{{ .agent.name }}.toml
+{{- end }}
+{{- end -}}
+
+{{- /* Codex's requirements for an entry with a free shell under a deny rule
+(ADR 0148, decision 9, slice B5), given the root and the entry. The
+managed hook holds the rules on each call of a tool; these switch off what
+passes no hook: the shell that is typed into (features.unified_exec), and
+Codex's hosted search where a rule denies fetching or searching. And a
+second layer under the hook, Codex's own command rules: each deny of a
+command by its first words (Bash(git push *), Bash(git push:*)) is a
+forbidden prefix there, which Codex holds on a line's commands by its own
+parser, approvals bypassed or not. */ -}}
+{{- define "agent.codexHeld" -}}
+{{- $rules := (include "agent.denyRules" . | fromJson).all }}
+{{- $web := false }}{{ $forbidden := list }}
+{{- range $rules }}
+{{- if has (regexFind "^[^(]+" (toString .)) (list "WebFetch" "WebSearch") }}{{ $web = true }}{{ end }}
+{{- if regexMatch "^Bash\\([A-Za-z0-9_./=-]+( [A-Za-z0-9_./=-]+)*( \\*|:\\*)\\)$" (toString .) }}
+{{- $tokens := list }}
+{{- range (regexReplaceAll "^Bash\\((.*?)( \\*|:\\*)\\)$" (toString .) "${1}" | splitList " ") }}{{ $tokens = append $tokens (printf "{ token = %s }" (toJson .)) }}{{ end }}
+{{- $forbidden = append $forbidden (printf "  { pattern = [%s], decision = \"forbidden\", justification = %s }," (join ", " $tokens) (toJson (printf "the installation's rule %s denies it" (toString .)))) }}
+{{- end }}
+{{- end -}}
+# Laid by the chart (ADR 0148, decision 9, slice B5): this entry is under a
+# deny rule, which the managed hook holds on each call of a tool. What is
+# typed into a command already running passes no hook, so the shell that
+# takes it is off: each command is a call. And only the managed hooks run:
+# Codex takes a hook's rewriting of a call with no second look by the
+# others, so a hook of a home or a project could change a call after the
+# managed one let it through.
+allow_managed_hooks_only = true
+{{- if $web }}
+# A rule denies fetching or searching: Codex's hosted search, which runs at
+# the provider and passes no hook, is off.
+allowed_web_search_modes = ["disabled"]
+{{- end }}
+
+[features]
+hooks = true
+unified_exec = false
+{{- if $forbidden }}
+
+# The denied commands again, as Codex's own command rules.
+[rules]
+prefix_rules = [
+{{ join "\n" $forbidden }}
+]
+{{- end }}
 {{- end -}}
 
 {{- /* The refusal of a start (dict "seam" SEAM "starts" LIST "who"

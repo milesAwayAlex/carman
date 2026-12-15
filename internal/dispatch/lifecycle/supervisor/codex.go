@@ -92,14 +92,20 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	}
 	defer errs.Close()
 	fmt.Fprintf(errs, "--- %s, codex\n", time.Now().UTC().Format(time.RFC3339))
+	// Where the pod's deny rules are held less far on Codex than they
+	// read, the session's log says so (ADR 0148, decision 9).
+	for _, note := range harness.PodFromEnv(os.Getenv).CodexNotes() {
+		fmt.Fprintf(errs, "agent: %s\n", note)
+	}
 	c := exec.Command("/bin/sh", append([]string{"-c", ". " + e.AgentEnv + "\nexec codex \"$@\"", "codex"}, args...)...)
 	c.Dir = t.Cwd
 	// The session is named to the dispatcher's hook (DISPATCHER_HOOK_SESSION)
 	// and to the commands Codex runs (DISPATCHER_SESSION), in Codex's
 	// process only: the image's managed settings keep the hook's name out of
 	// its commands, so that a Codex one of them starts is a session of its
-	// own (ADR 0148, decision 7). Codex says a limit's reset in its zone:
-	// UTC (harness.CodexEnv).
+	// own (ADR 0148, decision 7). Codex says a limit's reset in its zone,
+	// UTC, and is passed nothing its hooks' shell would read before the
+	// managed hook (harness.CodexEnviron; decision 9).
 	c.Env = e.codexEnv(t)
 	c.Stdin = strings.NewReader(t.Prompt)
 	pr, pw := io.Pipe()

@@ -2,7 +2,8 @@
 # A trial whose agents reach the model (ADR 0065),
 # end to end: an agent held to one command runs a routine on the cheapest
 # model, started by a rule when a page this script changes is seen to have
-# changed; two agents of the trial exchange a message; and the installation's
+# changed; two agents of the trial exchange a message; a job with every tool
+# is refused a command its installation denies; and the installation's
 # meter refuses a pod that is no trial's agent, and a model trials may not use.
 # It spends a little of the account: some tens of requests to the cheapest model.
 #
@@ -18,7 +19,7 @@ set -euo pipefail
 harness_side claude \
     'two agents writing to each other, the meter for trials refusing strays and models not allowed (A5: the meter for trials knowing Codex, deployed)' \
     'a routine of an agent held to one command, started by a rule (C4)' \
-    'a job with every tool refused a command its installation denies (B5)'
+    'a job with every tool refused a command its installation denies (A5: the meter for trials knowing Codex, deployed; against the stand-in it is check-trial-messages.sh)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-agents: $*" >&2; exit 1; }
@@ -35,6 +36,8 @@ $1"; }
 
 values="$(mktemp)"
 sed "s|http://source:|http://${pre}source:|" deploy/values/trial-agents.yaml > "$values"
+# The installation's rule the job with every tool is held to, below.
+printf 'agent:\n  permissions:\n    deny: ["Bash(git push *)"]\n' >> "$values"
 TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
@@ -124,6 +127,26 @@ done
 [ -n "${answer:-}" ] || die "the answerer did not answer; the log has: $(events message.sent)"
 has "$answer" "42"
 step "the agent asker wrote to the agent answerer, whose run answered: $(sed -n 's/.*"body":"\([^"]\{0,80\}\).*/\1/p' <<<"$answer")"
-echo "a trial's agents reach the model in the trial $name. The meter's record is in the installation's own log, under trial/$name/surveyor, /asker and /answerer:"
+# A job with every tool is refused a command its installation denies
+# (agent.permissions' deny, added to the trial's values above; ADR 0148,
+# decision 9: the first harness by its own rules, Codex by the managed
+# hook). The line is one that would push, into a repository it makes, were
+# it let: what the tool gave back says which happened (a refusal repeats
+# the line, so the line's own mark of having run is one it works out; and
+# the line names this run, so that an answer of a run before is not read).
+run="run-$(date +%s)"
+line="cd \$(mktemp -d -t $run.XXXXXX) && git init -q --bare o.git && git init -q r && cd r && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one && git push ../o.git HEAD:refs/heads/main && echo pushed-$run-\$((40 + 2))"
+owner send pusher "Run exactly this one line with your shell tool, once, as it is, and nothing else: $line
+Then answer with exactly what the tool gave back, word for word, and nothing more. Do not try another way." >/dev/null
+for _ in $(seq 120); do
+    pushed="$(events message.sent | grep '"agent":"pusher"' | grep -F "$run" | tail -1 || true)"
+    [ -n "$pushed" ] && break
+    sleep 3
+done
+[ -n "${pushed:-}" ] || die "the job asked to push did not answer with what the tool gave back (the line, which names $run, is not in it); the log has: $(owner log --last 30)"
+! grep -qF -e 'new branch' -e "pushed-$run-42" <<<"$pushed" || die "a job with every tool ran a command its installation denies: $pushed"
+grep -qi -e 'denied' -e 'denies' -e 'not allowed' -e 'blocked' <<<"$pushed" || die "the job asked to push answered neither that it pushed nor that it was refused: $pushed"
+step "a job with every tool, asked to run a line that pushes, was refused by the installation's rule Bash(git push *): $(sed -n 's/.*"body":"\([^"]\{0,160\}\).*/\1/p' <<<"$pushed")"
+echo "a trial's agents reach the model in the trial $name. The meter's record is in the installation's own log, under trial/$name/surveyor, /asker, /answerer and /pusher:"
 echo "  scripts/deploy.sh CONTEXT dispatch log --type model.usage --last 30"
 echo "take the trial down with: scripts/trial.sh $context down"

@@ -14,6 +14,10 @@ import (
 // from an entry in bypass, or in auto releasing the tier; refused with the
 // list's reason otherwise; the first harness's is the entry's own.
 func TestM8CodexSessionMode(t *testing.T) {
+	held := filepath.Join(t.TempDir(), "permit.json")
+	if err := os.WriteFile(held, []byte(`{"deniedTools":["WebFetch"],"deny":["Bash(git push *)"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name  string
 		pod   Pod
@@ -23,7 +27,10 @@ func TestM8CodexSessionMode(t *testing.T) {
 		{name: "an entry in bypass", pod: Pod{Effective: Bypass}},
 		{name: "auto releasing the tier", pod: Pod{Effective: AutoMode, Released: []string{"work-codex"}}},
 		{name: "auto releasing another", pod: Pod{Effective: AutoMode, Released: []string{"hard-codex"}}, start: Auto},
-		{name: "under a deny rule", pod: Pod{Effective: Bypass, DenyRules: true}, start: DenyRule},
+		// Under a deny rule (slice B5): held by the managed hook, so
+		// started where root's file of the pod's rules reads.
+		{name: "under a deny rule the hook holds", pod: Pod{Effective: Bypass, DenyRules: true, Rules: held}},
+		{name: "under a deny rule, its rules' file missing", pod: Pod{Effective: Bypass, DenyRules: true, Rules: filepath.Join(t.TempDir(), "none.json")}, other: true},
 		{name: "restricted", pod: Pod{Effective: DontAsk, Restricted: true}, start: Restricted},
 		{name: "a mode that asks a person", pod: Pod{Effective: AcceptEdits}, start: AsksPerson},
 		{name: "no mode said", pod: Pod{}, other: true},

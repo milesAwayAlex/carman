@@ -27,6 +27,15 @@ agents:
     models: [claude-haiku-5-5]
     budgetUSD: 0.3
     deadlineSeconds: 600
+  # A job with every tool, under a rule of the installation that denies a
+  # command (ADR 0148, decision 9), which the check adds to these values
+  # (agent.permissions' deny): asked to run it, it is refused.
+  - name: pusher
+    takesMessages: true
+    tools: all
+    models: [claude-haiku-5-5]
+    budgetUSD: 0.3
+    deadlineSeconds: 600
 dispatcher:
   maxRunning: 2
   improvement:

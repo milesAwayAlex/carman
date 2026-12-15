@@ -1,0 +1,12 @@
+# Codex's requirements that are the image's, in every pod (ADR 0148,
+# decision 9, slice B5): laid as /etc/codex/requirements.toml, root's,
+# which Codex reads above every home, project and command line. The chart
+# lays another over it for the pods of an entry under a deny rule (the
+# shell that is typed into switched off, and the hosted search where a rule
+# denies fetching) and for those that refuse Codex altogether.
+
+[features]
+# The hooks run: the managed hook that holds an installation's deny rules
+# is one of them, and features.hooks = false in a home, a project or on a
+# command line would otherwise switch every hook off.
+hooks = true

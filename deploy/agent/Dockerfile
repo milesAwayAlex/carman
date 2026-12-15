@@ -90,9 +90,10 @@ COPY codex-placeholder.json /usr/local/lib/codex/auth.json
 # image's context, kept equal by a test.
 COPY codex-managed-config.toml /etc/codex/managed_config.toml
 COPY codex-hooks.json /etc/codex/hooks.json
+COPY codex-requirements.toml /etc/codex/requirements.toml
 RUN --mount=type=cache,target=/var/cache/codex-fetch chmod 0755 /usr/local/bin/codex-fetch \
  && CODEX_RELEASE=/usr/local/lib/codex/release CODEX_FETCH_ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" CODEX_FETCH_CACHE=/var/cache/codex-fetch codex-fetch /usr/local/lib/codex/bin \
- && chmod -R a+rX,go-w /usr/local/lib/codex /etc/codex && chmod 0644 /etc/codex/managed_config.toml /etc/codex/hooks.json \
+ && chmod -R a+rX,go-w /usr/local/lib/codex /etc/codex && chmod 0644 /etc/codex/managed_config.toml /etc/codex/hooks.json /etc/codex/requirements.toml \
  && ln -s /usr/local/lib/codex/bin/codex /usr/local/bin/codex \
  && codex --version
 COPY agent-env /usr/local/lib/agent-env

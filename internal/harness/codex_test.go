@@ -17,6 +17,14 @@ import (
 // that does not say its mode, refused. On the first harness nothing is
 // refused here.
 func TestM8ChildHarnessOnCodexOnlyFromAPodInBypass(t *testing.T) {
+	dir := t.TempDir()
+	held, untranslated := filepath.Join(dir, "held.json"), filepath.Join(dir, "untranslated.json")
+	if err := os.WriteFile(held, []byte(`{"deniedTools":["WebFetch"],"deny":["Bash(git push *)"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(untranslated, []byte(`{"deny":["Skill(deploy)"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name  string
 		pod   Pod
@@ -31,8 +39,13 @@ func TestM8ChildHarnessOnCodexOnlyFromAPodInBypass(t *testing.T) {
 		{name: "a restricted job", pod: Pod{Effective: DontAsk, Restricted: true}, tier: "work-codex", start: Restricted},
 		{name: "dontAsk, not restricted", pod: Pod{Effective: DontAsk}, tier: "work-codex", start: AsksPerson},
 		{name: "a job in acceptEdits", pod: Pod{Effective: AcceptEdits}, tier: "work-codex", start: AsksPerson},
-		{name: "a job in bypass under a deny rule", pod: Pod{Effective: Bypass, DenyRules: true}, tier: "work-codex", start: DenyRule},
-		{name: "a pod in auto releasing the tier, under a deny rule", pod: Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true}, tier: "work-codex", start: DenyRule},
+		// Under a deny rule (slice B5): held by the managed hook, so started
+		// where root's file of the pod's rules reads, and not where it is
+		// missing or holds a rule the seam cannot translate.
+		{name: "a job in bypass under a deny rule the hook holds", pod: Pod{Effective: Bypass, DenyRules: true, Rules: held}, tier: "work-codex"},
+		{name: "a pod in auto releasing the tier, under a deny rule the hook holds", pod: Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true, Rules: held}, tier: "work-codex"},
+		{name: "a job in bypass under a deny rule, its rules' file missing", pod: Pod{Effective: Bypass, DenyRules: true, Rules: filepath.Join(dir, "none.json")}, tier: "work-codex", other: true},
+		{name: "a job in bypass under a rule the seam cannot translate", pod: Pod{Effective: Bypass, DenyRules: true, Rules: untranslated}, tier: "work-codex", other: true},
 		{name: "a pod that does not say its mode", pod: Pod{}, tier: "work-codex", other: true},
 		{name: "a mode that is none", pod: Pod{Effective: "yolo"}, tier: "work-codex", other: true},
 	}
@@ -277,6 +290,10 @@ func TestM8TheImagesCodexHooksAreCmemsAdapter(t *testing.T) {
 			}
 			json.Unmarshal(g, &group)
 			for _, h := range group.Hooks {
+				// The managed hook of decision 9 (slice B5), before a tool.
+				if h.Command == "/usr/local/bin/dispatcher hook codex --permit" && event == "PreToolUse" {
+					continue
+				}
 				if h.Command != "dispatcher hook codex" {
 					t.Errorf("%s: the image runs %q, neither cmem's hook nor the dispatcher's", event, h.Command)
 				}

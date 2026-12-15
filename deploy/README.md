@@ -1864,6 +1864,28 @@ agent:
     deny: ["Bash(gh pr merge *--admin*)", "Bash(gh pr edit *--add-reviewer*)", "Bash(gh pr edit *--add-assignee*)"]
 ```
 
+On a Codex tier (ADR 0148, decision 9) the deny rules, `agent.deniedTools`
+too, are held by the platform's hook before each of Codex's tool calls
+(the rules are in `/etc/codex/permit.json` in the pod, root's): a rule on
+a command on every simple command of a line, a rule on an MCP tool by its
+name, a rule on files on the patch tool and the common programs'
+arguments (a free shell reads what the pod can read, on either harness),
+a rule on fetching by switching Codex's hosted search off. The tools a
+rule may name there are those `permit.rules` lists in
+`charts/carman/files/harness.json`; a deny rule about another tool fails
+the render of an entry that names a Codex tier. The allow rules mean
+nothing to a Codex in bypass, as to the first harness in bypass. An
+entry with every tool that is under a deny rule gets Codex's
+requirements of its own in its pods (a read-only file, whether or not
+the installation has a Codex tier): the shell Codex types into is off
+there, so each command is one call, and only the platform's hooks run,
+not a project's or a home's own. A line the hook cannot hold to the
+rules is refused with its reason, which the model reads: one bash would
+read otherwise than the hook, a command whose name is a variable, a
+variable before a wrapper's command that is not in double quotes
+(`timeout $OPTS 60 make`), a `#` where a word begins inside `[[ ]]`.
+What the hold does not reach is in ADR 0148, decision 9.
+
 What the chart sets from what an agent may do (`AGENT_PERMISSIONS`,
 `CMEM_ROUTINE_TOOLS` and the like) is refused in an entry's `env` and in
 `agent.env`.

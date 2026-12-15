@@ -9,6 +9,7 @@
       { "hooks": [{ "type": "command", "command": "dispatcher hook codex", "timeout": 5, "additionalContextLimit": 0 }] }
     ],
     "PreToolUse": [
+      { "hooks": [{ "type": "command", "command": "/usr/local/bin/dispatcher hook codex --permit", "timeout": 10, "onFailure": "block" }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "cmem hook codex", "timeout": 5 }] }
     ],
     "PostToolUse": [
