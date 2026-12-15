@@ -134,7 +134,10 @@ func blind(s string, hide []string) string {
 	for _, h := range hide {
 		if strings.TrimSpace(h) != "" {
 			// As a word: an arm called "ref" leaves "reference" whole.
-			s = regexp.MustCompile(`(?i)(^|[^\w-])`+regexp.QuoteMeta(h)+`($|[^\w-])`).ReplaceAllString(s, "${1}[removed]${2}")
+			re := regexp.MustCompile(`(?i)(^|[^\w-])` + regexp.QuoteMeta(h) + `($|[^\w-])`)
+			for prev := ""; prev != s; {
+				prev, s = s, re.ReplaceAllString(s, "${1}[removed]${2}")
+			}
 		}
 	}
 	return reHarnessWords.ReplaceAllString(s, "[removed]")
@@ -210,17 +213,11 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 		// One claim finds one fault at most, and one fault is found by one
 		// claim: a list of places does not find what it does not name.
 		claims := parseClaims(r.Result)
+		owner := matchClaims(sc.Faults, claims)
 		matched := map[int]bool{}
-		for _, f := range sc.Faults {
-			hit := -1
-			for i, c := range claims {
-				if !matched[i] && claimFinds(f, c) {
-					hit = i
-					break
-				}
-			}
-			if hit >= 0 {
-				matched[hit] = true
+		for fi, f := range sc.Faults {
+			if ci, ok := owner[fi]; ok {
+				matched[ci] = true
 				s.Found = append(s.Found, f)
 			} else {
 				s.Missed = append(s.Missed, f)
@@ -302,6 +299,35 @@ func knownList(fs []Fault) string {
 // readingKey names one run for the evaluating session's reading: its
 // case, its arm and its task.
 func readingKey(r Run) string { return r.Case + "/" + r.Arm + "/" + r.Task }
+
+// matchClaims pairs known faults with claims, one to one, as many as can
+// be: a claim that could find either of two faults does not take the one
+// another claim alone finds. By fault, the claim that finds it.
+func matchClaims(faults []Fault, claims []Finding) map[int]int {
+	byClaim := map[int]int{}
+	var try func(fi int, seen map[int]bool) bool
+	try = func(fi int, seen map[int]bool) bool {
+		for ci, c := range claims {
+			if seen[ci] || !claimFinds(faults[fi], c) {
+				continue
+			}
+			seen[ci] = true
+			if prev, taken := byClaim[ci]; !taken || try(prev, seen) {
+				byClaim[ci] = fi
+				return true
+			}
+		}
+		return false
+	}
+	for fi := range faults {
+		try(fi, map[int]bool{})
+	}
+	out := map[int]int{}
+	for ci, fi := range byClaim {
+		out[fi] = ci
+	}
+	return out
+}
 
 // claimFinds: one of the places a claim cites is the fault's; a place
 // that spans more than twenty lines names no line.
@@ -463,7 +489,7 @@ func overlay(src, commit, dir string, paths []string) (string, error) {
 		}
 		full := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return "", err
+			return "the reference's " + p + " cannot be laid over the result's tree: " + err.Error(), nil
 		}
 		mode := os.FileMode(0o644)
 		if strings.HasSuffix(p, ".sh") || strings.HasPrefix(p, "scripts/") {
@@ -471,7 +497,7 @@ func overlay(src, commit, dir string, paths []string) (string, error) {
 		}
 		os.Remove(full)
 		if err := os.WriteFile(full, b, mode); err != nil {
-			return "", err
+			return "the reference's " + p + " cannot be laid over the result's tree: " + err.Error(), nil
 		}
 	}
 	return "", nil
@@ -484,9 +510,19 @@ func checkEnv(work string) []string {
 	env := []string{"HOME=" + filepath.Join(work, "home"), "TMPDIR=" + filepath.Join(work, "tmp"), "CI=1"}
 	os.MkdirAll(filepath.Join(work, "home"), 0o755)
 	os.MkdirAll(filepath.Join(work, "tmp"), 0o755)
+	have := map[string]bool{}
 	for _, k := range []string{"PATH", "LANG", "LC_ALL", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOPROXY", "GOSUMDB", "GONOSUMDB", "GOTOOLCHAIN"} {
 		if v, ok := os.LookupEnv(k); ok {
-			env = append(env, k+"="+v)
+			env, have[k] = append(env, k+"="+v), true
+		}
+	}
+	// Go's caches where the scorer's Go keeps them, though its home is not
+	// the check's: a check offline still builds.
+	if out, err := exec.Command("go", "env", "GOPATH", "GOMODCACHE", "GOCACHE").Output(); err == nil {
+		for i, v := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if k := []string{"GOPATH", "GOMODCACHE", "GOCACHE"}[min(i, 2)]; !have[k] && v != "" {
+				env = append(env, k+"="+v)
+			}
 		}
 	}
 	return env
@@ -511,6 +547,10 @@ func runCheck(dir, work string, check []string, timeout time.Duration, log *stri
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
+	if cmd.Process != nil {
+		// What the check left behind goes with it.
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	log.WriteString(out.String())
 	if err != nil {
 		fmt.Fprintf(log, "\n%s: %v\n", strings.Join(check, " "), err)

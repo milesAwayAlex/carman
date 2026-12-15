@@ -254,7 +254,7 @@ func TestM8AnswerKeysAndSettling(t *testing.T) {
 	if a == nil || !reflect.DeepEqual(a.Keys, []string{"internal/x", "3"}) {
 		t.Fatalf("keys: %+v %+v", a, verdicts)
 	}
-	for text, want := range map[string]bool{"three: 3 of them in internal/x": true, "30 in internal/x": false, "3.5 in internal/x": false, "it is 3. internal/x": true, "in INTERNAL/X (3)": true} {
+	for text, want := range map[string]bool{"three: 3 of them in internal/x": true, "30 in internal/x": false, "3.5 in internal/x": false, "it is 3. internal/x": true, "in INTERNAL/X (3)": true, "1,3 in internal/x": false, "3, in internal/x": true} {
 		if got := containsKey(text, "3") && containsKey(text, "internal/x"); got != want {
 			t.Errorf("%q holds the answer: %v, want %v", text, got, want)
 		}
