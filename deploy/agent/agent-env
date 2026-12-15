@@ -84,11 +84,6 @@ export AGENT_SKILLS_TREE="${AGENT_SKILLS_TREE:-/tmp/agent-skills}"
 # Codex's home (ADR 0148, decision 5): the platform's directory for it,
 # which each start on Codex is laid out in (agent_codex_home).
 export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
-# Its conversations' directory made as the agent's own: an attended
-# agent's session Job with workFrom mounts the standing home's
-# .codex/sessions, which the kubelet would otherwise make, as root, before
-# the standing agent ever ran Codex (slice B3b).
-mkdir -p "$CODEX_HOME/sessions" 2>/dev/null || true
 # Go turns cgo off by itself only where its default compiler is missing by
 # name, and a toolchain an installation brings may not: with no C compiler
 # here, a plain go build or go test fails until cgo is off. Off where none
@@ -591,6 +586,12 @@ agent_setup() {
         mkdir -p "$conversations/codex/sessions" "$CODEX_HOME" && ln -s "$conversations/codex/sessions" "$CODEX_HOME/sessions" ||
             echo "agent: Codex's conversations are not kept beside the harness's ($conversations/codex)" >&2
     fi
+    # Elsewhere (a standing agent's home), its conversations' directory
+    # made as the agent's own, after the link above had its chance: an
+    # attended agent's session Job with workFrom mounts the standing home's
+    # .codex/sessions, which the kubelet would otherwise make, as root,
+    # before the standing agent ever ran Codex (slice B3b).
+    [ -e "$CODEX_HOME/sessions" ] || mkdir -p "$CODEX_HOME/sessions" 2>/dev/null || true
     # What harnesses of a pod that is gone left in a home that outlived it.
     agent_harness_records
     agent_harness_settings "$harness_from_image"
