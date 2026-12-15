@@ -2533,35 +2533,35 @@ AGENT_REOPEN_AT_ONCE=2 open --start && grep -q "^dispatcher reopen --at-once 2 -
 # up at once, a new one. On the first harness, the seam's model and
 # effort. Refused, neither harness.
 printf '#!/bin/sh\nfor a; do printf "[%%s]" "$a"; done >> "$FAKE/harness"; echo >> "$FAKE/harness"\n' > "$fake/claude"
-printf '#!/bin/sh\nfor a; do printf "[%%s]" "$a"; done >> "$FAKE/codex"; echo >> "$FAKE/codex"\n[ -z "${FAKE_CODEX_EXIT:-}" ] || exit "$FAKE_CODEX_EXIT"\n' > "$fake/codex"
+printf '#!/bin/sh\nfor a; do printf "[%%s]" "$a"; done >> "$FAKE/codex.args"; echo >> "$FAKE/codex.args"\n[ -z "${FAKE_CODEX_EXIT:-}" ] || exit "$FAKE_CODEX_EXIT"\n' > "$fake/codex"
 chmod +x "$fake/codex"
 runcx() { (cd "$fake" && AGENT_TIERS='{"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}' AGENT_TIER=work-codex AGENT_EFFORT=high AGENT_SESSION_MODEL=gpt-6.3-astra \
     FAKE="$fake" FAKE_NOTE="${note:-}" FAKE_PLAN="${plan:-}" FAKE_PLAN_EXIT="${planexit:-}" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" \
     AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh "$OLDPWD/deploy/agent/agent-open" --run cx "$@" >/dev/null 2>&1); }
 trusted="[-c][projects={\"$fake\"={trust_level=\"trusted\"}}]"
 bypass="[--dangerously-bypass-approvals-and-sandbox][-C][$fake]$trusted[-m][gpt-6.3-astra][-c][model_reasoning_effort=\"ultra\"]"
-: > "$fake/codex"; : > "$fake/harness"; : > "$fake/calls"
+: > "$fake/codex.args"; : > "$fake/harness"; : > "$fake/calls"
 plan='codex\ngpt-6.3-astra\nultra\n\n\n' runcx - - -
 grep -qxF "dispatcher harness session work-codex --name cx" "$fake/calls" && [ ! -s "$fake/harness" ] &&
-    grep -q "^$(printf '%s' "$bypass" | sed 's/[][\.*^$]/\\&/g')\[agent-open opened this session (cx) in its window\. This line was typed by the platform, not by a person" "$fake/codex" ||
-    { echo "agent-open does not start Codex's TUI as the seam says, with a first prompt: $(cat "$fake/calls" "$fake/codex" "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
-: > "$fake/codex"; : > "$fake/calls"
+    grep -q "^$(printf '%s' "$bypass" | sed 's/[][\.*^$]/\\&/g')\[agent-open opened this session (cx) in its window\. This line was typed by the platform, not by a person" "$fake/codex.args" ||
+    { echo "agent-open does not start Codex's TUI as the seam says, with a first prompt: $(cat "$fake/calls" "$fake/codex.args" "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex.args"; : > "$fake/calls"
 note="The dispatcher: this pod restarted." plan="codex\ngpt-6.3-astra\nultra\nconv-9\n$fake/rollout-conv-9.jsonl\n" runcx conv-9 gpt-6.3-astra start
 grep -qxF "dispatcher harness session gpt-6.3-astra --name cx --id conv-9" "$fake/calls" && grep -qxF "dispatcher reopen --note $fake/rollout-conv-9.jsonl --ran $fake/ran/cx" "$fake/calls" &&
-    grep -qxF "$bypass[resume][conv-9][The dispatcher: this pod restarted.]" "$fake/codex" ||
-    { echo "agent-open does not resume Codex's conversation with the note: $(cat "$fake/calls" "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
-: > "$fake/codex"
+    grep -qxF "$bypass[resume][conv-9][The dispatcher: this pod restarted.]" "$fake/codex.args" ||
+    { echo "agent-open does not resume Codex's conversation with the note: $(cat "$fake/calls" "$fake/codex.args")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex.args"
 FAKE_CODEX_EXIT=1 plan="codex\ngpt-6.3-astra\nultra\nconv-9\n$fake/rollout-conv-9.jsonl\n" runcx conv-9 - reopen
-[ "$(sed 's/\]\[agent-open opened this session.*/]/' "$fake/codex" | tr '\n' ' ')" = "$bypass[resume][conv-9] $bypass " ] ||
-    { echo "Codex that gives the conversation up at once is not started new: $(cat "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
-: > "$fake/codex"; : > "$fake/harness"
+[ "$(sed 's/\]\[agent-open opened this session.*/]/' "$fake/codex.args" | tr '\n' ' ')" = "$bypass[resume][conv-9] $bypass " ] ||
+    { echo "Codex that gives the conversation up at once is not started new: $(cat "$fake/codex.args")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex.args"; : > "$fake/harness"
 plan='claude\nclaude-opus-5-5\nmax\n\n\n' runcx - - -
-grep -qxF "[--name][cx][--model][claude-opus-5-5][--effort][max]" "$fake/harness" && [ ! -s "$fake/codex" ] ||
-    { echo "agent-open does not start the first harness on the seam's model and effort: $(cat "$fake/harness" "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
-: > "$fake/codex"; : > "$fake/harness"
+grep -qxF "[--name][cx][--model][claude-opus-5-5][--effort][max]" "$fake/harness" && [ ! -s "$fake/codex.args" ] ||
+    { echo "agent-open does not start the first harness on the seam's model and effort: $(cat "$fake/harness" "$fake/codex.args")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex.args"; : > "$fake/harness"
 planexit=2 runcx - - -
-[ ! -s "$fake/codex" ] && [ ! -s "$fake/harness" ] ||
-    { echo "agent-open starts a harness the seam refused: $(cat "$fake/harness" "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
+[ ! -s "$fake/codex.args" ] && [ ! -s "$fake/harness" ] ||
+    { echo "agent-open starts a harness the seam refused: $(cat "$fake/harness" "$fake/codex.args")" >&2; rm -rf "$fake"; exit 1; }
 unset AGENT_ATTACH_DIR
 rm -rf "$fake"
 # The same in the two starts of agent-resume: read, as it needs a pod to run.
