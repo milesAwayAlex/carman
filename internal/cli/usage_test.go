@@ -575,6 +575,7 @@ func TestM8ARunOnACodexTierIsRefused(t *testing.T) {
 		{map[string]string{"AGENT_TIER": "work-codex", "TASK_MODEL": "claude-opus-5-5", "CMEM_ROUTINE_TOOLS": "all"}, ""},
 		{map[string]string{"AGENT_TIER": "work-codex"}, "harness codex: jobs'"},
 		{map[string]string{"AGENT_TIER": "work-codex", "AGENT_TIERS": ""}, ""},
+		{map[string]string{"AGENT_TIER": "work", "AGENT_TIERS": "{bad"}, "no run starts while the tiers cannot be read"},
 	} {
 		if _, ok := c.env["AGENT_TIERS"]; !ok {
 			c.env["AGENT_TIERS"] = tiers

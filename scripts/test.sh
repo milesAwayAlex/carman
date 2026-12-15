@@ -1133,6 +1133,9 @@ if command -v helm >/dev/null; then
     refused "jobs' runs, message runs and ladders' rungs are not built yet (until slice B4" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
     refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
     refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex
+    refused "the strongest (dispatcher.queue.strongest, else the tier hard): hard is a tier of harness codex" "${cx[@]}" --set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra
+    refused "the model of work-codex" "${cx[@]}" --set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra
+    refused "standing sessions are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
     "${all[@]}" "${cx[@]}" --set-json 'egress.model.trials.models=["work-codex"]' >/dev/null || { echo "the trials' models do not take a Codex tier" >&2; exit 1; }
     refused 'permissionModeFor names "nope", which is no tier' --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"nope":"bypassPermissions"}}]'
     refused "its only value is bypassPermissions" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"work-codex":"auto"}}]'
@@ -1140,6 +1143,10 @@ if command -v helm >/dev/null; then
     "${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"model":"work","permissionModeFor":{"work-codex":"bypassPermissions"}},{"name":"j","routines":["x"],"permissionModeFor":{"work":"bypassPermissions"}}]' >/dev/null ||
         { echo "an entry's permissionModeFor of a tier is refused" >&2; exit 1; }
     refused 'dispatcher.queue.strongest: "nothing" is no tier and no tier'"'"'s model' --set dispatcher.queue.strongest=nothing
+    for same in 'claude-fable-5-2[1m]' claude-fable-5-2-20261201; do
+        "${all[@]}" --set dispatcher.enabled=true --set "dispatcher.queue.strongest=$same" >/dev/null || { echo "a strongest that is a tier's model as the dispatcher compares models is refused: $same" >&2; exit 1; }
+    done
+    refused "the installation names no strongest" --set tiers.hard=null --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","hardChildren":1}]'
     strong="$("${all[@]}" --set dispatcher.enabled=true --set dispatcher.queue.strongest=claude-fable-5-2)" && grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$strong" | grep -q 'value: "claude-fable-5-2"' ||
         { echo "a strongest that is a tier's model is not given to the dispatcher" >&2; exit 1; }
     "${all[@]}" --set dispatcher.enabled=true --set tiers.hard=null | grep -q 'name: DISPATCHER_STRONGEST$' && { echo "a strongest is said where there is no tier hard and the queue names none" >&2; exit 1; }

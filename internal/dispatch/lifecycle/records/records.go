@@ -150,9 +150,11 @@ type Task struct {
 	// Effort are then that tier's as it was (ADR 0106). Not the
 	// storage tier of its sessions.
 	TierAsked string `json:"tier_asked,omitempty"`
-	// HarnessName is the harness its sessions run on: its tier's
-	// (claude, codex), the first harness where it names none (ADR 0148,
-	// decision 1). Empty on a task made before; read as claude.
+	// HarnessName is the harness its sessions run on (ADR 0148, decision
+	// 1): its tier's (claude, codex), the first harness for a model named
+	// directly; a child that inherits its parent's model, its parent's.
+	// Empty where it names neither and runs on its agent's own, which its
+	// sessions' profiles say, and on a task made before.
 	HarnessName string `json:"harness_name,omitempty"`
 	// Budget is in weighted tokens (ADR 0064), zero for none; a child's
 	// is reserved out of its parent's at its creation and what it did not

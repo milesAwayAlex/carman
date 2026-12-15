@@ -242,7 +242,7 @@ else the tier hard) is a tier or a tier's model. */ -}}
 {{- if not (hasKey $tiers $tier) }}{{ fail (printf "%s: permissionModeFor names %q, which is no tier of the installation's (%s)" $who $tier (join ", " (keys $tiers | sortAlpha))) }}{{ end }}
 {{- if ne (toString $mode) "bypassPermissions" }}{{ fail (printf "%s: permissionModeFor.%s is %q; its only value is bypassPermissions (ADR 0148, decision 9)" $who $tier (toString $mode)) }}{{ end }}
 {{- end }}
-{{- $names := ternary (compact (list (toString ($a.model | default "")))) ($a.models | default list) (default false $a.interactive) }}
+{{- $names := concat (compact (list (toString ($a.model | default "")))) ($a.models | default list) }}
 {{- range $name := $names }}
 {{- if has (toString $name) $codex }}
 {{- $life := toString ($a.lifecycle | default "") }}
@@ -283,10 +283,24 @@ restricted job; and what it makes on Codex (internal/harness ModeStart). */}}
 {{- end }}{{ end }}
 {{- end }}
 {{- $strongest := include "tier.strongest" . }}
+{{- if has $strongest $codex }}
+{{- include "harness.refuse" (dict "seam" $seam "starts" (list "task-session" "job") "who" (printf "the strongest (dispatcher.queue.strongest, else the tier hard): %s" $strongest)) }}
+{{- end }}
+{{- range $n, $t := $tiers }}{{ if and (has $n $codex) (kindIs "map" $t) (eq (toString $t.model) $strongest) }}
+{{- include "harness.refuse" (dict "seam" $seam "starts" (list "task-session" "job") "who" (printf "the strongest (dispatcher.queue.strongest, else the tier hard): %s, the model of %s," $strongest $n)) }}
+{{- end }}{{ end }}
 {{- if and $strongest $tiers }}
 {{- $known := hasKey $tiers $strongest }}
-{{- range $_, $t := $tiers }}{{ if and (kindIs "map" $t) (eq (toString $t.model) $strongest) }}{{ $known = true }}{{ end }}{{ end }}
+{{- /* One model, as the dispatcher's SameModel has it: what stands in
+brackets after a name, and a date of eight digits, left out. */}}
+{{- $plain := regexReplaceAll "-[0-9]{8}$" (regexReplaceAll "\\[.*$" $strongest "") "" }}
+{{- range $_, $t := $tiers }}{{ if and (kindIs "map" $t) (eq (regexReplaceAll "-[0-9]{8}$" (regexReplaceAll "\\[.*$" (toString $t.model) "") "") $plain) }}{{ $known = true }}{{ end }}{{ end }}
 {{- if not $known }}{{ fail (printf "dispatcher.queue.strongest: %q is no tier and no tier's model; an item or a child is hard when it names the strongest tier's model (ADR 0148, decision 1)" $strongest) }}{{ end }}
+{{- end }}
+{{- if not $strongest }}
+{{- range $a := (.Values.agents | default list) }}{{ if and (kindIs "map" $a) (or $a.hardChildren $a.addsHardItems) }}
+{{- fail (printf "agent %s: hardChildren and addsHardItems bound the strongest model's work, and the installation names no strongest (dispatcher.queue.strongest, or a tier hard; ADR 0148, decision 1)" (toString $a.name)) }}
+{{- end }}{{ end }}
 {{- end }}
 {{- end -}}
 

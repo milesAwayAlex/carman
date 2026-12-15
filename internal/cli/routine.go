@@ -240,7 +240,11 @@ func (c *command) runTiers(u *runUsage) {
 // is of a harness a run, or a restricted one, is not built on yet.
 func (c *command) harnessRefused() error {
 	set, err := modeltier.Parse(c.getenv("AGENT_TIERS"))
-	if err != nil || len(set) == 0 {
+	if err != nil {
+		// Which harness a tier is cannot be told: no attempt starts.
+		return fmt.Errorf("AGENT_TIERS: %v; no run starts while the tiers cannot be read", err)
+	}
+	if len(set) == 0 {
 		return nil
 	}
 	asked := c.getenv("TASK_TIER")

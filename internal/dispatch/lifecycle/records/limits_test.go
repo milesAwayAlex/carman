@@ -602,8 +602,9 @@ func TestR7ATaskRecordsTheTierItWasAskedFor(t *testing.T) {
 }
 
 // TestM8ATaskOnACodexTierIsRefusedWithItsReason (ADR 0148, decision 1): a
-// task records its tier's harness, the first harness where it names none
-// or names a model; a task on a Codex tier is refused at its making, with
+// task records its tier's harness, the first harness where it names a
+// model, none where it names neither (its agent's own, said at its
+// session's start); a task on a Codex tier is refused at its making, with
 // the reason the seam's list gives, by --tier, by a tier's name as its
 // model, and as a child; an attended agent's too; a child inherits its
 // parent's harness as it was made, whatever the tier says since.
@@ -621,10 +622,14 @@ func TestM8ATaskOnACodexTierIsRefusedWithItsReason(t *testing.T) {
 		}
 		return s.Create(ctx, owner, in)
 	}
-	for _, in := range []NewTask{{Tier: "work"}, {Tier: "check"}, {Model: "opus"}, {}} {
+	for _, in := range []NewTask{{Tier: "work"}, {Tier: "check"}, {Model: "opus"}} {
 		if k := must[Task](t)(mk(in)); k.HarnessName != "claude" {
 			t.Fatalf("%+v: harness %q", in, k.HarnessName)
 		}
+	}
+	// Naming neither: its agent's own, which its session's start says.
+	if k := must[Task](t)(mk(NewTask{})); k.HarnessName != "" {
+		t.Fatalf("its agent's own: harness %q", k.HarnessName)
 	}
 	for _, in := range []NewTask{{Tier: "work-codex"}, {Model: "work-codex"}, {Tier: "work-codex", Agent: "studio"}} {
 		_, err := mk(in)
@@ -642,5 +647,11 @@ func TestM8ATaskOnACodexTierIsRefusedWithItsReason(t *testing.T) {
 	s.Tiers["work"] = modeltier.Tier{Model: "opus", Effort: "high", Harness: "codex"}
 	if k := must[Task](t)(child(t, s, root, "inherits", NewTask{})); k.HarnessName != "claude" || k.TierAsked != "work" {
 		t.Fatalf("a child naming nothing: %+v", k)
+	}
+	// A decision child runs on the strongest: refused where that is a
+	// Codex tier's model, not started on the first harness.
+	s.Strongest = "gpt-6.3-astra"
+	if _, err := child(t, s, root, "DECIDE: z", NewTask{Decide: true, Brief: "data"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex") {
+		t.Fatalf("a decision child on a Codex strongest: %v", err)
 	}
 }
