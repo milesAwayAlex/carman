@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""The container runtime's default seccomp profile, laid by hand (ADR
+0149): in a pod that has no profile of its own, a command is
+run under a filter of the same rules and some more, to learn which calls
+Codex's sandbox needs that the profile refuses. A cluster's own profile for
+this would be a file on its nodes, which a trial cannot put there.
+
+  codex-seccomp [--rules] --names FILE --numbers FILE EXTRA[,EXTRA...] [COMMAND...]
+
+FILE of names: what the default profile allows (deploy/codex-trial/seccomp-default).
+FILE of numbers: the lines `#define __NR_NAME NUMBER` of this machine's headers.
+EXTRA: more calls to allow, by name; `clone-ns` allows `clone` with the
+flags that make a namespace; `none` allows no more. --rules prints the
+filter's rules and runs nothing.
+"""
+import ctypes, os, struct, sys
+
+NAMESPACES = 0x7E020000  # CLONE_NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER, NEWPID, NEWNET
+ALLOW, KILL = 0x7FFF0000, 0x80000000
+EPERM, ENOSYS = 0x00050000 | 1, 0x00050000 | 38
+ARCH = {"aarch64": 0xC00000B7, "x86_64": 0xC000003E}
+
+
+def rules(names, numbers, extra):
+    """What the filter does with each call it names: (number, name, what)."""
+    extra = set(extra) - {"none", ""}
+    allowed = (set(names) | extra) - {"clone", "clone3", "clone-ns"}
+    unknown = sorted(n for n in extra - {"clone-ns"} if n not in numbers)
+    if unknown:
+        raise SystemExit("codex-seccomp: no such call here: " + " ".join(unknown))
+    out = [(numbers["clone"], "clone", "allow" if "clone-ns" in extra else "allow-without-namespaces")]
+    if "clone3" in numbers:
+        out.append((numbers["clone3"], "clone3", "allow" if "clone3" in extra else "no-such-call"))
+    out += [(numbers[n], n, "allow") for n in sorted(allowed) if n in numbers]
+    return out
+
+
+def program(rule_list, arch):
+    ins = []
+    add = lambda code, jt, jf, k: ins.append(struct.pack("HBBI", code, jt, jf, k))
+    add(0x20, 0, 0, 4)            # the architecture the call was made for
+    add(0x15, 1, 0, arch)
+    add(0x06, 0, 0, KILL)
+    add(0x20, 0, 0, 0)            # the call's number
+    for number, _, what in rule_list:
+        if what == "allow-without-namespaces":
+            add(0x15, 0, 4, number)
+            add(0x20, 0, 0, 16)   # its first argument, the flags
+            add(0x45, 0, 1, NAMESPACES)
+            add(0x06, 0, 0, EPERM)
+            add(0x06, 0, 0, ALLOW)
+        else:
+            add(0x15, 0, 1, number)
+            add(0x06, 0, 0, ALLOW if what == "allow" else ENOSYS)
+    add(0x06, 0, 0, EPERM)
+    return ins
+
+
+def read_names(path):
+    return [l.strip() for l in open(path) if l.strip() and not l.startswith("#")]
+
+
+def read_numbers(path):
+    numbers = {}
+    for line in open(path):
+        p = line.split()
+        if len(p) == 3 and p[0] == "#define" and p[1].startswith("__NR_") and p[2].isdigit():
+            numbers[p[1][5:]] = int(p[2])
+    return numbers
+
+
+def main(argv):
+    show = "--rules" in argv
+    argv = [a for a in argv if a != "--rules"]
+    opts = {}
+    while len(argv) >= 2 and argv[0] in ("--names", "--numbers"):
+        opts[argv[0]] = argv[1]
+        argv = argv[2:]
+    if set(opts) != {"--names", "--numbers"} or not argv or (not show and len(argv) < 2):
+        raise SystemExit(__doc__)
+    numbers = read_numbers(opts["--numbers"])
+    if "clone" not in numbers:
+        raise SystemExit("codex-seccomp: %s names no call numbers" % opts["--numbers"])
+    rule_list = rules(read_names(opts["--names"]), numbers, argv[0].split(","))
+    if show:
+        for number, name, what in sorted(rule_list, key=lambda r: r[1]):
+            print(name, what)
+        print("* refuse")
+        return
+    machine = os.uname().machine
+    if machine not in ARCH:
+        raise SystemExit("codex-seccomp: no filter written for " + machine)
+    ins = program(rule_list, ARCH[machine])
+    buf = ctypes.create_string_buffer(b"".join(ins))
+
+    class Prog(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    prog = Prog(len(ins), ctypes.addressof(buf))
+    # No new privileges, without which a process with no capability may lay no filter.
+    if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.prctl(22, 2, ctypes.byref(prog), 0, 0) != 0:
+        raise SystemExit("codex-seccomp: the filter was not laid: " + os.strerror(ctypes.get_errno()))
+    os.execvp(argv[1], argv[1:])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

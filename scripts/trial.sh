@@ -264,8 +264,8 @@ build_agent_image() {
         # The release's host for the model's tool calls (its "code mode"):
         # Codex looks for it beside itself and runs no command without it.
         codex_fetch codex-code-mode-host "$arch" "$dir/bin/codex-code-mode-host"
-        for f in codex-credential codex-trial codex-hook-record; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
-        cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md "$dir/lib/codex-trial/"
+        for f in codex-credential codex-trial codex-hook-record codex-seccomp; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
+        cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md deploy/codex-trial/seccomp-default "$dir/lib/codex-trial/"
     fi
     cp -R "$src/routines" "$dir/routines"
     printf 'FROM %s\nCOPY bin/ /usr/local/bin/\nCOPY lib/ /usr/local/lib/\nCOPY routines/ /routines/\n' "$TRIAL_AGENT_BASE" > "$dir/Dockerfile"

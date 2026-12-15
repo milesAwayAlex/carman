@@ -631,7 +631,7 @@ otherwise changes the slice, and this record if a decision rested on it.
 | A message delivered at `PostToolUse`; `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B2, B3b, C2 |
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API; a way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3a, B3b, C3 |
 | The five conditions of decision 9's hook; `execpolicy` with approvals bypassed | Not known | B5 |
-| The sandbox in a pod with a user namespace of its own | Not known | A7 |
+| The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
 
 ## What stays with the first harness, and why
 
@@ -726,6 +726,7 @@ and no harness; **none**, no harness and no provider.
 |---|---|
 | `check-codex.sh` | The alarm against the real backend, now against the installation's proxy: interception, the placeholder, the renewal, the use held to what Codex said. Run on a schedule and after every change of the pinned release (A3) |
 | `check-codex-credential.sh` | The renewal against a stand-in for the sign-in service, no cluster (A3) |
+| `check-codex-sandbox.sh` | Codex's sandbox in a trial's agent pod made again with each security setting tried, no model and no sign-in: it fails where the sandbox starts in a pod as the platform makes it, which is when auto mode on Codex is to be decided again (A7, ADR 0149) |
 
 ### The first harness only, and why
 
