@@ -70,8 +70,12 @@ $1"; }
 # `dispatcher send` is not among what it is allowed.
 env="$("${kube[@]}" get cronjob "${pre}agent-watch" -o 'jsonpath={range .spec.jobTemplate.spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep '^CMEM_ROUTINE_')" ||
     die "no CronJob for the surveyor in the trial"
-flags="$(env -i PATH="$PATH" HOME="$HOME" CGO_ENABLED=0 DISPATCHER_URL=http://dispatcher:8379 sh -c 'while IFS= read -r kv; do export "$kv"; done; exec "$@"' sh \
-    go run ./cmd/cmem routine --flags <<<"$env")"
+# Built first, with the go environment as it is; run with the CronJob's
+# environment alone.
+bin="$(mktemp -d)" && trap 'rm -rf "$bin"' EXIT
+CGO_ENABLED=0 go build -o "$bin/cmem" ./cmd/cmem && CGO_ENABLED=0 go build -o "$bin/dispatcher" ./cmd/dispatcher || die "cmem and dispatcher do not build"
+flags="$(env -i PATH="$PATH" HOME="$HOME" DISPATCHER_URL=http://dispatcher:8379 sh -c 'while IFS= read -r kv; do export "$kv"; done; exec "$@"' sh \
+    "$bin/cmem" routine --flags <<<"$env")"
 if [ "$HARNESS" = claude ]; then
     has "$flags" "'--permission-mode' 'dontAsk'"
     has "$flags" "'--allowedTools' 'Bash(dispatcher improve)' 'Bash(dispatcher improve *)' '--append-system-prompt'"
@@ -80,13 +84,12 @@ if [ "$HARNESS" = claude ]; then
     step "the surveyor's harness may run dispatcher improve and nothing else"
 else
     # The allowance as the pod has it, root's file, asked of the hook.
-    rules="$(mktemp)" && trap 'rm -f "$rules"' EXIT
+    rules="$bin/watch.json"
     "${kube[@]}" get configmap "${pre}agent-codex-permit" -o 'jsonpath={.data.watch\.json}' > "$rules"
     has "$(cat "$rules")" '"restricted":{'
-    go build -o "$rules.hook" ./cmd/dispatcher && trap 'rm -f "$rules" "$rules.hook"' EXIT
     ask() {  # LINE: what the hook answers for it in the surveyor's pod
         python3 -I -c 'import json, sys; print(json.dumps({"session_id": "s", "cwd": "/", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}}))' "$1" |
-            "$rules.hook" hook codex --permit --rules "$rules"
+            "$bin/dispatcher" hook codex --permit --rules "$rules"
     }
     for line in "dispatcher improve list" "dispatcher improve add --json -"; do
         lacks "$(ask "$line")" '"deny"'
@@ -94,7 +97,7 @@ else
     for line in "dispatcher send agent/builder hi" "cmem recall x" "dispatcher improve list; cat /etc/passwd" "dispatcher improve \$(id)" "dispatcher run --detach -- sh"; do
         has "$(ask "$line")" "held to what its tools name"
     done
-    told="$(echo '{"session_id":"s","cwd":"/","hook_event_name":"SessionStart","source":"startup"}' | "$rules.hook" hook codex --permit --rules "$rules")"
+    told="$(echo '{"session_id":"s","cwd":"/","hook_event_name":"SessionStart","source":"startup"}' | "$bin/dispatcher" hook codex --permit --rules "$rules")"
     has "$told" 'dispatcher improve'
     step "on Codex the surveyor's managed hook lets dispatcher improve through and refuses the rest (messages, the memory, a read after it, a substitution), and tells the session so at its start"
 fi
