@@ -1988,6 +1988,17 @@ code=0; PARITY_ONLY='bench.sh pass.sh' parity scripts/check-parity.sh ctx claude
 code=0; PARITY_ONLY='bench.sh' parity scripts/check-parity.sh ctx claude --bench >/dev/null 2>&1 || code=$?
 [ "$code" = 0 ] && [ -e "$pt/bench-ran" ] || ptfail "--bench did not run the benchmark (exit $code)"
 rm -rf "$pt"
+# M8: the transfer benchmark on Codex (ADR 0148, slice E1), with a
+# made-up codex and no model: the arms as Codex's own files, what a session
+# is given and not given, its own use and the plan's standing, the refusals.
+if command -v python3 >/dev/null; then
+    e1="$(mktemp -d)"
+    CGO_ENABLED=0 go build -o "$e1/cmem" ./cmd/cmem
+    CARMAN_CMEM_BIN="$e1/cmem" python3 -B bench/transfer/test_codex.py || { rm -rf "$e1"; exit 1; }
+    rm -rf "$e1"
+else
+    skip "the transfer benchmark on Codex (bench/transfer/test_codex.py): no python3"
+fi
 # M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
 # against a stand-in for the sign-in service.
 if command -v python3 >/dev/null; then

@@ -6,6 +6,19 @@
 #   scripts/bench-transfer.sh consolidate
 #   scripts/bench-transfer.sh distill --dreamer-models claude-haiku-5-5,claude-sonnet-5-5
 #   scripts/bench-transfer.sh show PATH/probe-same.jsonl
+#   scripts/bench-transfer.sh run --harness codex --context CONTEXT --arms none,cmem --cases kubectl-context
+#
+# --harness claude|codex (or HARNESS, as scripts/check-parity.sh sets it;
+# claude where neither is said) is the harness the sessions run on (ADR
+# 0148, slice E1). On Codex, `run` is made from an agent's pod of a trial in
+# CONTEXT (bench/transfer/codex-trial.sh): its proxy reaches the plan's
+# backend through the installation's meter for trials, so it needs
+# TRIAL_AGENT_BASE (an image with the harness) and TRIAL_MODEL (the
+# installation's listener for trials, which must list the Codex model the
+# run asks for), as scripts/stream.sh does; without them there is nothing to
+# run, and it says so and ends well. Its use is the plan's, read from the
+# meter and from Codex's own counts. `--keep` leaves the trial up. On the
+# first harness --context is taken and not used.
 #
 # `run` and `consolidate` call a model on the owner's Claude subscription. The token comes from
 # CLAUDE_CODE_OAUTH_TOKEN, or the file .local/bench-token (mode 600), or a
@@ -14,14 +27,33 @@
 # CARMAN_BENCH_TOKEN_REF, in that order; the last two are set in
 # .local/bench.env. It is never printed or written to disk.
 set -euo pipefail
+die() { echo "bench-transfer: $*" >&2; exit 1; }
+
+# --harness is HARNESS, and --context where a trial runs; neither goes on
+# to run.py but --harness, which it reads.
+context="" keep="" args=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --harness)
+        [ $# -ge 2 ] || die "--harness: say claude or codex"
+        [ -z "${HARNESS:-}" ] || [ "$HARNESS" = "$2" ] || die "--harness $2 and HARNESS=$HARNESS differ"
+        export HARNESS="$2"
+        shift 2
+        ;;
+    --context) [ $# -ge 2 ] || die "--context: say where the trial runs"; context="$2"; shift 2 ;;
+    --keep) keep=1; shift ;;
+    *) args+=("$1"); shift ;;
+    esac
+done
+set -- ${args[@]+"${args[@]}"}
+
 . "$(dirname "$0")/harness.sh"
 case "${1:-}" in
-consolidate) harness_side claude 'consolidate on Codex, once restricted routines hold (C7)' ;;
-*) harness_side claude '--harness codex, run from an agent'\''s pod (E1)' ;;
+consolidate | distill) harness_side claude "$1 on Codex, once restricted routines hold (C7)" ;;
+*) harness_side claude codex ;;
 esac
 
 cd "$(dirname "$0")/.."
-die() { echo "bench-transfer: $*" >&2; exit 1; }
 
 # Local, git-ignored settings: where benchmark and build files go on this
 # machine (CARMAN_BENCH_ROOT), and where the token comes from. Exported so the
@@ -31,6 +63,20 @@ if [ -f .local/bench.env ]; then
     # shellcheck disable=SC1091
     . .local/bench.env
     set +a
+fi
+
+if [ "$HARNESS" = codex ] && [ "${1:-}" = run ]; then
+    for arg in "$@"; do [ "$arg" != --then ] || die "--then is not taken on Codex: one run at a time"; done
+    shift
+    if [ -n "${BENCH_TRANSFER_HERE:-}" ]; then
+        # In the trial's agent pod (codex-trial.sh starts it so).
+        exec python3 bench/transfer/run.py run --harness codex "$@"
+    fi
+    [ -n "$context" ] || die "on Codex, say --context CONTEXT: where the trial runs (an agent's context sandbox)"
+    if [ -z "${TRIAL_AGENT_BASE:-}" ] || [ -z "${TRIAL_MODEL:-}" ]; then
+        harness_skip "on Codex the run needs TRIAL_AGENT_BASE (an image with the harness) and TRIAL_MODEL (the installation's listener for trials, which lists the Codex model)"
+    fi
+    exec bench/transfer/codex-trial.sh "$context" "$keep" "$@"
 fi
 
 if [ "${1:-}" = run ] || [ "${1:-}" = consolidate ] || [ "${1:-}" = distill ]; then

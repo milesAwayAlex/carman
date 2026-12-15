@@ -93,9 +93,11 @@ class Service:
             except (ProcessLookupError, subprocess.TimeoutExpired):
                 pass
 
-    def env(self) -> dict[str, str]:
+    def env(self, host: str = CONTAINER_HOST) -> dict[str, str]:
+        """What a session is given to reach the service: from a container
+        by default, or from the same machine (host 127.0.0.1)."""
         return {
-            "CMEM_URL": f"http://{CONTAINER_HOST}:{self.port}",
+            "CMEM_URL": f"http://{host}:{self.port}",
             "CMEM_TOKEN": self.token,
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             # As the adapter's settings do: a new note must say who it is for.
