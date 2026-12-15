@@ -869,9 +869,15 @@ func renewedJSON(b []byte) string {
 // reading does for the first API, what goes wrong only means the use is
 // not known, and an answer cut before its use is said is counted from
 // what came.
+//
+// An answer is a stream when its Content-Type says so or, whatever that
+// says, when its first bytes are a stream's (Codex reads any answer as
+// one); its use is read from its events as they pass, so a stream the
+// client closes after its last event has its use read all the same.
 type responsesReading struct {
 	body   io.ReadCloser
-	sse    bool
+	sse    bool // a stream: by its Content-Type, or by its first bytes
+	whole  bool // one JSON: by its first bytes
 	shapes bool
 	log    *slog.Logger
 	// cutInput is the input of an answer cut before it said its use: not
@@ -919,7 +925,20 @@ func (r *responsesReading) feed(b []byte) {
 			return
 		}
 		r.buf = append(r.buf, b...)
-		return
+		if r.whole {
+			return
+		}
+		// Not said to be a stream: its first bytes say which it is.
+		stream, sure := streamStart(r.buf)
+		if !sure {
+			return
+		}
+		if !stream {
+			r.whole = true
+			return
+		}
+		r.sse = true
+		b, r.buf = r.buf, nil
 	}
 	for len(b) > 0 {
 		i := bytes.IndexByte(b, '\n')
@@ -947,23 +966,93 @@ type codexResponse struct {
 	Usage json.RawMessage `json:"usage"`
 }
 
+// streamFields are how a line of a stream begins (the fields of
+// server-sent events, and a comment).
+var streamFields = [][]byte{[]byte("data:"), []byte("event:"), []byte("id:"), []byte("retry:"), []byte(":")}
+
+// streamStart says whether an answer's first bytes are a stream's, and
+// whether they are enough to say: a stream's first line, after any blank
+// ones, is one of its fields; one JSON begins otherwise.
+func streamStart(b []byte) (stream, sure bool) {
+	b = bytes.TrimLeft(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), " \t\r\n")
+	if len(b) == 0 {
+		return false, false
+	}
+	for _, f := range streamFields {
+		if bytes.HasPrefix(b, f) {
+			return true, true
+		}
+		if len(b) < len(f) && bytes.HasPrefix(f, b) {
+			return false, false
+		}
+	}
+	return false, true
+}
+
+// eventKind is an event's type: its top-level "type", however the JSON is
+// spaced and wherever the key is. The first bytes are scanned for it; an
+// event whose type is not among them is decoded whole.
+func eventKind(data []byte) string {
+	head := data[:min(len(data), 256)]
+	depth, key := 0, false
+	for i := 0; i < len(head); i++ {
+		switch head[i] {
+		case '{', '[':
+			depth++
+			key = depth == 1 && head[i] == '{'
+		case '}', ']':
+			depth--
+		case ',':
+			key = depth == 1
+		case '"':
+			j := i + 1
+			for j < len(head) && head[j] != '"' {
+				if head[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= len(head) {
+				i = len(head)
+				break
+			}
+			s := head[i+1 : j]
+			i = j
+			if !key {
+				continue
+			}
+			key = false
+			if string(s) != "type" {
+				continue
+			}
+			rest := bytes.TrimLeft(head[j+1:], " \t\r\n")
+			if rest, ok := bytes.CutPrefix(rest, []byte(":")); ok {
+				rest = bytes.TrimLeft(rest, " \t\r\n")
+				if rest, ok := bytes.CutPrefix(rest, []byte(`"`)); ok {
+					if k := bytes.IndexAny(rest, `"\`); k >= 0 && rest[k] == '"' {
+						return string(rest[:k])
+					}
+				}
+			}
+			i = len(head) // a type not plainly a string: decode it whole
+		}
+	}
+	var ev struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return ""
+	}
+	return ev.Type
+}
+
 func (r *responsesReading) line(l []byte) {
 	data, ok := bytes.CutPrefix(bytes.TrimRight(l, "\r"), []byte("data:"))
 	if !ok {
 		return
 	}
 	data = bytes.TrimSpace(data)
-	head := data
-	if len(head) > 64 {
-		head = head[:64]
-	}
-	kind := ""
-	if i := bytes.Index(head, []byte(`"type":"`)); i >= 0 {
-		rest := head[i+len(`"type":"`):]
-		if j := bytes.IndexByte(rest, '"'); j >= 0 {
-			kind = string(rest[:j])
-		}
-	}
+	kind := eventKind(data)
 	if r.shapes && kind != "" {
 		if r.events == nil {
 			r.events = map[string]bool{}
@@ -1052,13 +1141,21 @@ func (r *responsesReading) end() {
 				r.broken = true
 			}
 		}()
-		if !r.sse && !r.broken {
+		switch {
+		case r.broken:
+		case r.sse:
+			// A last line the stream did not end.
+			if !r.skip && len(r.buf) > 0 {
+				r.line(r.buf)
+			}
+		default:
+			// One JSON (or too little to tell). Its bytes are never
+			// counted as output, read or not: they are the whole answer
+			// with its shape, not what the model wrote.
 			var whole codexResponse
 			if json.Unmarshal(r.buf, &whole) == nil {
 				r.u.model = whole.Model
 				r.final = r.usage(whole.Usage)
-			} else if !r.eof {
-				r.streamed = int64(len(r.buf))
 			}
 		}
 	}()
