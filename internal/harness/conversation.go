@@ -126,7 +126,7 @@ func lines(file string, each func([]byte)) error {
 type codexRecord struct {
 	Timestamp string `json:"timestamp"`
 	Type      string `json:"type"`
-	Payload struct {
+	Payload   struct {
 		Type   string `json:"type"`
 		ID     string `json:"id"`
 		Cwd    string `json:"cwd"`
