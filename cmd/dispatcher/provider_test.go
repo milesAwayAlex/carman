@@ -12,7 +12,8 @@ import (
 // TestR10M8FirstProviderPlans: a reading and a record of use of the second
 // provider (ADR 0148, decision 3) move nothing of what plans for the
 // first: the plan, the limits' inputs and the standing read the same with
-// them in the log as without (planning per provider is slice C6).
+// them in the log as without (each provider is planned on its own: slice
+// C6, plan_codex_test.go).
 func TestR10M8FirstProviderPlans(t *testing.T) {
 	now := time.Now()
 	reading := func(seq int64, provider string, used float64) dispatch.Record {

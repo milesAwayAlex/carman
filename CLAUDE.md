@@ -693,9 +693,15 @@ Built so far:
   403 Codex takes as final (`inference_hook_denied`; a 503 for what
   passes in a moment, which Codex asks again) and a WebSocket with
   426, holds no turn's body (scanned as it passes), takes the plan's kind off, and records `model.usage` and
-  `usage.observed` with `provider: codex`; what plans for the first
-  provider reads none of those until slice C6; the meter for trials takes
-  `/backend-api/` too. The proxy refuses a WebSocket at the plan's host
+  `usage.observed` with `provider: codex`; the meter for trials takes
+  `/backend-api/` too. Planning per provider (slice C6): the usage
+  reading's job asks Codex's plan its standing each run with no model
+  (`dispatcher reading --codex`, `USAGE_CODEX`), which the meter answers
+  to it alone and records; the queue's hold and the admission rule judge
+  work on a Codex tier on Codex's account alone and other work on none of
+  it, Codex's refusals the plan's; `dispatcher plan` and `limits` add
+  Codex's account, reckoned on its own readings and use
+  (`check-reading.sh`, `check-queue.sh` with `HARNESS=codex`). The proxy refuses a WebSocket at the plan's host
   itself (426 in Codex's shape) before the meter; `egress.codex.upstream`
   (default the plan's host) is where the meter sends the plan's requests,
   and another (a trial's stand-in or meter for trials) takes the model's
