@@ -125,6 +125,42 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 	}
 }
 
+// TestR10LifecycleTakesACodexSessionsMainConversation (ADR 0148,
+// decision 8): a meter record of a Codex session says its answers by
+// Codex's conversation; the projection takes as main the one on the
+// session's record, the others' use counted and nothing more.
+func TestR10LifecycleTakesACodexSessionsMainConversation(t *testing.T) {
+	s, d := lifecycle(t)
+	ctx := context.Background()
+	usage := func(id string, seen map[string]*meter.SessionSeen) {
+		b, _ := json.Marshal(meter.Record{Agent: "platform", Provider: meter.ProviderCodex, Seen: seen})
+		emit(t, d, dispatch.Event{ID: id, Type: meter.TypeModelUsage, Source: "meter", Data: b})
+	}
+	usage("before", map[string]*meter.SessionSeen{"x": {Weighted: 1}})
+	if err := s.Project(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	root, err := s.Create(ctx, message.Caller{Owner: true}, records.NewTask{Title: "root", Done: "d", Agent: "platform"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := root.Sessions[0]
+	const conv, sub = "019b2c3d-0000-7000-8000-0000000000aa", "019b2c3d-0000-7000-8000-0000000000bb"
+	if _, err := s.SessionEvent(ctx, id, "conversation", nil, func(x *records.Session) error { x.Conversation = conv; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	last := time.Now().UTC().Truncate(time.Millisecond)
+	usage("c1", map[string]*meter.SessionSeen{id: {Weighted: 70, Conversations: map[string]*meter.ConversationSeen{
+		conv: {Last: last, Prompt: 150000}, sub: {Last: last.Add(time.Minute), Prompt: 20}}}})
+	if err := s.Project(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	ss, _, _ := s.Session(ctx, id)
+	if !ss.LastRequest.Equal(last) || ss.PromptTokens != 150000 || ss.Usage != 70 {
+		t.Fatalf("session: %+v", ss)
+	}
+}
+
 // The meter's records reach the sessions' records once each (ADR
 // 0099): last request, prompt and usage.
 func TestR10LifecycleTakesTheMetersRecords(t *testing.T) {

@@ -495,7 +495,12 @@ func (c *Codex) build() {
 					t.addTokens(u.tokens, nil)
 					t.addSession(rq.session)
 					if rq.who.Session != "" {
+						// The session's main conversation is the one Codex
+						// chose, which the session's record knows and the
+						// meter does not: the record says each one's last
+						// answer (seeIn) and the lifecycle's records pick.
 						t.see(rq.who.Session, u.tokens, rq.session == rq.who.Session)
+						t.seeIn(rq.who.Session, rq.session, u.tokens)
 					}
 				})
 			}}
