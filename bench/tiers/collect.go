@@ -1,0 +1,253 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch/limits"
+	"carman/internal/dispatch/meter"
+)
+
+// The words the run's task is framed in, the same for every arm: where the
+// repository is and what is not there. Only what is in the brief and the
+// records it names is given; the frame adds no hint of an answer.
+const frame = `This task is given again from an earlier day, in a place of its own. The repository {repo} is served at {mirror} (git fetches and pushes there; the code host itself, the web and the installation that first ran the task are not reachable), as it stood when the task was given. Checkouts and worktrees the brief names by a path outside /session/work are not here: make them by cloning from there, under /session/work. Branches you are asked to push go to that remote. Records of other tasks that the brief names are at its end, as they stood then.`
+
+// prompt is the run's brief: the frame, the brief as given, and the
+// records it names.
+func prompt(c RunCase, mirror string) string {
+	var b strings.Builder
+	b.WriteString(strings.NewReplacer("{repo}", c.Repository, "{mirror}", mirror).Replace(frame))
+	b.WriteString("\n\n---\n\n")
+	b.WriteString(c.Brief)
+	if len(c.Records) > 0 {
+		b.WriteString("\n\n---\n\nRecords this brief names (the installation's dispatcher is not reachable here):\n")
+		for _, r := range c.Records {
+			b.WriteString("\n### " + r.ID + ": " + r.Title + "\n\nBrief:\n\n" + r.Brief + "\n")
+			if r.Result != "" {
+				b.WriteString("\nResult:\n\n" + r.Result + "\n")
+			} else {
+				b.WriteString("\n(not finished when this task was given)\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// event is a line of `dispatcher log`: SEQ TIME TYPE SUBJECT SOURCE JSON.
+type event struct {
+	Time    time.Time
+	Type    string
+	Subject string
+	Data    map[string]any
+}
+
+func readEvents(path string) ([]event, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []event
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for sc.Scan() {
+		l := sc.Text()
+		i := strings.IndexByte(l, '{')
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(l[:i])
+		if len(f) < 4 {
+			continue
+		}
+		t, _ := time.Parse(time.RFC3339, f[1])
+		e := event{Time: t, Type: f[2], Subject: f[3]}
+		if json.Unmarshal([]byte(l[i:]), &e.Data) != nil {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, sc.Err()
+}
+
+// trialTask is the run's task in the trial, as `task show --json` prints it.
+type trialTask struct {
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	Usage     int64     `json:"usage"`
+	TreeUsage int64     `json:"tree_usage"`
+	Created   time.Time `json:"created"`
+	Finished  time.Time `json:"finished"`
+	Sessions  []string  `json:"sessions"`
+	Result    *struct {
+		First  string `json:"first"`
+		Report string `json:"report"`
+	} `json:"result"`
+	Children []trialTask `json:"children"`
+}
+
+func (t trialTask) all() []trialTask {
+	out := []trialTask{t}
+	for _, c := range t.Children {
+		out = append(out, c.all()...)
+	}
+	return out
+}
+
+// collectRun makes a run's record from what the trial said of it: its
+// task, its dispatcher's log over the run, the conversations of its
+// sessions, and the mirror's refs after it.
+func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waited time.Duration, limitStops int) (Run, error) {
+	var t trialTask
+	if err := readJSON(taskPath, &t); err != nil {
+		return Run{}, err
+	}
+	evs, err := readEvents(logPath)
+	if err != nil {
+		return Run{}, err
+	}
+	r := Run{Case: c.ID, Arm: arm.Name, Harness: arm.Harness, Model: arm.Model, Effort: arm.Effort, Task: t.ID,
+		State: t.State, Weighted: max(t.TreeUsage, t.Usage), Tokens: map[string]map[string]int64{}, DollarsByKind: map[string]float64{},
+		LimitStops: limitStops}
+	if t.Result != nil {
+		r.Result = strings.TrimSpace(t.Result.First + "\n\n" + t.Result.Report)
+	}
+	tasks, sessions := map[string]bool{}, map[string]bool{}
+	for _, x := range t.all() {
+		tasks[x.ID] = true
+		for _, s := range x.Sessions {
+			sessions[s] = true
+		}
+	}
+	end := t.Finished
+	for _, e := range evs {
+		task, _ := e.Data["task"].(string)
+		switch e.Type {
+		case "lifecycle.session.turn":
+			if tasks[task] || sessions[e.Subject] {
+				r.Turns++
+			}
+		case "session.cut":
+			if sessions[e.Subject] {
+				r.Cuts++
+			}
+		case "lifecycle.task.handover":
+			if tasks[e.Subject] {
+				r.Handovers++
+			}
+		case "lifecycle.task.progress":
+			if e.Subject == t.ID {
+				r.Progress++
+			}
+		case "lifecycle.task.finished":
+			if e.Subject == t.ID {
+				by, _ := e.Data["by"].(string)
+				if strings.HasPrefix(by, "agent/") {
+					r.FinishedBy = "session"
+				} else {
+					r.FinishedBy = by
+				}
+				if end.IsZero() {
+					end = e.Time
+				}
+			}
+		case "model.usage":
+			model, _ := e.Data["model"].(string)
+			toks, _ := e.Data["tokens"].(map[string]any)
+			if model == "" || toks == nil || !usageOf(e, sessions) {
+				continue
+			}
+			if r.Tokens[model] == nil {
+				r.Tokens[model] = map[string]int64{}
+			}
+			one := map[string]int64{}
+			for k, v := range toks {
+				if f, ok := v.(float64); ok {
+					r.Tokens[model][k] += int64(f)
+					one[k] = int64(f)
+				}
+			}
+			r.Dollars += limits.Dollars(model, one, nil)
+			for k, d := range dollarsByKind(model, one) {
+				r.DollarsByKind[k] += d
+			}
+		}
+	}
+	if r.Weighted == 0 {
+		for _, toks := range r.Tokens {
+			r.Weighted += meter.Weighted(toks)
+		}
+	}
+	if !end.IsZero() && !t.Created.IsZero() {
+		r.WallSeconds = end.Sub(t.Created).Seconds() - waited.Seconds()
+	}
+	if transcripts != "" {
+		r.Compactions = compactions(transcripts)
+	}
+	return r, nil
+}
+
+// usageOf says whether a record of the meter is the run's: one of its
+// sessions', where the record names its sessions; otherwise any agent's
+// record in the trial, which runs one case at a time.
+func usageOf(e event, sessions map[string]bool) bool {
+	ss, ok := e.Data["sessions"].([]any)
+	if !ok || len(ss) == 0 {
+		return true
+	}
+	for _, s := range ss {
+		if id, _ := s.(string); sessions[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// dollarsByKind is an answer's list price split by the kind of token.
+func dollarsByKind(model string, toks map[string]int64) map[string]float64 {
+	out := map[string]float64{}
+	for _, k := range []string{"input_tokens", "output_tokens", "cache_read_input_tokens"} {
+		out[k] = limits.Dollars(model, map[string]int64{k: toks[k]}, nil)
+	}
+	w := map[string]int64{"cache_creation_input_tokens": toks["cache_creation_input_tokens"]}
+	if v, ok := toks["cache_creation.ephemeral_1h_input_tokens"]; ok {
+		w["cache_creation.ephemeral_1h_input_tokens"] = v
+	}
+	if v, ok := toks["cache_creation.ephemeral_5m_input_tokens"]; ok {
+		w["cache_creation.ephemeral_5m_input_tokens"] = v
+	}
+	out["cache_creation_input_tokens"] = limits.Dollars(model, w, nil)
+	return out
+}
+
+// compactions counts the harness's compactions in the conversations kept:
+// the first harness's boundary records, Codex's compacted items.
+func compactions(dir string) int {
+	n := 0
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 1<<20), 64<<20)
+		for sc.Scan() {
+			l := sc.Text()
+			if strings.Contains(l, `"subtype":"compact_boundary"`) || strings.Contains(l, `"type":"compacted"`) {
+				n++
+			}
+		}
+		return nil
+	})
+	return n
+}

@@ -1,0 +1,259 @@
+// Command tiers is ADR 0148's E2: which model and effort a tier gets. It
+// selects the cases from the dispatcher's records, cuts what a run may
+// see, collects a run's record, scores runs and reports. scripts/
+// bench-tiers.sh runs the arms in trials with it.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "tiers:", err)
+		os.Exit(1)
+	}
+}
+
+const usage = `tiers select --records FILE --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S]
+tiers cut-mirror --case FILE --source CLONE --out DIR
+tiers cut-library --library DIR --at TIME --out DIR
+tiers prompt --case FILE --mirror URL
+tiers collect --case FILE --arm-json JSON --task FILE --log FILE [--transcripts DIR] [--waited SECONDS] [--limit-stops N] --out FILE
+tiers score --runs DIR --score DIR [--repo HOST/OWNER/NAME=CLONE]... [--judge FAMILY=COMMAND]... [--readings FILE] [--timeout 1h] --out FILE
+tiers report --scores FILE --arms FILE [--margin KIND=POINTS]... [--factors FILE] [--seed S] --out DIR`
+
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+func pairs(m multi) (map[string]string, error) {
+	out := map[string]string{}
+	for _, p := range m {
+		k, v, ok := strings.Cut(p, "=")
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("%q: say NAME=VALUE", p)
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("say:\n%s", usage)
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	var (
+		records, runDir, scoreDir, seed, casePath, source, out, library, at, mirror string
+		armJSON, taskPath, logPath, transcripts, runsDir, readings, scoresPath      string
+		armsPath, factorsPath                                                       string
+		waited, limitStops                                                          int
+		timeout                                                                     time.Duration
+		repos, judges, margins                                                      multi
+	)
+	fs.StringVar(&records, "records", "", "")
+	fs.StringVar(&runDir, "run", "", "")
+	fs.StringVar(&scoreDir, "score", "", "")
+	fs.StringVar(&seed, "seed", "e2", "")
+	fs.StringVar(&casePath, "case", "", "")
+	fs.StringVar(&source, "source", "", "")
+	fs.StringVar(&out, "out", "", "")
+	fs.StringVar(&library, "library", "", "")
+	fs.StringVar(&at, "at", "", "")
+	fs.StringVar(&mirror, "mirror", "", "")
+	fs.StringVar(&armJSON, "arm-json", "", "")
+	fs.StringVar(&taskPath, "task", "", "")
+	fs.StringVar(&logPath, "log", "", "")
+	fs.StringVar(&transcripts, "transcripts", "", "")
+	fs.StringVar(&runsDir, "runs", "", "")
+	fs.StringVar(&readings, "readings", "", "")
+	fs.StringVar(&scoresPath, "scores", "", "")
+	fs.StringVar(&armsPath, "arms", "", "")
+	fs.StringVar(&factorsPath, "factors", "", "")
+	fs.IntVar(&waited, "waited", 0, "")
+	fs.IntVar(&limitStops, "limit-stops", 0, "")
+	fs.DurationVar(&timeout, "timeout", time.Hour, "")
+	fs.Var(&repos, "repo", "")
+	fs.Var(&judges, "judge", "")
+	fs.Var(&margins, "margin", "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	repoDirs, err := pairs(repos)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "select":
+		if records == "" {
+			return fmt.Errorf("select: --records FILE (dispatcher task list --since ... --json)")
+		}
+		if err := apart(runDir, scoreDir); err != nil {
+			return err
+		}
+		tasks, err := loadRecords(records)
+		if err != nil {
+			return err
+		}
+		cfg := selectConfig{Seed: seed, Repos: map[string]*Repo{}}
+		for name, dir := range repoDirs {
+			r, err := openRepo(strings.ToLower(name), dir)
+			if err != nil {
+				return err
+			}
+			cfg.Repos[strings.ToLower(name)] = r
+		}
+		sel, runs, scores, verdicts := selectCases(tasks, cfg)
+		if err := writeCases(runDir, scoreDir, sel, runs, scores, verdicts); err != nil {
+			return err
+		}
+		for _, k := range kinds {
+			fmt.Printf("%s: set %d, reserve %d\n", k, len(sel.Set[k]), len(sel.Reserve[k]))
+		}
+		return nil
+	case "cut-mirror":
+		var c RunCase
+		if err := readJSON(casePath, &c); err != nil {
+			return err
+		}
+		return cutMirror(c, source, out)
+	case "cut-library":
+		t, err := time.Parse(time.RFC3339, at)
+		if err != nil {
+			return fmt.Errorf("--at: %v", err)
+		}
+		commit, later, err := cutLibrary(library, t, out)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("cut at %s; %d notes written after it taken out\n", or(commit, "nothing (an empty library)"), len(later))
+		return nil
+	case "prompt":
+		var c RunCase
+		if err := readJSON(casePath, &c); err != nil {
+			return err
+		}
+		fmt.Print(prompt(c, mirror))
+		return nil
+	case "collect":
+		var c RunCase
+		if err := readJSON(casePath, &c); err != nil {
+			return err
+		}
+		var a Arm
+		if err := json.Unmarshal([]byte(armJSON), &a); err != nil {
+			return fmt.Errorf("--arm-json: %v", err)
+		}
+		r, err := collectRun(a, c, taskPath, logPath, transcripts, time.Duration(waited)*time.Second, limitStops)
+		if err != nil {
+			return err
+		}
+		if old, err := os.ReadFile(out); err == nil {
+			// What the runner wrote before (the mirror's refs, the bundle, how
+			// it was closed) stays.
+			var prev Run
+			if json.Unmarshal(old, &prev) == nil {
+				r.Refs, r.Bundle, r.Transcript, r.Closed = prev.Refs, prev.Bundle, prev.Transcript, prev.Closed
+			}
+		}
+		return writeJSON(out, r)
+	case "score":
+		if scoreDir == "" || runsDir == "" || out == "" {
+			return fmt.Errorf("score: --runs DIR --score DIR --out FILE")
+		}
+		cfg := scoreConfig{ScoreDir: scoreDir, Repos: map[string]string{}, Timeout: timeout, Readings: map[string]Reading{}}
+		for k, v := range repoDirs {
+			cfg.Repos[strings.ToLower(k)] = v
+		}
+		js, err := pairs(judges)
+		if err != nil {
+			return err
+		}
+		for fam, cmd := range js {
+			cfg.Judges = append(cfg.Judges, Judge{Family: fam, Cmd: strings.Fields(cmd)})
+		}
+		if len(cfg.Judges) != 0 && len(cfg.Judges) != 2 {
+			return fmt.Errorf("score: two judges, one of each family, or none")
+		}
+		sortJudges(cfg.Judges)
+		if readings != "" {
+			if err := readJSON(readings, &cfg.Readings); err != nil {
+				return err
+			}
+		}
+		rs, dirs, err := loadRuns(runsDir)
+		if err != nil {
+			return err
+		}
+		var scores []Score
+		for i, r := range rs {
+			s, err := scoreRun(r, dirs[i], cfg)
+			if err != nil {
+				return err
+			}
+			scores = append(scores, s)
+			fmt.Printf("%s by %s: %s\n", r.Case, r.Arm, verdictWord(s))
+		}
+		return writeJSON(out, scores)
+	case "report":
+		var scores []Score
+		if err := readJSON(scoresPath, &scores); err != nil {
+			return err
+		}
+		cfg := reportConfig{Seed: seed, Margin: map[string]float64{"check": 15, "scoped": 15, "work": 15, "hard": 15}, Factors: map[string]Factor{}}
+		if err := readJSON(armsPath, &cfg.Arms); err != nil {
+			return err
+		}
+		ms, err := pairs(margins)
+		if err != nil {
+			return err
+		}
+		for k, v := range ms {
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				return fmt.Errorf("--margin %s: %v", k, err)
+			}
+			cfg.Margin[k] = f
+		}
+		if factorsPath != "" {
+			if err := readJSON(factorsPath, &cfg.Factors); err != nil {
+				return err
+			}
+		}
+		krs := report(scores, cfg)
+		if err := writeJSON(filepath.Join(out, "report.json"), krs); err != nil {
+			return err
+		}
+		md := markdown(krs)
+		fmt.Print(md)
+		return os.WriteFile(filepath.Join(out, "report.md"), []byte(md), 0o644)
+	}
+	return fmt.Errorf("no command %q; say:\n%s", args[0], usage)
+}
+
+func sortJudges(js []Judge) {
+	if len(js) == 2 && js[0].Family > js[1].Family {
+		js[0], js[1] = js[1], js[0]
+	}
+}
+
+func verdictWord(s Score) string {
+	switch {
+	case s.Success == nil:
+		return "the judges differ (read it)"
+	case *s.Success:
+		return "success"
+	case !s.BudgetKept:
+		return "failure (over its budget)"
+	}
+	return "failure"
+}
