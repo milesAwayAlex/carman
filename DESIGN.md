@@ -492,7 +492,11 @@ namespace refuses it, and its own rules do not hold it, which is why the
 destination's rules, not the stranger's, are what closes the
 installation. Every pod that is a client waits once at its start
 (`dispatcher ready`) until the dispatcher, the memory and the proxy
-answer.
+answer. The proxy waits out a slow way out rather than refusing it: 30
+seconds for a host outside to take a connection, and for its name to be
+found, by that name alone and not first under each of the pod's search
+domains (the meter's own connections likewise); a client's own timeouts
+still bound each request.
 
 ### A trial's own proxy and meter (ADR 0068, proposed)
 

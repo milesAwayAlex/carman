@@ -207,11 +207,14 @@ func meterCmd(ctx context.Context) error {
 	proxy := &meter.Proxy{
 		Proofs:   proofs,
 		Upstream: up,
+		// Connect and handshake bounds as the proxy's own clusters'
+		// (egress.connectTimeout): a slow way out is waited out, not
+		// failed at a few seconds.
 		Transport: &http.Transport{
 			Proxy:                 nil,
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout:   10 * time.Second,
+			TLSHandshakeTimeout:   30 * time.Second,
 			MaxIdleConnsPerHost:   32,
 			IdleConnTimeout:       90 * time.Second,
 			DisableCompression:    true,

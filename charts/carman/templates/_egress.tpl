@@ -185,7 +185,8 @@ static_resources:
                   - name: envoy.filters.http.dynamic_forward_proxy
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
-                      dns_cache_config: {name: outside, dns_lookup_family: V4_ONLY}
+                      dns_cache_config:
+                        {{- include "egress.dnsCache" . | nindent 24 }}
                       # The address the name resolved to, for the refusal below.
                       save_upstream_address: true
                   # The proxy takes nobody to itself, nor to what it is
@@ -621,6 +622,8 @@ static_resources:
     - name: real-{{ .key }}
       type: LOGICAL_DNS
       dns_lookup_family: V4_ONLY
+      {{- include "egress.resolver" . | nindent 6 }}
+      {{- include "egress.connectTimeout" . | nindent 6 }}
       load_assignment:
         cluster_name: real-{{ .key }}
         endpoints:
@@ -693,12 +696,49 @@ static_resources:
     {{- end }}
     - name: outside
       lb_policy: CLUSTER_PROVIDED
+      {{- include "egress.connectTimeout" . | nindent 6 }}
       cluster_type:
         name: envoy.clusters.dynamic_forward_proxy
         typed_config:
           "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
-          dns_cache_config: {name: outside, dns_lookup_family: V4_ONLY}
+          dns_cache_config:
+            {{- include "egress.dnsCache" . | nindent 12 }}
 {{- end }}
+
+
+{{/* How long the proxy waits for a host outside to take a connection.
+Envoy's own default, 5s, turns a slow way out into failures: on a line
+with a few hundred milliseconds of latency idle and seconds under load,
+a connect that a client of its own would have waited out was answered
+503 "upstream connect error ... connection timeout", and a notice fell
+back to its second way. A client's own timeouts still bound the
+request. */}}
+{{- define "egress.connectTimeout" -}}
+connect_timeout: 30s
+{{- end -}}
+
+
+{{/* How the proxy finds a host outside. Only by its own name: the pod's
+search domains (the namespace's, the cluster's and the node's own) would
+send every name through three or four lookups first, one after another,
+the node's on the same slow way out; and a lookup is given 30s, not
+Envoy's 5s, past which the host's name is refused (503, flags DF) and
+the refusal kept a while. Both the filter's cache and the cluster's are
+this one, as Envoy requires of two that share a name. */}}
+{{- define "egress.resolver" -}}
+typed_dns_resolver_config:
+  name: envoy.network.dns_resolver.cares
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.network.dns_resolver.cares.v3.CaresDnsResolverConfig
+    dns_resolver_options: {no_default_search_domain: true}
+{{- end -}}
+
+{{- define "egress.dnsCache" -}}
+name: outside
+dns_lookup_family: V4_ONLY
+dns_query_timeout: 30s
+{{ include "egress.resolver" . }}
+{{- end -}}
 
 
 {{/* A tunnel handed to a listener of the proxy's own carries what the
