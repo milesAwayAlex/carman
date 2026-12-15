@@ -3073,9 +3073,17 @@ print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "bod
     fi
     offered="$("$child/dispatcher" harness codex-tools "$tools/requests.jsonl" 2>"$tools/unnamed")" ||
         { echo "the pinned Codex ($codex_pin) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/stderr.txt" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
-    [ -z "$asked" ] || [ "$offered" = "$recorded" ] ||
+    # In a pod under deny rules root's requirements switch off the shell
+    # that is typed into (features.unified_exec, decision 9): there Codex
+    # offers the record less write_stdin, which the seam's table says off.
+    needs=(exec_command apply_patch write_stdin) want="$recorded"
+    if grep -qxE 'unified_exec *= *false' /etc/codex/requirements.toml 2>/dev/null; then
+        needs=(exec_command apply_patch)
+        want="$(tr ' ' '\n' <<<"$recorded" | grep -vx write_stdin | tr '\n' ' ' | sed 's/ $//')"
+    fi
+    [ -z "$asked" ] || [ "$offered" = "$want" ] ||
         { echo "$record is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
-    for need in exec_command apply_patch write_stdin; do
+    for need in "${needs[@]}"; do
         grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
     done
     # And a tool it does not name is said: the table is what is held to.
