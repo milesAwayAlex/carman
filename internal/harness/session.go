@@ -242,3 +242,61 @@ func codexErrorCode(raw json.RawMessage) string {
 	}
 	return ""
 }
+
+// CodexMarkPrefix names the marks of the sessions whose conversations a
+// CODEX_HOME holds (decision 8), CODEX_HOME/carman-session-SESSION, each
+// the id of its session's conversation: a volume that passed to the
+// session that took a task over holds the conversation of the session
+// before it too. A session's supervisor writes its mark when it learns
+// the conversation, and `cmem routine` when an attempt of a routine run
+// as the session's first turn begins one (the last attempt's stands).
+const CodexMarkPrefix = "carman-session-"
+
+// WriteCodexMark marks id as the session's conversation under home, at
+// once (written whole and synced, then put in place).
+func WriteCodexMark(home, session, id string) error {
+	if session == "" || strings.ContainsAny(session, `/\`) || strings.HasPrefix(session, ".") {
+		return fmt.Errorf("%q is not a session's id", session)
+	}
+	if !codexThreadID.MatchString(id) {
+		return fmt.Errorf("%q is not a conversation's id of Codex's", id)
+	}
+	if err := os.MkdirAll(home, 0o750); err != nil {
+		return err
+	}
+	p := filepath.Join(home, CodexMarkPrefix+session)
+	tmp := p + ".new"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(id + "\n")
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+// CodexMarks are the conversations the marks under home name, by session.
+func CodexMarks(home string) map[string]string {
+	out := map[string]string{}
+	found, _ := filepath.Glob(filepath.Join(home, CodexMarkPrefix+"*"))
+	for _, p := range found {
+		name := strings.TrimPrefix(filepath.Base(p), CodexMarkPrefix)
+		if strings.HasSuffix(name, ".new") {
+			continue
+		}
+		if b, err := os.ReadFile(p); err == nil {
+			if id := strings.TrimSpace(string(b)); id != "" {
+				out[name] = id
+			}
+		}
+	}
+	return out
+}

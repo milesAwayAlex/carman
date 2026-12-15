@@ -100,7 +100,31 @@ type SessionSeen struct {
 	Last     time.Time `json:"last,omitzero"`
 	Prompt   int64     `json:"prompt,omitempty"`
 	Weighted int64     `json:"weighted,omitempty"`
+	// Conversations are, by the conversation a request named where that is
+	// not the session's own id (Codex's Session-Id, the id Codex chose for
+	// its conversation: ADR 0148, decision 8), its last answer's time and
+	// prompt in the record: which of them is the session's main
+	// conversation the meter does not know, and the session's record does
+	// (Session.Conversation). At most MaxConversations; the answers of the
+	// rest are counted in ConversationsOver. Their weight is in Weighted,
+	// whatever the conversation.
+	Conversations     map[string]*ConversationSeen `json:"conversations,omitempty"`
+	ConversationsOver int64                        `json:"conversations_over,omitempty"`
 }
+
+// ConversationSeen is a conversation's last answer in a record: when it
+// ended and its prompt.
+type ConversationSeen struct {
+	Last   time.Time `json:"last"`
+	Prompt int64     `json:"prompt,omitempty"`
+}
+
+// MaxConversations is how many conversations of one session a record
+// says: its main one, and a few of its subagents', reviews' and nested
+// Codexes' (each a conversation of its own), which are never main. A
+// record is a few minutes of one pod, and the main conversation asks
+// before the subagents it starts, so it is among the first.
+const MaxConversations = 8
 
 // MaxSeen is how many sessions one record says what it saw of; the rest
 // are counted in SeenOver. A record is one pod's, which is made for one
@@ -131,9 +155,38 @@ func (t *Record) see(id string, tokens map[string]int64, main bool) {
 	}
 	if main {
 		s.Last = t.To
-		s.Prompt = tokens["input_tokens"] + tokens["cache_creation_input_tokens"] + tokens["cache_read_input_tokens"]
+		s.Prompt = promptOf(tokens)
 	}
 	s.Weighted += Weighted(tokens)
+}
+
+// seeIn says, for a session see has counted the answer of, the
+// conversation the request named, where it is not the session's own id:
+// its time and prompt, for the session's record to take as main where
+// it is the conversation on record.
+func (t *Record) seeIn(id, conversation string, tokens map[string]int64) {
+	s := t.Seen[id]
+	if s == nil || conversation == "" || conversation == id {
+		return
+	}
+	c := s.Conversations[conversation]
+	if c == nil {
+		if len(s.Conversations) >= MaxConversations {
+			s.ConversationsOver++
+			return
+		}
+		if s.Conversations == nil {
+			s.Conversations = map[string]*ConversationSeen{}
+		}
+		c = &ConversationSeen{}
+		s.Conversations[conversation] = c
+	}
+	c.Last, c.Prompt = t.To, promptOf(tokens)
+}
+
+// promptOf is an answer's prompt: its input, cache written and cache read.
+func promptOf(tokens map[string]int64) int64 {
+	return tokens["input_tokens"] + tokens["cache_creation_input_tokens"] + tokens["cache_read_input_tokens"]
 }
 
 func (t *Record) addSession(id string) {

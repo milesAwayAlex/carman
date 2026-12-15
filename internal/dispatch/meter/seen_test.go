@@ -30,3 +30,45 @@ func TestR10ARecordSaysWhatItSawOfEachSession(t *testing.T) {
 		t.Fatalf("seen %d, over %d", len(r.Seen), r.SeenOver)
 	}
 }
+
+// TestR10M8RecordSaysEachConversationOfASession (ADR 0148, decision 8): an
+// answer whose request named a conversation other than the session's own
+// id (Codex's Session-Id) is said by conversation, its last time and
+// prompt, for the session's record to tell its main one; its weight is
+// the session's whatever the conversation; at most MaxConversations, the
+// rest counted over; one naming the session's own id, or none, is not.
+func TestR10M8RecordSaysEachConversationOfASession(t *testing.T) {
+	const id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	const conv = "019b0000-0000-7000-8000-00000000000a"
+	t0 := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	r := &Record{To: t0}
+	turn := map[string]int64{"input_tokens": 100, "cache_read_input_tokens": 9000, "output_tokens": 10}
+	r.see(id, turn, conv == id)
+	r.seeIn(id, conv, turn)
+	r.To = t0.Add(time.Minute)
+	r.see(id, map[string]int64{"input_tokens": 5}, false)
+	r.seeIn(id, "sub-agent-thread", map[string]int64{"input_tokens": 5})
+	r.seeIn(id, id, map[string]int64{"input_tokens": 1})
+	r.seeIn(id, "", map[string]int64{"input_tokens": 1})
+	s := r.Seen[id]
+	if s == nil || !s.Last.IsZero() || s.Weighted != 100+900+50+5 || len(s.Conversations) != 2 {
+		t.Fatalf("seen: %+v", s)
+	}
+	if c := s.Conversations[conv]; c == nil || !c.Last.Equal(t0) || c.Prompt != 9100 {
+		t.Fatalf("the conversation: %+v", c)
+	}
+	if c := s.Conversations["sub-agent-thread"]; c == nil || !c.Last.Equal(t0.Add(time.Minute)) || c.Prompt != 5 {
+		t.Fatalf("the subagent's: %+v", c)
+	}
+	for i := range MaxConversations + 2 {
+		r.seeIn(id, fmt.Sprintf("thread-%d", i), map[string]int64{"input_tokens": 1})
+	}
+	if len(s.Conversations) != MaxConversations || s.ConversationsOver != 4 {
+		t.Fatalf("conversations %d, over %d", len(s.Conversations), s.ConversationsOver)
+	}
+	// A session see did not take (not of the harness's shape) says none.
+	r.seeIn("s-1", conv, turn)
+	if r.Seen["s-1"] != nil {
+		t.Fatal("a session not seen")
+	}
+}

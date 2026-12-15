@@ -259,6 +259,15 @@ func (e *Exec) Routine(ctx context.Context, t Turn, routine string) (TurnResult,
 	}
 	c.Env = append(env, "DISPATCHER_SESSION_NAME="+t.Name, "DISPATCHER_SESSION="+t.Session,
 		"CMEM_ROUTINE_SESSION="+t.Session, "CMEM_ROUTINE_REPORT="+report)
+	if t.Harness != "" {
+		// The session's harness, whose conversation the routine's is: a
+		// rung on another is refused (cmem routine). On Codex, its home is
+		// the session's, where cmem routine marks the conversation it began.
+		c.Env = append(c.Env, "CMEM_ROUTINE_SESSION_HARNESS="+string(t.Harness))
+		if t.Harness == harness.Codex {
+			c.Env = append(c.Env, "CODEX_HOME="+e.codexHome())
+		}
+	}
 	carry := filepath.Join(e.Dir, "routine-carry.md")
 	_ = os.Remove(carry)
 	if strings.TrimSpace(t.Prompt) != "" {

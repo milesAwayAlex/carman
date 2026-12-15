@@ -385,7 +385,7 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 	s, _, _ := newCodexSupervisor(t, runner.Start)
 	t.Setenv("CODEX_HOME", "")
 	wait(t, run(t, s), 5*time.Second)
-	if got := marks(filepath.Join(s.Dir, "codex"))[sid]; got != conv {
+	if got := harness.CodexMarks(filepath.Join(s.Dir, "codex"))[sid]; got != conv {
 		t.Fatalf("the mark: %q", got)
 	}
 
@@ -425,7 +425,7 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 	if len(turns) != 1 || turns[0].Conversation != "" || turns[0].Resume {
 		t.Fatalf("the next session took the conversation of the one before: %+v", turns)
 	}
-	if got := marks(filepath.Join(dir, "codex")); got[s.Session] != h.name || got[sid] != conv {
+	if got := harness.CodexMarks(filepath.Join(dir, "codex")); got[s.Session] != h.name || got[sid] != conv {
 		t.Fatalf("marks %v", got)
 	}
 }
@@ -482,5 +482,25 @@ func TestR6_TheHistoryNamesCodexsConversationsByTheirMarks(t *testing.T) {
 	// A volume with no Codex conversations is searched as before.
 	if got := historyWords(t.TempDir(), runner.Task{ID: "t2", Sessions: []string{claude}}, claude); strings.Contains(got, "codex") {
 		t.Errorf("a volume with no Codex home is told of Codex's conversations:\n%s", got)
+	}
+}
+
+// M8 (ADR 0148, decisions 8 and 9): a pod of a Codex session whose bypass
+// came by its entry's release of the session's tier says so at its start,
+// beside the flag; one whose entry is in bypass says none.
+func TestM8CodexSessionSaysItsTiersRelease(t *testing.T) {
+	for _, c := range []struct{ mode, released, want string }{
+		{harness.AutoMode, "work-codex", "work-codex"},
+		{harness.Bypass, "work-codex", ""},
+	} {
+		s, d, _ := newCodexSupervisor(t, runner.Start)
+		t.Setenv("AGENT_EFFECTIVE_MODE", c.mode)
+		t.Setenv("AGENT_MODE_RELEASED", c.released)
+		s.Profile = d.reply.Profile
+		wait(t, run(t, s), 5*time.Second)
+		pods := d.reportsOf(runner.KindPod)
+		if len(pods) != 1 || pods[0].ReleasedTier != c.want {
+			t.Errorf("%s: the pod's report %+v", c.mode, pods)
+		}
 	}
 }

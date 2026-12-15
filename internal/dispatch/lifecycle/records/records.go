@@ -293,6 +293,11 @@ type Session struct {
 	// which it went on without (ADR 0118): plugins (or their
 	// marketplaces), and settings files of the harness's that did not load.
 	Missing []string `json:"missing,omitempty"`
+	// ReleasedTier is, where its latest pod's harness runs in bypass by
+	// its entry's release of the session's tier (permissionModeFor,
+	// on Codex for an entry in auto; ADR 0148, decision 9), that tier, as
+	// the pod said at its start; empty where the mode is the entry's own.
+	ReleasedTier string `json:"released_tier,omitempty"`
 	// PodKind is what that pod was started for (start, a wake, attach,
 	// compact), as it said.
 	PodKind string `json:"pod_kind,omitempty"`

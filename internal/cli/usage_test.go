@@ -761,3 +761,75 @@ func TestM8ARoutineOnCodexWaitsForThePlansLimitByItsWords(t *testing.T) {
 		t.Fatalf("exit %d, %s calls: %s", code, calls, stderr)
 	}
 }
+
+// TestM8ARoutineOnCodexInASessionIsTheSessionsConversation (ADR 0148,
+// decision 8; ADR 0103): a routine run as a lifecycle session's first
+// turn on Codex is one conversation, the session's, as on the first
+// harness: the first attempt begins it and marks it the session's under
+// the session's CODEX_HOME once its file is there, the next goes on in it
+// on its own model, told only what is left, its use what it added; each
+// names the session to the dispatcher's hook. A rung on another harness
+// than the session's is refused before any attempt.
+func TestM8ARoutineOnCodexInASessionIsTheSessionsConversation(t *testing.T) {
+	_, _, dreamer := newService(t)
+	codex := fakeCodex(t)
+	const thread = "01a2784c-1e6a-7dc0-8351-3607ab0fadef"
+	const session = "0123abcd-0000-4000-8000-0000000000aa"
+	rollout, err := os.ReadFile(filepath.Join("..", "harness", "testdata", "codex-exec", "rollout-2026-12-14T23-03-04-"+thread+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(codex, "stream.1"), codexStream(t, "plain"), 0o644)
+	os.WriteFile(filepath.Join(codex, "exit.1"), []byte("1"), 0o644)
+	os.WriteFile(filepath.Join(codex, "rollout.1"), rollout, 0o644)
+	os.WriteFile(filepath.Join(codex, "rollout.1.name"), []byte("rollout-2026-12-14T23-03-04-"+thread+".jsonl"), 0o644)
+	os.WriteFile(filepath.Join(codex, "stream.2"), codexStream(t, "plain"), 0o644)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	home := filepath.Join(dir, "codex")
+	env := dreamer.env
+	env["AGENT_TIERS"] = `{"work-codex":{"model":"gpt-6.3-astra","effort":"high","harness":"codex"},"hard-codex":{"model":"gpt-6.3-astra-pro","harness":"codex"},"work":{"model":"claude-opus-5-5"}}`
+	env["CMEM_ROUTINE_TOOLS"], env["AGENT_EFFECTIVE_MODE"], env["CODEX_HOME"] = "all", "bypassPermissions", home
+	env["CMEM_ROUTINE_SESSION"], env["CMEM_ROUTINE_SESSION_HARNESS"] = session, "codex"
+	env["CMEM_ROUTINE_REPORT"] = filepath.Join(dir, "report.md")
+	// The session's supervisor says its harness, which the dispatcher let
+	// it start on: the list is not asked again in its pod.
+	out := dreamer.ok("", "routine", "--models", "work-codex,hard-codex", file)
+	args, _ := os.ReadFile(filepath.Join(codex, "args"))
+	lines := strings.Split(strings.TrimSpace(string(args)), "\n")
+	if len(lines) != 2 || strings.Contains(lines[0], "resume") || !strings.HasSuffix(lines[1], "-m gpt-6.3-astra-pro resume "+thread+" -") {
+		t.Fatalf("codex was started with:\n%s\n%s", args, out)
+	}
+	stdin, _ := os.ReadFile(filepath.Join(codex, "stdin"))
+	parts := strings.SplitN(string(stdin), "\n", 2)
+	if !strings.Contains(parts[0], "Tidy the memory.") || strings.Contains(parts[1], "Tidy the memory.") || !strings.Contains(parts[1], "From an earlier attempt tonight") {
+		t.Errorf("the attempts were given %q", stdin)
+	}
+	if got := harness.CodexMarks(home)[session]; got != thread {
+		t.Fatalf("the mark: %q\n%s", got, out)
+	}
+	seen, _ := os.ReadFile(filepath.Join(codex, "env"))
+	if strings.Count(string(seen), "hook="+session+" session="+session) != 2 {
+		t.Errorf("the hook was not told the session: %s", seen)
+	}
+	expectContains(t, out, "The attempt's conversation "+thread+" is the session's", "Done in 2 attempt(s)")
+
+	// Where the supervisor does not say the session's harness, the list
+	// is asked (task-session not built yet, outside a trial).
+	delete(env, "CMEM_ROUTINE_SESSION_HARNESS")
+	os.Remove(filepath.Join(codex, "calls"))
+	if _, stderr, code := dreamer.run("", "routine", "--models", "work-codex", file); code == 0 || !strings.Contains(stderr, "not built") {
+		if harness.Refused(harness.Codex, harness.TaskSession) != nil {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+	}
+	env["CMEM_ROUTINE_SESSION_HARNESS"] = "codex"
+
+	// A rung on another harness than the session's: refused, no attempt.
+	os.Remove(filepath.Join(codex, "calls"))
+	_, stderr, code := dreamer.run("", "routine", "--models", "work-codex,work", file)
+	if calls, _ := os.ReadFile(filepath.Join(codex, "calls")); code == 0 || len(calls) != 0 || !strings.Contains(stderr, "work: a rung on claude, and this routine runs as the first turn of a session on codex") {
+		t.Fatalf("exit %d, calls %q: %s", code, calls, stderr)
+	}
+}

@@ -58,6 +58,16 @@ const (
 // compaction's helper) a key made of its parent's.
 const CodexSessionHeader = "Session-Id"
 
+// CodexThreadHeader is where Codex names the conversation (its thread) a
+// request is of (codex-api's build_session_headers). Session-Id is the
+// session tree's: the root thread's id, which its subagents' requests
+// name too (core's session.rs: "session_id is equal to the root thread's
+// ID"); Thread-Id is each thread's own, the root's equal to Session-Id.
+// The meter says a session's answers by conversation by this one, so that
+// a subagent's are never taken for its main conversation's (ADR 0148,
+// decision 8).
+const CodexThreadHeader = "Thread-Id"
+
 // Codex is the meter in front of the plan's backend.
 type Codex struct {
 	// Upstream is the plan's host, https://chatgpt.com, or what stands for
@@ -115,6 +125,7 @@ type codexRequest struct {
 	metered   bool
 	model     string // the model the request asked for
 	session   string
+	thread    string     // the conversation the request is of (Thread-Id), where said
 	usage     bool       // the plan's standing, asked by the reading agent
 	body      *codexBody // the turn's body, scanned as it passes
 	before    int64      // the bytes of the session's turn before, as the meter last saw it
@@ -279,6 +290,9 @@ func (c *Codex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rq.before = c.Sessions.Before(rq.session)
+		if th := strings.TrimSpace(r.Header.Get(CodexThreadHeader)); th != "" && codexSessionID(th) {
+			rq.thread = th
+		}
 	}
 	token, account, err := "", "", error(nil)
 	if c.Credential != nil {
@@ -495,7 +509,14 @@ func (c *Codex) build() {
 					t.addTokens(u.tokens, nil)
 					t.addSession(rq.session)
 					if rq.who.Session != "" {
+						// The session's main conversation is the one Codex
+						// chose, which the session's record knows and the
+						// meter does not: the record says each one's last
+						// answer (seeIn), by its thread (a subagent's
+						// requests name the root's Session-Id too), and the
+						// lifecycle's records pick.
 						t.see(rq.who.Session, u.tokens, rq.session == rq.who.Session)
+						t.seeIn(rq.who.Session, or(rq.thread, rq.session), u.tokens)
 					}
 				})
 			}}

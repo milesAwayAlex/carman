@@ -386,8 +386,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	// What set-up could not install is on the session's record and told
 	// to whoever goes to it here (ADR 0118).
 	s.keepMissing(set.Missing)
+	// On Codex, whether its bypass came by its entry's release of its
+	// tier (ADR 0148, decision 9), said beside the flag.
+	released := ""
+	if s.kind() == harness.Codex {
+		released = harness.ReleasedTier(harness.Codex, s.Profile.TierAsked, harness.PodFromEnv(os.Getenv))
+	}
 	reply, err := s.D.Report(ctx, runner.Report{Session: s.Session, Kind: runner.KindPod, Lifecycle: s.Lifecycle,
-		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key})
+		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key, ReleasedTier: released})
 	if err != nil {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}
@@ -768,12 +774,6 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("this pod's harness runs no routine")
 	}
-	if s.kind() == harness.Codex {
-		// A routine's run goes through cmem routine, on Codex from B4.
-		if err := harness.Refused(harness.Codex, harness.Job); err != nil {
-			return err
-		}
-	}
 	s.gate.reset()
 	// A session that takes the task over goes on from the hand-over
 	// (ADR 0102), and is told how long its start waited, if it did.
@@ -792,10 +792,16 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	s.logf("the routine %s runs, as the session's first turn", name)
 	s.turnRuns(true)
 	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
-		Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
+		Cwd: s.cwd(), Name: s.reply.Task.SessionName(), Harness: s.kind(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)
 	s.turnRuns(false)
 	actx := context.WithoutCancel(ctx)
+	if s.kind() == harness.Codex {
+		// On Codex, cmem routine marked the conversation its last attempt
+		// began as the session's (ADR 0148, decision 8): learned here, as a
+		// pod's recovery learns it, so that a later turn goes on in it.
+		s.learnRoutineConversation(actx)
+	}
 	idle := runner.Report{Kind: runner.KindIdle}
 	said := strings.TrimSpace(res.Result)
 	switch {
