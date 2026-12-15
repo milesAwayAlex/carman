@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -1982,6 +1983,77 @@ func CodexOffered(request []byte) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// CodexSwitchedOff are the tools of the seam's table that requirements
+// (the text of a requirements.toml, root's) switch off: those whose Off
+// the file sets, key and value. The tools the pinned release offers vary
+// by it (decision 9, condition 2): an entry under a deny rule is given
+// requirements that take some away, which a home or a command line that
+// asks the same does not (seen), so a check that asks the release for its
+// tools takes off what the requirements it runs under switch off. Read are
+// the lines KEY = VALUE, under the table [NAME] they follow, with
+// whitespace and a comment taken out of the value.
+func CodexSwitchedOff(requirements []byte) []string {
+	set := map[string]bool{}
+	table := ""
+	for _, line := range strings.Split(string(requirements), "\n") {
+		line = strings.TrimSpace(tomlValue(line))
+		if strings.HasPrefix(line, "[") && !strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]") {
+			table = strings.TrimSpace(line[1 : len(line)-1])
+			continue
+		}
+		if key, value, ok := tomlKeyValue(line); ok {
+			if table != "" {
+				key = table + "." + key
+			}
+			set[key+"="+value] = true
+		}
+	}
+	var out []string
+	for _, t := range seam.Permit.CodexTools {
+		if key, value, ok := tomlKeyValue(t.Off); ok && set[key+"="+value] {
+			out = append(out, t.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+var tomlKey = regexp.MustCompile(`^([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\s*=(.*)$`)
+
+// tomlKeyValue is a line KEY = VALUE, the value with no whitespace.
+func tomlKeyValue(line string) (key, value string, ok bool) {
+	m := tomlKey.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return "", "", false
+	}
+	value = strings.Join(strings.Fields(m[2]), "")
+	return m[1], value, value != ""
+}
+
+// tomlValue is a line with its comment taken out: from a # outside a
+// quoted string.
+func tomlValue(line string) string {
+	var quote rune
+	escaped := false
+	for i, r := range line {
+		switch {
+		case escaped:
+			escaped = false
+		case quote == '"' && r == '\\':
+			escaped = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '#':
+			return line[:i]
+		}
+	}
+	return line
 }
 
 // CodexUnnamed are the tools among those offered that the seam's table

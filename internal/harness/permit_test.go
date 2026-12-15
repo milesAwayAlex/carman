@@ -561,3 +561,49 @@ func TestM8APathCodexReadsOtherwiseIsRefusedUnderARuleOnFiles(t *testing.T) {
 		t.Errorf("a patch beside the rule was refused: %s", why)
 	}
 }
+
+// The tools of the table that Codex's requirements switch off, by the
+// table's column off (decision 9, condition 2): the chart's for an entry
+// under a deny rule take the shell that is typed into, and the hosted
+// search where a rule denies fetching; the image's take none; a key under
+// another table, commented out or of another value takes nothing.
+func TestCodexSwitchedOff(t *testing.T) {
+	image, err := os.ReadFile("../../deploy/agent/codex-requirements.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := `# Laid by the chart
+allow_managed_hooks_only = true
+allowed_web_search_modes = [ "disabled" ] # a rule denies fetching
+
+[features]
+hooks = true
+unified_exec = false
+
+[rules]
+prefix_rules = [
+  { pattern = [{ token = "git" }, { token = "push" }], decision = "forbidden", justification = "the installation's rule # denies it" },
+]
+`
+	for _, c := range []struct{ name, requirements, want string }{
+		{"the image's", string(image), ""},
+		{"held, a rule on fetching", held, "web_search write_stdin"},
+		{"held", strings.Replace(held, "allowed_web_search_modes", "# allowed_web_search_modes", 1), "write_stdin"},
+		{"dotted", "features.unified_exec=false\n", "write_stdin"},
+		{"another table", "[other]\nunified_exec = false\n", ""},
+		{"another value", "[features]\nunified_exec = true\n", ""},
+		{"the refusal", "allow_local = false\n", ""},
+		{"a quoted #", "[features]\nx = \"a \\\" # b\" # c\nunified_exec = false # off\n", "write_stdin"},
+	} {
+		if got := strings.Join(CodexSwitchedOff([]byte(c.requirements)), " "); got != c.want {
+			t.Errorf("%s: switched off %q, not %q", c.name, got, c.want)
+		}
+	}
+	for _, tool := range CodexTools() {
+		if tool.Off != "" {
+			if _, _, ok := tomlKeyValue(tool.Off); !ok {
+				t.Errorf("%s: its off (%q) is not KEY = VALUE", tool.Name, tool.Off)
+			}
+		}
+	}
+}
