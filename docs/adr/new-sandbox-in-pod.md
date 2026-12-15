@@ -120,11 +120,106 @@ not told to give the default to such pods, runs with none.
 
 ## What others do
 
-SURVEY
+Read on 2026-12-14, from the projects' own pages; nothing here was run.
+
+- **Codex's own guidance is to rely on the container.** Its
+  documentation: "When you run Linux in a containerized environment such
+  as Docker, the sandbox may not work if the host or container
+  configuration blocks the namespace, setuid `bwrap`, or `seccomp`
+  operations that Codex needs", and then to "configure your Docker
+  container to provide the isolation you need" and run with the sandbox
+  off; for a development container, either a profile that "grants the
+  capabilities needed for `bwrap`" (which it does not list) or the
+  sandbox off "so Codex does not try to create a second sandbox layer"
+  ([Codex documentation, agent approvals and security](https://learn.chatgpt.com/docs/llms-full.txt)).
+  The sandbox's own notes say what was seen here: bubblewrap is always
+  given a user namespace, the older Landlock way is refused for file
+  restriction, and where a `/proc` of its own is denied it "retains the
+  inherited `/proc`"
+  ([codex-rs/linux-sandbox/README.md](https://github.com/openai/codex/blob/main/codex-rs/linux-sandbox/README.md)).
+  Requests to say which capabilities and calls a container needs are
+  open and unanswered ([issue 15678](https://github.com/openai/codex/issues/15678),
+  [issue 29908](https://github.com/openai/codex/issues/29908)).
+- **Most others turn the inner sandbox off and trust an outer
+  boundary.** Docker's sandboxes for agents run Codex with approvals and
+  sandbox bypassed, inside a small virtual machine
+  ([Docker Sandboxes, Codex](https://docs.docker.com/ai/sandboxes/agents/codex/)).
+  The Kubernetes project's agent-sandbox "delegates low-level container
+  isolation to secure Sandbox Runtimes (like gVisor or Kata Containers)"
+  by a `RuntimeClass` ([kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)).
+  This is where the platform stands with Codex in bypass: the pod is
+  the boundary.
+- **Those who keep a bubblewrap sandbox in a container loosen the
+  container.** Bubblewrap's maintainers: it "cannot work if it's run
+  inside a container that doesn't allow the necessary syscalls", and
+  the people there name no profile, `CAP_SYS_ADMIN`, or another
+  runtime's profile
+  ([containers/bubblewrap issue 505](https://github.com/containers/bubblewrap/issues/505)).
+  Another vendor's bubblewrap sandbox has a setting for containers that
+  goes without the namespaces and says of itself that it weakens the
+  sandbox ([anthropic-experimental/sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime),
+  `enableWeakerNestedSandbox`). No project was found that relies on a
+  pod's own user namespace alone, which agrees with the first answer.
+- **The default profile is the runtime's, and they differ.** containerd's
+  and Docker's put the five calls behind `CAP_SYS_ADMIN` or in no rule;
+  whether to open `clone` and `unshare` by default has been an open
+  question there since 2021
+  ([moby issue 42441](https://github.com/moby/moby/issues/42441)). The
+  profile Podman and CRI-O take from
+  [containers/common](https://github.com/containers/common/blob/main/pkg/seccomp/seccomp.json)
+  allows all five to any container, so on a cluster with that runtime
+  the sandbox may start in a pod as the platform makes it; the check
+  would then fail and say so.
+- **A profile of the node's own** is what Kubernetes offers for the
+  rest: a file under the kubelet's directory, laid on the nodes by hand
+  or by an operator
+  ([security-profiles-operator](https://github.com/kubernetes-sigs/security-profiles-operator)).
+- **A runtime that gives the pod a kernel of its own** changes the
+  question instead of answering it. Kata Containers does not pass the
+  container's profile into the guest unless told to
+  (`disable_guest_seccomp`, true by default:
+  [its configuration](https://github.com/kata-containers/kata-containers/blob/main/src/runtime/config/configuration-qemu.toml.in)),
+  so bubblewrap would meet no profile, and the calls it makes reach the
+  guest's kernel and not the node's. gVisor likewise drops the
+  profile and answers these calls itself; that bubblewrap runs there
+  with a network namespace of its own, which Codex asks for, was not
+  confirmed by anything read.
 
 ## A host with nested virtualization
 
-NESTED
+The owner asked what a host with nested virtualization would take, on
+a Mac other than the one the local cluster runs on. From what was read,
+and tried nowhere:
+
+- **The machine.** Apple's virtualization gives a guest its own
+  virtualization on a Mac with an M3 or later and macOS 15 or later;
+  Lima passes it on (`nestedVirtualization: true` with `vmType: vz`:
+  [its template](https://github.com/lima-vm/lima/blob/master/templates/default.yaml)).
+  A Linux guest made so has `/dev/kvm`.
+- **The cluster.** k3s in that guest as on the first, with Kata
+  Containers on the node (its runtime added to k3s's containerd and a
+  `RuntimeClass` for it). Kata "requires nested virtualization or bare
+  metal"; that it runs under Lima on such a Mac was confirmed by
+  nothing read, and is the first thing to try.
+- **The trial.** `CODEX_SANDBOX_RUNTIME_CLASS=NAME
+  scripts/check-codex-sandbox.sh CONTEXT` adds one case to the check:
+  the agent's pod as the platform makes it, with that runtime class.
+  If the sandbox starts there, auto mode on Codex needs no profile of
+  the node's own and opens nothing of the node's kernel to the pod.
+- **What it would cost the platform then.** A runtime class on the pods
+  of entries on a Codex tier in `auto` (a setting of the chart, with a
+  hard-tier review); a virtual machine for each such pod (memory of its
+  own beside the pod's, a slower start, the session's volume through
+  the machine's file sharing, each to be measured); and an installation
+  on a managed cluster needs nodes that offer the same, or the other
+  runtime of that kind.
+- **The size.** About a day for the host, the cluster and the check's
+  one case; the chart's setting and its checks are a slice after it,
+  and only if the case starts.
+
+Against the profile of the node's own (decision 3) it is the stronger
+boundary and the larger thing to run. Neither is needed while bypass on
+Codex is accepted.
 
 ## Alternatives considered
 

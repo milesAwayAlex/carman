@@ -14,6 +14,10 @@
 #                                                                   against made-up inputs (scripts/test.sh)
 #   scripts/trial.sh CONTEXT down                                   afterwards
 #
+# CODEX_SANDBOX_RUNTIME_CLASS=NAME adds a case: the pod as the platform makes
+# it, under that runtime class (one that gives a pod a kernel of its own).
+# What the sandbox does there is said, and is no failure either way.
+#
 # It fails where the record's answer no longer holds: the sandbox starts in a
 # pod as the platform makes it (decision 9 of ADR 0148 would then give auto
 # mode), or does not start or hold where the record says it does. What a
@@ -29,7 +33,7 @@ step() { echo "ok: $*"; }
 pods() {  # PREFIX, the agent's CronJob as JSON on standard input: the pods, as a List
     python3 -I -c '
 import copy, json, sys
-pre, job = sys.argv[1], json.load(sys.stdin)
+pre, runtime, job = sys.argv[1], sys.argv[2], json.load(sys.stdin)
 template = job["spec"]["jobTemplate"]["spec"]["template"]
 cases = [
     ("as-made", {}),
@@ -39,12 +43,16 @@ cases = [
     ("user-namespace-no-profile", {"users": True, "profile": False}),
     ("user-namespace-proc-no-profile", {"users": True, "proc": True, "profile": False}),
 ]
+if runtime:
+    cases.append(("runtime-class", {"runtime": runtime}))
 items = []
 for name, change in cases:
     spec = copy.deepcopy(template["spec"])
     spec["restartPolicy"] = "Never"
     if change.get("users"):
         spec["hostUsers"] = False
+    if change.get("runtime"):
+        spec["runtimeClassName"] = change["runtime"]
     for c in spec["containers"]:
         c["command"] = ["codex-trial", "sandbox", "sandbox-least"]
         c.pop("args", None)
@@ -60,7 +68,7 @@ for name, change in cases:
                                "annotations": template["metadata"].get("annotations") or {}},
                   "spec": spec})
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))
-' "$1"
+' "$1" "${CODEX_SANDBOX_RUNTIME_CLASS:-}"
 }
 
 if [ "${1:-}" = --no-cluster ]; then
@@ -75,7 +83,9 @@ if [ "${1:-}" = --no-cluster ]; then
     "containers": [{"name": "agent", "image": "made-up", "command": ["run-routine"], "args": ["x"],
       "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}}}}}}
 JSON
-    pods t- < "$dir/job.json" > "$dir/pods.json"
+    CODEX_SANDBOX_RUNTIME_CLASS="" pods t- < "$dir/job.json" > "$dir/pods.json"
+    [ "$(CODEX_SANDBOX_RUNTIME_CLASS=made-up pods t- < "$dir/job.json" | python3 -I -c 'import json,sys; p = json.load(sys.stdin)["items"][-1]; print(p["metadata"]["name"], p["spec"]["runtimeClassName"], p["spec"]["securityContext"]["seccompProfile"]["type"], p["spec"].get("hostUsers"))')" = "t-sandbox-runtime-class made-up RuntimeDefault None" ] ||
+        die "the case of a runtime class is not the agent's pod as made, under that class"
     python3 -I -c '
 import json, sys
 pods = {p["metadata"]["name"]: p for p in json.load(open(sys.argv[1]))["items"]}
@@ -215,6 +225,9 @@ for case in no-profile user-namespace-no-profile user-namespace-proc-no-profile;
         *) has "$holds" "proc=the-pods" ;;
     esac
 done
+if [ -n "${CODEX_SANDBOX_RUNTIME_CLASS:-}" ]; then
+    echo "    under the runtime class $CODEX_SANDBOX_RUNTIME_CLASS, the pod otherwise as made: ${refused[runtime-class]:-$(said runtime-class sandbox | tr '\n' ' ' | cut -c1-400)}"
+fi
 if [ -z "$tried" ]; then
     echo "    with no profile: nothing could be tried on this cluster, so what the sandbox needs is not said here"
 else
