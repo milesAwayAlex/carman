@@ -1756,6 +1756,11 @@ if command -v helm >/dev/null; then
         { echo "session-tier is not told sessions.coldExclude, or an empty one" >&2; exit 1; }
     ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=["a/b"]' >/dev/null 2>&1 ||
         { echo "a sessions.coldExclude that is a path, not a name, was taken" >&2; exit 1; }
+    # Nor a name that holds a harness's conversations (ADR 0148).
+    for n in projects .claude codex .codex sessions archived_sessions; do
+        ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json "sessions.coldExclude=[\"node_modules\",\"$n\"]" >/dev/null 2>&1 ||
+            { echo "a sessions.coldExclude that names $n, which holds a harness's conversations, was taken" >&2; exit 1; }
+    done
     # Copies one at a time, each restic with few connections to the store;
     # the nightly backup's restic too.
     grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grep -q 'value: "1"' &&
