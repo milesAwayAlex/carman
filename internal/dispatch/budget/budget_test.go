@@ -837,9 +837,9 @@ func TestR9AnItemRecordsWhoseWordsItTracesTo(t *testing.T) {
 
 // M8: an item records its tier's harness (ADR 0148, decision 1), the
 // first harness where it names none or a model; an item on a Codex tier
-// is refused when it is added, or when its model is changed to one, with
-// the seam's reason.
-func TestM8AnItemOnACodexTierIsRefusedWithItsReason(t *testing.T) {
+// is made, for an agent whose runs are tasks (B3b) or message runs (B4),
+// and when its model is changed to one.
+func TestM8AnItemOnACodexTierRecordsItsHarness(t *testing.T) {
 	ctx := context.Background()
 	s := service()
 	s.Tiers = modeltier.Set{"work": {Model: "plain", Effort: "high"}, "work-codex": {Model: "gpt-6.3-astra", Effort: "high", Harness: "codex"}}
@@ -854,30 +854,22 @@ func TestM8AnItemOnACodexTierIsRefusedWithItsReason(t *testing.T) {
 	}
 	for _, ch := range []Change{{Tier: "work-codex"}, {Model: "work-codex"}} {
 		ch.Priority, ch.Title = "platform", "x"
-		if _, err := s.Change(ctx, owner, ch); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex: sessions of tasks, and queue items' tasks, are not built yet") {
-			t.Fatalf("%+v: %v", ch, err)
+		if it, err := s.Change(ctx, owner, ch); err != nil || it.HarnessName != "codex" {
+			t.Fatalf("%+v: %+v %v", ch, it, err)
 		}
 	}
 	a, _ := s.Change(ctx, owner, Change{Priority: "platform", Title: "a", Tier: "work"})
-	if _, err := s.Change(ctx, owner, Change{ID: a.ID, Tier: "work-codex"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex") {
-		t.Fatalf("a model changed to a Codex tier's: %v", err)
+	if b, err := s.Change(ctx, owner, Change{ID: a.ID, Tier: "work-codex"}); err != nil || b.HarnessName != "codex" {
+		t.Fatalf("a model changed to a Codex tier's: %+v %v", b, err)
 	}
-	if b, err := s.Change(ctx, owner, Change{ID: a.ID, Title: "renamed"}); err != nil || b.HarnessName != "claude" {
+	if b, err := s.Change(ctx, owner, Change{ID: a.ID, Title: "renamed"}); err != nil || b.HarnessName != "codex" {
 		t.Fatalf("a change that names no model keeps the harness: %+v %v", b, err)
 	}
-	// For an agent whose runs are message runs (no lifecycle), an item on
-	// a Codex tier runs there (slice B4); for one whose runs are tasks it
-	// is refused still, the queue's agent where it names none.
 	s.Tasks = func(agent string) bool { return agent == "lead" }
 	s.QueueAgent, s.QueueAgents = "lead", []string{"lead", "builder"}
-	if it, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "b", Tier: "work-codex", Agent: "builder"}); err != nil || it.HarnessName != "codex" {
-		t.Fatalf("an item for a job's agent on a Codex tier: %+v %v", it, err)
-	}
-	if _, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "c", Tier: "work-codex"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "sessions of tasks") {
-		t.Fatalf("an item for the queue's agent, whose runs are tasks: %v", err)
-	}
-	d, _ := s.Change(ctx, owner, Change{Priority: "platform", Title: "d", Tier: "work", Agent: "builder"})
-	if it, err := s.Change(ctx, owner, Change{ID: d.ID, Tier: "work-codex"}); err != nil || it.HarnessName != "codex" {
-		t.Fatalf("an item of a job's agent moved to a Codex tier: %+v %v", it, err)
+	for _, agent := range []string{"builder", ""} {
+		if it, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "b", Tier: "work-codex", Agent: agent}); err != nil || it.HarnessName != "codex" {
+			t.Fatalf("an item for agent %q on a Codex tier: %+v %v", agent, it, err)
+		}
 	}
 }

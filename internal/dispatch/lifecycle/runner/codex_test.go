@@ -9,7 +9,6 @@ import (
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
-	seam "carman/internal/harness"
 )
 
 // M8: the id Codex chose for a session's conversation (ADR 0148,
@@ -244,10 +243,8 @@ func TestM8ALimitWithNoResetSaidWaitsAndAnotherFailureIsNoLimit(t *testing.T) {
 
 // M8: a task's session on a Codex tier whose entry's pods may not run
 // Codex (decision 9: auto not releasing the tier, a deny rule) is refused
-// at its making with the reason, before any pod; one in bypass is made (a
-// trial trying the kind of start the list still refuses, B3b).
+// at its making with the reason, before any pod; one in bypass is made.
 func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
-	t.Setenv(seam.TryingEnv, string(seam.TaskSession))
 	ctx := context.Background()
 	for _, c := range []struct {
 		env  map[string]string

@@ -22,9 +22,8 @@
 # the right (sandbox.yaml): the trial says its volumes are made elsewhere,
 # and this check makes each session's, as the one running it may.
 #
-# With HARNESS=codex (ADR 0148, slice B3a), in parts: the session on a
-# Codex tier of the trial (harness.trying lets the trial start a task's
-# session on Codex before slice B3b has finished it), its Codex asking the
+# With HARNESS=codex (ADR 0148, slices B3a and B3b), in parts: the
+# session on a Codex tier of the trial, its Codex asking the
 # stand-in through the trial's proxy and meter (slice A5). Its first turn
 # begins a conversation whose id Codex chooses, kept on the session's
 # record as Codex names it; a registered command holds the pod and its exit
@@ -49,13 +48,10 @@ step() { echo "ok: $*"; }
 
 values="$(mktemp)"
 if [ "$HARNESS" = codex ]; then
-    # The trial's Codex tier, of the stand-in's model; a task's session on
-    # it is tried here before the list lets one start (harness.trying).
+    # The trial's Codex tier, of the stand-in's model.
     cat > "$values" <<'YAML'
 tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
-harness:
-  trying: [task-session]
 agents:
   - name: worker
     lifecycle: sessions

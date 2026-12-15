@@ -523,7 +523,7 @@ tiers:
   hard: {model: claude-fable-5-2, effort: high}
 
 # Kinds of start the list in files/harness.json refuses that a trial
-# starts anyway, by their names in that list (task-session, ...): for a
+# starts anyway, by their names in that list (standing, ...): for a
 # trial of the slice of ADR 0148 that builds them, which may try what the
 # slices after it have not finished (a check's TRIAL_VALUES). The render
 # passes them and the dispatcher is told them, and says so at its start.

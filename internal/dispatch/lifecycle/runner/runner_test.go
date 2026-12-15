@@ -1304,8 +1304,8 @@ func TestReconcileDoesNotTellTwiceOnAStoreError(t *testing.T) {
 
 // TestM8ASessionsProfileSaysItsHarness (ADR 0148, decision 1): a session's
 // profile says the kind of harness it runs (harness_name), its task's, else
-// its tier's, the first harness where nothing names one; one on Codex is
-// not started, with the seam's reason.
+// its tier's, the first harness where nothing names one; one on Codex
+// says codex (a task's session on Codex is built, B3b).
 func TestM8ASessionsProfileSaysItsHarness(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -1318,8 +1318,8 @@ func TestM8ASessionsProfileSaysItsHarness(t *testing.T) {
 		}
 	}
 	for _, task := range []Task{{HarnessName: "codex"}, {TierAsked: "work-codex", Model: "gpt-6.3-astra"}} {
-		if _, err := h.runner.freeze(ctx, "agent-builder", task); err == nil || !strings.Contains(err.Error(), "harness codex: sessions of tasks") {
-			t.Errorf("%+v: %v", task, err)
+		if p, err := h.runner.freeze(ctx, "agent-builder", task); err != nil || p.HarnessName != "codex" {
+			t.Errorf("%+v: %+v %v", task, p, err)
 		}
 	}
 	// No tiers in the template: the first harness.

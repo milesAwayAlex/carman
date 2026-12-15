@@ -6,11 +6,12 @@
 # harness and the stand-in for the model (no model is asked).
 #
 # Tried: a task on the Codex tier, by --tier and by its name as the model,
-# is refused at its making with the reason the seam's list gives, and
-# nothing of it is made (no task, no session); a queue item on it too; a
-# task on a tier of the first harness runs as before, its session started
-# on that tier's model, and finishes; both it and its session's profile
-# record the harness (harness_name: claude).
+# is made on Codex (slice B3b took the list's row off) and says so
+# (harness_name: codex), and is cancelled at once (check-session-runner.sh
+# with HARNESS=codex runs a Codex session); a queue item on it too,
+# dropped; a task on a tier of the first harness runs as before, its
+# session started on that tier's model, and finishes; both it and its
+# session's profile record the harness (harness_name: claude).
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-tier-harness.sh CONTEXT [--keep]
 #
@@ -118,25 +119,26 @@ make_volumes() {  # the volumes the dispatcher names, made here; those it leaves
 make_volumes &
 maker=$!
 
-# 1. On the Codex tier: refused at its making, with the seam's reason, and
-# nothing made.
-reason="harness codex: sessions of tasks, and queue items' tasks, are not built yet"
-before="$(owner task list --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin) or []))')"
+# 1. On the Codex tier: made on Codex, said on its record, cancelled at
+# once; a queue item on it too, dropped.
 for how in "--tier work-codex" "--model work-codex"; do
     # shellcheck disable=SC2086 # two words, on purpose
-    if out="$(owner task create 'on codex' --done 'never made' --agent worker $how --brief 'nothing' 2>&1)"; then
-        die "a task on the Codex tier ($how) was made: $out"
-    fi
-    grep -qF "$reason" <<<"$out" || die "a task on the Codex tier ($how) is refused without the seam's reason: $out"
+    t="$(owner task create 'on codex' --done 'cancelled by the check' --agent worker $how --brief 'nothing' | awk '{print $1; exit}')"
+    [ -n "$t" ] || die "a task on the Codex tier ($how) was not made"
+    said="$(owner task show "$t" --json)"
+    owner task cancel "$t" 'the check runs no Codex session' >/dev/null || die "the task on the Codex tier ($how) was not cancelled"
+    python3 -c '
+import json, sys
+t = json.loads(sys.argv[1])
+task = t.get("task", t)
+assert task.get("harness_name") == "codex", "the task says harness %r" % task.get("harness_name")
+' "$said" || die "a task on the Codex tier ($how): $said"
 done
-after="$(owner task list --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin) or []))')"
-[ "$before" = "$after" ] || die "a refused task left a record ($before tasks before, $after after)"
 owner priority set work 1 >/dev/null 2>&1 || true
-if out="$(owner priority add work 'on codex' --tier work-codex 2>&1)"; then
-    die "a queue item on the Codex tier was added: $out"
-fi
-grep -qF "$reason" <<<"$out" || die "a queue item on the Codex tier is refused without the seam's reason: $out"
-step "a task and a queue item on the Codex tier are refused at their making: $reason"
+item="$(owner priority add work 'on codex' --tier work-codex)" || die "a queue item on the Codex tier was not added: $item"
+grep -qF '(tier work-codex: gpt-6.3-astra)' <<<"$item" || die "the queue item on the Codex tier: $item"
+owner priority drop "$(awk '{print $1; exit}' <<<"$item")" 'the check runs none' >/dev/null || die "the queue item was not dropped"
+step "a task and a queue item on the Codex tier are made on Codex, and taken back"
 
 # 2. On the first harness's tier: runs as before, and says its harness.
 b64() { base64 -w0 2>/dev/null || base64 | tr -d '\n'; }

@@ -17,8 +17,7 @@
 # and is done.
 #
 # With HARNESS=codex (ADR 0148, slice B3b): the agent on a Codex tier of
-# the trial (harness.trying lets a task's session start on Codex before
-# the list does), its routine's run (cmem routine on Codex) beginning the
+# the trial, its routine's run (cmem routine on Codex) beginning the
 # conversation the session keeps: on its record after the run, and the
 # follow-up's turn resuming it. Not yet: the dreamer's part (C7).
 #
@@ -97,8 +96,6 @@ if [ "$HARNESS" = codex ]; then
     cat >> "$work/values.yaml" <<EOF
 tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
-harness:
-  trying: [task-session]
 EOF
 fi
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_DEFINITION="$work/definition" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1

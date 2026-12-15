@@ -565,8 +565,7 @@ func TestR7OnlyTheHarnessOwnWordIsARefusedSwitch(t *testing.T) {
 // 11): every rung of a routine's ladder on a Codex tier is asked of the
 // seam before any attempt starts: from a job in bypass it runs; under a
 // deny rule (B5), a restricted routine (C7), a job in auto not releasing
-// the tier (A7), and a session's routine (a task's session, B3a and B3b)
-// the run is refused with the reason, naming the rung; a ladder of the
+// the tier (A7) the run is refused with the reason, naming the rung; a ladder of the
 // first harness's alone is not; tiers that do not read start nothing.
 func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 	tiers := `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","effort":"high","harness":"codex"}}`
@@ -583,8 +582,7 @@ func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 		{"work-codex", map[string]string{"CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "harness codex: restricted routines and the dreamer are not built yet"},
 		{"work-codex", map[string]string{"AGENT_EFFECTIVE_MODE": "auto"}, "harness codex: auto mode needs Codex's sandbox"},
 		{"work-codex", map[string]string{"AGENT_EFFECTIVE_MODE": "auto", "AGENT_MODE_RELEASED": "work-codex"}, ""},
-		{"work-codex", map[string]string{"CMEM_ROUTINE_SESSION": "3f2b8c1a-0000-4000-8000-000000000000"}, "harness codex: sessions of tasks"},
-		{"work", map[string]string{"CMEM_ROUTINE_SESSION": "3f2b8c1a-0000-4000-8000-000000000000", "TASK_TIER": "work-codex"}, "harness codex: sessions of tasks"},
+		{"work-codex", map[string]string{"CMEM_ROUTINE_SESSION": "3f2b8c1a-0000-4000-8000-000000000000"}, ""},
 		{"work", map[string]string{"AGENT_TIERS": "{bad"}, "no run starts while the tiers cannot be read"},
 	} {
 		env := map[string]string{}
@@ -816,13 +814,11 @@ func TestM8ARoutineOnCodexInASessionIsTheSessionsConversation(t *testing.T) {
 	expectContains(t, out, "The attempt's conversation "+thread+" is the session's", "Done in 2 attempt(s)")
 
 	// Where the supervisor does not say the session's harness, the list
-	// is asked (task-session not built yet, outside a trial).
+	// is asked, and a task's session on Codex is built (B3b): it runs.
 	delete(env, "CMEM_ROUTINE_SESSION_HARNESS")
 	os.Remove(filepath.Join(codex, "calls"))
-	if _, stderr, code := dreamer.run("", "routine", "--models", "work-codex", file); code == 0 || !strings.Contains(stderr, "not built") {
-		if harness.Refused(harness.Codex, harness.TaskSession) != nil {
-			t.Fatalf("exit %d: %s", code, stderr)
-		}
+	if _, stderr, code := dreamer.run("", "routine", "--models", "work-codex", file); code != 0 {
+		t.Fatalf("with the list asked, exit %d: %s", code, stderr)
 	}
 	env["CMEM_ROUTINE_SESSION_HARNESS"] = "codex"
 

@@ -6,7 +6,6 @@
     "codex": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
   },
   "notBuilt": [
-    {"harness": "codex", "start": "task-session", "reason": "sessions of tasks, and queue items' tasks, are not built yet", "until": "B3a and B3b"},
     {"harness": "codex", "start": "deny-rule", "reason": "an entry under a deny rule (agent.deniedTools, agent.permissions, its own) is not held yet", "until": "B5"},
     {"harness": "codex", "start": "restricted", "reason": "a restricted agent (tools: memory or a map) is not held yet", "until": "C4"},
     {"harness": "codex", "start": "restricted-routine", "reason": "restricted routines and the dreamer are not built yet", "until": "C7"},

@@ -601,14 +601,15 @@ func TestR7ATaskRecordsTheTierItWasAskedFor(t *testing.T) {
 	}
 }
 
-// TestM8ATaskOnACodexTierIsRefusedWithItsReason (ADR 0148, decision 1): a
+// TestM8ATaskOnACodexTierRecordsItsHarness (ADR 0148, decision 1): a
 // task records its tier's harness, the first harness where it names a
 // model, none where it names neither (its agent's own, said at its
-// session's start); a task on a Codex tier is refused at its making, with
-// the reason the seam's list gives, by --tier, by a tier's name as its
-// model, and as a child; an attended agent's too; a child inherits its
-// parent's harness as it was made, whatever the tier says since.
-func TestM8ATaskOnACodexTierIsRefusedWithItsReason(t *testing.T) {
+// session's start); a task on a Codex tier is made on Codex (B3b), by
+// --tier, by a tier's name as its model, and as a child; an attended
+// agent's is refused at its making, with the reason the seam's list gives
+// (C3); a child inherits its parent's harness as it was made, whatever the
+// tier says since.
+func TestM8ATaskOnACodexTierRecordsItsHarness(t *testing.T) {
 	s, _, _, _ := newService(t)
 	s.MaxLive = 100
 	s.Tiers = modeltier.Set{"work": {Model: "opus", Effort: "high", Harness: "claude"}, "check": {Model: "haiku"},
@@ -631,16 +632,18 @@ func TestM8ATaskOnACodexTierIsRefusedWithItsReason(t *testing.T) {
 	if k := must[Task](t)(mk(NewTask{})); k.HarnessName != "" {
 		t.Fatalf("its agent's own: harness %q", k.HarnessName)
 	}
-	for _, in := range []NewTask{{Tier: "work-codex"}, {Model: "work-codex"}, {Tier: "work-codex", Agent: "studio"}} {
-		_, err := mk(in)
-		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex: sessions of tasks, and queue items' tasks, are not built yet") {
-			t.Fatalf("%+v: %v", in, err)
+	for _, in := range []NewTask{{Tier: "work-codex"}, {Model: "work-codex"}} {
+		if k := must[Task](t)(mk(in)); k.HarnessName != "codex" {
+			t.Fatalf("%+v: harness %q", in, k.HarnessName)
 		}
+	}
+	if _, err := mk(NewTask{Tier: "work-codex", Agent: "studio"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex: sessions at the owner's terminal and attended conversations are not built yet") {
+		t.Fatalf("an attended agent's task on a Codex tier: %v", err)
 	}
 	root := must[Task](t)(mk(NewTask{Tier: "work", Budget: 10_000}))
 	running(t, s, root, "vol-c")
-	if _, err := child(t, s, root, "on codex", NewTask{Tier: "work-codex"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex") {
-		t.Fatalf("a child on a Codex tier: %v", err)
+	if k, err := child(t, s, root, "on codex", NewTask{Tier: "work-codex"}); err != nil || k.HarnessName != "codex" {
+		t.Fatalf("a child on a Codex tier: %+v %v", k, err)
 	}
 	// The tier redefined since: a child that inherits keeps the harness
 	// its parent was made on.
@@ -648,10 +651,10 @@ func TestM8ATaskOnACodexTierIsRefusedWithItsReason(t *testing.T) {
 	if k := must[Task](t)(child(t, s, root, "inherits", NewTask{})); k.HarnessName != "claude" || k.TierAsked != "work" {
 		t.Fatalf("a child naming nothing: %+v", k)
 	}
-	// A decision child runs on the strongest: refused where that is a
-	// Codex tier's model, not started on the first harness.
+	// A decision child runs on the strongest: on Codex where that is a
+	// Codex tier's model, not on the first harness.
 	s.Strongest = "gpt-6.3-astra"
-	if _, err := child(t, s, root, "DECIDE: z", NewTask{Decide: true, Brief: "data"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex") {
-		t.Fatalf("a decision child on a Codex strongest: %v", err)
+	if k, err := child(t, s, root, "DECIDE: z", NewTask{Decide: true, Brief: "data"}); err != nil || k.HarnessName != "codex" {
+		t.Fatalf("a decision child on a Codex strongest: %+v %v", k, err)
 	}
 }
