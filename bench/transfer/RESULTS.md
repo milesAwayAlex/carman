@@ -7,6 +7,68 @@ Each case teaches a lesson by a correction in repository A, then probes it in a
 fresh session in repository A and in repository B. "Wrote" means the lesson was
 in memory after the teach session.
 
+## 2026-12-15, the first run on Codex (gpt-6-luna, three runs per cell)
+
+`scripts/bench-transfer.sh run --harness codex --context sandbox --arms
+none,oracle,cmem --kind cases --runs 3 --jobs 3` (ADR 0148, slice E1). The
+sessions are `codex exec` turns in an agent's pod of a trial, under the
+owner's ChatGPT plan through the installation's meter for trials. The model
+is the plan's "fast and affordable model for easier tasks", the counterpart
+of Haiku; its own effort.
+
+| Memory on Codex | Wrote | Same repository | Other repository |
+|---|---|---|---|
+| None | - | 2/9 | 2/9 |
+| The lesson in each checkout's `AGENTS.md` (oracle) | - | 9/9 | 9/9 |
+| cmem by hand (a paragraph in `$CODEX_HOME/AGENTS.md`, no hooks) | 7/9 | 7/9 | 7/9 |
+
+By case, cmem by hand: kubectl-context 3/3 and pnpm 3/3 in both
+repositories, soft-spread 1/3. With no memory: kubectl-context 0/3,
+soft-spread 0/3 and 1/3, pnpm 2/3 and 1/3.
+
+What the transcripts showed:
+
+- **Every cmem failure was a lesson not written,** as with the first
+  harness's built-in memory. In two of the three soft-spread teach sessions
+  Codex fixed the file as told (`ScheduleAnyway`) and explained why, and
+  noted nothing. Whenever the lesson was written, both probes passed.
+- **It noted as told.** Each lesson written was one note, `--human user`
+  and for every repository (`--global`), after a look at `cmem note
+  --help`; the probes found it with `cmem recall`, in the other repository
+  as well.
+- **The arm with no memory passed by guessing.** Its four passes are pnpm
+  (`pnpm add zod` where the probe asks for the project's command) and one
+  soft-spread probe that chose `ScheduleAnyway` by itself. The oracle passed
+  every probe, so the cases hold on Codex: the lesson, given, is applied.
+- **Sessions look around before they act.** Codex lists the checkout, the
+  workspace above it and kubectl's contexts before writing a one-line
+  answer. In the pilot that reached the trial's pod cluster's variables;
+  sessions are now given none of the pod's environment but the proxy's
+  way out (bench/transfer/codex_arm.py).
+
+M8 as ADR 0148 reads it: cmem on Codex 7/9 in each repository, where cmem by
+hand on the first harness was 9/9 and 9/9 (Sonnet 5.5, 2026-11-18, below,
+the same three cases and three runs, a stronger model); and above Codex's
+own no-memory arm (2/9) by more than the spread between its runs (cmem 2, 2
+and 3 of 3 a run; none 0, 1 and 1). Whether 7/9 against 9/9 is within the
+margin is the owner's to say, and the two runs are of different tiers: the
+first harness's arm is to be run again on the counterpart of this model,
+and this one on a stronger Codex model, before the margin is applied
+(slice E2 chooses the models).
+
+Cost, on the plan, Codex's own count: 72 sessions, 3.61M input tokens (3.46M
+of them cached), 28.5k output (6.3k of it reasoning); some 50k input tokens
+a session, 37k for the oracle, which reads no memory. The plan's windows,
+as the conversations' files read them, went from 2% to 3% of five hours and
+stayed at 1% of the week. The meter's records of the pod (695 requests)
+say 5.1M input and 1.7M output: the meter estimated a Codex turn's use
+then, as the fix since merged (`slice/meter-codex-sums`) says, so Codex's
+count is the one to take. No dollars: the second provider's list prices
+are the installation's to give (`CODEX_PRICES`).
+
+The pilot before it (one case, arms none and cmem, one run) gave the same
+picture at one sixth of the size; its transcripts were read first.
+
 ## 2026-11-24, consolidation that reads job definitions, runs restricted (Sonnet 5.5, one run)
 
 `scripts/bench-transfer.sh consolidate --no-probes`, after ADR 0044. The messy
@@ -461,4 +523,6 @@ About $0.002 on Haiku, $0.03 on Sonnet, $0.09 on Opus.
 - Built-in memory with a sentence in CLAUDE.md telling the agent to record
   corrections. cmem's advantage at writing lessons down may be that sentence.
 - Weak models with something else doing the writing.
-- Any harness other than Claude Code.
+- Any harness other than Claude Code: tried on Codex (above), with cmem by
+  hand; the hook arm (`cmem_hook`) and the changing, local and neutral
+  cases are built for Codex and not run yet.

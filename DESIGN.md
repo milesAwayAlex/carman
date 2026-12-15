@@ -2867,7 +2867,16 @@ for what the second has found):
   and cmem with the hook. It also has lessons that change, tasks no lesson
   should affect, and a test of the consolidation routine on a messy library.
   A case costs a few cents on Sonnet, so every arm can be run several times
-  and every transcript read.
+  and every transcript read. On Codex (`--harness codex`, ADR 0148, slice
+  E1) the arms `none`, `oracle`, `cmem` and `cmem_hook` keep their names
+  and are configured through Codex's own files (a home of the workspace's
+  own, `AGENTS.md`, the image's hooks switched off by their own switches
+  where an arm has none); Codex's own memories are held off by the image,
+  so its built-in arm is not run. The sessions run in an agent's pod of a
+  trial whose meter sends the plan's host to the installation's meter for
+  trials (`bench/transfer/codex-trial.sh`); a session's use is read from
+  `exec --json`, the plan's windows from Codex's conversation file, and the
+  pod's use from the meter's records.
 - **Task stream (its harness built and piloted, its tasks not yet; ADR
   0069, proposed).** `bench/stream` is the world
   service and the scoring, `scripts/stream.sh CONTEXT run ARM` works an
