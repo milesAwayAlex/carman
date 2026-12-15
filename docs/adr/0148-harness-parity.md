@@ -186,7 +186,13 @@ kind.
   standing (its windows' percent and resets) reaches a pod on every model
   answer's headers, the plan's kind is in the body of the plan's own 429
   (`error.plan_type`), and the other headers of a model answer were not
-  inventoried.
+  inventoried. A5 settled them: the standing headers pass to the pod, as
+  the first provider's do (they name no person, and Codex warns of its
+  limits by them) and are the meter's readings; `plan_type` is taken out
+  of the 429's body; of the other headers, the plan's kind, credits and
+  offers (`x-codex-plan-type`, `x-codex-credits-*`, `x-codex-promo*`,
+  `x-codex-plan-*`), the account's (`x-openai-*`, `openai-organization`,
+  `openai-project`) and `set-cookie` are taken off every answer.
 - The take-over is ADR 0147's four steps with one change, after A3's
   hard-tier review: the trial is not taken down at once but disarmed (its
   renewal's kept file moved aside, which it cannot renew without and does
