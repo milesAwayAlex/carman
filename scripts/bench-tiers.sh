@@ -29,13 +29,18 @@
 #     passes the model and nothing else; the trial's own services are
 #     reached directly in the namespace;
 #   - every pod of the trial labelled closed-to-world (TRIAL_CLOSED), which
-#     the sandbox's policy to-the-world lets out to nothing directly, where
-#     the installation has deployed it. A probe from the trial (straight
-#     out to the code host and to an address by number, and through the
-#     proxy) must find it closed, or the run stops; --open lets a run go on
-#     with direct egress open, and its record and the report say so
-#     (`closed`). One bench trial in the namespace at a time: a closed pod
-#     still reaches the namespace's other pods;
+#     the sandbox's policies (to-the-world, closed-among-themselves) let
+#     reach only the pods so labelled, the names and the meter's port for
+#     trials, where the installation has deployed them. Every pod of the
+#     trial is checked for the label after it is up and while a case runs.
+#     A probe from a pod made from the agent's own template (straight out
+#     to the code host and to addresses by number, v4 and v6; through the
+#     trial's proxy; through every other trial's proxy in the namespace)
+#     must find it closed, or the run stops; --open lets a run go on with
+#     direct egress open or the closed pods' policy not deployed, and its
+#     record and the report say so (`closed`). One bench trial in the
+#     namespace at a time: a closed pod still reaches another trial's
+#     closed pods;
 #   - the search and fetch tools of the first harness denied
 #     (agent.deniedTools), Codex's web search off (TRIAL_NO_SEARCH);
 #   - a trial's own dispatcher and memory for each case (a trial is made
@@ -45,12 +50,15 @@
 #     CONTEXT copy library > library.bundle` gives it, cloned) cut at the
 #     case's time (`tiers cut-library`), the same for every arm.
 #
-# A run the plan's limit stopped (its session idle and `limited`) is
-# cancelled, waited out to the reset and made again from the start: it
-# counts neither way and its wait is in no time. So is a case the trials'
+# A run the plan's limit stopped (the session of any task of its tree idle
+# and `limited`) is cancelled, its trial taken down, waited out to the
+# reset and made again from the start in a new trial (so it reads nothing
+# of the first attempt): it counts neither way and its wait is in no time.
+# So is a case the trials'
 # allowance at the installation's meter refused (egress.model.trials.tokens:
 # a day's tokens for all trials, spent), every 30 minutes for a day, each
-# time in a new trial; a case the meter refuses the model of is stopped. --bound holds the trial's
+# time in a new trial; a case the meter refuses the model of is stopped,
+# its record refused.json (not run.json: it is not scored). --bound holds the trial's
 # agent to so many weighted tokens a day at the trial's meter (dispatcher
 # limit). Each run's record (run.json: the meter's tokens and list-price
 # dollars, wall time, turns, cut turns, compactions, hand-overs, progress
@@ -145,7 +153,8 @@ sys.exit(0 if any("scorer" in json.load(open(p)) for p in glob.glob(sys.argv[1] 
     die "$cases holds a score part (a case file names its scorer, faults or answer): give the run part's directory alone"
 fi
 
-# The tiers made for the arm: KIND=MODEL[:EFFORT][@HARNESS].
+# The tiers made for the arm: KIND=MODEL[:EFFORT][@HARNESS], all four, so
+# that a child on another tier runs on the arm's models too.
 harness=""
 tier_yaml=""
 declare -A tier_model tier_effort
@@ -160,6 +169,9 @@ for t in "${tiers_given[@]}"; do
     harness="$h" tier_model[$kind]="$model" tier_effort[$kind]="$effort"
     tier_yaml+="
   $kind: {model: $model${effort:+, effort: $effort}$([ "$h" != codex ] || echo ', harness: codex')}"
+done
+for kind in check scoped work hard; do
+    [ -n "${tier_model[$kind]:-}" ] || die "the arm has no $kind tier: give all four (--tier $kind=MODEL...), so that no task of a run is on a model not the arm's"
 done
 
 out="${out:-${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/tiers/$(date -u +%Y%m%d-%H%M%S)-$arm}"
@@ -181,11 +193,23 @@ if [ ${#idlist[@]} -gt 1 ] || { [ -z "${BENCH_TIERS_CASE:-}" ] && [ -z "$dry" ] 
     # for all trials, spent) is made again, from the start in a new trial,
     # when it may have come back: like a stop at the plan's limit, it
     # counts neither way.
+    # A case the plan's limit stopped (exit 76) is made again the same way
+    # after the reset, which the run wrote down.
     for id in "${idlist[@]}"; do
-        tries=0
+        tries=0 stops=0
+        mkdir -p "$out/$arm/$id"
+        rm -f "$out/$arm/$id/limit-stops" "$out/$arm/$id/limit-pause"
         while :; do
             rc=0
             BENCH_TIERS_CASE=1 "$PWD/scripts/bench-tiers.sh" run "$context" "${rest[@]}" --case "$id" --out "$out" || rc=$?
+            if [ "$rc" -eq 76 ]; then
+                stops=$((stops + 1))
+                [ "$stops" -lt 8 ] || { rc=1; say "$id: stopped by the plan's limit 8 times"; break; }
+                pause="$(cat "$out/$arm/$id/limit-pause" 2>/dev/null || echo 3600)"
+                say "$id: stopped by the plan's limit; again in a new trial in $((pause / 60)) minutes"
+                sleep "$pause"
+                continue
+            fi
             [ "$rc" -eq 75 ] || break
             tries=$((tries + 1))
             if [ "$tries" -ge 48 ]; then
@@ -221,13 +245,19 @@ for id in "${idlist[@]}"; do
         # The modules the commit builds with, as a module proxy serves them.
         tree="$(mktemp -d)"
         git -C "$clone" archive "$(field "$c" commit)" | tar -C "$tree" -xf -
-        # A cache of the runner's own, kept between cases: what it serves is
-        # dependencies only, of this commit and others.
-        mods="$out/.gomod-cache"
-        (cd "$tree" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download all >/dev/null 2>&1 ||
-            GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download >/dev/null) || die "$id: its Go modules did not come"
-        mkdir -p "$g/gomod" && cp -R "$mods/cache/download/." "$g/gomod/"
-        rm -rf "$tree"
+        # A cache of this case's own (filled from the runner's, kept between
+        # cases, before the network): it serves what this commit builds
+        # with and nothing of other cases, and no list of a module's
+        # versions (which would name later ones).
+        mods="$out/.gomod-cache" mine="$(mktemp -d)"
+        mkdir -p "$mods/cache/download"
+        dl() { (cd "$tree" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mine" GOTOOLCHAIN=local \
+            GOPROXY="file://$mods/cache/download,$(go env GOPROXY)" go mod download "$@"); }
+        dl all >/dev/null 2>&1 || dl >/dev/null || die "$id: its Go modules did not come"
+        cp -Rn "$mine/cache/download/." "$mods/cache/download/" 2>/dev/null || true
+        mkdir -p "$g/gomod" && cp -R "$mine/cache/download/." "$g/gomod/"
+        find "$g/gomod" -path '*/@v/list' -delete
+        chmod -R u+w "$mine" && rm -rf "$tree" "$mine"
     fi
     say "$id ($kind): mirror at $(field "$c" commit | cut -c1-12), $(cat "$g/library.txt")"
 done
@@ -402,32 +432,85 @@ done
 [ -z "${err:-}" ] || ! grep -q 'exceeded quota' <<<"$err" || die "the namespace had no room for the mirror within $deadline"
 "${kube[@]}" wait --for=condition=Ready "pod/${pre}mirror" --timeout=180s >/dev/null || die "the mirror did not start"
 
-# How closed the trial is, as a pod of it sees: straight out, and through
-# the proxy, to the code host the repository is on.
-probe="$("${kube[@]}" exec "${pre}mirror" -- python3 -I -c '
-import socket, sys, urllib.request
-host = sys.argv[1]
+# Every pod of the trial closed: labelled closed-to-world, those made
+# later from its templates (session pods) too. Names of those that are not.
+unclosed() {
+    "${kube[@]}" get pods -l "$lbl" -o 'jsonpath={range .items[*]}{.metadata.name}{" "}{.metadata.labels.closed-to-world}{"\n"}{end}' |
+        awk '$2 != "true" {print $1}'
+}
+bare="$(unclosed)" || die "the trial's pods could not be listed"
+[ -z "$bare" ] || die "pods of the trial not labelled closed-to-world: $(tr '\n' ' ' <<<"$bare")"
+# The sandbox's policy for closed pods, where the installation has it.
+policy="closed pods' policy deployed"
+"${kube[@]}" get networkpolicy closed-among-themselves >/dev/null 2>&1 || policy="closed pods' policy not deployed"
+
+# How closed the trial is, as a pod made from the agent's own template sees
+# (its labels, its account): straight out, v4 and v6, to the code host and
+# to addresses by number; through the trial's proxy; through every other
+# trial's proxy in the namespace (reached only where the sandbox lets a
+# closed pod reach pods not closed; one that makes the tunnel stops the run).
+"${kube[@]}" get cronjobs -l "$lbl" -o json > "$tw/cronjobs.json" || die "the trial's templates could not be read"
+python3 - "$name" "${pre}probe" "$tw/cronjobs.json" > "$tw/probe-pod.json" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[3]))["items"]
+cj = next((c for c in items if c["metadata"]["name"].endswith("agent-bench")), items[0])
+tpl = cj["spec"]["jobTemplate"]["spec"]["template"]
+spec = tpl["spec"]
+spec.pop("initContainers", None)
+spec["restartPolicy"] = "Never"
+spec["containers"] = [dict(spec["containers"][0], name="probe", command=["sleep", "600"], args=[])]
+spec["containers"][0].pop("readinessProbe", None); spec["containers"][0].pop("livenessProbe", None)
+for v in spec.get("volumes") or []:
+    if "persistentVolumeClaim" in v or "ephemeral" in v:
+        v.pop("persistentVolumeClaim", None); v.pop("ephemeral", None); v["emptyDir"] = {}
+meta = {"name": sys.argv[2], "labels": dict(tpl.get("metadata", {}).get("labels") or {}, trial=sys.argv[1])}
+json.dump({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}, sys.stdout)
+PY
+"${kube[@]}" delete pod "${pre}probe" --wait=true >/dev/null 2>&1 || true
+"${kube[@]}" apply -f "$tw/probe-pod.json" >/dev/null || die "the probe pod (the agent's template) was not made"
+"${kube[@]}" wait --for=condition=Ready "pod/${pre}probe" --timeout=180s >/dev/null || die "the probe pod did not start"
+proxies="$("${kube[@]}" get services -o 'jsonpath={range .items[*]}{.metadata.name}{" "}{.metadata.labels.trial}{"\n"}{end}' |
+    awk -v me="$name" '$1 ~ /-egress$/ && $2 != me {print $1}' | tr '\n' ' ')"
+probe="$("${kube[@]}" exec "${pre}probe" -- python3 -I -c '
+import socket, sys
+host, own, others = sys.argv[1], sys.argv[2], sys.argv[3].split()
 direct = "direct egress closed"
-for addr in (host, "1.1.1.1"):
+for addr in (host, "1.1.1.1", "2606:4700:4700::1111"):
     try:
         socket.create_connection((addr, 443), 6).close(); direct = "direct egress open"
     except OSError:
         pass
-import urllib.error
-try:
-    p = urllib.request.ProxyHandler({"https": sys.argv[2]})
-    urllib.request.build_opener(p).open("https://" + host + "/", timeout=10); proxy = "proxy open"
-except urllib.error.HTTPError:
-    proxy = "proxy open"  # the host answered: the proxy let the call through
-except Exception:
-    proxy = "proxy closed"
-print(proxy + ", " + direct)' "$host" "http://${pre}egress:3128" 2>/dev/null || echo "not probed")"
-say "the trial $name is up: $probe"
+def through(proxy):
+    """open: the proxy made the tunnel; refused: it answered no; unreachable."""
+    try:
+        s = socket.create_connection((proxy, 3128), 6)
+    except OSError:
+        return "unreachable"
+    try:
+        s.settimeout(15)
+        s.sendall(("CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n" % (host, host)).encode())
+        line = s.recv(4096).split(b"\r\n", 1)[0].decode("latin-1")
+    except OSError:
+        return "unreachable"
+    finally:
+        s.close()
+    parts = line.split()
+    return "open" if len(parts) > 1 and parts[1] == "200" else "refused" if len(parts) > 1 else "unreachable"
+mine = through(own)
+proxy = {"open": "proxy open", "refused": "proxy closed"}.get(mine, "proxy unreachable")
+passed = [o for o in others if through(o) == "open"]
+print(proxy + ", " + direct + (", other proxies open: " + " ".join(passed) if passed else ""))' "$host" "${pre}egress" "$proxies" 2>/dev/null || echo "not probed")"
+"${kube[@]}" delete pod "${pre}probe" --wait=false >/dev/null 2>&1 || true
+say "the trial $name is up: $probe; $policy"
 case "$probe" in
 "proxy closed, direct egress closed") ;;
 "proxy closed, direct egress open") [ -n "$open" ] || die "direct egress is open from the trial (the sandbox's policy to-the-world is not deployed, or not enforced); --open runs it so, and says so" ;;
 *) die "the trial is not closed: $probe" ;;
 esac
+if [ "$policy" != "closed pods' policy deployed" ]; then
+    [ -n "$open" ] || die "the sandbox has no policy for closed pods (closed-among-themselves): a closed pod reaches the namespace's other pods; --open runs it so, and says so"
+    probe="$probe, namespace open"
+fi
 [ -z "$bound" ] || owner limit bench --day "$bound" >/dev/null || die "the trial's meter did not take the bound"
 
 # Lays out what a case is given: its mirror, its modules and its library.
@@ -451,7 +534,7 @@ give() {  # ID
 for id in "${idlist[@]}"; do
     c="$cases/cases/$id.json"
     d="$out/$arm/$id"
-    stops=0
+    rm -f "$d/refused.json" "$d/unclosed.txt"
     while :; do
         give "$id"
         seq0="$(owner log --last 1 | awk '{print $1}' | tail -1)"
@@ -459,11 +542,20 @@ for id in "${idlist[@]}"; do
             --budget "$(field "$c" budget)" --deadline "$deadline" --scope "repo:$repo_name" --brief-file "$d/given/prompt.md")"
         task="$(awk '{print $1}' <<<"$line")"
         say "$id: task $task in the trial"
-        limited="" state="" refused=""
+        limited="" state="" refused="" ids="$task"
         for _ in $(seq $(($(seconds "$deadline") / 15 + 40))); do
-            state="$(owner task show "$task" --json 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["state"])' 2>/dev/null || true)"
+            # The run's tree: its task and every task made under it.
+            read -r state ids < <(owner task show "$task" --json 2>/dev/null | python3 -c 'import json, sys
+t = json.load(sys.stdin)
+def walk(t):
+    yield t["id"]
+    for c in t.get("children") or []:
+        yield from walk(c) if isinstance(c, dict) else iter([c])
+print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
+            b="$(unclosed 2>/dev/null || true)"
+            [ -z "$b" ] || printf '%s\n' $b >> "$d/unclosed.txt"
             case "$state" in done | failed | cancelled) break ;; esac
-            idle="$(events lifecycle.session.idle | grep -F "\"task\":\"$task\"" || true)"
+            idle="$(events lifecycle.session.idle | grep -F -f <(printf '"task":"%s"\n' $ids) || true)"
             limited="$(grep -F '"limited":true' <<<"$idle" | tail -1 || true)"
             [ -z "$limited" ] || break
             # The trial's meter refuses the arm's model: nothing the run
@@ -476,7 +568,12 @@ for id in "${idlist[@]}"; do
             owner task cancel "$task" "the trial's meter refuses the model" >/dev/null || true
             state="refused: ${refused#the egress proxy refuses this call to the model: }"
             case "$refused" in *egress.model.trials.tokens*) capped=1 ;; esac
-            break
+            # Not a run of the arm: kept beside, never scored.
+            rm -f "$d/run.json"
+            python3 -c 'import json, sys; json.dump({"case": sys.argv[2], "task": sys.argv[3], "state": sys.argv[4]}, open(sys.argv[1], "w"))' \
+                "$d/refused.json" "$id" "$task" "$state"
+            say "$id: $state"
+            exit "$([ -n "${capped:-}" ] && echo 75 || echo 1)"
         elif [ -z "$limited" ]; then
             case "$state" in done | failed | cancelled) ;; *)
                 owner task cancel "$task" "the bench's wait ran out" >/dev/null || true
@@ -485,7 +582,8 @@ for id in "${idlist[@]}"; do
             break
         fi
         # Stopped by the plan's limit: neither a success nor a failure.
-        # Made again from the start after the reset; its wait is in no time.
+        # Made again from the start after the reset, in a new trial (this
+        # one's dispatcher holds the attempt); its wait is in no time.
         owner task cancel "$task" "stopped by the plan's limit: made again after the reset" >/dev/null || true
         reset="$(grep -o '"resets":"[^"]*"' <<<"$limited" | cut -d'"' -f4 || true)"
         pause="$(python3 -c 'import datetime as d, sys
@@ -494,10 +592,12 @@ try:
     print(max(60, int((r - d.datetime.now(d.timezone.utc)).total_seconds()) + 60))
 except Exception:
     print(3600)' "$reset")"
-        stops=$((stops + 1))
-        say "$id: stopped by the plan's limit; again in $((pause / 60)) minutes"
-        sleep "$pause"
+        echo "$pause" > "$d/limit-pause"
+        echo $(($(cat "$d/limit-stops" 2>/dev/null || echo 0) + 1)) > "$d/limit-stops"
+        say "$id: stopped by the plan's limit; the trial is taken down"
+        exit 76
     done
+    stops="$(cat "$d/limit-stops" 2>/dev/null || echo 0)"
     say "$id: $state"
     # The meter sends its count a while after a pod's last request.
     sleep 150
@@ -546,7 +646,11 @@ EOF
     done
     # The mirror after the run: what it pushed is its result.
     "${kube[@]}" exec "${pre}mirror" -- sh -c 'git -C /srv/repo bundle create -q /tmp/mirror.bundle --all >/dev/null 2>&1; cat /tmp/mirror.bundle' > "$d/mirror.bundle"
-    python3 - "$d/run.json" "$probe" "$d/mirror.bundle" "$note" <<'PY'
+    b="$(unclosed 2>/dev/null || true)"
+    [ -z "$b" ] || printf '%s\n' $b >> "$d/unclosed.txt"
+    closed="$probe"
+    [ ! -s "$d/unclosed.txt" ] || closed="$probe, not closed: pods without the label: $(sort -u "$d/unclosed.txt" | tr '\n' ' ')"
+    python3 - "$d/run.json" "$closed" "$d/mirror.bundle" "$note" <<'PY'
 import json, subprocess, sys
 refs = {}
 out = subprocess.run(["git", "bundle", "list-heads", sys.argv[3]], capture_output=True, text=True).stdout
@@ -561,4 +665,3 @@ PY
     say "$id: $(python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); print("%s, %d weighted tokens of %s, $%.2f, %d turns, %ds, finished by %s" % (r["state"], r["weighted"], sys.argv[2], r["dollars"], r["turns"], r["wall_seconds"], r["finished_by"] or "nobody"))' "$d/run.json" "$(field "$c" budget)")"
 done
 say "results in $out/$arm"
-[ -z "${capped:-}" ] || exit 75

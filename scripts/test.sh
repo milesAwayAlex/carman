@@ -1827,6 +1827,20 @@ if command -v helm >/dev/null; then
     grep -qF '{key: closed-to-world, operator: DoesNotExist}' <<<"$world" && grep -qF 'cidr: 0.0.0.0/0' <<<"$world" ||
         { echo "the sandbox's way to the internet does not leave out the pods labelled closed-to-world: $world" >&2; exit 1; }
     [ -n "$among" ] && ! grep -qF 'ipBlock' <<<"$among" || { echo "the sandbox's own policy still lets every pod out: $among" >&2; exit 1; }
+    # Nor to the namespace's other pods (another trial's proxy goes to the
+    # world) or the installation's services: the sandbox's own policy leaves
+    # it out, and its own reaches only pods so labelled and the names.
+    grep -qF '{key: closed-to-world, operator: DoesNotExist}' <<<"$among" ||
+        { echo "the sandbox's own policy lets a closed pod reach the namespace and the installation's services: $among" >&2; exit 1; }
+    closed="$(awk '/^  name: closed-among-themselves$/ {a = 1} a && /^---/ {a = 0} a' <<<"$open")"
+    # Its egress: two rules, the closed pods, and the names on port 53 only.
+    first="$(sed -n '/^  egress:/,$p' <<<"$closed" | awk '/^    - to:/ {n++} n == 1')"
+    second="$(sed -n '/^  egress:/,$p' <<<"$closed" | awk '/^    - to:/ {n++} n == 2')"
+    [ "$(sed -n '/^  egress:/,$p' <<<"$closed" | grep -c '^    - to:')" = 2 ] &&
+        grep -qF '{key: closed-to-world, operator: Exists}' <<<"$first" && ! grep -qE 'ipBlock|namespaceSelector|podSelector: \{\}|ports:' <<<"$first" &&
+        [ "$(grep -c 'port: ' <<<"$second")" = 2 ] && ! grep -qE 'ipBlock|port: [^5]' <<<"$second" ||
+        { echo "a closed pod reaches more than the closed pods and the names: $closed" >&2; exit 1; }
+    "${sandbox[@]}" | grep -qF 'name: closed-among-themselves' || { echo "a sandbox without the internet has no policy for a closed pod" >&2; exit 1; }
     [ "$(grep -c 'cidr: 0.0.0.0/0' <<<"$open")" = 1 ] || { echo "more than one way to the internet in the sandbox" >&2; exit 1; }
     ! "${sandbox[@]}" | grep -qF 'to-the-world' || { echo "a way to the internet in a sandbox that has none" >&2; exit 1; }
     # An agent has the installation's definition only where its entry says so (ADR 0056).
@@ -2676,6 +2690,9 @@ JSON
             { echo "bench-tiers select did not write the case's two parts" >&2; exit 1; }
         dry=(scripts/bench-tiers.sh run nowhere --case t2030-0101-0130aaaa --arm ref --tier scoped=claude-sonnet-5-5:medium
             --library "$bt/lib" --repo "code.example/team/app=$bt/src" --dry-run)
+        # An arm names all four tiers, so no task of a run is on a model not the arm's.
+        grep -qF "give all four" <<<"$("${dry[@]}" --cases "$bt/run" --out "$bt/no" 2>&1 || true)" || { echo "bench-tiers run took an arm without all four tiers" >&2; exit 1; }
+        dry+=(--tier check=claude-haiku-5-5:low --tier work=claude-sonnet-5-5:high --tier hard=claude-opus-5-5:high)
         ! "${dry[@]}" --cases "$bt/score" --out "$bt/no" >/dev/null 2>&1 || { echo "bench-tiers run took the score part as its cases" >&2; exit 1; }
         ! "${dry[@]}" --cases "$bt/run" --score "$bt/score" --out "$bt/no" >/dev/null 2>&1 || { echo "bench-tiers run was told where the score part is" >&2; exit 1; }
         chmod 000 "$bt/score"
