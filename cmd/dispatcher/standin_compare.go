@@ -213,9 +213,10 @@ func compareShapes(api, stand shape) (wrong, behind []string) {
 // recorder is a door in front of an API or the stand-in: it passes every
 // request on and keeps the shape of each answer to a message.
 type recorder struct {
-	mu     sync.Mutex
-	shapes map[bool]*shape // by whether the answer was a stream
-	asked  int
+	mu       sync.Mutex
+	shapes   map[bool]*shape // by whether the answer was a stream
+	asked    int
+	sessions []string // the sessions the requests through it named (session-id)
 }
 
 // add folds an answer's shape into what is kept of its kind.
@@ -264,6 +265,13 @@ func (r *recorder) serve(ctx context.Context, upstream *url.URL, credential stri
 		ModifyResponse: func(resp *http.Response) error {
 			if !standInAnswerToRecord(resp.Request) {
 				return nil
+			}
+			if id := resp.Request.Header.Get("Session-Id"); id != "" {
+				r.mu.Lock()
+				if !slices.Contains(r.sessions, id) {
+					r.sessions = append(r.sessions, id)
+				}
+				r.mu.Unlock()
 			}
 			var kept bytes.Buffer
 			body := resp.Body

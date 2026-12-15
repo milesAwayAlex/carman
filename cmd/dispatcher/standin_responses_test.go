@@ -175,6 +175,19 @@ func TestM8_TheStandInAnswersCodex(t *testing.T) {
 	if resp.Header.Get("x-codex-secondary-used-percent") != "100" {
 		t.Errorf("the refusal's standing: %v", resp.Header)
 	}
+	// The window refused is the one whose status says so, not the fullest:
+	// the five-hour window rejected at half, the week allowed at 0.9.
+	stand.mu.Lock()
+	stand.windows["5h"] = standWindow{Utilization: 0.5, ResetIn: 600, Status: "rejected"}
+	stand.windows["7d"] = standWindow{Utilization: 0.9, ResetIn: 86400}
+	stand.mu.Unlock()
+	resp, raw = codexAsk(t, srv.URL, "Bearer the-trials-own", turn)
+	if json.Unmarshal(raw, &refusal) != nil || resp.StatusCode != 429 || refusal.Error.Minutes != 300 {
+		t.Errorf("a refusal of the five-hour window: %d %s", resp.StatusCode, raw)
+	}
+	if resp.Header.Get("x-codex-secondary-used-percent") != "90" || resp.Header.Get("x-codex-primary-used-percent") != "50" {
+		t.Errorf("a percent as the backend writes one: %v", resp.Header)
+	}
 }
 
 // fakeCodex is a made-up `codex exec --json`, run as this test binary, that

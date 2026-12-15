@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,9 +51,10 @@ var codexWindows = []struct {
 
 // codexHeaders put the plan's standing on an answer as the backend sends it
 // on every one, and say whether the request is refused for the plan's
-// limit: the account's status rejected, or a window's own. The window
-// that refuses is the fullest of those (the five-hour one where none is
-// named), given by its minutes and reset.
+// limit, and by which window (its minutes and reset): a window whose own
+// status is rejected (the fullest, where several are), or, with the
+// account's status rejected and no window's, the fullest window (the
+// five-hour one where there is none).
 func (s *standIn) codexHeaders(h http.Header, account string) (refused bool, minutes, reset int64) {
 	now := s.now()
 	status, windows := s.status, s.windows
@@ -60,29 +62,35 @@ func (s *standIn) codexHeaders(h http.Header, account string) (refused bool, min
 		a := s.account(account)
 		status, windows = a.status, a.windows
 	}
-	refused = status == "rejected"
-	fullest := -1.0
+	own, any := -1.0, -1.0 // the fullest rejected window, the fullest window
+	var ownMin, ownAt, anyMin, anyAt int64
 	for _, cw := range codexWindows {
 		w, ok := windows[cw.name]
 		if !ok {
 			continue
 		}
 		at := now.Unix() + w.ResetIn
-		h.Set("x-codex-"+cw.slot+"-used-percent", strconv.FormatFloat(w.Utilization*100, 'f', -1, 64))
+		// Two places at most, as a person writes a percent.
+		h.Set("x-codex-"+cw.slot+"-used-percent", strconv.FormatFloat(math.Round(w.Utilization*10000)/100, 'f', -1, 64))
 		h.Set("x-codex-"+cw.slot+"-window-minutes", strconv.FormatInt(cw.minutes, 10))
 		h.Set("x-codex-"+cw.slot+"-reset-at", strconv.FormatInt(at, 10))
-		if w.Status == "rejected" {
-			refused = true
+		if w.Status == "rejected" && w.Utilization > own {
+			own, ownMin, ownAt = w.Utilization, cw.minutes, at
 		}
-		if (refused || w.Status == "rejected") && w.Utilization > fullest {
-			fullest, minutes, reset = w.Utilization, cw.minutes, at
+		if w.Utilization > any {
+			any, anyMin, anyAt = w.Utilization, cw.minutes, at
 		}
 	}
 	h.Set("x-codex-plan-type", standInCodexPlan)
-	if refused && minutes == 0 {
-		minutes, reset = 300, now.Unix()+3*3600
+	switch {
+	case own >= 0:
+		return true, ownMin, ownAt
+	case status != "rejected":
+		return false, 0, 0
+	case any >= 0:
+		return true, anyMin, anyAt
 	}
-	return refused, minutes, reset
+	return true, 300, now.Unix() + 3*3600
 }
 
 // codexError is an error in the shape the backend answers with and Codex
@@ -236,8 +244,9 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 	s.byModel[req.Model]++
 	s.count("responses")
 	s.lastUA = r.Header.Get("User-Agent")
-	if id := r.Header.Get("Session-Id"); id != "" {
-		s.lastSession = id
+	session := r.Header.Get("Session-Id")
+	if session != "" {
+		s.lastSession = session
 	}
 	refused, minutes, reset := s.codexHeaders(w.Header(), account)
 	if account != "" {
@@ -265,6 +274,14 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 	}
 	s.tokens[req.Model]["input_tokens"] += in
 	s.tokens[req.Model]["output_tokens"] += 5
+	if session != "" {
+		// By the session the request names, so that a check counts its
+		// own requests alone on a stand-in others ask too.
+		if s.bySession == nil {
+			s.bySession = map[string]int{}
+		}
+		s.bySession[session] += in
+	}
 	given := s.given
 	s.mu.Unlock()
 	msgs := codexConversation(req.Input)

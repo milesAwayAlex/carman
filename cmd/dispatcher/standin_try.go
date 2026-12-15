@@ -28,7 +28,8 @@ import (
 // made up here and prints it, and for the tools' results to be told. It
 // passes when the harness ends well, the file holds the word, the turn's
 // last answer tells the command's output, and the harness's own count of
-// the turn's input is what the stand-in says it answered. The harness
+// the turn's input is what the stand-in says it answered for the sessions
+// the harness's requests named. The harness
 // reaches the stand-in through a door of this process's that puts on the
 // stand-in's credential (STAND_IN_TOKEN), as the meter does, so that the
 // harness holds a placeholder only. CODEX_BIN is the harness's command
@@ -90,10 +91,6 @@ func standInTryTurn(ctx context.Context, flags map[string][]string) ([]string, e
 	word := "stand-in-" + hex.EncodeToString(b)
 	command, _ := json.Marshal(map[string]string{"command": "echo " + word + " > word.txt && cat word.txt"})
 	prompt := "Do what the stand-in asks.\nstand-in: use Bash " + string(command) + "\nstand-in: tell results"
-	before, err := standInSeenTokens(ctx, stand, model)
-	if err != nil {
-		return nil, err
-	}
 	run, stop := context.WithTimeout(ctx, 3*time.Minute)
 	defer stop()
 	cmd := exec.CommandContext(run, envOr("CODEX_BIN", "codex"), codexExecArgs(model, prompt)...)
@@ -103,7 +100,10 @@ func standInTryTurn(ctx context.Context, flags map[string][]string) ([]string, e
 	cmd.Stderr = &stderr
 	out, runErr := cmd.Output()
 	turn := readCodexExec(out)
-	after, err := standInSeenTokens(ctx, stand, model)
+	rec.mu.Lock()
+	sessions := append([]string(nil), rec.sessions...)
+	rec.mu.Unlock()
+	answered, err := standInSeenTokens(ctx, stand, sessions)
 	if err != nil {
 		return nil, err
 	}
@@ -124,11 +124,11 @@ func standInTryTurn(ctx context.Context, flags map[string][]string) ([]string, e
 	if !strings.Contains(turn.last, "result 1: ") || !strings.Contains(turn.last, word) {
 		fail("the turn's last answer does not tell the command's output: %q", oneLine(turn.last, 300))
 	}
-	if turn.input != after-before || turn.input == 0 {
-		fail("codex counted %d tokens in, the stand-in answered %d", turn.input, after-before)
+	if turn.input != answered || turn.input == 0 {
+		fail("codex counted %d tokens in, the stand-in answered %d", turn.input, answered)
 	}
 	fmt.Printf("codex asked the stand-in %d time(s) (%s); commands run: %d; errors said on the way: %d; tokens in, codex's count %d, the stand-in's %d; last answer %q\n",
-		rec.asked, model, turn.commands, turn.errors, turn.input, after-before, oneLine(turn.last, 200))
+		rec.asked, model, turn.commands, turn.errors, turn.input, answered, oneLine(turn.last, 200))
 	return failed, nil
 }
 
@@ -153,9 +153,9 @@ func codexPlaceholder() []byte {
 // address: it renews on a 401, and the placeholder is no sign-in.
 const codexNoRefresh = "CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token"
 
-// standInSeenTokens is how many tokens in the stand-in says it has
-// answered for a model.
-func standInSeenTokens(ctx context.Context, stand, model string) (int, error) {
+// standInSeenTokens is how many tokens in the stand-in says it answered
+// for the sessions named: this run's requests alone, whoever else asks it.
+func standInSeenTokens(ctx context.Context, stand string, sessions []string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(stand, "/")+"/stand-in/seen", nil)
 	if err != nil {
 		return 0, err
@@ -166,12 +166,16 @@ func standInSeenTokens(ctx context.Context, stand, model string) (int, error) {
 	}
 	defer resp.Body.Close()
 	var seen struct {
-		Tokens map[string]map[string]int `json:"tokens"`
+		BySession map[string]int `json:"input_tokens_by_session"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&seen); err != nil {
 		return 0, err
 	}
-	return seen.Tokens[model]["input_tokens"], nil
+	n := 0
+	for _, id := range sessions {
+		n += seen.BySession[id]
+	}
+	return n, nil
 }
 
 // codexExecRead is what a `codex exec --json` run's events say.
