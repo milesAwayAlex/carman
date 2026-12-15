@@ -258,6 +258,19 @@ spec:
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}
+            {{- if and (eq .key "codex") $.Values.dispatcher.enabled }}
+            # Where Codex's renewal tells of a renewal that failed
+            # (renewal.failed, ADR 0148), which the dispatcher's notices
+            # tell the owner: as the agent role, which may add events to
+            # the dispatcher's log and nothing more, as a run records its use.
+            - name: DISPATCHER_URL
+              value: http://dispatcher.{{ $.Release.Namespace }}.svc:{{ $.Values.dispatcher.service.port }}
+            - name: DISPATCHER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.dispatcher.tokensSecret }}
+                  key: agent
+            {{- end }}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 256Mi}
@@ -692,10 +705,10 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
-    {{- if $model }}
-    # The meter (ADR 0050): the dispatcher, where it records model use, and
-    # the cluster's API, where it reads which pod has which address.
-    {{- if .Values.dispatcher.enabled }}
+    {{- if and (or $model (has "codex" $renewed)) .Values.dispatcher.enabled }}
+    # The dispatcher: the meter's (ADR 0050), where it records model use,
+    # and Codex's renewal's, where it tells of a renewal that failed (ADR
+    # 0148).
     - to:
         - podSelector:
             matchLabels:
@@ -703,6 +716,9 @@ spec:
       ports:
         - {protocol: TCP, port: {{ .Values.dispatcher.service.port }}}
     {{- end }}
+    {{- if $model }}
+    # The meter: the cluster's API, where it reads which pod has which
+    # address.
     {{- with .Values.agent.sandbox.api.addresses }}
     - to:
         {{- range . }}

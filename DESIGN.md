@@ -580,7 +580,19 @@ schedule, is the alarm that each of these still holds, with a short turn;
 `scripts/check-codex.sh CONTEXT` runs it and checks the proxy's side (the
 renewal's standing, the secret held to its container, the turn's use in
 the proxy's log equal to what Codex said); `scripts/check-codex-pod.sh`
-tries the alarm against a stand-in, with no cluster. The trial's live
+tries the alarm against a stand-in, with no cluster. A renewal that
+fails tells the owner itself, before the token runs out: the renewal's
+container has the dispatcher's address and the agent role's token (which
+adds events and nothing more), and records `renewal.failed` (the kind,
+the service's status and code, since when, when the token runs out;
+nothing of the token or account), which the dispatcher's notices compose
+as for a run's use. Once for each kind in a row of failures, which a
+renewal that gets through or a new sign-in ends: a refusal of the sign-in
+itself at once, as gone for good and needing a new sign-in; a refusal of
+the renewal, no answer or no way to the service once the row has kept on
+six hours (`CODEX_RENEW_TELL_AFTER`) or half the margin is left. The
+event's ID is the row's and the kind's, so the log keeps one however often
+it is sent. The trial's live
 sign-in is taken over once, by ADR 0147's steps with the trial disarmed
 rather than taken down until the installation has renewed it; the
 renewal takes a seed only newer than what it keeps, and renews two days

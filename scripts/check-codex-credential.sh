@@ -7,7 +7,8 @@
 # refusal was without repeating a token or offering the refused one again
 # unless a person asks; it takes a sign-in from the secret only when it is
 # newer than the one kept, and keeps the one it replaces aside; as shipped it
-# renews two days before the token runs out.
+# renews two days before the token runs out. Its part `refusal`: a refused
+# renewal is told to the owner once, with the time left and no secret.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_only codex
@@ -175,4 +176,82 @@ for i in 1 2 3 4 5; do touch "$dir/store/auth.json.replaced-2026010${i}T000000Z"
 seed 3600 "$(good)" 100
 run token >/dev/null
 [ "$(ls "$dir/store" | grep -c '^auth.json.replaced-')" = 3 ] && ! ls "$dir/store" | grep -q 'replaced-20260101' || die "the sign-ins put aside were not trimmed: $(ls "$dir/store")"
+# Refusal: a refused renewal is told to the owner through the dispatcher's
+# log (a stand-in for its client), once for each kind in a row of
+# failures, with when the token runs out and nothing of the token or the
+# account: a refusal of the sign-in at once, a failure that is not one only
+# once it has kept on; repeated tries, a person's ask and a dispatcher that
+# did not take it the first time tell nothing twice.
+cat > "$dir/bin/dispatcher" <<SH
+#!/bin/sh
+echo try >> "$dir/emit-tries"
+[ ! -e "$dir/dispatcher-down" ] || { echo "dispatcher: connection refused" >&2; exit 1; }
+python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "\$@" >> "$dir/emitted"
+SH
+chmod +x "$dir/bin/dispatcher"
+told() { DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN=stand-in run "$@"; }
+emitted() { [ -e "$dir/emitted" ] && wc -l < "$dir/emitted" | tr -d ' ' || echo 0; }
+tries() { [ -e "$dir/emit-tries" ] && wc -l < "$dir/emit-tries" | tr -d ' ' || echo 0; }
+shift_state() {  # KEY SECONDS: a time in the row of failures, moved back
+    python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); r = s["failing"]
+r[sys.argv[2]] = r.get(sys.argv[2], 0) - int(sys.argv[3]); json.dump(s, open(p, "w"))' "$dir/store/state.json" "$1" "$2"
+}
+rm -rf "$dir/store"; seed 300 refresh-gone -3300
+was="$(asked)"
+out="$(told token 2>&1)" && die "a refused renewal handed on a token: $out"
+[ "$(asked)" = $((was + 1)) ] && [ "$(emitted)" = 1 ] || die "a refusal of the sign-in was not told at once: $out"
+status="$(told status)"
+grep -q '"failed": "20[^"]* status 401 refresh_token_reused"' <<<"$status" && grep -q '"kinds": \["ended"\], "told": \["ended"\]' <<<"$status" ||
+    die "the refusal is not recorded: $status"
+python3 -I -c '
+import json, sys, time
+a = json.loads(open(sys.argv[1]).readline())
+assert a[:2] == ["emit", "renewal.failed"], a
+f = dict(zip(a[2::2], a[3::2]))
+assert f["--source"] == "codex-credential" and f["--subject"] == "codex", f
+assert f["--id"].startswith("renewal/codex/20") and f["--id"].endswith("/ended"), f["--id"]
+d = json.loads(f["--data"])
+assert set(d) == {"key", "kind", "said", "since", "expires"}, d
+assert d["key"] == "codex" and d["kind"] == "ended" and d["said"] == "status 401 refresh_token_reused", d
+left = time.mktime(time.strptime(d["expires"], "%Y-%m-%dT%H:%M:%SZ")) - time.mktime(time.gmtime())
+assert 200 < left <= 300, (d["expires"], left)
+' "$dir/emitted" || die "the event said: $(cat "$dir/emitted")"
+! grep -q 'refresh-gone\|eyJ\|acct-1\|team-a\|plus' "$dir/emitted" || die "the event says a token or the account: $(cat "$dir/emitted")"
+# Tried again and again, and asked again by a person: refused once more, told no more.
+for _ in 1 2 3; do told token >/dev/null 2>&1 || true; done
+told refresh >/dev/null
+told token >/dev/null 2>&1 && die "a refused renewal asked again handed on a token"
+[ "$(asked)" = $((was + 2)) ] && [ "$(emitted)" = 1 ] || die "a refusal was told more than once, or offered again unasked: $(cat "$dir/emitted")"
+
+# A dispatcher that does not take it: said, asked again after the wait, then told once.
+rm -rf "$dir/store" "$dir/emitted" "$dir/emit-tries"; seed 300 refresh-gone -3300; touch "$dir/dispatcher-down"
+out="$(told token 2>&1)" && die "a refused renewal handed on a token: $out"
+grep -q "could not be told" <<<"$out" && [ "$(emitted)" = 0 ] && [ "$(tries)" = 1 ] || die "a dispatcher that did not take it was said as: $out"
+rm "$dir/dispatcher-down"
+told token >/dev/null 2>&1 || true
+[ "$(tries)" = 1 ] || die "the dispatcher was asked again at once"
+shift_state tell_after 601
+told token >/dev/null 2>&1 || true
+told token >/dev/null 2>&1 || true
+[ "$(emitted)" = 1 ] && [ "$(tries)" = 2 ] || die "after the wait it was not told, or told twice: $(tries) tries"
+
+# A service that does not answer: not told while it is young, told once when
+# it has kept on, and the row ends with a renewal that gets through.
+rm -rf "$dir/store" "$dir/emitted"; seed 500 "$(good)" -3100
+next_answer '[503, {}]'
+out="$(told token 2>&1)" && die "a renewal the service did not answer handed on a token: $out"
+told token >/dev/null || die "the kept token was not handed on while it waits"
+[ "$(emitted)" = 0 ] || die "a failure of a moment was told: $(cat "$dir/emitted")"
+shift_state since 21601
+for _ in 1 2; do told token 2>/dev/null >/dev/null || die "the kept token was not handed on while it waits"; done
+[ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"unanswered\\", \\"said\\": \\"status 503\\"' "$dir/emitted" || die "a failure that kept on was not told once: $(cat "$dir/emitted" 2>/dev/null)"
+python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["retry_after"] = 0; json.dump(s, open(p, "w"))' "$dir/store/state.json"
+[ "$(n_of "$(told token)")" -ge 1 ] && grep -q '"failing": null' <<<"$(told status)" || die "a renewal that got through did not end the row: $(told status)"
+# Half the margin left: a failure is told at once, as a refusal of the renewal.
+rm -rf "$dir/store" "$dir/emitted"; seed 200 "$(good)" -3400
+next_answer '[403, {"error": "unsupported_country"}]'
+told token >/dev/null 2>&1 && die "a refused renewal handed on a token"
+[ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"refused\\", \\"said\\": \\"status 403 unsupported_country\\"' "$dir/emitted" ||
+    die "a failure with half the margin left was not told: $(cat "$dir/emitted" 2>/dev/null)"
+harness_part refusal pass
 echo "ok: Codex's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"

@@ -1533,7 +1533,10 @@ egress:
   #     refresher), which takes the sign-in once from `secret` (its
   #     auth.json, made by a person with `codex login` under a CODEX_HOME of
   #     its own and put there by a pipe), mounted in that container alone,
-  #     and keeps and renews it on the renewals' volume;
+  #     and keeps and renews it on the renewals' volume, and tells the
+  #     owner through the dispatcher's notices when its renewal is refused,
+  #     or keeps failing, before the token runs out (with the dispatcher
+  #     on, its container has the agent role's token);
   #   - the plan's host, chatgpt.com, watched as egress.watched says, until
   #     the meter knows the provider: requests to the model counted against a
   #     bucket of `atMost` filled again over `atMostEvery` seconds, the model

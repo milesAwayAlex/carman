@@ -709,6 +709,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		disk.TypeUnread:   disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
 		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
 		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
+		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "unreachable", Said: "status 400 " + huge[:64], Since: at, Expires: at.Add(1000 * time.Hour)},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -752,6 +753,56 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 	out, err := n.checked(context.Background(), r, no)
 	if err != nil || out.Title != "A notice was withheld" || utf8.RuneCountInString(out.Text) > Most {
 		t.Errorf("the notice that stands for one withheld: %v, %d characters: %q", err, utf8.RuneCountInString(out.Text), out.Text)
+	}
+}
+
+// TestR10_ARefusedRenewalIsTold (ADR 0148): a renewal beside the proxy
+// that failed is told as its kind: a refusal of the sign-in itself says a
+// person must sign in again, the others that the renewal keeps failing;
+// each with when the token it has runs out and how long that is from the
+// telling, the command to see its standing, and nothing it was not given
+// in the shapes it may carry.
+func TestR10_ARefusedRenewalIsTold(t *testing.T) {
+	n := &Notifier{Context: "local", Namespace: "carman"}
+	told := time.Date(2026, 12, 15, 6, 0, 0, 0, time.UTC)
+	compose := func(d any) (Notice, bool) {
+		t.Helper()
+		b, _ := json.Marshal(d)
+		return n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "agent/renewal/codex/x/ended", Type: TypeRenewalFailed, Time: told, Data: b}})
+	}
+	d := RenewalFailed{Key: "codex", Kind: "ended", Said: "status 401 refresh_token_reused", Since: told.Add(-time.Minute), Expires: told.Add(47*time.Hour + 10*time.Minute)}
+	no, ok := compose(d)
+	if !ok || no.Title != "The Codex sign-in has ended: a person must sign in again" || no.Importance != "high" ||
+		!strings.Contains(no.Text, "(status 401 refresh_token_reused)") || !strings.Contains(no.Text, "gone for good") ||
+		!strings.Contains(no.Text, "runs out at 2026-12-17 05:10 UTC, 1 day 23 h from now") || !strings.Contains(no.Text, "codex login") ||
+		!strings.Contains(no.Text, "kubectl --context local -n carman exec deploy/egress -c renew-codex -- codex-credential status") {
+		t.Errorf("a refusal of the sign-in: %v %q / %q", ok, no.Title, no.Text)
+	}
+	d.Kind, d.Said = "unanswered", "status 503"
+	no, ok = compose(d)
+	if !ok || no.Title != "The renewal of the Codex sign-in the egress proxy holds keeps failing" || no.Importance != "normal" ||
+		!strings.Contains(no.Text, "has failed since 2026-12-15 05:59 UTC: the service did not answer it (status 503)") || strings.Contains(no.Text, "gone for good") {
+		t.Errorf("a renewal that keeps failing: %v %q / %q", ok, no.Title, no.Text)
+	}
+	// What is not a status and a plain code is not said; a token run out says so.
+	d.Kind, d.Said, d.Expires = "unreachable", "eyJhbGciOi.secret", told.Add(-time.Hour)
+	if no, ok = compose(d); !ok || strings.Contains(no.Text, "eyJ") || !strings.Contains(no.Text, "ran out at 2026-12-15 05:00 UTC") {
+		t.Errorf("an odd answer, a token run out: %v %q", ok, no.Text)
+	}
+	d.Expires = told.Add(5 * time.Hour)
+	if no, _ = compose(d); !strings.Contains(no.Text, "5h00 from now") {
+		t.Errorf("hours left: %q", no.Text)
+	}
+	// A kind it does not know, or a key that is not one of the proxy's, is none.
+	for _, bad := range []RenewalFailed{{Key: "codex", Kind: "odd", Since: told, Expires: told}, {Key: "Not A Key", Kind: "ended", Since: told, Expires: told}, {Key: "codex", Kind: "ended"}} {
+		if _, ok := compose(bad); ok {
+			t.Errorf("%+v gave a notice", bad)
+		}
+	}
+	// Another credential is named by its key.
+	if no, ok := compose(RenewalFailed{Key: "example", Kind: "ended", Since: told, Expires: told.Add(time.Hour)}); !ok ||
+		!strings.Contains(no.Title, "credential example has ended") || !strings.Contains(no.Text, "logs deploy/egress -c renew-example") {
+		t.Errorf("another key: %v %q / %q", ok, no.Title, no.Text)
 	}
 }
 

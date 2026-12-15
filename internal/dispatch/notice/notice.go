@@ -52,7 +52,34 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, TypeColdFailed}
+	disk.TypeHeld, TypeColdFailed, TypeRenewalFailed}
+
+// TypeRenewalFailed is a credential renewed beside the egress proxy (ADR
+// 0035) whose renewal failed, as the renewal says itself
+// (deploy/agent/codex-credential, through the agent role, as a run says
+// its use): one for each kind of failure in a row of them, the refusal
+// that ends the sign-in at once and the others once they have kept on.
+// The renewal counts and names them; the notice is its word.
+const TypeRenewalFailed = "renewal.failed"
+
+// RenewalFailed is what a renewal.failed says: which credential (the
+// proxy's key), the kind of failure, what the service answered (a status
+// and a plain code, nothing of the token), since when it fails, and when
+// the token it has runs out. Nothing of the account.
+type RenewalFailed struct {
+	Key     string    `json:"key"`
+	Kind    string    `json:"kind"` // ended, refused, unanswered, unreachable
+	Said    string    `json:"said"`
+	Since   time.Time `json:"since"`
+	Expires time.Time `json:"expires"`
+}
+
+// renewalKey and renewalSaid are the shapes of what a renewal.failed
+// may carry into a notice: a key of the proxy's, and a status with a code.
+var (
+	renewalKey  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	renewalSaid = regexp.MustCompile(`^(status [0-9]{3}( [A-Za-z0-9_.-]{1,64})?|[A-Za-z]{1,40})$`)
+)
 
 // TypeColdFailed is a session's copy to the store that failed (ADR
 // 0099): the one that makes tiers.ColdToldAt in a row is told, as a
@@ -1180,6 +1207,18 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			"It is tried again, after the copies not yet tried, at a wait that doubles to six hours. Why each failed: %s. Its task: %s.",
 			line(short(r.Subject), 40), line(d.Agent, 60), line(d.Task, 60), d.Tries, size,
 			n.deploy("dispatch log --type "+TypeColdFailed), n.deploy("dispatch task show "+line(d.Task, 60)))
+	case TypeRenewalFailed:
+		var d RenewalFailed
+		if json.Unmarshal(r.Data, &d) != nil || !renewalKey.MatchString(d.Key) || d.Since.IsZero() || d.Expires.IsZero() {
+			return no, false
+		}
+		no.Title, no.Text = n.renewal(r, d)
+		if no.Title == "" {
+			return no, false
+		}
+		if d.Kind == "ended" {
+			no.Importance = "high"
+		}
 	case owners.TypeOrphan:
 		var d owners.Orphans
 		if json.Unmarshal(r.Data, &d) != nil || len(d.Groups) == 0 {
@@ -1201,6 +1240,80 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		return no, false
 	}
 	return n.fit(no, r), true
+}
+
+// renewal is the notice of a renewal that failed (ADR 0148): what failed
+// and since when, the time the token it has is left, and what a person
+// does; for a refusal of the sign-in itself, that a person signs in
+// again. "" for a kind it does not know.
+func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) {
+	what, container := "the egress proxy's credential "+d.Key, "renew-"+d.Key
+	signIn := "Its renewal's command says how to sign in again."
+	standing := n.kubectl("logs deploy/egress -c " + container)
+	if d.Key == "codex" {
+		what = "the Codex sign-in the egress proxy holds"
+		signIn = "A person must sign in again: codex login on their own machine, under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names; the renewal takes it within a minute."
+		standing = n.kubectl("exec deploy/egress -c "+container+" -- codex-credential status") + "; its log: " + standing
+	}
+	// The renewal's word, held to the shapes it is said in: a status with a
+	// plain code, or the name of the error that kept it from the service.
+	said := ""
+	if renewalSaid.MatchString(d.Said) {
+		said = " (" + d.Said + ")"
+	}
+	when := r.Time
+	if when.IsZero() {
+		when = n.now()
+	}
+	runs, ran := "", !d.Expires.After(when)
+	if !ran {
+		runs = fmt.Sprintf("The token it has runs out at %s, %s from now", at(d.Expires), span(d.Expires.Sub(when)))
+	}
+	var title, text string
+	switch d.Kind {
+	case "ended":
+		title = "The Codex sign-in has ended: a person must sign in again"
+		if d.Key != "codex" {
+			title = "The credential " + d.Key + " has ended: a person must sign in again"
+		}
+		then := runs + ", and the agents' requests that need it are refused from then on."
+		if ran {
+			then = "The token it has ran out at " + at(d.Expires) + ": the agents' requests that need it are refused."
+		}
+		text = fmt.Sprintf("At %s the service refused to renew %s%s: it no longer takes the sign-in's refresh token, so the sign-in is gone for good and is not tried again. "+
+			"%s %s Its standing: %s.", at(d.Since), what, said, then, signIn, standing)
+	case "refused", "unanswered", "unreachable":
+		how := map[string]string{
+			"refused":     "the service refused the renewal" + said + ", though not the sign-in itself",
+			"unanswered":  "the service did not answer it" + said,
+			"unreachable": "it did not reach the service" + said,
+		}[d.Kind]
+		then := runs + "; if no renewal gets through by then, the agents' requests that need it are refused until one does."
+		if ran {
+			then = "The token it has ran out at " + at(d.Expires) + ": the agents' requests that need it are refused until a renewal gets through."
+		}
+		title = "The renewal of " + what + " keeps failing"
+		text = fmt.Sprintf("The renewal of %s has failed since %s: %s. It is tried again every ten minutes; this is told once. %s Its standing: %s.",
+			what, at(d.Since), how, then, standing)
+	}
+	return title, text
+}
+
+// span is a time ahead for a person: days and hours, or hours and
+// minutes under a day.
+func span(d time.Duration) string {
+	if d < 24*time.Hour {
+		return ago(d)
+	}
+	days, hours := int(d/(24*time.Hour)), int(d%(24*time.Hour)/time.Hour)
+	s := fmt.Sprintf("%d days", days)
+	if days == 1 {
+		s = "1 day"
+	}
+	if hours > 0 {
+		s += fmt.Sprintf(" %d h", hours)
+	}
+	return s
 }
 
 // orphans is the notice of a pass's orphans (ADR 0130), a few sentences

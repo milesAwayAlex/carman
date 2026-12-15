@@ -202,6 +202,32 @@ kind.
   real credentials, not of the installation, where no agent's account may
   do any of it; a sign-in that has stood in a trial may be rotated by a
   new one made straight into the installation's secret.
+- Added 2026-12-15: **a renewal that fails is told to the owner** before
+  the token runs out, through what the platform has for notices (ADRs
+  0043 and 0096), not a new way: the renewal's container (Codex's alone,
+  where the dispatcher is on) has the dispatcher's address and the agent
+  role's token, which adds events to the log and nothing more, as a
+  run's record of its use does; the proxy's pod may reach the
+  dispatcher. `codex-credential` keeps a row of failures in its state
+  (since when, each kind, those told), ended by a renewal that gets
+  through or a new sign-in, and records `renewal.failed` for each kind
+  once: a refusal of the sign-in itself (`ended`: 401, or 400
+  `invalid_grant` or `refresh_token_*`) at once, as gone for good and
+  needing a person's new sign-in; a refusal of the renewal that is not of
+  the token (`refused`, another 4xx), a service that did not answer
+  (`unanswered`) and one not reached (`unreachable`) once the row has kept
+  on six hours or half the margin is all that is left, so a busy service
+  is not told. The event carries the kind, the service's status and plain
+  code, since when, and when the token runs out; nothing of the token or
+  account. Its ID is the row's and the kind's, so a kind sent twice is
+  one event; a dispatcher that does not take it is asked again after the
+  renewal's wait. The dispatcher's notices compose it (the time left from
+  the telling, the command for the renewal's standing, and for `ended`
+  how to sign in again). Before, as for every renewal of ADR 0035, a
+  failure was a line of the container's log. The event is the
+  renewal's word: any holder of the agent role could record one, as it
+  could call `notify-owner`. `check-codex-credential.sh`'s part
+  `refusal` tries it against the stand-ins.
 - The trial's live sign-in is taken over without a new one, by ADR
   0147's four steps (the kept file piped into the installation's secret,
   the trial taken down at once, the installation's renewal taking it
@@ -1179,9 +1205,11 @@ requests and weighted tokens a day.
 - **What a pod can learn of the account** from a model answer until A5:
   the plan's standing in its headers, the plan's kind in the body of the
   plan's own refusal, and headers not inventoried (decision 2).
-- **A renewal refused or unanswered** is seen by `codex-check` only when
-  the token has run out (the renewal tries for two days first), and by
-  `check-codex.sh` run by hand; nothing tells the owner sooner.
+- **A renewal refused or unanswered** was seen by `codex-check` only when
+  the token had run out (the renewal tries for two days first). Added
+  2026-12-15: the renewal tells the owner itself, as below (decision 2's
+  addition); what is not settled is whether six hours is the right wait
+  for a failure that is not a refusal of the sign-in.
 - **A sign-in that lapses.** ADR 0147 did not see how long a refresh
   token that is not used stays good, and its renewal renewed only when
   asked. The installation's renewal renews by itself about every ten
