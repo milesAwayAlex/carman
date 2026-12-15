@@ -748,7 +748,12 @@ for d, dirs, files in os.walk(whole):
         repos.append(rel)
         dirs[:] = []
         continue
-    if rel == "codex" or os.path.basename(rel) == ".codex":
+    # A Codex home: the platform's codex/ at the top, or a .codex that has
+    # what a home has (its conversations, a session's mark, a sign-in); a
+    # project's own .codex (its config, skills) is loose files.
+    if rel == "codex" or (os.path.basename(rel) == ".codex" and (
+            {"sessions", "archived_sessions"} & set(dirs) or "auth.json" in files
+            or any(f.startswith("carman-session-") for f in files))):
         codex_homes.append(rel)
         dirs[:] = []
         continue

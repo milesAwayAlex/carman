@@ -1045,9 +1045,9 @@ func handoverWords(t runner.Task, h records.Handover) string {
 	fmt.Fprintf(&b, "You take this task over from session %s, which handed it over (%s); you are session %d of it. Its hand-over, written by %s at %s:\n\n%s\n\n",
 		h.From, h.Why, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
 	if h.Volume != "" {
-		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
+		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is on it (where, below).\n")
 	} else if h.FromCopy != "" {
-		b.WriteString("Its volume had gone to the store; yours is restored from that copy: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
+		b.WriteString("Its volume had gone to the store; yours is restored from that copy: /session/work is as it left it, and its conversation is on it (where, below).\n")
 	} else {
 		b.WriteString("Its volume did not pass to you (it was in the store, or being copied there, when you started): what it left in its working directory is in its own storage; ask the owner if you need it.\n")
 	}
