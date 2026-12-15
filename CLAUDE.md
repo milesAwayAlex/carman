@@ -715,6 +715,20 @@ Built so far:
   the plan's limit refused it (held until its reset) or it was cut; until
   B3b the list still refuses such a session, and a trial's release tries it
   with `harness.trying` (`scripts/check-session-runner.sh CONTEXT` with
+  A standing agent's session runs on a Codex tier (slice C2): `agent-open
+  --model` takes a tier, and the seam says which harness, model and
+  conversation a start gets (`dispatcher harness session`); on Codex it is
+  Codex's TUI in bypass in the window, every open a turn (Codex runs its
+  hooks only once one begins). Its hook at a terminal writes the pod's
+  record of the process (a third field, the harness) and which
+  conversation the named session is (`~/.config/agent/codex-sessions/NAME`).
+  It never listens: the watcher's typed line is its only wake, the empty
+  prompt asked of the seam (`dispatcher harness empty-prompt`), and a turn
+  cut by an error, which Codex tells no hook, the watcher reads from the
+  conversation and says, once. `dispatcher harness conversation ID` reads
+  either harness's conversation (`scripts/check-unheard.sh`,
+  `check-timed.sh`, `check-cut.sh`, `check-session-model.sh` and the
+  standing parts of `check-skills.sh` and `check-lead-tasks.sh`, with
   `HARNESS=codex`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.

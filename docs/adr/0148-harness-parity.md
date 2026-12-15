@@ -121,7 +121,7 @@ with no model (decision 3).
   render that its `strongest` is no tier and no tier's model.
 - While the slices are being built, a start on a Codex tier of a kind not
   yet built is refused at its making, with the reason (`harness codex:
-  standing sessions are not built yet`), from one list in the seam that
+  jobs' runs, message runs and ladders' rungs are not built yet`), from one list in the seam that
   each slice shortens (the list is with the slices). Nothing falls back
   to the first harness silently.
 
@@ -516,6 +516,56 @@ the end of `codex exec`. What it settled on the way:
   registers idle. Nothing wakes it there, as no Codex hook waits and
   rewakes: what waits is handed at the next prompt, tool call or Stop.
   Reversible: C2 may make the hook infer it.
+
+Slice C2 built the rows at a terminal for a standing agent's sessions,
+on Codex 0.177.4's TUI (the table after decision 14 says what was seen),
+and took `standing` off the list. What it settled on the way:
+
+- **Every start is a turn.** Codex runs `SessionStart` inside the first
+  turn, just before `UserPromptSubmit` (on a resume too), and writes the
+  conversation's file then: a TUI with no prompt is not registered,
+  recorded or wakeable. `agent-open` gives every start on Codex a first
+  prompt, the reopening note (ADR 0136) or a line saying the platform
+  opened it and that a word in answer is enough: one small turn an open.
+  `SessionStart` at a terminal says busy (on a person's machine too), not
+  idle, as it runs inside that turn.
+- **Attended** is a session of kind `interactive` whose hook's process is
+  Codex's TUI (not `codex exec`): the counterpart of the first harness's
+  `cli` entrypoint. Whether a person is in fact at it is C3's.
+- **The window's other Codexes.** A `codex exec` typed in the window is
+  headless, and takes the window's name only where its start names the
+  session (`DISPATCHER_HOOK_SESSION`, as B2's and B3a's starts do); a
+  nested Codex is headless with no name. Neither writes the pod's record
+  of the harness or the record of which conversation the name is in
+  (`~/.config/agent/codex-sessions/NAME`, which the hook of the named
+  session writes, since Codex has no name for a conversation).
+- **A cut turn** is told by the pod's watcher alone (`dispatcher attend`,
+  each pass, for a live Codex session; the hook has no event for it): a
+  turn whose end in the conversation carries an error is said as the
+  session's cut, idle with the error's words (and its `codex_error_info`),
+  once a turn (the turn told is kept beside the record, so a watcher
+  started again does not tell it twice), and ADR 0080's rule tells it to go
+  on. A turn ended at the plan's limit (`usage_limit_exceeded` in the
+  conversation) is not a cut; the limit at a terminal is B3b's.
+- **The model and effort a start gets.** A tier's word gives the tier's
+  model and effort; the entry's own tier, a model named directly or the
+  plain model a reopening passes give the entry's effort, on Codex only
+  where the entry's tier is Codex's. Where the conversation's harness and
+  the word's differ, the conversation wins: a Codex conversation goes on
+  on Codex with the word as its model (or the entry's Codex tier's), one
+  of the first harness's on the first harness with its default model.
+- **The first-start screens.** A repository's directory is trusted by
+  `-c projects=...` on the command line, not in `config.toml`, which is
+  written whole at each start and is the pod's for every session; the
+  directory is given (`-C`), since a resume from another asks which to
+  use. The model-migration notice Codex's catalogue may name for a tier's
+  model is not answered beforehand.
+- **The watcher's wake.** No `deafAfter` wait for a Codex session: it
+  never has a listener, so the line is typed at the first pass that finds
+  a message waiting for it idle. `agent-wake`'s timing is unchanged (a
+  line sent whole, Enter after 0.3 seconds, is submitted, not taken for
+  a paste). The limit's reader (`limit()`) reads the first harness's
+  files only.
 
 The gate's knowledge of what still runs (the harness's shells by a path
 of its home, its subagents by records of its conversation) is the
