@@ -214,7 +214,10 @@ metadata:
   name: among-themselves
   namespace: {{ .namespace }}
 spec:
-  podSelector: {}
+  # Not a pod labelled closed-to-world, which has a policy of its own below.
+  podSelector:
+    matchExpressions:
+      - {key: closed-to-world, operator: DoesNotExist}
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
@@ -238,15 +241,52 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+---
+# A pod labelled closed-to-world (a run of the tiers' evaluation, whose
+# answer must not be looked up; ADR 0148, E2) reaches the pods so labelled
+# and the names, and nothing else here: not the namespace's other pods
+# (another trial's proxy may go to the world, another helper may serve a
+# repository), not the installation's services. Its one way out of the
+# namespace is trial-agents-reach-the-model, to the meter's port for trials.
+# One closed trial still reaches another; the evaluation runs one at a time.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: closed-among-themselves
+  namespace: {{ .namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: closed-to-world, operator: Exists}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: closed-to-world, operator: Exists}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agent
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: closed-to-world, operator: Exists}
+    - to:
+        {{- include "dns.peers" $ | nindent 8 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
 {{- if .internet }}
 ---
 # Out to the world directly, with no credential of anyone's, and to
 # nothing private: the same addresses are closed here as to the proxy. Not
-# for a pod labelled closed-to-world, which reaches only what the policy
-# above lets it: its neighbours, the installation's services and the names
-# (a run of the tiers' evaluation, whose answer must not be looked up;
-# ADR 0148, E2). Policies only add, so the rule is in a policy of its own
-# that does not select such a pod.
+# for a pod labelled closed-to-world, which reaches only what
+# closed-among-themselves lets it. Policies only add, so the rule is in a
+# policy of its own that does not select such a pod.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
