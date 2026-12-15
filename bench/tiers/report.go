@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -61,6 +62,24 @@ type Row struct {
 	Why        string  `json:"why,omitempty"`
 	factor     Factor
 	arm        Arm
+}
+
+// MarshalJSON writes a cost that is not finite (no success, or a resample
+// with none) as null: JSON has no infinity.
+func (r Row) MarshalJSON() ([]byte, error) {
+	type plain Row
+	finite := func(x float64) *float64 {
+		if math.IsInf(x, 0) || math.IsNaN(x) {
+			return nil
+		}
+		return &x
+	}
+	return json.Marshal(struct {
+		plain
+		PerSuccess *float64 `json:"dollars_per_success"`
+		PerLo      *float64 `json:"dollars_per_success_lo"`
+		PerHi      *float64 `json:"dollars_per_success_hi"`
+	}{plain(r), finite(r.PerSuccess), finite(r.PerLo), finite(r.PerHi)})
 }
 
 // KindReport is one kind's rows and what the rule makes of them.

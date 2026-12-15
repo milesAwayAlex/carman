@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -195,5 +197,26 @@ func TestM8ReportPointsScreenAndOpenRuns(t *testing.T) {
 	}
 	if len(kr.Open) != 1 || !strings.Contains(kr.Open[0], "c11 by weak") || !strings.Contains(markdown([]KindReport{kr}), "not find closed") || kr.Decided || !strings.Contains(markdown([]KindReport{kr}), "Arm weak: a stand-in model") {
 		t.Errorf("open runs: %v, decided %v", kr.Open, kr.Decided)
+	}
+}
+
+// The report is written whole where an arm has no success, or a resample
+// of its cases has none.
+func TestM8ReportWritesNoFiniteCost(t *testing.T) {
+	var scores []Score
+	scores = append(scores, runs("check", "ref", 12, all, dollar, never)...)
+	scores = append(scores, runs("check", "none", 12, never, dollar, never)...)
+	scores = append(scores, runs("check", "two", 12, func(i int) bool { return i < 2 }, dollar, never)...)
+	krs := report(scores, reportConfig{Arms: []Arm{{Name: "ref", Reference: []string{"check"}}, {Name: "none"}, {Name: "two"}}, Seed: "s", Resamples: 2000})
+	if !math.IsInf(rowOf(krs[0], "two").PerHi, 1) {
+		t.Fatalf("no resample without a success: %+v", rowOf(krs[0], "two"))
+	}
+	path := filepath.Join(t.TempDir(), "report.json")
+	if err := writeJSON(path, krs); err != nil {
+		t.Fatalf("the report was not written: %v", err)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), `"dollars_per_success": null`) || strings.Count(string(b), `"dollars_per_success"`) != 3 {
+		t.Errorf("no finite cost written as: %s", b)
 	}
 }
