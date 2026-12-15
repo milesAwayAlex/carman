@@ -871,8 +871,9 @@ exec` in bypass against the stand-in):
    runs against bash (450,000 tests made of the pieces bash's reader
    tells apart, and 200,000 of `=~` against the test's own groups)
    find none that hides a command, where they found 915 in 150,000 and
-   1,150 in 200,000 on the readers before; that is what was tried, not
-   a proof, and the last of these fixes no review has seen.
+   1,150 in 200,000 on the readers before, and a sixth review, of the
+   last of these fixes alone, found nothing more; that is what was
+   tried, not a proof.
 4. *It fails closed where Codex lets it.* Codex's default is to let a
    call through when a hook fails; with `onFailure: block` on the hook
    (the image's hooks file) a hook that ends badly, is killed or runs
