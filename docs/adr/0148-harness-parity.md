@@ -504,7 +504,7 @@ the end of `codex exec`. What it settled on the way:
   marked delivered and handed to nobody, as on the first harness: a
   take that can be asked again is not built for either.
 - **Not yet, each its slice's:** the gate on background work at `Stop`
-  and compaction counted (B3b), the learned id (B3a), the rest of the
+  and compaction counted (B3b), the rest of the
   table at a terminal (C2). The hook takes a session for headless unless
   its start says otherwise (`DISPATCHER_SESSION_KIND`): it does not infer
   a terminal or a person's machine as the first harness's does, so a Codex
@@ -561,6 +561,60 @@ builds on it.
   the seam, busy and idle from the hooks as today.
 - **A routine as a session** (ADR 0103) and **registered commands** are
   the supervisor's own and need nothing.
+
+Slice B3a built the headless rows (start, resume, the stream, the learned
+id and its recovery, limits by their code, cut turns) and tried them on
+Codex 0.177.4 against the stand-in (recorded in
+`internal/harness/testdata`; `check-session-runner.sh`, Codex column).
+What it found and settled on the way:
+
+- **The forms.** `codex exec resume --json ... ID -` takes the prompt on
+  standard input and names the same thread in its first event; `resume`
+  takes `--json`, `--skip-git-repo-check`, the bypass, `-m` and `-c` as
+  `exec` does, but no `--cd` or `--sandbox` (the process's directory is
+  the session's). The effort is `-c model_reasoning_effort=E`.
+- **The conversation's file** is `CODEX_HOME/sessions/YYYY/MM/DD/
+  rollout-TIME-ID.jsonl` (the date the local clock's), its first line a
+  `session_meta` naming the id. `CODEX_HOME` of a task's session is on
+  its volume (`/session/codex`, given by the runner's Job; B3b carries it
+  through an archive and a hand-over). A Codex the session's commands
+  start keeps its conversations there too, so the id is found again as
+  the conversation that began first, by its first line; the window it
+  covers is a first turn's start to the report of the id, which is queued
+  as Codex names it, ahead of the turn's end.
+- **How a turn failed is not in the stream.** `turn.failed` carries the
+  error's words only; Codex's code is in the conversation's file, in the
+  turn's `task_complete` (`codex_error_info`): `usage_limit_exceeded` for
+  the plan's `usage_limit_reached`, `other` for a stream cut, and so on,
+  beside the standing Codex read last (`token_count`'s `rate_limits`),
+  whose window at 100% gives the reset. The supervisor reads both there.
+  Codex tries a cut stream five times itself before the turn fails.
+- **A cut turn's rule** (reversible). A task's session is woken again
+  after a failed turn by ADR 0140's tries (2, 8 and 32 minutes, then its
+  task escalated), as the first harness's failed turns there are; ADR
+  0080's minute that doubles, five times, is the standing session's
+  (C2). The cut is on record (`"cut": true` on the turn's
+  `lifecycle.session.idle`); a refusal for the plan's limit is on the
+  session's record (`turn_limited`, `turn_resets`) and holds the wake
+  until the reset where the standing named one. An answer such a turn
+  gives a message is its words, which the message layer reads as a limit
+  with no reset it can parse (ADR 0067's hour).
+- **The list.** A task's session stays on decision 1's list until B3b,
+  which gives what a session needs across a suspension. So that B3a's
+  check runs before then, a trial names the kinds of start it tries
+  anyway (`harness.trying` in its values, which the render and the
+  dispatcher pass, the dispatcher saying so at its start; reversible, and
+  gone with the list). It is the owner's definition like any value; it is
+  empty as shipped.
+- **Not built here:** a nested Codex's commands still speak as the
+  parent (decision 7): the learned id is now on the session's record,
+  which is where they could be told apart, and nothing tells them apart
+  yet. A routine's run as a session is B4's (`cmem routine`); a pod only
+  to compact, for a Codex session, ends with nothing done (B3b); a
+  person's terminal at the session is C3's. The supervisor wakes a
+  session by its own listening between turns, not by the hook's idle, so
+  a turn that goes on after a `Stop` that said idle (decision 7) misses
+  nothing.
 
 ### 9. What an agent may do
 
@@ -851,7 +905,8 @@ otherwise changes the slice, and this record if a decision rested on it.
 | A message delivered at `PostToolUse`, and at a blocked `Stop` headless; `SessionEnd` at the end of `codex exec`; a hook given Codex's environment, and `shell_environment_policy` keeping a variable from its commands | Seen (B2: `check-trial-messages.sh`, Codex column, against the stand-in) | |
 | `codex exec resume ID -` with the prompt on standard input; `turn.failed` for an error of the API and for the plan's limit, in words with no code; `turn.completed`'s use the conversation's whole; the conversation's file under `sessions/` by its id, with its directory, model and totals; a subagent's use in its own file | Seen (B4: the three checks above, Codex columns, against the stand-in) | |
 | `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B3b, C2 |
-| `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API; a way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3a, B3b, C3 |
+| `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API, its code and the limit's reset in the conversation's file and not the stream | Seen (B3a: `check-session-runner.sh`, Codex column, against the stand-in) | |
+| A way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3b, C3 |
 | The five conditions of decision 9's hook; `execpolicy` with approvals bypassed | Not known | B5 |
 | The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
 
