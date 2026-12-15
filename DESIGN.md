@@ -588,8 +588,8 @@ before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
-A design and a plan of slices; slices A1, A2 (the matrix's runner) and B1
-are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
+A design and a plan of slices; slices A1, A2 (the matrix's runner), B1
+and B2 are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
 hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
@@ -711,6 +711,30 @@ the first harness's, as before.
 pod against the stand-in: the managed hooks run with no trust asked, a
 skill is listed and its script run, the MCP server's tool is offered,
 both instruction files are sent; and in a job in auto Codex is refused.
+
+Built (slice B2): `dispatcher hook codex`, the dispatcher's hook on
+Codex, in the image's managed hooks beside the memory's: at
+`SessionStart` it registers the session and hands it what waits, at
+`UserPromptSubmit` it says the session is busy, after every tool call
+(`PostToolUse`, no matcher) it hands what came during the turn as added
+context, at `Stop` it hands what waits as a blocked `Stop`, whose reason
+Codex makes the next prompt of the same turn (and with nothing waiting
+the session is idle), and at `SessionEnd` the session has ended (idle,
+where a supervisor keeps its pod). Codex chooses its conversation's id,
+so a start names the dispatcher's session in `DISPATCHER_HOOK_SESSION`,
+which Codex hands its hooks and, by the managed
+`shell_environment_policy`, not its commands; a Codex one of them starts
+(its parent's `CODEX_THREAD_ID`, not its own) is a session of its own.
+A start that names none is a session under Codex's id, which its
+commands read from `CODEX_THREAD_ID`. A subagent's tool call is handed
+nothing. What the hook adds is never cut (`additionalContextLimit: 0`),
+but for a blocked `Stop`'s reason past about 2,500 tokens, which Codex
+gives as its head and tail and a file with the whole. The gate on
+background work, compaction counted and a session at a terminal are
+later slices'. `scripts/check-trial-messages.sh CONTEXT` with
+`HARNESS=codex` tries it in a trial: a turn against the stand-in in
+which a message sent during it and one waiting at its end are both in
+the conversation Codex kept; its part for message runs is B4's.
 
 ### Triggers (ADR 0063, proposed)
 

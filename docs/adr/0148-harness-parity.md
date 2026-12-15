@@ -391,6 +391,37 @@ failed request are from Codex's source and are tried first in slice B2
 environment its start gives it, not from Codex's id; decision 8 adds
 the learned id to the record.
 
+Slice B2 built the headless rows (register, busy, the two deliveries,
+idle, the end) and tried them on Codex 0.177.4 against the stand-in
+(`check-trial-messages.sh`, Codex column): a message handed at
+`PostToolUse` is in the conversation as a developer message, and one
+handed by a blocked `Stop` as a user message of the same turn (Codex
+escapes its markup there: the model reads `&lt;message ...&gt;`); `Stop`
+is called again after it with `stop_hook_active`; `SessionEnd` runs at
+the end of `codex exec`. What it settled on the way:
+
+- **The session's name.** The start names it in
+  `DISPATCHER_HOOK_SESSION` (beside `DISPATCHER_SESSION`, which its
+  commands read). Codex hands a hook its own environment whole, and the
+  image's managed settings keep that name out of the commands Codex runs
+  (`shell_environment_policy`); a Codex started by one of them, which has
+  its parent's `CODEX_THREAD_ID` and not its own, is registered under its
+  own id. So a nested Codex never takes its parent's messages, as a nested
+  first harness never did. A start that names none is a session under
+  Codex's own id, as the first harness's own id is, and its commands find
+  it in `CODEX_THREAD_ID`. Reversible: the variable is the hook's and the
+  starts' (B3a, B4) alone.
+- **A subagent's tool call** (Codex's own agents, `agent_id` on
+  `PostToolUse`) is handed nothing: its conversation is not the session's.
+- **Long messages.** What the hook adds at `SessionStart`,
+  `UserPromptSubmit` and `PostToolUse` is not cut
+  (`additionalContextLimit: 0`). A blocked `Stop`'s reason has no such
+  setting: past about 2,500 tokens Codex gives the model its head and tail
+  and the path of a file with the whole, which the session can read.
+- **Not yet, each its slice's:** the gate on background work at `Stop`
+  and compaction counted (B3b), the learned id (B3a), the rest of the
+  table at a terminal (C2).
+
 The gate's knowledge of what still runs (the harness's shells by a path
 of its home, its subagents by records of its conversation) is the
 seam's, written for Codex from what its release does; where Codex has no
@@ -681,7 +712,8 @@ otherwise changes the slice, and this record if a decision rested on it.
 | The standing headers' window minutes and resets; whether output counts reasoning; the `session-id` header; the shape of a refusal Codex takes as final; `usage_limit_reached` as the plan's refusal; a setting that skips the WebSocket under a plan's sign-in | Source | A5 |
 | `additionalContext` taken on the events after `SessionStart`; a blocked `Stop` made a new prompt, headless too; Codex's cut of long context turned off for a hook | Source | A6 |
 | Managed hooks run with no trust asked (from `/etc/codex/hooks.json`, the system layer's; `managed_config.toml` above `-c` and a home's settings); skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; `allow_local = false` in `/etc/codex/requirements.toml` refusing every session, bypass included | Seen (B1: `scripts/check-codex-config.sh`, against the stand-in) | |
-| A message delivered at `PostToolUse`; `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B2, B3b, C2 |
+| A message delivered at `PostToolUse`, and at a blocked `Stop` headless; `SessionEnd` at the end of `codex exec`; a hook given Codex's environment, and `shell_environment_policy` keeping a variable from its commands | Seen (B2: `check-trial-messages.sh`, Codex column, against the stand-in) | |
+| `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B3b, C2 |
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API; a way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3a, B3b, C3 |
 | The five conditions of decision 9's hook; `execpolicy` with approvals bypassed | Not known | B5 |
 | The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
