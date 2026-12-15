@@ -123,6 +123,10 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s (not part of the score)", s.Case, s.Arm, strings.Join(s.Disagreements, "; ")))
 			}
 		}
+		// A run that may have read the world decides nothing.
+		if len(kr.Open) > 0 {
+			kr.Decided = false
+		}
 		if kr.Reference == "" {
 			kr.Verdict = "no reference arm for this kind: nothing is compared"
 			out = append(out, kr)
@@ -395,8 +399,14 @@ func markdown(krs []KindReport) string {
 	b.WriteString("# Which model and effort a tier gets (ADR 0148, E2)\n\n")
 	b.WriteString("Success is the case's own check (and both judges where one is judged); the difference is the arm's minus the reference's, paired by case, with a 90% interval from resampling the cases. Dollars are list-price dollars for a successful task. A run stopped by the plan's limit is neither: it was run again after the reset.\n")
 	for _, kr := range krs {
-		fmt.Fprintf(&b, "\n## %s\n\nReference: %s. Margin: %.0f points. %s\n\n", kr.Kind, or(kr.Reference, "none"), kr.Margin,
-			map[bool]string{true: "The rule decides.", false: "Too few cases for the rule to decide: reported with a recommendation."}[kr.Decided])
+		how := "The rule decides."
+		switch {
+		case len(kr.Open) > 0:
+			how = "Runs a probe did not find closed (below): reported with a recommendation, not decided."
+		case !kr.Decided:
+			how = "Too few cases for the rule to decide: reported with a recommendation."
+		}
+		fmt.Fprintf(&b, "\n## %s\n\nReference: %s. Margin: %.0f points. %s\n\n", kr.Kind, or(kr.Reference, "none"), kr.Margin, how)
 		b.WriteString("| Arm | Runs | Cases | Success | Difference (90%) | $ a success (90%) | Points | Median wall | Done on a failed check | Eligible |\n|---|---|---|---|---|---|---|---|---|---|\n")
 		for _, r := range kr.Rows {
 			diff := "reference"

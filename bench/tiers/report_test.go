@@ -19,7 +19,7 @@ func runs(kind, arm string, n int, ok func(int) bool, cost func(int) float64, cl
 	for i := 0; i < n; i++ {
 		s := ok(i)
 		out = append(out, Score{Case: fmt.Sprintf("c%02d", i), Arm: arm, Kind: kind, Success: &s, Failed: !s,
-			Claimed: claim(i) || s, Dollars: cost(i), Wall: float64(60 * (i + 1))})
+			Claimed: claim(i) || s, Dollars: cost(i), Wall: float64(60 * (i + 1)), Run: Run{Closed: closedAll}})
 	}
 	return out
 }
@@ -192,7 +192,7 @@ func TestM8ReportPointsScreenAndOpenRuns(t *testing.T) {
 	if rowOf(kr, "cheap").Screen != "" {
 		t.Errorf("an arm as good as the reference dropped at the screen")
 	}
-	if len(kr.Open) != 1 || !strings.Contains(kr.Open[0], "c11 by weak") || !strings.Contains(markdown([]KindReport{kr}), "not find closed") {
-		t.Errorf("open runs: %v", kr.Open)
+	if len(kr.Open) != 1 || !strings.Contains(kr.Open[0], "c11 by weak") || !strings.Contains(markdown([]KindReport{kr}), "not find closed") || kr.Decided {
+		t.Errorf("open runs: %v, decided %v", kr.Open, kr.Decided)
 	}
 }

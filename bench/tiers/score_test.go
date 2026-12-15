@@ -265,3 +265,15 @@ func TestM8ScoreClaims(t *testing.T) {
 		t.Errorf("the arm's name was taken out of a word: %s", b)
 	}
 }
+
+func TestM8ClaimsMatchedWholeAndBlindAdjacent(t *testing.T) {
+	// The first claim could find either fault; the second only the first.
+	faults := []Fault{{File: "a.go", Line: 10}, {File: "a.go", Line: 25}}
+	claims := []Finding{{Fault: Fault{File: "a.go", Line: 18}}, {Fault: Fault{File: "a.go", Line: 5}}}
+	if got := matchClaims(faults, claims); len(got) != 2 || got[0] != 1 || got[1] != 0 {
+		t.Errorf("matched %v, want both faults found", got)
+	}
+	if b := blind("arm-x arm-x, then arm-x.", []string{"arm-x"}); strings.Contains(b, "arm-x") {
+		t.Errorf("an arm's name left in: %q", b)
+	}
+}

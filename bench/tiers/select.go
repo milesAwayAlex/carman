@@ -541,7 +541,7 @@ func changedBy(repo *Repo, from, to, path string, lo, hi int) string {
 // whole number, anything else in any case.
 func containsKey(text, key string) bool {
 	if reNumber.MatchString(key) && reNumber.FindString(key) == key {
-		return regexp.MustCompile(`(?:^|[^\w.])` + regexp.QuoteMeta(key) + `(?:$|[^\w.]|\.(?:\D|$))`).MatchString(text)
+		return regexp.MustCompile(`(?:^|[^\w.,])` + regexp.QuoteMeta(key) + `(?:$|[^\w.,]|[.,](?:\D|$))`).MatchString(text)
 	}
 	return strings.Contains(strings.ToLower(text), strings.ToLower(key))
 }

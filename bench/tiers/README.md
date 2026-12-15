@@ -157,3 +157,32 @@ eligible arm has a factor of medium or high confidence), arms whose
 cost intervals overlap tied, the tie to the lower effort and then the
 smaller model (`size` in the arms file). Check and scoped are decided;
 work and hard get the same numbers as a recommendation.
+
+## Left as they are, and why
+
+- **The check is still the run's code.** Its entry (`scripts/test.sh`
+  or the `Makefile`) is the reference's, but what that runs (a script it
+  sources, the Go packages and their tests) is the run's. Hence: run
+  `tiers score` in a place of its own. `tiers score` needs the
+  reference repository's clone (`--repo`) for every `tests` case. Go's
+  caches are the scorer's (`go env`), so a check builds offline where
+  the scorer has built the repository before.
+- **The probe runs from the trial's mirror pod**, which carries the same
+  label as the session pods (`closed-to-world`, from `TRIAL_CLOSED`); it
+  tries the code host and one address by number over IPv4. The
+  namespace's DNS stays reachable.
+- **The Go module cache is the runner's**, kept between cases, so a
+  case's module proxy may serve versions another case's commit needed:
+  dependencies' released versions, not anything of the case's own
+  repository.
+- **Pushes**: the mirror's stand-in reads a request by its length, so the
+  agents' git is given `http.postBuffer` of 500 MiB, which keeps a push
+  from being sent in chunks.
+- **What a run leaves** (its conversations, its mirror) is copied
+  without a bound on size.
+- **A case's kind is the tier asked**, as ADR 0106 sorts the work: a
+  check-tier build is a check case.
+- **A judge is a command line split at spaces**: give a script where it
+  needs quoted arguments.
+- **The report decides on the scores it is given**: give it the
+  confirmation stage's runs alone when deciding.
