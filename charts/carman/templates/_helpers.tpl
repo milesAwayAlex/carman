@@ -648,7 +648,7 @@ Empty where none is listed. */ -}}
 {{- /* The platform's own commands and what they run by, which a tool's
 wrapper first on PATH would take the place of (internal/toolcache's
 Reserved). */ -}}
-{{- $reserved := list "agent-attach" "agent-definition" "agent-env" "agent-open" "agent-resume" "agent-session" "agent-share" "agent-tool" "agent-view" "agent-wake" "backup-state" "bash" "child-harness" "claude" "cmem" "dispatcher" "env" "node" "notify-owner" "oauth-credential" "renew-credential" "run-routine" "session-tier" "sh" "usage-reading" "warm-harness" }}
+{{- $reserved := list "agent-attach" "agent-definition" "agent-env" "agent-open" "agent-resume" "agent-session" "agent-share" "agent-tool" "agent-view" "agent-wake" "backup-state" "bash" "child-harness" "claude" "cmem" "codex" "codex-check" "codex-credential" "codex-fetch" "dispatcher" "env" "node" "notify-owner" "oauth-credential" "renew-credential" "run-routine" "session-tier" "sh" "usage-reading" "warm-harness" }}
 {{- $names := list }}
 {{- if and .Values.toolCache.tools (not (and (kindIs "float64" .Values.toolCache.stageMiB) (ge (int .Values.toolCache.stageMiB) 64))) }}{{ fail "toolCache.stageMiB is the job's scratch for downloads in MiB, a whole number from 64" }}{{ end }}
 {{- range $i, $t := .Values.toolCache.tools }}

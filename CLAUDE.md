@@ -618,9 +618,9 @@ Built so far:
   its comparison with the backend `not yet` until the meter knows the
   second provider (A5).
 
-- Codex under a ChatGPT plan, in a trial only (ADR 0147,
+- Codex under a ChatGPT plan, in a trial (ADR 0147,
   proposed): `TRIAL_CODEX=1` with `TRIAL_PROXY=1` lays one pinned release of
-  the Codex CLI (`deploy/codex-trial/release`, held to its digests: the
+  the Codex CLI (`deploy/agent/codex-release`, held to its digests: the
   binary, its host for the model's commands and its `bwrap`) over the
   trial's agent image; the trial's proxy holds a person's sign-in (a secret
   that person made, mounted only by the renewal `codex-credential`, the one
@@ -628,11 +628,20 @@ Built so far:
   and record a host the meter does not know (closed but for the paths
   named; the counted ones draw on a bucket filled again over a period, an
   upgrade to a WebSocket there is refused, so Codex falls back to HTTP; the
-  answer's headers and the use in its stream on each line of the log). `scripts/check-codex.sh CONTEXT` runs a `codex exec` turn
-  with memory by `AGENTS.md` and one with today's two hooks, and is skipped
-  where no sign-in is; `scripts/check-codex-credential.sh` tries the renewal
-  against a stand-in, with no cluster. Nothing of it is on in an
-  installation.
+  answer's headers and the use in its stream on each line of the log); a job of
+  the trial (`deploy/codex-trial`) runs a `codex exec` turn with memory by
+  `AGENTS.md` and one with today's two hooks.
+  In an installation (ADR 0148, slice A3): `egress.codex` gives its proxy
+  that renewal (the sign-in's secret in its container alone, a renewal's
+  `seed`), the token and the account's id on the plan's host, and the host
+  watched until the meter knows it, closed to what names the person (the
+  account's settings answered by the proxy, `answered`; the plan's usage
+  refused; the plan's kind taken off, `strip`); a pod holds the image's
+  placeholder and fetches the pinned release (`codex-fetch`); `codex-check`
+  on a schedule is the alarm, and `scripts/check-codex.sh CONTEXT` runs it
+  against the installation with the proxy's side;
+  `scripts/check-codex-credential.sh` and `scripts/check-codex-pod.sh` try
+  the renewal and the alarm against stand-ins, with no cluster.
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again
