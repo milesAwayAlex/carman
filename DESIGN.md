@@ -588,8 +588,8 @@ before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
-A design and a plan of slices; slices A1, A2 (the matrix's runner), B1
-and B2 are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
+A design and a plan of slices; slices A1, A2 (the matrix's runner), B1,
+B2 and B3a are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
 hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
@@ -728,7 +728,9 @@ which Codex hands its hooks and, by the managed
 `shell_environment_policy`, not its commands; the hook of a Codex one of
 them starts (its parent's `CODEX_THREAD_ID`, not its own) registers a
 session of its own, though its commands still speak as the parent's
-session (`DISPATCHER_SESSION`), until the learned id (B3a).
+session (`DISPATCHER_SESSION`; B3a keeps the learned id on the session's
+record, which is where the two can be told apart, and does not yet tell
+them apart).
 A start that names none is a session under Codex's id, which its
 commands read from `CODEX_THREAD_ID`. Codex's own subagents (their
 prompts and tool calls) are handed nothing. What the hook adds is never
@@ -742,6 +744,47 @@ later slices'. `scripts/check-trial-messages.sh CONTEXT` with
 `HARNESS=codex` tries it in a trial: a turn against the stand-in in
 which a message sent during it and one waiting at its end are both in
 the conversation Codex kept; its part for message runs is B4's.
+
+Built (slice B3a): a task's session on a Codex tier, headless, in the
+supervisor (`internal/harness/session.go`, the seam's file for it). Each
+turn is `codex exec --json` (a first turn) or `codex exec resume --json
+ID` (a later one), the prompt on standard input, in bypass where decision
+9 lets the entry's pods run Codex at all (`harness.SessionMode`: bypass,
+or auto with the session's tier released; under a deny rule, restricted,
+in auto not released or a mode that asks a person, the pod runs no turn
+and says why). Codex chooses its conversation's id and names it in the
+stream's first event: the supervisor reads the stream as it comes and
+reports the id at once, and the session's record keeps it
+(`conversation`, `lifecycle.session.conversation`), once and never
+another; each later pod is given it and resumes it. Whether a turn
+resumes is whether the record has that id, not whether a file exists. A
+pod that ended before the id was kept finds it again under the session's
+`CODEX_HOME`, which the runner puts on the session's volume
+(`/session/codex`): the conversation file that began first, as its own
+first line names it (a Codex the session's commands started begins its
+own later). A turn that failed (`turn.failed`) says how by Codex's code
+in the conversation's file, not by its words: refused for the plan's
+usage limit (`usage_limit_exceeded`), with the reset of the window the
+standing it last read shows full, which Revive holds the wake until
+(`turn_limited`, `turn_resets`); any other is an error of the model's
+API, a cut turn, on record as `"cut": true` and woken again as every
+failed turn of a lifecycle session is (ADR 0140's tries). The session
+is named to the dispatcher's hook and its commands in Codex's process
+alone. Not yet, each its slice's: the gate on background work and
+compaction counted, a pod only to compact (none for a Codex session:
+its pod ends), `CODEX_HOME` through an archive's reduction and a
+hand-over (B3b); a routine's run as a session (B4); a person's terminal
+at the session (C3). Until B3b the list still refuses a task's session
+on Codex; a trial tries it before then with `harness.trying` in its
+values, the kinds of start of the list it starts anyway (the render and
+the dispatcher skip those rows, the dispatcher says so at its start).
+`scripts/check-session-runner.sh CONTEXT` with `HARNESS=codex` tries it
+in a trial, Codex asking the stand-in through the trial's proxy and
+meter (slice A5): the id learned and kept, a registered command whose
+exit wakes the session in its pod and resumes the conversation, a new
+pod that resumes it by the id kept and answers, and a turn whose every
+answer the stand-in cuts recorded as cut and woken again; its part on a
+background process is B3b's.
 
 ### Triggers (ADR 0063, proposed)
 
