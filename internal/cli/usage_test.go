@@ -793,7 +793,8 @@ func TestM8ARoutineOnCodexInASessionIsTheSessionsConversation(t *testing.T) {
 	env["CMEM_ROUTINE_TOOLS"], env["AGENT_EFFECTIVE_MODE"], env["CODEX_HOME"] = "all", "bypassPermissions", home
 	env["CMEM_ROUTINE_SESSION"], env["CMEM_ROUTINE_SESSION_HARNESS"] = session, "codex"
 	env["CMEM_ROUTINE_REPORT"] = filepath.Join(dir, "report.md")
-	t.Setenv(harness.TryingEnv, string(harness.TaskSession))
+	// The session's supervisor says its harness, which the dispatcher let
+	// it start on: the list is not asked again in its pod.
 	out := dreamer.ok("", "routine", "--models", "work-codex,hard-codex", file)
 	args, _ := os.ReadFile(filepath.Join(codex, "args"))
 	lines := strings.Split(strings.TrimSpace(string(args)), "\n")
@@ -813,6 +814,17 @@ func TestM8ARoutineOnCodexInASessionIsTheSessionsConversation(t *testing.T) {
 		t.Errorf("the hook was not told the session: %s", seen)
 	}
 	expectContains(t, out, "The attempt's conversation "+thread+" is the session's", "Done in 2 attempt(s)")
+
+	// Where the supervisor does not say the session's harness, the list
+	// is asked (task-session not built yet, outside a trial).
+	delete(env, "CMEM_ROUTINE_SESSION_HARNESS")
+	os.Remove(filepath.Join(codex, "calls"))
+	if _, stderr, code := dreamer.run("", "routine", "--models", "work-codex", file); code == 0 || !strings.Contains(stderr, "not built") {
+		if harness.Refused(harness.Codex, harness.TaskSession) != nil {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+	}
+	env["CMEM_ROUTINE_SESSION_HARNESS"] = "codex"
 
 	// A rung on another harness than the session's: refused, no attempt.
 	os.Remove(filepath.Join(codex, "calls"))

@@ -313,9 +313,10 @@ func (c *command) rungs(models string, given bool) ([]rung, error) {
 // is on a harness a run, a restricted one, or a run in its pod's mode,
 // is not built on yet (ADR 0148, decisions 1, 9 and 11), or the run is a
 // session's (CMEM_ROUTINE_SESSION) on a harness whose sessions of tasks
-// are not built (its tier, TASK_TIER, or a rung's), or a rung is on
-// another harness than the session's (CMEM_ROUTINE_SESSION_HARNESS, its
-// supervisor's word). Every rung is asked
+// are not built (its tier, TASK_TIER, or a rung's) where its supervisor
+// does not say the session's harness, or a rung is on another harness
+// than the session's (CMEM_ROUTINE_SESSION_HARNESS, its supervisor's
+// word, the session having been let start on it). Every rung is asked
 // before any attempt starts: nothing falls back to the first harness
 // silently, and no rung is skipped for its harness.
 func (c *command) harnessRefused(ladder []rung) error {
@@ -324,7 +325,15 @@ func (c *command) harnessRefused(ladder []rung) error {
 		return fmt.Errorf("AGENT_TIERS: %v; no run starts while the tiers cannot be read", err)
 	}
 	session := c.getenv("CMEM_ROUTINE_SESSION") != ""
-	if t := c.getenv("TASK_TIER"); t != "" && session {
+	// A session whose supervisor says its harness was let start on it by
+	// the dispatcher, which holds the list (and a trial's harness.trying):
+	// its rungs are on that harness alone (below), and the list is not
+	// asked again here, in a pod that is not told what a trial tries.
+	sessionHarness := ""
+	if session {
+		sessionHarness = c.getenv("CMEM_ROUTINE_SESSION_HARNESS")
+	}
+	if t := c.getenv("TASK_TIER"); t != "" && session && sessionHarness == "" {
 		if err := harness.Refused(set.Harness(t), harness.TaskSession); err != nil {
 			return err
 		}
@@ -343,7 +352,7 @@ func (c *command) harnessRefused(ladder []rung) error {
 			pod.Effective = harness.Bypass
 		}
 	}
-	if h := c.getenv("CMEM_ROUTINE_SESSION_HARNESS"); h != "" && session {
+	if h := sessionHarness; h != "" {
 		// A routine run as a session's first turn is the session's one
 		// conversation, on the session's harness (its supervisor says
 		// which): a rung on another would begin a conversation the session
@@ -358,7 +367,7 @@ func (c *command) harnessRefused(ladder []rung) error {
 		if r.kind == harness.Claude {
 			continue
 		}
-		if session {
+		if session && sessionHarness == "" {
 			if err := harness.Refused(r.kind, harness.TaskSession); err != nil {
 				return fmt.Errorf("%s: %w", r.name, err)
 			}

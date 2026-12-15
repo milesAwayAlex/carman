@@ -16,6 +16,12 @@
 # runs consolidate and then distill, each a task and session of its own,
 # and is done.
 #
+# With HARNESS=codex (ADR 0148, slice B3b): the agent on a Codex tier of
+# the trial (harness.trying lets a task's session start on Codex before
+# the list does), its routine's run (cmem routine on Codex) beginning the
+# conversation the session keeps: on its record after the run, and the
+# follow-up's turn resuming it. Not yet: the dreamer's part (C7).
+#
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-session-schedule.sh CONTEXT [--keep]
 #
 # IMAGE is an agent image with the harness. The trial is taken down at the
@@ -23,9 +29,7 @@
 # volumes are made elsewhere and makes each volume the dispatcher names.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'a scheduled routine as a session (B3a; its runs are B4'\''s)' \
-    'the dreamer'\''s part (C7)'
+harness_side claude codex
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-schedule: $*" >&2; exit 1; }
@@ -58,6 +62,10 @@ EOF
 
 # Every other minute for the agent, every third for the dreamer: a tick
 # comes soon after the trial is up; later ticks are runs of their own.
+# On Codex the agent's tier is the trial's Codex tier, of the stand-in's
+# model, and the dreamer is not started (its part is C7's).
+models=claude-haiku-5-5 dreamer_suspend=false
+[ "$HARNESS" != codex ] || models=work-codex dreamer_suspend=true
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
 agents:
@@ -68,12 +76,12 @@ agents:
     routines: [trial-tick]
     taskBudget: 400000
     tools: all
-    models: [claude-haiku-5-5]
+    models: [$models]
     deadlineSeconds: 900
 dreamer:
   lifecycle: sessions
   dispatched: true
-  suspend: false
+  suspend: $dreamer_suspend
   schedule: "*/3 * * * *"
   models: [claude-haiku-5-5]
   deadlineSeconds: 900
@@ -85,6 +93,14 @@ sessions:
     limits: {memory: 1Gi}
   maxRunning: 4
 EOF
+if [ "$HARNESS" = codex ]; then
+    cat >> "$work/values.yaml" <<EOF
+tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+harness:
+  trying: [task-session]
+EOF
+fi
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_DEFINITION="$work/definition" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward=""
 finish() {
@@ -184,6 +200,15 @@ step "the tick $tick is done"
 # 3. The run's record names the routine and the session.
 usage="$(await 60 run.usage '"routine":"trial-tick"' "\"session\":\"$session\"")"
 step "run.usage names the routine and the session: $(cut -c1-200 <<<"$usage")"
+if [ "$HARNESS" = codex ]; then
+    grep -qF '"harness":"codex"' <<<"$usage" || die "the routine's run was not on Codex: $usage"
+    # The conversation the routine's run began is the session's, on its
+    # record before the follow-up (ADR 0148, decision 8).
+    learned="$(await 60 lifecycle.session.conversation "$session")"
+    conversation="$(sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' <<<"$learned")"
+    [ -n "$conversation" ] && [ "$conversation" != "$session" ] || die "no conversation of Codex's own on the session's record: $learned"
+    step "the routine's run on Codex began the conversation $conversation, kept on the session's record"
+fi
 
 # 4. A message from the owner afterwards is a turn of the same session.
 followup="$(printf '%s\n' 'set -e' 'grep -q "^routine" /session/work/mark' \
@@ -197,6 +222,15 @@ await 300 lifecycle.task.followup.ended "$task" >/dev/null
 shown="$(task_json "$task")"
 [ "$(field "$shown" state)" = done ] || die "the routine's task is not done after the follow-up: $shown"
 step "a message to the session afterwards was a follow-up (ADR 0101): its conversation resumed on its volume, answered, the task still done"
+if [ "$HARNESS" = codex ]; then
+    n="$(events lifecycle.session.conversation | grep -cF "$session" || true)"
+    [ "$n" = 1 ] || die "the session's conversation was kept $n times: $(events lifecycle.session.conversation | grep -F "$session")"
+    harness_part 'a scheduled routine as a session (B3b)' pass
+    harness_part 'the dreamer'\''s part (C7)' 'not yet'
+    echo "check-session-schedule: a scheduled routine runs as a session on Codex, in the trial $name"
+    harness_end
+    exit 0
+fi
 
 # 5. The dreamer's tick: consolidate, then distill, each a task and session.
 dc="$(await 420 lifecycle.task.created '"routine":"consolidate"')"
