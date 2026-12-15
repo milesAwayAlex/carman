@@ -390,14 +390,25 @@ containers:
         mountPath: /etc/claude-code
         readOnly: true
       {{- end }}
-      {{- if include "agent.codexRefused" (dict "root" $root "agent" .) }}
-      # Nor Codex, which runs only in bypass in a pod (ADR 0148, decision
-      # 9): it starts no session here.
+      {{- with include "agent.codexRequirements" (dict "root" $root "agent" .) }}
+      # Codex's requirements for this entry, root's, over the image's (ADR
+      # 0148, decision 9): no session of Codex's at all where it would run
+      # outside the entry's mode; under a deny rule, what no hook sees
+      # switched off.
       - name: codex-requirements
         mountPath: /etc/codex/requirements.toml
-        subPath: requirements.toml
+        subPath: {{ . }}
         readOnly: true
       {{- end }}
+      # The entry's deny rules as Codex's managed hook reads them (slice
+      # B5): root's, read-only, on no volume of the session; the hook
+      # refuses every call where the file is not there. A job of the
+      # platform's own (the notice, the usage reading: dispatched.yaml) is
+      # no entry's and has the installation's.
+      - name: codex-permit
+        mountPath: /etc/codex/permit.json
+        subPath: {{ if hasKey . "cronjob" }}_platform{{ else }}{{ .name }}{{ end }}.json
+        readOnly: true
       {{- if not .interactive }}
       - name: work
         mountPath: /work
@@ -500,11 +511,14 @@ volumes:
     configMap:
       name: agent-managed-settings
   {{- end }}
-  {{- if include "agent.codexRefused" (dict "root" $root "agent" .) }}
+  {{- if include "agent.codexRequirements" (dict "root" $root "agent" .) }}
   - name: codex-requirements
     configMap:
       name: agent-codex-requirements
   {{- end }}
+  - name: codex-permit
+    configMap:
+      name: agent-codex-permit
   {{- if not .interactive }}
   {{- $limits := $root.Values.agent.emptyDirLimits | default dict }}
   {{- range $k, $v := $limits }}{{ if and $v (not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString $v))) }}{{ fail (printf "agent.emptyDirLimits.%s: %q is not a size (12Gi)" $k (toString $v)) }}{{ end }}{{ end }}
@@ -707,22 +721,56 @@ data:
   managed-settings.json: |
     {"permissions": {"disableBypassPermissionsMode": "disable"}}
 {{- end }}
-{{- $codexRefused := false }}
-{{- range .Values.agents }}{{ if include "agent.codexRefused" (dict "root" $ "agent" .) }}{{ $codexRefused = true }}{{ end }}{{ end }}
-{{- if $codexRefused }}
+{{- $codexReqs := dict }}
+{{- range .Values.agents }}{{ with include "agent.codexRequirements" (dict "root" $ "agent" .) }}{{ $_ := set $codexReqs . true }}{{ end }}{{ end }}
+{{- if $codexReqs }}
 ---
-# Codex's requirements for the pods of an entry whose effective mode is not
-# bypass, that has a free shell and releases no tier (ADR 0148, decision 9):
-# Codex, which runs only in bypass in a pod, starts no session there.
+# Codex's requirements for the pods of an entry, over the image's (ADR
+# 0148, decision 9), each mounted by the entries it is for
+# (agent.codexRequirements).
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: agent-codex-requirements
   namespace: {{ .Release.Namespace }}
 data:
-  requirements.toml: |
+  {{- if hasKey $codexReqs "_refused.toml" }}
+  _refused.toml: |
     # Laid by the chart (ADR 0148, decision 9): no session of Codex's here.
+    # The entry's effective mode is not bypass, it has a free shell and
+    # releases no tier, and Codex runs only in bypass in a pod.
     allow_local = false
+
+    [features]
+    hooks = true
+  {{- end }}
+  {{- range .Values.agents }}
+  {{- if eq (include "agent.codexRequirements" (dict "root" $ "agent" .)) (printf "%s.toml" .name) }}
+  {{ .name }}.toml: |
+{{ include "agent.codexHeld" (dict "root" $ "agent" .) | indent 4 }}
+  {{- end }}
+  {{- end }}
+{{- end }}
+{{- if or .Values.agents .Values.dispatcher.enabled }}
+---
+# Each entry's deny rules as Codex's managed hook reads them (ADR 0148,
+# decision 9, slice B5; agent.denyRules): the rules the first harness is
+# given, here in a file that is root's in the pod. _platform.json is the
+# installation's alone, for the platform's own jobs (dispatched.yaml),
+# which are no entry's; no entry's name begins so.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-codex-permit
+  namespace: {{ .Release.Namespace }}
+data:
+  {{- $r := include "agent.denyRules" (dict "root" $ "agent" dict) | fromJson }}
+  _platform.json: {{ dict "deniedTools" $r.deniedTools "deny" $r.deny | toJson | quote }}
+  {{- range .Values.agents }}
+  {{- if hasPrefix "_" (toString .name) }}{{ fail (printf "agents: %q: an agent's name does not begin with _ (the chart's own keys do)" (toString .name)) }}{{ end }}
+  {{- $r := include "agent.denyRules" (dict "root" $ "agent" .) | fromJson }}
+  {{ .name }}.json: {{ dict "deniedTools" $r.deniedTools "deny" $r.deny | toJson | quote }}
+  {{- end }}
 {{- end }}
 ---
 # What agent pods are to the cluster: nothing. The account exists so that a

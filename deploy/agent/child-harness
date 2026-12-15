@@ -60,6 +60,11 @@ if [ "$kind" = codex ]; then
     mkdir -p "$CODEX_HOME" &&
         dispatcher harness codex-home --home "$CODEX_HOME" --mcp "${CMEM_ROUTINE_MCP_CONFIG:-/etc/agent/mcp/mcp.json}" >/dev/null ||
         { echo "child-harness: Codex's home $CODEX_HOME could not be laid out" >&2; exit 1; }
+    # Codex runs its hooks through a shell with this environment: what
+    # that shell or its loader would read first is not passed on, so that
+    # the platform's own start never silences the managed hook (ADR 0148,
+    # decision 9, "The limit, seen").
+    unset BASH_ENV ENV LD_PRELOAD LD_AUDIT
     exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m "$model" \
         ${effort:+-c "model_reasoning_effort=\"$effort\""} "$@" -- "$prompt"
 fi

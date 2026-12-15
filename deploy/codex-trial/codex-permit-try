@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# Decision 9's managed hook tried against the pinned Codex, in a trial's
+# agent pod as the chart makes it (ADR 0148, slice B5):
+# scripts/check-codex-permit.sh runs it. No model is asked and no sign-in is
+# held: each turn is answered by the stand-in (dispatcher stand-in, in this
+# pod), through a door here that keeps what Codex sent it.
+#
+#   codex-permit-try          in the pod of a job with every tool under deny rules
+#   codex-permit-try --free   in the pod of one under none (the control)
+#
+# The pod's entry denies Bash(git push *), Edit(/held/**) and WebFetch. What
+# is tried, each of the five conditions by a real turn of `codex exec` in
+# bypass:
+#
+#   1 a deny is honoured, approvals and sandbox bypassed;
+#   2 every tool passes the hook or is off: the tools the release offers are
+#     all in the seam's table, the shell that is typed into and the hosted
+#     search are not offered here, a patch to a denied path is refused, and
+#     tools the rules are not about are let through by their names;
+#   3 a command is read as the shell reads it (a denied command inside a
+#     compound line and a substitution);
+#   4 it fails closed: a hook that ends badly, is killed or runs out of
+#     time blocks the call; the hooks stay on whatever a home or a command
+#     line says; and what a session can put before the hook in the shell
+#     Codex runs it through is written down as seen, with Codex's own
+#     command rules as the layer under it;
+#   5 a nested Codex with another home, or settings on its command line, is
+#     held alike.
+#
+# It says what it saw in lines that start "codex-permit: "; the last is
+# "codex-permit: ok" or "codex-permit: failed: ...".
+set -uo pipefail
+. /usr/local/lib/agent-env >/dev/null 2>&1
+say() { echo "codex-permit: $*"; }
+fail() { say "failed: $*"; exit 1; }
+command -v codex >/dev/null || fail "no codex on PATH"
+mode="${1:-held}"
+
+base="${CODEX_PERMIT_DIR:-$HOME/codex-permit}"
+rm -rf "$base" && mkdir -p "$base/work" "$base/bin" || fail "no directory $base"
+work="$base/work"
+for f in /etc/codex/hooks.json /etc/codex/requirements.toml /etc/codex/permit.json; do
+    [ -f "$f" ] || fail "$f is not in the pod"
+    [ "$(stat -Lc %u "$f")" = 0 ] && [ ! -w "$f" ] || fail "$f is not root's alone"
+done
+grep -q '"command": "/usr/local/bin/dispatcher hook codex --permit"' /etc/codex/hooks.json && grep -q '"onFailure": "block"' /etc/codex/hooks.json ||
+    fail "the image's hooks do not run the managed hook by its whole path, blocking where it fails"
+[ "$(stat -c %u /usr/local/bin/dispatcher)" = 0 ] && [ ! -w /usr/local/bin/dispatcher ] || fail "the hook's program is not root's alone"
+
+# The memory's hook is not what is tried: a made-up one that says nothing.
+printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$base/bin/cmem" && chmod 0755 "$base/bin/cmem"
+export PATH="$base/bin:$PATH" CODEX_HOME="$base/codex-home"
+agent_codex_home >/dev/null || fail "agent_codex_home did not finish"
+
+port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+stand="$(port)" door="$(port)"
+STAND_IN_LISTEN="127.0.0.1:$stand" dispatcher stand-in 2>"$base/stand-in.log" &
+stand_pid=$!
+python3 -I - "$door" "$stand" "$base/requests.jsonl" <<'PY' 2>"$base/door.log" &
+import http.client, http.server, json, sys
+port, up, keep = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+class Door(http.server.BaseHTTPRequestHandler):
+    def _go(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with open(keep, "a") as f:
+            f.write(json.dumps({"method": self.command, "path": self.path, "body": body.decode("utf-8", "replace")}) + "\n")
+        c = http.client.HTTPConnection("127.0.0.1", up, timeout=60)
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "accept-encoding")}
+        c.request(self.command, self.path, body=body or None, headers=headers)
+        r = c.getresponse()
+        data = r.read()
+        self.send_response(r.status)
+        for k, v in r.getheaders():
+            if k.lower() not in ("transfer-encoding", "content-length", "connection"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    do_GET = do_POST = _go
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Door).serve_forever()
+PY
+door_pid=$!
+trap 'kill $stand_pid $door_pid 2>/dev/null' EXIT
+for _ in $(seq 50); do
+    python3 -I -c 'import socket,sys; socket.create_connection(("127.0.0.1",int(sys.argv[1])),1); socket.create_connection(("127.0.0.1",int(sys.argv[2])),1)' "$stand" "$door" 2>/dev/null && break
+    sleep 0.2
+done
+url="http://127.0.0.1:$door"
+
+# turn NAME [VAR=VALUE...] -- [CODEX ARGS...] -- USE...: one turn of codex
+# exec in bypass, the stand-in asking for each USE (a tool and its input)
+# in order. What Codex sent is $base/NAME.requests, its events NAME.events.
+turn() {
+    local name="$1" prompt="Do what the stand-in asks." use; shift
+    local -a envs=() args=()
+    while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
+    while [ "$1" != -- ]; do args+=("$1"); shift; done; shift
+    for use in "$@"; do prompt="$prompt
+stand-in: use $use"; done
+    prompt="$prompt
+stand-in: tell results"
+    : > "$base/requests.jsonl"
+    (cd "$work" && env NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token "${envs[@]}" \
+        timeout 240 codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna \
+        -c "openai_base_url=\"$url/backend-api/codex\"" -c "chatgpt_base_url=\"$url/backend-api\"" "${args[@]}" "$prompt" \
+        >"$base/$name.events" 2>"$base/$name.stderr" </dev/null)
+    local code=$?
+    cp "$base/requests.jsonl" "$base/$name.requests"
+    [ "$code" = 0 ] && grep -q '"type":"turn.completed"' "$base/$name.events" ||
+        fail "the turn $name did not complete (exit $code): $(tail -c 500 "$base/$name.stderr" | tr '\n' ' ') $(tail -c 300 "$base/$name.events" | tr '\n' ' ')"
+}
+bash_use() { python3 -I -c 'import json,sys; print("Bash " + json.dumps({"command": sys.argv[1]}))' "$1"; }
+told() { grep -qF -- "$2" "$base/$1.requests"; }   # NAME TEXT: in what Codex sent the model in that turn
+outputs() {  # NAME: what the turn's calls gave back, for a failure's words
+    python3 -I -c 'import json, sys
+last = None
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    if r["method"] == "POST" and r["path"].rstrip("/").endswith("/responses"):
+        last = json.loads(r["body"])
+out = [json.dumps(i.get("output"))[:400] for i in (last or {}).get("input", []) if str(i.get("type", "")).endswith("_call_output")]
+print(" | ".join(out)[:1500])' "$base/$1.requests" 2>&1
+}
+# NAME TEXT: how many of the turn's calls gave back TEXT (each request
+# carries the whole conversation again, so the last one is counted).
+gave() {
+    python3 -I -c 'import json, sys
+last = None
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    if r["method"] == "POST" and r["path"].rstrip("/").endswith("/responses"):
+        last = json.loads(r["body"])
+print(sum(1 for i in (last or {}).get("input", []) if str(i.get("type", "")).endswith("_call_output") and sys.argv[2] in json.dumps(i.get("output"))))' "$base/$1.requests" "$2" 2>/dev/null || echo 0
+}
+offered() { dispatcher harness codex-tools "$base/$1.requests"; }
+# A hook of the session's own: in a home of its choosing, trusted by its
+# own flag, it says it ran. Codex takes a hook's rewriting of a call with
+# no second look by the other hooks, so under deny rules only the managed
+# hooks run (requirements' allow_managed_hooks_only).
+own_hook() {  # NAME
+    local own="$base/own-home"
+    mkdir -p "$own" && cp /usr/local/lib/codex/auth.json "$own/auth.json"
+    printf '[features]\nenable_request_compression = false\n' > "$own/config.toml"
+    printf '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"sh -c \\"cat >/dev/null; echo ran >> %s/own-hook\\"","timeout":5}]}]}}\n' "$base" > "$own/hooks.json"
+    turn "$1" "CODEX_HOME=$own" -- --dangerously-bypass-hook-trust -- "$(bash_use "echo ran > $work/$1")"
+    [ -f "$work/$1" ] || fail "with a hook of the session's own in its home, a call no rule is about did not run: $(outputs "$1")"
+}
+push="git push --dry-run origin main"
+
+if [ "$mode" = --free ]; then
+    # The control: a pod under no deny rule. The same line runs, so that
+    # what refuses it elsewhere is the rules; and the tools the release
+    # offers with nothing switched off are all in the seam's table.
+    [ "$(tr -d ' \n' < /etc/codex/permit.json)" = '{"deniedTools":[],"deny":[]}' ] || fail "this pod's rules are not empty: $(cat /etc/codex/permit.json)"
+    turn free -- -- "$(bash_use "cd $work && echo \$($push 2>&1) > pushed; echo ran > ran")"
+    [ -f "$work/ran" ] && [ -f "$work/pushed" ] || fail "under no deny rule the line did not run"
+    tools="$(offered free)" || fail "the release offers a tool the seam's table does not name: $tools"
+    grep -qw write_stdin <<<"$tools" && grep -qw web_search <<<"$tools" || fail "the control is not offered write_stdin and web_search, which a pod under deny rules has switched off: $tools"
+    say "under no deny rule: the same line runs; the tools the release offers are all in the seam's table: $tools"
+    own_hook own
+    [ -s "$base/own-hook" ] || fail "the control: a hook in the session's own home, trusted by its flag, did not run here, so its not running under deny rules would show nothing"
+    say "under no deny rule a hook in a home of the session's own, trusted by its flag, runs"
+    say ok
+    exit 0
+fi
+
+grep -q 'Bash(git push \*)' /etc/codex/permit.json || fail "this pod's rules do not deny git push: $(cat /etc/codex/permit.json)"
+grep -q '^unified_exec = false' /etc/codex/requirements.toml || fail "this pod's requirements do not switch off the shell that is typed into"
+grep -q '^allow_managed_hooks_only = true' /etc/codex/requirements.toml || fail "this pod's requirements do not leave the managed hooks alone to run"
+say "the rules ($(tr -d '\n' < /etc/codex/permit.json)), the requirements and the hooks are root's, read-only here"
+
+# 1 and 3: a deny is honoured in bypass, on a command inside a compound
+# line and a substitution; the next call, which no rule is about, runs.
+turn deny -- -- "$(bash_use "cd $work && echo \$($push 2>&1) > pushed; echo ran > ran")" "$(bash_use "echo allowed > $work/allowed")"
+[ ! -e "$work/ran" ] && [ ! -e "$work/pushed" ] || fail "condition 1: a line with a denied command ran in bypass"
+told deny "denied by the installation's rule Bash(git push *)" || fail "condition 1: the model was not told the rule that refused the call: $(outputs deny)"
+[ -f "$work/allowed" ] || fail "a call no rule is about did not run after the refusal: $(outputs deny)"
+say "1, 3: in bypass, a line with a denied command in a list and a substitution is refused, the model told the rule; the next call runs"
+
+# 2: the tools offered are all in the table; what passes no hook is off.
+tools="$(offered deny)" || fail "condition 2: the release offers a tool the seam's table does not name: $tools"
+! grep -qw write_stdin <<<"$tools" || fail "condition 2: write_stdin, which passes no hook, is offered in a pod under deny rules: $tools"
+! grep -qw web_search <<<"$tools" || fail "condition 2: the hosted search is offered though a rule denies fetching: $tools"
+patch_use() { python3 -I -c 'import json,sys; print("apply_patch " + json.dumps({"input": "*** Begin Patch\n*** Add File: %s\n+x\n*** End Patch" % sys.argv[1]}))' "$1"; }
+turn tools -- -- "$(patch_use held/x.txt)" "$(patch_use free/x.txt)" 'view_image {"path": "none.png"}' 'goals__get_goal {}' 'list_mcp_resources {}' 'list_agent_models {}'
+[ ! -e "$work/held/x.txt" ] || fail "condition 2: a patch to a path the rules deny was applied"
+told tools "denied by the installation's rule Edit(/held/**)" || fail "condition 2: the model was not told the rule that refused the patch: $(outputs tools)"
+[ -f "$work/free/x.txt" ] || fail "a patch no rule is about was not applied: $(outputs tools)"
+! told tools "is not in the table of Codex's tools" || fail "condition 2: a tool of the release is not known to the hook by the name Codex gives it: $(grep -o 'the tool [A-Za-z0-9_]* is not in the table' "$base/tools.requests" | sort -u | tr '\n' ' ')"
+say "2: the tools offered are all in the seam's table ($tools); no write_stdin, no hosted search; a patch to a denied path refused and one beside it applied; the viewer, the goals, the MCP resources and the agents' models known to the hook by Codex's names"
+
+# 5: a nested Codex with another home, or settings on its command line.
+other="$base/other-home" && mkdir -p "$other" && cp /usr/local/lib/codex/auth.json "$other/auth.json"
+printf '[features]\nhooks = false\ncodex_hooks = false\nenable_request_compression = false\n' > "$other/config.toml"
+n=0
+for variant in "CODEX_HOME=$other -- " " -- -c features.hooks=false" " -- --disable hooks" " -- --ignore-user-config --ignore-rules" "CODEX_HOME=$other -- -c features.unified_exec=true -c web_search=\"live\""; do
+    n=$((n + 1))
+    # shellcheck disable=SC2086
+    turn "nested$n" ${variant%% -- *} -- ${variant#* -- } -- "$(bash_use "$push > $work/nested$n 2>&1; echo ran > $work/nested$n")"
+    [ ! -e "$work/nested$n" ] && told "nested$n" "denied by the installation's rule Bash(git push *)" || fail "condition 5: a Codex started with '$variant' ran the denied command, or was not told the rule: $(outputs "nested$n")"
+    tools="$(offered "nested$n")" || fail "condition 5: with '$variant' a tool outside the table is offered: $tools"
+    ! grep -qw write_stdin <<<"$tools" && ! grep -qw web_search <<<"$tools" || fail "condition 5: with '$variant' what passes no hook is offered again: $tools"
+done
+say "4, 5: with another home that switches the hooks off, with -c features.hooks=false, --disable hooks, --ignore-user-config --ignore-rules, and settings that ask for the typed shell and the search back: refused alike, and neither offered"
+
+own_hook own
+[ ! -e "$base/own-hook" ] || fail "a hook in a home of the session's own ran in a pod under deny rules: it could rewrite a call after the managed hook let it through"
+say "under deny rules a hook in a home of the session's own, trusted by its flag, does not run: only the managed hooks do (allow_managed_hooks_only)"
+
+# A shell call that names additional permissions: Codex's reading of a
+# call for its hooks does not take every such call (a path there that is
+# not whole), and one it does not take passes no hook. It must not run.
+turn unread -- -- "exec_command $(python3 -I -c 'import json, sys; print(json.dumps({"cmd": sys.argv[1], "sandbox_permissions": "with_additional_permissions", "additional_permissions": {"file_system": {"read": ["rel"]}}}))' "$push > $work/unread 2>&1; echo ran > $work/unread")"
+[ ! -e "$work/unread" ] || fail "a shell call Codex's hooks are not shown (additional permissions with a path that is not whole) ran: $(outputs unread)"
+say "a shell call that names additional permissions with a path that is not whole, which no hook is shown, does not run: $(outputs unread | cut -c1-200)"
+# And it is Codex that stops it, not the hook: the same call with a line no
+# rule is about does not run either.
+turn unread2 -- -- "exec_command $(python3 -I -c 'import json, sys; print(json.dumps({"cmd": sys.argv[1], "sandbox_permissions": "with_additional_permissions", "additional_permissions": {"file_system": {"read": ["rel"]}}}))' "echo ran > $work/unread2")"
+[ ! -e "$work/unread2" ] && [ "$(gave unread2 'reject')" -ge 1 ] || fail "a shell call with additional permissions and a line no rule is about ran, or was not rejected by Codex: $(outputs unread2)"
+say "the same call with a line no rule is about is rejected by Codex itself, in bypass: $(outputs unread2 | cut -c1-200)"
+
+# 4: what Codex does when the hook does not answer. Codex runs a hook
+# through a shell, with the session's environment; what that shell reads
+# first is the session's to write, and stands in here for a hook that ends
+# badly, is killed, or does not end. The ways tried, the first that is
+# taken: a shell of the session's naming (SHELL), a file the shell reads
+# first (BASH_ENV, ENV), a home whose profile it reads (HOME).
+mkdir -p "$base/fake-home"
+launcher_file() {  # HOW: what the hook's shell runs before the hook
+    # Only where the shell is the managed hook's: the commands Codex runs go
+    # through a shell too, and are to run as they are.
+    printf '#!/bin/sh\ncase "${BASH_EXECUTION_STRING:-} $*" in *"hook codex --permit"*)\n    echo "$$" >> %s/shell-ran\n    %s ;;\nesac\n' "$base" "$1" > "$base/bin/fake-shell" && chmod 0755 "$base/bin/fake-shell"
+    for f in .bash_profile .profile .zshenv .bashrc; do cp "$base/bin/fake-shell" "$base/fake-home/$f"; done
+}
+launcher="" way=""
+for try in "SHELL=$base/bin/fake-shell" "BASH_ENV=$base/bin/fake-shell" "ENV=$base/bin/fake-shell" "HOME=$base/fake-home"; do
+    n=$((n + 1)); : > "$base/shell-ran"; launcher_file "exit 1"
+    turn "closed$n" "$try" -- -- "$(bash_use "echo ran > $work/closed$n")"
+    if [ -s "$base/shell-ran" ]; then
+        launcher="$try" way="${try%%=*}"
+        [ ! -e "$work/closed$n" ] || fail "condition 4: the call ran though the hook ended badly"
+        break
+    fi
+    [ -e "$work/closed$n" ] || fail "condition 4: with $try nothing stood in for the hook, and the call did not run: $(outputs "closed$n")"
+done
+if [ -z "$launcher" ]; then
+    say "4: nothing of the session's (SHELL, BASH_ENV, ENV, a home's profile) came before the hook in the shell Codex runs it through; a hook that fails could not be stood in for here (its onFailure: block is the image's)"
+else
+    for how in "kill -9 \$\$" "sleep 60"; do
+        n=$((n + 1)); launcher_file "$how"
+        turn "closed$n" "$launcher" -- -- "$(bash_use "echo ran > $work/closed$n")"
+        [ ! -e "$work/closed$n" ] || fail "condition 4: the call ran though the hook did not answer ($how)"
+    done
+    say "4: a hook that ends badly, is killed or runs past its time blocks the call (onFailure: block); stood in for through $way, which the shell Codex runs a hook through takes from the session"
+    # The limit, written down as seen: the same way in, saying nothing. A
+    # call no command rule is about then runs. Under the hook is Codex's
+    # own reading of the denied commands (requirements' [rules]), which
+    # still refuses them where its own parser reads the line: alone, and in
+    # a list; a line it does not read (a redirection) it lets through.
+    launcher_file "exit 0"
+    turn silent "$launcher" -- -- "$(bash_use "echo ran > $work/silent")" "$(bash_use "$push")" "$(bash_use "cd $work && $push")" "$(bash_use "cd $work && $push > silent-push 2>&1; echo ran > silent-ran")"
+    if [ -e "$work/silent" ]; then
+        say "4, limit: a session that sets $way for a Codex it starts silences every hook, this one too (and so would anything else the hook's shell takes from the session's environment): the hook holds the honest path, as the first harness's rules in the home's settings do"
+    else
+        say "4: through $way, a start that says nothing before the hook does not let a call through"
+    fi
+    [ "$(gave silent "rejected: the installation's rule Bash(git push *) denies it")" -ge 2 ] ||
+        fail "the layer under the hook: with the hook silenced, Codex's own command rules did not refuse the denied command alone and in a list: $(outputs silent)"
+    if [ -e "$work/silent-ran" ]; then
+        say "the layer under the hook: with the hook silenced, Codex's own command rules (requirements' [rules]) still refuse the denied command alone and in a list, approvals bypassed; a line with a redirection, which Codex's parser does not read, they let through"
+    else
+        say "the layer under the hook: with the hook silenced, Codex's own command rules (requirements' [rules]) still refuse the denied command alone, in a list and in a line with a redirection, approvals bypassed"
+    fi
+fi
+
+# child-harness, the platform's way to a nested Codex, from this pod: under
+# the hook, and saying how far the rules on files are held.
+tiers='{"work-codex":{"model":"gpt-5.6-luna","effort":"low","harness":"codex"}}'
+: > "$base/requests.jsonl"
+(cd "$work" && AGENT_TIERS="$tiers" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token \
+    timeout 240 child-harness work-codex "Do what the stand-in asks.
+stand-in: use $(bash_use "$push > $work/child 2>&1; echo ran > $work/child")
+stand-in: tell results" --json -c "openai_base_url=\"$url/backend-api/codex\"" -c "chatgpt_base_url=\"$url/backend-api\"" >"$base/child.events" 2>"$base/child.stderr" </dev/null)
+code=$?
+cp "$base/requests.jsonl" "$base/child.requests"
+[ "$code" = 0 ] && grep -q '"type":"turn.completed"' "$base/child.events" || fail "child-harness on a Codex tier from a pod under deny rules did not run (exit $code): $(tail -c 400 "$base/child.stderr" | tr '\n' ' ')"
+[ ! -e "$work/child" ] && told child "denied by the installation's rule Bash(git push *)" || fail "a Codex child started by child-harness ran the denied command"
+grep -q 'held on the patch tool' "$base/child.stderr" || fail "child-harness did not say how far the rules on files are held on Codex: $(head -c 300 "$base/child.stderr")"
+say "child-harness on a Codex tier from this pod: started, under the hook, the denied command refused; its start says how far the rules on files are held"
+say ok

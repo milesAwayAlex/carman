@@ -662,11 +662,22 @@ Built so far:
   the placeholder, the home's instructions as `AGENTS.md`, the skills);
   `child-harness TIER` starts a Codex tier's `codex exec` in bypass, only
   from a pod whose entry's effective mode is bypass (or auto with the tier
-  released) under no deny rule, and the pods of an entry with a free
-  shell not in bypass, or under a deny rule, refuse every Codex session
+  released), and the pods of an entry with a free
+  shell not in bypass refuse every Codex session
   by a root-owned
   `/etc/codex/requirements.toml` (slice B1;
   `scripts/check-codex-config.sh CONTEXT`, a turn against the stand-in).
+  An entry's deny rules (`agent.deniedTools`, `agent.permissions`, its
+  own) are held on a Codex in bypass by the managed hook (slice B5):
+  `dispatcher hook codex --permit` before every tool, reading the pod's
+  rules from root's `/etc/codex/permit.json`, a rule on a command held
+  on each simple command of a line as the shell reads it
+  (`internal/harness/shell.go`, `permit.go`), what passes no hook
+  switched off by root's requirements, and the tools the pinned release
+  offers held to the seam's table by `scripts/test.sh`; the hold is of
+  the honest path (ADR 0148, decision 9, says what a session can do
+  about it; `scripts/check-codex-permit.sh CONTEXT` tries the five
+  conditions).
   Beside the memory's, the managed hooks run `dispatcher hook codex`
   (slice B2): a headless session on Codex is registered, busy and idle,
   and handed its messages after each tool call and, at its turn's end, as

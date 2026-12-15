@@ -86,6 +86,11 @@ import (
 )
 
 func main() {
+	// Codex's managed hook first, before anything of the environment is
+	// read: the environment is the session's (ADR 0148, decision 9).
+	if rules, ok := permitArgs(os.Args[1:]); ok {
+		os.Exit(hookCodexPermit(os.Stdin, os.Stdout, os.Stderr, rules))
+	}
 	if os.Getenv(guardPath) != "" {
 		// The guard of a heavy command a build slot's wrapper runs.
 		os.Exit(slotGuard())
@@ -347,6 +352,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	switch args[0] {
 	case "hook", "peers", "send", "reply", "inbox", "read", "message", "watch", "whoami", "take", "answer", "session", "lift", "timed", "opening", "closing":
+		// Decision 9's managed hook (hook codex --permit [--rules FILE]):
+		// it asks nobody, reads nothing of the environment, and ends the
+		// process itself, 2 for whatever it is not sure of.
+		if rules, ok := permitArgs(args); ok {
+			os.Exit(hookCodexPermit(os.Stdin, os.Stdout, os.Stderr, rules))
+		}
 		pos, flags, err := parse(args[1:])
 		if err != nil {
 			return err

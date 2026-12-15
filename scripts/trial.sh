@@ -84,6 +84,12 @@
 # and takes the meter's made-up credential, or, with TRIAL_MODEL (and not
 # TRIAL_FORWARD), to the installation's meter for trials.
 #
+# TRIAL_CODEX_BESIDE=1, with TRIAL_AGENT_BASE: the pinned Codex and the
+# image's managed layer for it (/etc/codex) laid over the agent image as
+# TRIAL_HARNESS=codex lays them, the trial's agents staying on the first
+# harness: for a check of what a Codex one of them starts is held to
+# (scripts/check-lead-tasks.sh, part 8).
+#
 # TRIAL_CODEX_SIGNIN=1, with TRIAL_HARNESS=codex and TRIAL_PROXY: the trial
 # of Codex under a person's plan (ADR 0147): the trial's meter sends the
 # plan's host's requests to the plan's own host. The renewal `codex` beside the
@@ -262,7 +268,7 @@ build_agent_image() {
     # Codex's pinned release and the placeholder sign-in (ADR 0148), from
     # this checkout whatever TRIAL_SOURCE is, as the agent image has them.
     mkdir -p "$dir/lib/codex" && cp deploy/agent/codex-release "$dir/lib/codex/release" && cp deploy/agent/codex-placeholder.json "$dir/lib/codex/auth.json"
-    if [ "$harness" = codex ]; then
+    if [ "$harness" = codex ] || [ -n "${TRIAL_CODEX_BESIDE:-}" ]; then
         # Codex looks for its sandbox's helper beside itself. From this
         # checkout whatever TRIAL_SOURCE is: an older one has none of it.
         # The release's host for the model's tool calls (its "code mode"):
@@ -274,11 +280,11 @@ build_agent_image() {
             deploy/agent/codex-fetch "$work/build/codex" >/dev/null || die "the Codex release did not come"
         cp "$work/build/codex/codex" "$work/build/codex/codex-code-mode-host" "$dir/bin/"
         cp "$work/build/codex/codex-resources/bwrap" "$dir/bin/codex-resources/bwrap"
-        for f in codex-trial codex-hook-record codex-seccomp codex-config-try codex-hook-try; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
+        for f in codex-trial codex-hook-record codex-seccomp codex-config-try codex-hook-try codex-permit-try; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
         # The image's managed configuration of Codex (ADR 0148, slice B1),
         # as the agent image lays it, for a base that has none yet.
         mkdir -p "$dir/etc/codex" && cp deploy/agent/codex-managed-config.toml "$dir/etc/codex/managed_config.toml" &&
-            cp deploy/agent/codex-hooks.json "$dir/etc/codex/hooks.json" && chmod 0644 "$dir/etc/codex/"*
+            cp deploy/agent/codex-hooks.json "$dir/etc/codex/hooks.json" && cp deploy/agent/codex-requirements.toml "$dir/etc/codex/requirements.toml" && chmod 0644 "$dir/etc/codex/"*
         cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md deploy/codex-trial/seccomp-default adapters/codex/hooks.json "$dir/lib/codex-trial/"
     fi
     cp -R "$src/routines" "$dir/routines"

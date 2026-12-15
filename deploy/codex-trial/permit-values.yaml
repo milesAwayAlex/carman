@@ -1,0 +1,21 @@
+# The trial of decision 9's managed hook (ADR 0148, slice B5), on top of the
+# trial's own values: scripts/check-codex-permit.sh CONTEXT. Two agents,
+# jobs with every tool in bypass: one under deny rules of its own (a
+# command, a path, fetching), whose pod runs codex-permit-try, turns of
+# Codex against the stand-in in that pod; one under none, the control. No
+# model is asked and no sign-in is held.
+agents:
+  - name: codex-permit
+    command: [codex-permit-try]
+    tools: all
+    permissions:
+      deny: ["Bash(git push *)", "Edit(/held/**)", "WebFetch"]
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+  - name: codex-permit-free
+    command: [codex-permit-try, --free]
+    tools: all
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}

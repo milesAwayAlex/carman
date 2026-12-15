@@ -775,19 +775,64 @@ sign-in and the home's own `~/.claude/CLAUDE.md` linked as its
 model and effort; a Codex tier starts `codex exec` in bypass, from a pod
 whose entry's effective mode (`AGENT_EFFECTIVE_MODE`, the chart's
 reckoning, which the render's check uses too) is bypass, or auto with
-the tier released (`AGENT_MODE_RELEASED`), and under no deny rule;
-from any other pod it is refused with the list's reason. Those variables
-refuse the honest path; the hold is the chart's: the pods of an entry
-with a free shell that is under a deny rule, or whose effective mode is
-not bypass and that releases no tier, mount
+the tier released (`AGENT_MODE_RELEASED`); from any other pod it is
+refused with the list's reason. Those variables refuse the honest path;
+the hold is the chart's: the pods of an entry with a free shell whose
+effective mode is not bypass and that releases no tier mount
 `/etc/codex/requirements.toml` (`allow_local = false`), under which
-Codex starts no session at all (until B5, an installation with a deny
-rule so has Codex in no pod with a free shell). A model named directly is
-the first harness's, as before.
+Codex starts no session at all. A model named directly is the first
+harness's, as before.
 `scripts/check-codex-config.sh CONTEXT` runs a turn in a trial's agent
 pod against the stand-in: the managed hooks run with no trust asked, a
 skill is listed and its script run, the MCP server's tool is offered,
 both instruction files are sent; and in a job in auto Codex is refused.
+
+Built (slice B5): decision 9's managed hook, which holds an entry's deny
+rules (`agent.deniedTools`, `agent.permissions`' deny, its own) on a
+Codex in bypass, for an entry whose shell is free. `dispatcher hook
+codex --permit` is first on `PreToolUse` in the image's hooks, for every
+tool, by its whole path and with `onFailure: block`; it reads the pod's
+rules from `/etc/codex/permit.json`, which the chart lays in every
+agent's pod from a ConfigMap (root's, read-only, on no volume of the
+session; empty where no rule holds the entry), asks nobody and reads
+nothing of the environment, and ends 2 with a reason for whatever it is
+not sure of: no rules file, a rule it cannot translate, a tool the
+seam's table does not name, an input it cannot read.
+`internal/harness/permit.go` translates the rules (the seam's
+`permit.rules`): a rule on a command is held on every simple command of
+the line as bash reads it (`shell.go`: lists, pipes, groups, compound
+commands, functions, substitutions of every kind, redirections, here
+documents; and what a wrapper, `sh -c`, a shell given its script in a
+here document, `eval`, `trap` or `find -exec` runs; not a script in a
+file or down a pipe, which a free shell can always write), a line
+that cannot be parsed or a command whose name the shell works out being
+refused, and so a word before a wrapper's or a shell's command that the
+shell works out and that is not one word in double quotes (it could
+carry the command); a rule on an MCP tool by the names Codex could have
+made of it; a rule on files,
+where the shell is free, on the patch tool's paths, the known reading
+and writing programs' arguments, redirections and the image viewer, as
+the paths are written, and no further, which the start says; a rule on fetching by switching off
+Codex's hosted search; a rule on the first harness's subagents on
+Codex's; and a tool Codex has nothing like by there being none. A rule
+in any other shape fails the render of an entry that names a Codex tier.
+What passes no hook is switched off by requirements the chart lays over
+the image's for an entry with a free shell under a rule (the shell that
+is typed into, `features.unified_exec`; the hosted search where a rule
+denies fetching), which leave the managed hooks alone to run
+(`allow_managed_hooks_only`: Codex takes a hook's rewriting of a call
+with no second look by the others), with each denied command's first
+words again as Codex's own command rules (`[rules]`), the layer under
+the hook. The
+image's own requirements keep the hooks on. The limit, as ADR 0148
+records it: Codex runs a hook through the user's shell with the
+session's environment, so a session with a free shell that sets that
+environment for a Codex it starts silences the hook; the hold is of the
+honest path, as the first harness's rules in the home's settings are.
+`scripts/check-codex-permit.sh CONTEXT` tries the five conditions in a
+trial's pods against the stand-in, and `scripts/test.sh` asks the pinned
+release for its tools and holds them to the seam's table
+(`dispatcher harness codex-tools`).
 
 Built (slice B2): `dispatcher hook codex`, the dispatcher's hook on
 Codex, in the image's managed hooks beside the memory's: at

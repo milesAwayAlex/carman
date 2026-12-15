@@ -73,7 +73,7 @@ case " $* " in
     harness_side claude \
         'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' \
         'parts 5 and 6, the standing session (C2)' \
-        'part 8, a nested harness held to the entry'\''s mode (B5)' \
+        'part 8, a nested harness held to the entry'\''s mode, for a lead on Codex (B3a, B4)' \
         'part 9, auto mode (A7)'
     ;;
 esac
@@ -156,7 +156,7 @@ dispatcher:
 $sessions
 EOF
 fi
-TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_FORWARD="$([ "$part" = model ] && echo 1)" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
+TRIAL_CODEX_BESIDE=1 TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_FORWARD="$([ "$part" = model ] && echo 1)" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward="" forward_model=""
 finish() {
     [ -z "$maker" ] || kill "$maker" 2>/dev/null || true
@@ -749,6 +749,33 @@ control="$(mode_of "${pre}lead-repo" "$fresh" "${asked[@]}")"
 guarded="$(mode_of "$probe" "$fresh" "${asked[@]}")"
 [ "$guarded" = default ] || die "a harness asked for bypass with a home of its own, in a job in auto, started in '$guarded'"
 step "in a job in auto: child-harness refuses the bypass flag; a harness with a home of its own asked for bypass starts in default (the managed settings; with none it starts in bypass)"
+# The second harness as well (ADR 0148, decision 9, slice B5): a Codex
+# started from the pod of a job in auto would run in bypass, the only way it
+# runs in a pod, so it starts no session there at all, asked directly (the
+# chart's requirements, root's) or by child-harness (the pod's own word);
+# and from a pod that does not say its mode it is refused as well. From a
+# pod whose entry is in bypass a Codex child starts, held to the pod's deny
+# rules by the managed hook: scripts/check-codex-permit.sh tries that.
+codex_tiers='{"work-codex":{"model":"gpt-5.6-luna","effort":"low","harness":"codex"}}'
+"${kube[@]}" exec "$probe" -- sh -c 'command -v codex >/dev/null && [ -f /etc/codex/hooks.json ]' ||
+    die "the trial's image has no Codex beside the first harness (TRIAL_CODEX_BESIDE): it is not this checkout's"
+said="$("${kube[@]}" exec "$probe" -- sh -c 'grep -x "allow_local = false" /etc/codex/requirements.toml; [ "$(stat -Lc %u /etc/codex/requirements.toml)" = 0 ] && [ ! -w /etc/codex/requirements.toml ] && echo roots')"
+has "$said" "allow_local = false"
+has "$said" "roots"
+said="$("${kube[@]}" exec "$probe" -- sh -c 'home="$(mktemp -d "$HOME/codex.XXXXXX")" && cp /usr/local/lib/codex/auth.json "$home/" && cd "$home" &&
+    CODEX_HOME="$home" timeout 120 codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -c "openai_base_url=\"http://127.0.0.1:9/backend-api/codex\"" -c "chatgpt_base_url=\"http://127.0.0.1:9/backend-api\"" "say ok" </dev/null 2>&1; echo "exit $?"' || true)"
+has "$said" "Local sessions are not allowed"
+! grep -qx 'exit 0' <<<"$said" || die "a Codex asked directly for a session in bypass, in a job in auto, ended well: $said"
+said="$("${kube[@]}" exec "$probe" -- env AGENT_TIERS="$codex_tiers" sh -c 'child-harness work-codex x 2>&1 >/dev/null; echo "exit $?"' || true)"
+has "$said" "auto mode"
+has "$said" "exit 2"
+step "in a job in auto: Codex starts no session, asked directly in bypass (root's requirements) or by child-harness on a Codex tier (the pod's own word)"
+# A pod that does not say its entry's mode (one made by hand, as this one
+# is) is refused too: the seam starts Codex only where the pod's own word
+# is bypass.
+said="$("${kube[@]}" exec "${pre}lead-repo" -- env -u AGENT_EFFECTIVE_MODE AGENT_TIERS="$codex_tiers" sh -c 'dispatcher harness child work-codex 2>&1; echo "exit $?"' || true)"
+has "$said" "exit 2"
+step "from a pod that does not say its entry is in bypass, child-harness refuses a Codex tier's child: $(head -1 <<<"$said" | cut -c1-120)"
 project='mkdir -p .claude && printf "{\"permissions\":{\"defaultMode\":\"acceptEdits\"}}" > .claude/settings.json'
 # The trial's image is this checkout's: one without the guard is stale.
 "${kube[@]}" exec "$probe" -- grep -q -- '--setting-sources' /usr/local/bin/child-harness 2>/dev/null ||
