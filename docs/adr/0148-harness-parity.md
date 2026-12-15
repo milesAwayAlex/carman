@@ -1416,6 +1416,41 @@ reversible:
   project's instructions and a relative path is outside what it may read;
   a session's attempt in the session's directory, which its later turns
   resume in.
+- **Where no pod holds Codex** (C7's `consolidate.sh` and the transfer
+  benchmark's `consolidate`): a person's machine and the benchmark's
+  trial pod, whose entry has every tool, have no managed hold. `cmem
+  routine --flags --harness codex --rules FILE` holds a `codex exec` in
+  bypass as the dreamer is held in its pod: it writes the allowance to
+  FILE from the same environment and the same reckoning as the first
+  harness's flags (`restrictedLimits`; M8's test holds that what one
+  allows the other does), and prints the flags that give the session
+  `dispatcher hook codex --permit --rules FILE`, by its whole path, as
+  its own `SessionStart` and `PreToolUse` hooks (`-c hooks.*`, blocking
+  where it fails), with `--dangerously-bypass-hook-trust` (Codex 0.177.4
+  runs a hook given on its command line no other way), and what passes
+  no hook off: `web_search="disabled"`, and
+  `features.unified_exec_tty=false` in place of `unified_exec=false`,
+  which 0.177.4 turns back on in any layer but managed requirements
+  (seen: `write_stdin` still offered); with no terminal, `write_stdin`
+  is refused all but an interrupt (seen: `exec_command` offered without
+  `tty`). What it does not have of a held pod:
+  `allow_managed_hooks_only`, a requirement, so a home's own hooks run
+  beside the hold, and on a person's machine they are that person's.
+  `consolidate.sh` on the first harness gives the restricted flags (the
+  memory's commands alone, where it gave `Bash(cmem *)`), in an empty
+  directory and with only the project's settings (`--setting-sources
+  project`), so that the user's own allow rules do not widen them. The
+  benchmark's probes on Codex are sessions of the arm `cmem_hook` on the
+  same harness; the row is run with `--no-probes`, since it is about the
+  consolidating session, and the probes are about retrieval. Tried
+  against the pinned release in a trial's pod, against the stand-in
+  (`consolidate.sh --harness codex`): told its limits at its start;
+  `cmem consolidate entries` and a definition read; `/etc/passwd`, `sh
+  -c`, `cmem import` and a redirection outside refused by the hook. The
+  benchmark's real-model run (gpt-6-luna, `--no-probes`) started held
+  (told its limits) but its one request was refused by the
+  installation's meter for trials (4.0M of 4.0M weighted tokens in 24h):
+  the row's real-model result is still to run.
 - **Tried:** `check-session-schedule.sh`'s dreamer part, Codex column,
   against the stand-in: the dreamer on a Codex tier of the trial runs
   consolidate and then distill as sessions, its runs on Codex, and a
@@ -1423,7 +1458,8 @@ reversible:
   outside what it may read and runs the memory's command and a message
   after it; the same follow-up is the part's on the first harness too.
   `check-trial-agents.sh`'s first part, the surveyor held to one command
-  started by a rule, on the real model on Codex.
+  started by a rule, on the real model on Codex, is still to run: the
+  installation's meter for trials was spent when C7 was built.
 
 ### 12. Across harnesses: the hand-over, and a move the platform makes
 

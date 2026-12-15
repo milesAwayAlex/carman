@@ -84,6 +84,7 @@ agents:
 dreamer:
   lifecycle: sessions
   dispatched: true
+  suspend: false
   schedule: "*/3 * * * *"
   models: [$models]
   deadlineSeconds: 900

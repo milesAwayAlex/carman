@@ -1374,10 +1374,11 @@ if command -v helm >/dev/null; then
     # chart, says allow_local = false; a job in bypass and
     # an entry releasing a tier have none (a restricted job has its own,
     # slice C4), and every pod says its effective
-    # mode (AGENT_EFFECTIVE_MODE) and the tiers it releases.
+    # mode (AGENT_EFFECTIVE_MODE) and the tiers it releases. The dreamer, a
+    # restricted routine, has its own (slice C7).
     codexed="$("${known[@]}" --set-json 'tiers={"work":{"model":"m"}}' --set-json 'agents=[{"name":"desk","interactive":true},{"name":"free","interactive":true,"permissionModeFor":{"work":"bypassPermissions"}},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"},{"name":"plain","routines":["x"],"tools":"all"},{"name":"held","routines":["x"]},{"name":"jobdont","routines":["x"],"tools":"all","permissionMode":"dontAsk"}]')" ||
         { echo "the chart does not render entries in each mode" >&2; exit 1; }
-    [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/codex\/requirements.toml$/ { print name }' <<<"$codexed" | sort | tr '\n' ' ')" = "agent-desk agent-held agent-jobdont agent-lead " ] &&
+    [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/codex\/requirements.toml$/ { print name }' <<<"$codexed" | sort | tr '\n' ' ')" = "agent-desk agent-held agent-jobdont agent-lead dreamer " ] &&
         grep -A8 'name: agent-codex-requirements$' <<<"$codexed" | grepq -x '    allow_local = false' ||
         { echo "the chart does not refuse Codex in the pods of entries not in bypass (and only there): $(awk '/^---/ { name = "" } /^  name: / { name = $2 } /requirements.toml$/ { print name }' <<<"$codexed")" >&2; exit 1; }
     # Every requirements file a pod mounts is one the chart lays, under an
@@ -1401,8 +1402,8 @@ if command -v helm >/dev/null; then
     done
     [[ "$(said free AGENT_MODE_RELEASED)" == *'value: "work"'* ]] ||
         { echo "an entry's pods do not say the tiers its permissionModeFor releases" >&2; exit 1; }
-    ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"}]' | grepq 'agent-codex-requirements' ||
-        { echo "the chart makes Codex's requirements where no entry needs them" >&2; exit 1; }
+    [ "$("${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"}]' | awk '/^  name: agent-codex-requirements$/ { on = 1 } on && /^---/ { on = 0 } on && /^  [_a-z]*\.toml: \|$/ { print $1 }')" = "_dreamer.toml:" ] ||
+        { echo "the chart makes Codex's requirements where no entry needs them (the dreamer's alone)" >&2; exit 1; }
     # M8: a deny rule, the installation's or an entry's own, does not
     # refuse Codex in a pod with a free shell (ADR 0148, decision 9, slice
     # B5): the managed hook holds it. Every agent's pod is given its deny
@@ -1416,9 +1417,9 @@ if command -v helm >/dev/null; then
     denied="$("${known[@]}" --set-json 'tiers={"work":{"model":"m"}}' --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agent.permissions={"deny":["Bash(git push *)"]}' --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissions":{"deny":["Edit(/held/**)","Bash(rm -rf /)","Bash(curl:*)"]}},{"name":"free","interactive":true,"permissionModeFor":{"work":"bypassPermissions"}},{"name":"held","routines":["x"]},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"}]')" ||
         { echo "the chart does not render entries under deny rules" >&2; exit 1; }
     mounts() { awk -v path="$1" '/^---/ { name = "" } /^  name: / { name = $2 } $0 ~ "mountPath: " path "$" { getline; print name ":" $2 }' | sort | tr '\n' ' '; }
-    [ "$(mounts /etc/codex/requirements.toml <<<"$denied")" = "agent-free:free.toml agent-held:held.toml agent-lead:_refused.toml agent-plain:plain.toml " ] ||
+    [ "$(mounts /etc/codex/requirements.toml <<<"$denied")" = "agent-free:free.toml agent-held:held.toml agent-lead:_refused.toml agent-plain:plain.toml dreamer:_dreamer.toml " ] ||
         { echo "the chart does not give the entries under a deny rule Codex's requirements of their own (and one not in bypass the refusal): $(mounts /etc/codex/requirements.toml <<<"$denied")" >&2; exit 1; }
-    [ "$(mounts /etc/codex/permit.json <<<"$denied")" = "agent-free:free.json agent-held:held.json agent-lead:lead.json agent-plain:plain.json agent-usage:_platform.json notify:_platform.json " ] ||
+    [ "$(mounts /etc/codex/permit.json <<<"$denied")" = "agent-free:free.json agent-held:held.json agent-lead:lead.json agent-plain:plain.json agent-usage:_platform.json dreamer:_dreamer.json notify:_platform.json " ] ||
         { echo "the chart does not give every agent's pod its deny rules for Codex's hook: $(mounts /etc/codex/permit.json <<<"$denied")" >&2; exit 1; }
     grep -qF 'plain.json: "{\"deniedTools\":[\"WebFetch\"],\"deny\":[\"Bash(git push *)\",\"Edit(/held/**)\",\"Bash(rm -rf /)\",\"Bash(curl:*)\"]}"' <<<"$denied" &&
         grep -qF 'free.json: "{\"deniedTools\":[\"WebFetch\"],\"deny\":[\"Bash(git push *)\"]}"' <<<"$denied" &&
@@ -1434,14 +1435,14 @@ if command -v helm >/dev/null; then
     # refusal, the platform's jobs) are ones no entry can take.
     named="$("${known[@]}" --set-json 'agent.permissions={"deny":["Bash(git push *)"]}' --set-json 'agents=[{"name":"refused","routines":["x"],"tools":"all"},{"name":"platform","routines":["x"],"tools":"all"},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"}]')" ||
         { echo "the chart does not render entries named as its own keys are" >&2; exit 1; }
-    [ "$(mounts /etc/codex/requirements.toml <<<"$named")" = "agent-lead:_refused.toml agent-platform:platform.toml agent-refused:refused.toml " ] &&
-        [ "$(grep -c '^  [_a-z]*\.toml: |$' <<<"$named")" = 3 ] && [ "$(grep -c '^  [_a-z]*\.json: ' <<<"$named")" = 4 ] ||
+    [ "$(mounts /etc/codex/requirements.toml <<<"$named")" = "agent-lead:_refused.toml agent-platform:platform.toml agent-refused:refused.toml dreamer:_dreamer.toml " ] &&
+        [ "$(grep -c '^  [_a-z]*\.toml: |$' <<<"$named")" = 4 ] && [ "$(grep -c '^  [_a-z]*\.json: ' <<<"$named")" = 5 ] ||
         { echo "an entry named refused or platform takes the chart's own key: $(mounts /etc/codex/requirements.toml <<<"$named"); $(grep '^  [_a-z]*\.\(toml\|json\): ' <<<"$named")" >&2; exit 1; }
     ! "${known[@]}" --set-json 'agents=[{"name":"_platform","routines":["x"],"tools":"all"}]' >/dev/null 2>&1 ||
         { echo "the chart renders an agent whose name begins with _, as its own keys do" >&2; exit 1; }
     none="$("${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissions":{"deny":["Bash(make deploy)"]}},{"name":"other","routines":["x"],"tools":"all"}]')"
-    [ "$(mounts /etc/codex/requirements.toml <<<"$none")" = "agent-plain:plain.toml " ] && grep -qF 'other.json: "{\"deniedTools\":[],\"deny\":[]}"' <<<"$none" &&
-        ! grep -q 'allowed_web_search_modes\|prefix_rules' <<<"$none" ||
+    [ "$(mounts /etc/codex/requirements.toml <<<"$none")" = "agent-plain:plain.toml dreamer:_dreamer.toml " ] && grep -qF 'other.json: "{\"deniedTools\":[],\"deny\":[]}"' <<<"$none" &&
+        ! sed -n '/^  plain.toml: |$/,/^  [_a-z]*\.toml: |$/p' <<<"$none" | grep -q 'allowed_web_search_modes\|prefix_rules' ||
         { echo "an entry's own deny rule reaches another entry's pods, or switches off the search no rule denies" >&2; exit 1; }
     # The harness changes no session's model by itself (ADR
     # 0090): nothing is said unless the installation
