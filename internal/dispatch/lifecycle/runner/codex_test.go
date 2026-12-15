@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
 	seam "carman/internal/harness"
 )
 
@@ -218,5 +219,50 @@ func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%v: %v, want refused for %s", c.env, err, c.want)
 		}
+	}
+}
+
+// M8 (ADR 0148, decisions 8 and 9): a pod that says its session's bypass
+// came by its entry's release of the session's tier has it on the
+// session's record and in its pod's event, beside the flag; a release of
+// another tier than the session's is no word of its; each pod's word
+// replaces the one before's.
+func TestM8TheReleaseOfTheTierIsOnRecord(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	if _, err := h.records.SessionEvent(ctx, sid, "profile", nil, func(x *records.Session) error {
+		x.Profile.TierAsked, x.Profile.HarnessName = "work-codex", "codex"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4",
+		Flags: []string{"--dangerously-bypass-approvals-and-sandbox"}, ReleasedTier: "work-codex"})
+	s, _, _ := h.records.Session(ctx, sid)
+	if s.ReleasedTier != "work-codex" {
+		t.Fatalf("the session's record: %+v", s)
+	}
+	var ev string
+	for _, e := range h.mem.Events() {
+		if e.Type == "lifecycle.session.pod" && e.Subject == sid {
+			ev = string(e.Data)
+		}
+	}
+	if !strings.Contains(ev, `"released_tier":"work-codex"`) || !strings.Contains(ev, "--dangerously-bypass-approvals-and-sandbox") {
+		t.Fatalf("the pod's event: %s", ev)
+	}
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	h.pod("p2", sid)
+	h.report(t, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Woken, Harness: "0.177.4", ReleasedTier: "hard-codex"})
+	if s, _, _ = h.records.Session(ctx, sid); s.ReleasedTier != "" {
+		t.Fatalf("another tier's release was kept: %+v", s)
+	}
+	for _, e := range h.mem.Events() {
+		ev = string(e.Data)
+	}
+	if strings.Contains(ev, "hard-codex") {
+		t.Fatalf("the pod's event: %s", ev)
 	}
 }

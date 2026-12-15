@@ -193,3 +193,35 @@ func TestM8CodexMarksOfSessions(t *testing.T) {
 		}
 	}
 }
+
+// TestM8ReleasedTierSaysWhyCodexRunsInBypass (ADR 0148, decisions 8 and
+// 9): a Codex session's bypass came by its entry's release of its tier
+// only where the entry's effective mode is auto and the release names
+// the session's tier; an entry in bypass, a release of another tier, the
+// first harness and a start refused say none.
+func TestM8ReleasedTierSaysWhyCodexRunsInBypass(t *testing.T) {
+	t.Setenv(TryingEnv, "")
+	auto := Pod{Effective: AutoMode, Released: []string{"work-codex"}}
+	// Under a deny rule, refused while the list says so (until B5).
+	underDeny := "work-codex"
+	if Refused(Codex, DenyRule) != nil {
+		underDeny = ""
+	}
+	for _, c := range []struct {
+		k    Kind
+		tier string
+		p    Pod
+		want string
+	}{
+		{Codex, "work-codex", auto, "work-codex"},
+		{Codex, "hard-codex", auto, ""},
+		{Codex, "", auto, ""},
+		{Codex, "work-codex", Pod{Effective: Bypass, Released: []string{"work-codex"}}, ""},
+		{Claude, "work-codex", auto, ""},
+		{Codex, "work-codex", Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true}, underDeny},
+	} {
+		if got := ReleasedTier(c.k, c.tier, c.p); got != c.want {
+			t.Errorf("%s %q %+v: %q, want %q", c.k, c.tier, c.p, got, c.want)
+		}
+	}
+}

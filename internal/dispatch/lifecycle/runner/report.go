@@ -52,6 +52,11 @@ type Report struct {
 	// Of pod: the plugins (or their marketplaces) its set-up could not
 	// install, which the session goes on without (ADR 0118).
 	Missing []string `json:"missing,omitempty"`
+	// Of pod: the tier whose release by the entry (permissionModeFor,
+	// AGENT_MODE_RELEASED) gave the session's harness its bypass, where it
+	// did (Codex, an entry in auto; ADR 0148, decisions 8 and 9): beside
+	// the flag, why the session runs in bypass.
+	ReleasedTier string `json:"released_tier,omitempty"`
 	// Of command.registered and command.exited.
 	Command *Command `json:"command,omitempty"`
 	// Of gate.refused and gate.ended: what ran, in words.
@@ -468,6 +473,13 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	if len(missing) > 0 {
 		detail["missing"] = missing
 	}
+	// A release is of the session's own tier, the only one its pod runs:
+	// another is no word of its, and not kept.
+	released := ""
+	if rep.ReleasedTier != "" && rep.ReleasedTier == s.Profile.TierAsked {
+		released = rep.ReleasedTier
+		detail["released_tier"] = released
+	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod, detail,
 		func(x *Session) error {
 			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
@@ -478,6 +490,8 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 			if len(missing) > 0 {
 				x.Missing = missing
 			}
+			// Each pod's word on why it runs in bypass.
+			x.ReleasedTier = released
 			if wake == Attach {
 				// The wake a person asked for has come.
 				x.Wakes = slices.DeleteFunc(x.Wakes, func(w Wake) bool { return w.Kind == Attach })

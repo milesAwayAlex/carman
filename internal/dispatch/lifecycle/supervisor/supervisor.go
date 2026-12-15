@@ -386,8 +386,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	// What set-up could not install is on the session's record and told
 	// to whoever goes to it here (ADR 0118).
 	s.keepMissing(set.Missing)
+	// On Codex, whether its bypass came by its entry's release of its
+	// tier (ADR 0148, decision 9), said beside the flag.
+	released := ""
+	if s.kind() == harness.Codex {
+		released = harness.ReleasedTier(harness.Codex, s.Profile.TierAsked, harness.PodFromEnv(os.Getenv))
+	}
 	reply, err := s.D.Report(ctx, runner.Report{Session: s.Session, Kind: runner.KindPod, Lifecycle: s.Lifecycle,
-		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key})
+		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key, ReleasedTier: released})
 	if err != nil {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}

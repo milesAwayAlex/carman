@@ -438,3 +438,23 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 		t.Fatalf("marks %v", got)
 	}
 }
+
+// M8 (ADR 0148, decisions 8 and 9): a pod of a Codex session whose bypass
+// came by its entry's release of the session's tier says so at its start,
+// beside the flag; one whose entry is in bypass says none.
+func TestM8CodexSessionSaysItsTiersRelease(t *testing.T) {
+	for _, c := range []struct{ mode, released, want string }{
+		{harness.AutoMode, "work-codex", "work-codex"},
+		{harness.Bypass, "work-codex", ""},
+	} {
+		s, d, _ := newCodexSupervisor(t, runner.Start)
+		t.Setenv("AGENT_EFFECTIVE_MODE", c.mode)
+		t.Setenv("AGENT_MODE_RELEASED", c.released)
+		s.Profile = d.reply.Profile
+		wait(t, run(t, s), 5*time.Second)
+		pods := d.reportsOf(runner.KindPod)
+		if len(pods) != 1 || pods[0].ReleasedTier != c.want {
+			t.Errorf("%s: the pod's report %+v", c.mode, pods)
+		}
+	}
+}

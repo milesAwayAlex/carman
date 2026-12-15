@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -125,4 +126,21 @@ func startMode(k Kind, tier string, p Pod, what string) (string, error) {
 		return "", fmt.Errorf("harness %s: a %s in %s is not built yet; Codex is started in bypass only", k, what, mode)
 	}
 	return mode, nil
+}
+
+// ReleasedTier is the tier whose release by the pod's entry
+// (permissionModeFor: {TIER: bypassPermissions}, AGENT_MODE_RELEASED)
+// gives a start on harness k on that tier its bypass, where it does: on
+// Codex, an entry whose effective mode is auto and that releases the tier
+// (decision 9). "" where the mode is the entry's own, or the tier is not
+// released, or the start is refused. A session's record says it beside
+// the flag its harness is started with (decision 8).
+func ReleasedTier(k Kind, tier string, p Pod) string {
+	if k != Codex || tier == "" || p.Effective != AutoMode || !slices.Contains(p.Released, tier) {
+		return ""
+	}
+	if m, err := SessionMode(k, tier, p); err != nil || m != Bypass {
+		return ""
+	}
+	return tier
 }
