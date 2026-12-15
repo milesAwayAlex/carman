@@ -1,5 +1,5 @@
 {
-  "_": "The harness seam's facts the chart reads too (ADR 0148): internal/harness embeds this file and a test holds the chart's copy (charts/carman/files/harness.json) equal to it. Each slice that builds a kind of start takes its row off notBuilt.",
+  "_": "The harness seam's facts the chart reads too (ADR 0148): internal/harness embeds this file and a test holds the chart's copy (files/harness.json in the chart) equal to it. Each slice that builds a kind of start takes its row off notBuilt.",
   "modelPrefixes": ["claude-", "gpt-", "codex-"],
   "efforts": {
     "claude": ["low", "medium", "high", "xhigh", "max"],
