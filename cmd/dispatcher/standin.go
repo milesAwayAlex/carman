@@ -63,8 +63,10 @@ import (
 // gone out, as a proxy that restarts does.
 //
 //	dispatcher stand-in                     the service
-//	dispatcher stand-in compare --api URL --stand-in URL
+//	dispatcher stand-in compare --api URL --stand-in URL [--harness claude|codex]
 //	                                        the stand-in's shapes beside the API's (standin_compare.go)
+//	dispatcher stand-in try --harness codex --stand-in URL
+//	                                        a real harness completes a scripted turn against it (standin_try.go)
 //	dispatcher stand-in ask [--model M] [--stream] [--url URL] [--say TEXT] [--session ID] [--hour] [--max-tokens N] [--account NAME]
 //	                                        one message, as a harness would send it, through the
 //	                                        proxy the environment names; prints the answer's status,
@@ -134,6 +136,11 @@ type standIn struct {
 	models     []string // a model of the classifier's, to send on
 	// when-lines given by POST /stand-in/script.
 	given []standInWhen
+	// What the second API was asked (responses, websocket_refused, models,
+	// usage), and the session the last turn's request named.
+	byAPI       map[string]int
+	lastSession string
+	bySession   map[string]int // tokens in, by the session a turn's request names
 }
 
 // standInClassifier is what the system prompt of the auto-mode
@@ -264,6 +271,16 @@ func apiError(w http.ResponseWriter, code int, kind, msg string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": msg}})
 }
 
+// refuseCredential refuses a credential the stand-in does not know, in the
+// shape of the API asked.
+func (s *standIn) refuseCredential(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/backend-api/") {
+		codexError(w, http.StatusUnauthorized, "token_invalid", "the stand-in does not know this credential", nil)
+		return
+	}
+	apiError(w, http.StatusUnauthorized, "authentication_error", "the stand-in does not know this credential")
+}
+
 func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/healthz":
@@ -313,7 +330,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"requests": s.requests, "by_model": s.byModel, "tokens": s.tokens, "refused_for_the_credential": s.denied, "last_user_agent": s.lastUA, "by_account": s.byAccount, "by_account_and_model": s.byAccountModel, "readings_refused": s.bare, "cut": s.cuts,
 			"by_class": s.byClass, "compactions": s.compactions, "main_hour": s.mainHour,
-			"classifier": s.classifier, "forwarded": s.forwarded})
+			"classifier": s.classifier, "forwarded": s.forwarded, "by_api": s.byAPI, "last_session": s.lastSession, "input_tokens_by_session": s.bySession})
 		return
 	case r.URL.Path == "/stand-in/script" && r.Method == http.MethodPost:
 		var lines []struct {
@@ -351,7 +368,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			s.denied++
 			s.mu.Unlock()
-			apiError(w, http.StatusUnauthorized, "authentication_error", "the stand-in does not know this credential")
+			s.refuseCredential(w, r)
 			return
 		}
 		account = name
@@ -362,9 +379,13 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			s.denied++
 			s.mu.Unlock()
-			apiError(w, http.StatusUnauthorized, "authentication_error", "the stand-in does not know this credential")
+			s.refuseCredential(w, r)
 			return
 		}
+	}
+	if strings.HasPrefix(r.URL.Path, "/backend-api/") {
+		s.serveCodex(w, r, account)
+		return
 	}
 	if r.Method != http.MethodPost || strings.TrimSuffix(r.URL.Path, "/") != "/v1/messages" {
 		// What a harness asks beside messages (HEAD /api/hello, its
@@ -471,50 +492,20 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	id := "msg_standin_" + strconv.FormatInt(s.now().UnixNano(), 36)
 	// The script, if the conversation has one: the tool to ask for now.
-	var first string
-	asked := 0
-	var results []string
+	msgs := make([]standInMsg, len(req.Messages))
 	for i, m := range req.Messages {
 		text, uses := standInContent(m.Content)
-		if i == 0 {
-			first = text
-		}
-		if m.Role == "assistant" {
-			asked += uses
-		}
-		for _, r := range standInResults(m.Content) {
-			results = append(results, fmt.Sprintf("result %d: %s", len(results)+1, r))
-		}
-	}
-	said := "ok"
-	if strings.Contains(first, "\nstand-in: tell results") && len(results) > 0 {
-		said = strings.Join(results, "\n")
+		msgs[i] = standInMsg{role: m.Role, text: text, uses: uses, results: standInResults(m.Content)}
 	}
 	compaction := r.Header.Get("X-Claude-Code-Compaction") != ""
 	s.mu.Lock()
 	given := s.given
 	s.mu.Unlock()
-	whens, pending := standInWhens(req.Messages, given)
-	if compaction && len(whens) > 0 {
-		var lines []string
-		for _, w := range whens {
-			if w.line != "" { // a given line is the stand-in's, not the conversation's
-				lines = append(lines, w.line)
-			}
-		}
-		said = "ok\n" + strings.Join(lines, "\n")
-	}
+	said, use := standInNext(msgs, given, compaction, compaction || classifier)
+	first := standInFirst(msgs)
 	quoted, _ := json.Marshal(said)
 	block, blockStart, blockDelta, stop := `{"type":"text","text":`+string(quoted)+`}`, `{"type":"text","text":""}`, `{"type":"text_delta","text":`+string(quoted)+`}`, "end_turn"
-	script := standInScript(first)
-	if pending != nil {
-		script, asked = []standInUse{*pending}, 0
-	}
-	if compaction || classifier {
-		script = nil // a compaction's answer is its summary; the classifier's, text
-	}
-	if asked < len(script) {
-		use := script[asked]
+	if use != nil {
 		toolID := "toolu_standin_" + strconv.FormatInt(s.now().UnixNano(), 36)
 		block = fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":%s}`, toolID, use.tool, use.input)
 		blockStart = fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":{}}`, toolID, use.tool)
@@ -667,6 +658,66 @@ func (s *standIn) sendOn(w http.ResponseWriter, r *http.Request, body []byte, mo
 	}
 }
 
+// standInMsg is a message of a conversation as the stand-in reads it,
+// whichever API it came in: who said it, its text, how many tools it asks
+// for, and what the tools it carries back gave.
+type standInMsg struct {
+	role    string // user or assistant
+	text    string
+	uses    int
+	results []string
+}
+
+// standInFirst is the text of a conversation's first message, where its
+// script is.
+func standInFirst(msgs []standInMsg) string {
+	if len(msgs) == 0 {
+		return ""
+	}
+	return msgs[0].text
+}
+
+// standInNext is what the stand-in answers a conversation with: its text,
+// or the tool its script asks for now (nil for none). noTools says the
+// answer is text whatever the script asks (a compaction's, the
+// classifier's); compaction that the answer is a summary, which carries
+// the conversation's when-lines on.
+func standInNext(msgs []standInMsg, given []standInWhen, compaction, noTools bool) (string, *standInUse) {
+	first := standInFirst(msgs)
+	asked := 0
+	var results []string
+	for _, m := range msgs {
+		if m.role == "assistant" {
+			asked += m.uses
+		}
+		for _, r := range m.results {
+			results = append(results, fmt.Sprintf("result %d: %s", len(results)+1, r))
+		}
+	}
+	said := "ok"
+	if strings.Contains(first, "\nstand-in: tell results") && len(results) > 0 {
+		said = strings.Join(results, "\n")
+	}
+	whens, pending := standInWhens(msgs, given)
+	if compaction && len(whens) > 0 {
+		var lines []string
+		for _, w := range whens {
+			if w.line != "" { // a given line is the stand-in's, not the conversation's
+				lines = append(lines, w.line)
+			}
+		}
+		said = "ok\n" + strings.Join(lines, "\n")
+	}
+	script := standInScript(first)
+	if pending != nil {
+		script, asked = []standInUse{*pending}, 0
+	}
+	if noTools || asked >= len(script) {
+		return said, nil
+	}
+	return said, &script[asked]
+}
+
 // standInWhen is a line `stand-in: when "TEXT" use TOOL {...}`, or one
 // given from outside the conversation (no line).
 type standInWhen struct {
@@ -680,20 +731,16 @@ var standInWhenLine = regexp.MustCompile(`^stand-in: when "([^"]+)" use (\S+)\s*
 // user, each once, and the tool to ask for now, if one is due: of the
 // newest message from the user that holds the TEXT of one (its stand-in
 // lines aside), the lines whose TEXT it holds, less those asked for since.
-func standInWhens(msgs []struct {
-	Role    string          `json:"role"`
-	Content json.RawMessage `json:"content"`
-}, given []standInWhen) ([]standInWhen, *standInUse) {
+func standInWhens(msgs []standInMsg, given []standInWhen) ([]standInWhen, *standInUse) {
 	whens := append([]standInWhen(nil), given...)
 	seen := map[string]bool{}
 	texts := make([]string, len(msgs))
 	for i, m := range msgs {
-		text, _ := standInContent(m.Content)
-		if m.Role != "user" {
+		if m.role != "user" {
 			continue
 		}
 		var plain []string
-		for _, line := range strings.Split(text, "\n") {
+		for _, line := range strings.Split(m.text, "\n") {
 			line = strings.TrimSpace(line)
 			if !strings.HasPrefix(line, "stand-in:") {
 				plain = append(plain, line)
@@ -713,7 +760,7 @@ func standInWhens(msgs []struct {
 		texts[i] = strings.Join(plain, "\n")
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role != "user" {
+		if msgs[i].role != "user" {
 			continue
 		}
 		var due []standInUse
@@ -727,9 +774,8 @@ func standInWhens(msgs []struct {
 		}
 		asked := 0
 		for _, m := range msgs[i+1:] {
-			if m.Role == "assistant" {
-				_, n := standInContent(m.Content)
-				asked += n
+			if m.role == "assistant" {
+				asked += m.uses
 			}
 		}
 		if asked < len(due) {
@@ -795,6 +841,13 @@ func standInCmd(ctx context.Context, args []string) error {
 			return err
 		}
 		return standInCompare(ctx, flags)
+	}
+	if len(args) > 0 && args[0] == "try" {
+		_, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		return standInTry(ctx, flags)
 	}
 	if len(args) > 0 && args[0] == "ask" {
 		_, flags, err := parse(args[1:])

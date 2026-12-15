@@ -511,6 +511,20 @@ shaped as the harness's local auto-mode classifier's (its system prompt,
 no tools, its models, its max_tokens at most), the caller there being the
 stand-in and the meter for trials their bound (ADR 0117).
 
+The stand-in speaks the second harness's API too (ADR 0148, slice A4):
+the plan's backend that Codex asks, at its own paths
+(`/backend-api/codex/responses`, `models`, `/backend-api/wham/...`), so
+that a proxy which sends the plan's host to it needs no rewriting. A turn
+is answered with a stream of the Responses API's events, its use in
+`response.completed`, the standing in the `x-codex-*` headers (the five-hour
+window primary, the week secondary), the plan's limit refused as
+`usage_limit_reached` and a WebSocket refused; the script is the same
+lines, and a tool of the first harness's (`Bash`) becomes a call of the
+tool the request offers Codex. `dispatcher stand-in try --harness codex`
+has a real Codex complete a scripted turn against it, and
+`scripts/check-stand-in.sh` with `HARNESS=codex` runs that in a trial; its
+comparison with the backend waits on the meter's second provider (A5).
+
 ### Another harness under its plan, in a trial (ADR 0147, proposed)
 
 Whether OpenAI's Codex CLI can run as an agent's harness under a ChatGPT
