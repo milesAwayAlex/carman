@@ -148,17 +148,7 @@ func (n *Notifier) noticeEnded(ctx context.Context, r dispatch.Record) error {
 		return err
 	}
 	if r.Type == dispatch.TypeDone {
-		kept := st.Unsent[:0]
-		for _, u := range st.Unsent {
-			if u.By != r.Subject {
-				kept = append(kept, u)
-			}
-		}
-		if len(kept) == len(st.Unsent) {
-			return nil
-		}
-		st.Unsent = kept
-		return n.Log.SetMark(ctx, UnsentMark, st)
+		return n.told(ctx, st, r.Subject)
 	}
 	// A failure taken in already (the log read again after a restart) is
 	// not kept again: it may have been told since.
@@ -180,6 +170,17 @@ func (n *Notifier) noticeEnded(ctx context.Context, r dispatch.Record) error {
 		var fin dispatch.Finished
 		if found && json.Unmarshal(rec.Data, &fin) == nil {
 			f.Why, f.MayHaveGone, f.Refused = line(fin.Message, 300), fin.MayHaveWorked, fin.Refused
+		}
+		// Its command ended well as its Job's deadline passed: it went.
+		if f.MayHaveGone {
+			job, found, err := n.Log.Event(ctx, kube.TypeJobEnded+"/"+strings.TrimPrefix(tr.Event, dispatch.TypeFinished+"/"))
+			if err != nil {
+				return err
+			}
+			var j kube.JobEnded
+			if found && json.Unmarshal(job.Data, &j) == nil && j.ExitCode != nil && *j.ExitCode == 0 {
+				return n.told(ctx, st, r.Subject)
+			}
 		}
 	}
 	subject := r.Subject
@@ -228,6 +229,21 @@ func (n *Notifier) noticeEnded(ctx context.Context, r dispatch.Record) error {
 	}
 	data, _ := json.Marshal(f)
 	return n.Log.Emit(ctx, dispatch.Event{ID: TypeFailed + "/" + key, Type: TypeFailed, Source: Source, Subject: subject, Data: data})
+}
+
+// told forgets the notices a notice task that went carried.
+func (n *Notifier) told(ctx context.Context, st unsentState, task string) error {
+	kept := st.Unsent[:0]
+	for _, u := range st.Unsent {
+		if u.By != task {
+			kept = append(kept, u)
+		}
+	}
+	if len(kept) == len(st.Unsent) {
+		return nil
+	}
+	st.Unsent = kept
+	return n.Log.SetMark(ctx, UnsentMark, st)
 }
 
 // unsentDue gives a notice of its own for the notices that did not go out
