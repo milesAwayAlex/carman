@@ -559,6 +559,19 @@ func TestM8ARestrictedRoutineIsHeldAlikeWhereNoPodHoldsCodex(t *testing.T) {
 			t.Errorf("cmem routine --flags %q ended well: %s", args, out.String())
 		}
 	}
+	// Where root's requirements run the managed hooks alone, Codex drops
+	// the session's own: it would run unheld, so none is started.
+	was := harness.RequirementsFile
+	harness.RequirementsFile = filepath.Join(dir, "requirements.toml")
+	if err := os.WriteFile(harness.RequirementsFile, []byte("allow_local = false\nallow_managed_hooks_only = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var held, heldErr strings.Builder
+	if code := Run(context.Background(), []string{"routine", "--flags", "--harness", "codex", "--rules", rules}, getenv, nil, &held, &heldErr); code == 0 ||
+		!strings.Contains(heldErr.String(), "managed hooks alone") {
+		t.Errorf("under managed hooks only: exit %d, %s%s", code, held.String(), heldErr.String())
+	}
+	harness.RequirementsFile = was
 	env["PATH"] = "/nowhere"
 	var out, errOut strings.Builder
 	if code := Run(context.Background(), []string{"routine", "--flags", "--harness", "codex", "--rules", rules}, getenv, nil, &out, &errOut); code == 0 ||

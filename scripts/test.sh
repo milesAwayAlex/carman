@@ -1629,6 +1629,9 @@ if command -v helm >/dev/null; then
     ! "${all[@]}" | grepq 'name: CMEM_ROUTINE_LADDER' || { echo "a dreamer with no Codex rung is given its ladder as written" >&2; exit 1; }
     "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set-json 'dreamer.models=["work-codex"]' --set-json 'dreamer.modelsFor={"distill":["work-codex"]}' >/dev/null ||
         { echo "the dreamer of sessions on a Codex tier is refused" >&2; exit 1; }
+    # An installation's deny rule the seam cannot translate fails the
+    # render of a dreamer on a Codex tier, as an entry's (C7).
+    refused "dreamer: work-codex is a tier of harness codex, and the deny rule \"Publish\" is about a tool the seam cannot translate" "${cx[@]}" --set-json 'agent.deniedTools=["Publish"]' --set-json 'dreamer.models=["work-codex"]'
     refused "dreamer: lifecycle: sessions, and its ladders (models, modelsFor) are on two harnesses (claude: claude-haiku-5-5; codex: work-codex)" "${cx[@]}" --set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set-json 'dreamer.models=["work-codex"]' --set-json 'dreamer.modelsFor={"distill":["claude-haiku-5-5"]}'
     refused 'dreamer.effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set dreamer.effort=ultra
     # The queue's model and the strongest on a Codex tier: its tasks'
@@ -2181,6 +2184,16 @@ grep -qx 'CMEM_TOKEN=the-dreamers' "$cs/codex.env" && grep -qx 'CMEM_HOOK=off' "
     ! grep -q '^DISPATCHER_URL=' "$cs/codex.env" || csfail "codex's session was given: $(grep -E '^(CMEM|DISPATCHER)_' "$cs/codex.env" | tr '\n' ' ')"
 [ ! -s "$cs/codex.ls" ] && [ "$(cat "$cs/codex.cwd")" != "$PWD" ] && grep -qx '# Consolidate the long-term memory' "$cs/codex.stdin" ||
     csfail "codex's session did not start in an empty directory of its own on the routine"
+# A dispatcher with no permit hook, which lets every call through, is
+# found out before codex starts: the hook is all that holds it.
+mkdir "$cs/old"
+printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$cs/old/dispatcher"
+chmod +x "$cs/old/dispatcher"
+rm -f "$cs/codex.args"
+code=0
+env PATH="$cs/old:$cs/bin:$PATH" CMEM_URL=x CMEM_DREAMER_TOKEN=y scripts/consolidate.sh --harness codex >/dev/null 2>"$cs/err" || code=$?
+[ "$code" != 0 ] && [ ! -e "$cs/codex.args" ] && grep -q 'did not refuse' "$cs/err" ||
+    csfail "codex was started under a dispatcher that refuses nothing (exit $code): $(cat "$cs/err")"
 csargs=()
 csrun HARNESS=claude
 grep -qx 'Bash(cmem consolidate \*)' "$cs/claude.args" && ! grep -qx 'Bash(cmem \*)' "$cs/claude.args" && grep -qx dontAsk "$cs/claude.args" &&
@@ -3252,9 +3265,13 @@ rm -rf "$child"
 # that fails (an older cmem), the old rule in the job's own mode.
 fake="$(mktemp -d)"
 eval "$(sed -n '/^resume_flags() {/,/^}/p' deploy/agent/agent-resume)"
-for case in "fails:all:auto:--permission-mode auto" "fails:all::--permission-mode bypassPermissions" "fails:memory:auto:--permission-mode dontAsk --allowedTools 'Bash(cmem *)'" \
+for case in "fails:all:auto:--permission-mode auto" "fails:all::--permission-mode bypassPermissions" "fails:memory:auto:--permission-mode dontAsk --allowedTools RESTRICTED" \
     "works:all:auto:--from-cmem"; do
     IFS=: read -r how tools mode want <<<"$case"
+    # Restricted, the memory's commands alone, as harness.MemoryCommands
+    # names them (slice C7).
+    want="${want/RESTRICTED/$(sed -n 's/^var MemoryCommands = \[\]string{\(.*\)}$/\1/p' internal/harness/restricted.go | tr -d '",' |
+        awk '{for (i = 1; i <= NF; i++) printf "%s'\''Bash(cmem %s)'\'' '\''Bash(cmem %s *)'\''", (i > 1 ? " " : ""), $i, $i}')}"
     if [ "$how" = works ]; then printf '#!/bin/sh\necho --from-cmem\n' > "$fake/cmem"; else printf '#!/bin/sh\nexit 2\n' > "$fake/cmem"; fi
     chmod +x "$fake/cmem"
     got="$(PATH="$fake:$PATH" CMEM_ROUTINE_TOOLS="$tools" CMEM_ROUTINE_PERMISSION_MODE="$mode" CMEM_ROUTINE_MCP_CONFIG='' bash -c "$(declare -f resume_flags)"'; [ -n "$CMEM_ROUTINE_PERMISSION_MODE" ] || unset CMEM_ROUTINE_PERMISSION_MODE; resume_flags; echo "$flags"')"

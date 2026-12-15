@@ -50,10 +50,35 @@ import (
 // (NoPermitFileInTests); nothing at run time sets it.
 var PermitFile = "/etc/codex/permit.json"
 
-// NoPermitFileInTests points PermitFile at no file: a package's tests
-// call it in TestMain, so that what they find does not depend on the pod
-// they run in.
-func NoPermitFileInTests() { PermitFile = "/nonexistent/codex/permit.json" }
+// RequirementsFile is where Codex reads its managed requirements on Linux,
+// the chart's in a held pod (decision 9). A variable for the reason
+// PermitFile is.
+var RequirementsFile = "/etc/codex/requirements.toml"
+
+// NoPermitFileInTests points PermitFile and RequirementsFile at no file: a
+// package's tests call it in TestMain, so that what they find does not
+// depend on the pod they run in.
+func NoPermitFileInTests() {
+	PermitFile = "/nonexistent/codex/permit.json"
+	RequirementsFile = "/nonexistent/codex/requirements.toml"
+}
+
+var managedHooksOnly = regexp.MustCompile(`(?m)^[ \t]*allow_managed_hooks_only[ \t]*=[ \t]*true\b`)
+
+// ManagedHooksOnly says whether root's requirements run the managed hooks
+// alone, under which Codex drops, with no word, a hook given on its command
+// line (seen on 0.177.4): a session held by such hooks would be held by
+// nothing. A file that cannot be read where it is says so.
+func ManagedHooksOnly() (bool, error) {
+	raw, err := os.ReadFile(RequirementsFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("Codex's requirements at %s: %w", RequirementsFile, err)
+	}
+	return managedHooksOnly.Match(raw), nil
+}
 
 // PermitRules is the file: the names agent.deniedTools gives and the deny
 // rules of agent.permissions and the entry.

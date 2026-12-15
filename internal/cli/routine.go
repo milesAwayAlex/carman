@@ -814,6 +814,11 @@ func (c *command) codexHeldFlags(rules string) ([]string, error) {
 	if rules == "" {
 		return nil, errors.New("on Codex, say where the allowance is written: --rules FILE")
 	}
+	if only, err := harness.ManagedHooksOnly(); err != nil {
+		return nil, err
+	} else if only {
+		return nil, fmt.Errorf("%s runs the managed hooks alone, so Codex would drop the hooks that hold this session and run it unheld: run it where root's requirements do not", harness.RequirementsFile)
+	}
 	l := c.restrictedLimits()
 	nonNil := func(v []string) []string {
 		if v == nil {

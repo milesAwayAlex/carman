@@ -313,6 +313,14 @@ agent's entry's is (ADR 0148, decision 8). */}}
 {{- end }}
 {{- range $l := $ladders }}{{ range $name := $l }}{{ if has (toString $name) $codex }}
 {{- include "harness.refuse" (dict "seam" $seam "starts" (list (ternary "task-session" "job" $life) "restricted" "restricted-routine") "who" (printf "dreamer: %s" (toString $name))) }}
+{{- /* The installation's deny rules, which _dreamer.json carries: one the
+seam cannot translate fails here, as an entry's does, not each night. */}}
+{{- range $rule := (include "agent.denyRules" (dict "root" $ "agent" dict) | fromJson).all }}
+{{- $tool := regexFind "^[^(]+" (toString $rule) }}
+{{- if hasPrefix "mcp__" $tool }}
+{{- if contains "(" (toString $rule) }}{{ fail (printf "dreamer: %s is a tier of harness codex, and the deny rule %q holds an MCP tool to its input, which Codex's managed hook cannot (ADR 0148, decision 9)" (toString $name) (toString $rule)) }}{{ end }}
+{{- else if not (hasKey $seam.permit.rules $tool) }}{{ fail (printf "dreamer: %s is a tier of harness codex, and the deny rule %q is about a tool the seam cannot translate for Codex (ADR 0148, decision 9): its managed hook holds rules on %s, and on MCP tools by name" (toString $name) (toString $rule) (keys $seam.permit.rules | sortAlpha | join ", ")) }}{{ end }}
+{{- end }}
 {{- end }}{{ end }}{{ end }}
 {{- end }}
 {{- with .Values.dispatcher.queue }}

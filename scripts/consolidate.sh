@@ -69,7 +69,13 @@ export CMEM_TOKEN="$CMEM_DREAMER_TOKEN" CMEM_HOOK=off DISPATCHER_HOOK=off CLAUDE
 unset DISPATCHER_URL
 cd "$work/session"
 if [ "$HARNESS" = codex ]; then
-    # In bypass, as in a pod: the hook is what holds it.
+    # In bypass, as in a pod: the hook is what holds it. So it is asked
+    # first, as the session will ask it, about a line it must refuse; a
+    # dispatcher that has no permit hook would let every call through.
+    probe="{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"probe\",\"cwd\":\"$work/session\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat /etc/passwd\"}}"
+    said="$(dispatcher hook codex --permit --rules "$work/allowance.json" <<<"$probe" 2>&1)" && code=0 || code=$?
+    [ "$code" = 2 ] || grep -q '"permissionDecision": *"deny"' <<<"$said" ||
+        die "the dispatcher on PATH did not refuse a line the allowance refuses (exit $code: $said); it needs dispatcher hook codex --permit"
     codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox ${model:+-m "$model"} "$@" - <"$routine"
 else
     # The project's settings alone, which this empty directory has none

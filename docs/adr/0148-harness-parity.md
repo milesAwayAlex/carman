@@ -1553,6 +1553,19 @@ reversible:
   (told its limits) but its one request was refused by the
   installation's meter for trials (4.0M of 4.0M weighted tokens in 24h):
   the row's real-model result is still to run.
+- **What the reviews found, settled:** where root's requirements run the
+  managed hooks alone (`allow_managed_hooks_only`, any held pod's), Codex
+  drops a hook given by `-c` with no word, so `cmem routine --flags
+  --harness codex` refuses there rather than give flags that hold
+  nothing; `consolidate.sh` asks the hook about a line it must refuse
+  before Codex starts, so a `dispatcher` with no permit hook is found
+  out. A dreamer on a Codex tier under an installation's deny rule the
+  seam cannot translate fails the render, as an entry does. A job's
+  questions for the owner go from this run's conversation of the first
+  harness, and from none where the run ended on Codex (a job's run on
+  Codex keeps no conversation to resume), which the message says.
+  `agent-resume`'s rule for an older `cmem` is the memory's commands, not
+  `Bash(cmem *)`.
 - **Tried:** `check-session-schedule.sh`'s dreamer part, Codex column,
   against the stand-in: the dreamer on a Codex tier of the trial runs
   consolidate and then distill as sessions, its runs on Codex, and a
