@@ -1541,7 +1541,8 @@ if command -v helm >/dev/null; then
         { echo "scripts/deploy.sh does not hold an installation's release to no trial, or scripts/trial.sh does not mark a trial's" >&2; exit 1; }
     # A job's rung on a Codex tier runs there (slice B4): the ladder as
     # written beside its models, its effort in Codex's words; a
-    # restricted job's, or one under a deny rule, is refused still.
+    # restricted job's is refused still, and one under a deny rule runs
+    # there held by the platform's hook (slice B5).
     job="$("${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work-codex","work"]}]')" &&
         grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$job" | grep -q 'value: "work-codex,work"' &&
         grep -A1 'name: CMEM_ROUTINE_MODELS$' <<<"$job" | grep -q 'value: "gpt-6.3-astra,' &&
@@ -1550,7 +1551,10 @@ if command -v helm >/dev/null; then
     ! "${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work"]}]' | grep -q 'name: CMEM_ROUTINE_LADDER$' ||
         { echo "a job with no Codex rung is given its ladder as written" >&2; exit 1; }
     refused "a restricted agent (tools: memory or a map) is not held yet (until slice C4" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]}]'
-    refused "is not held yet (until slice B5" "${cx[@]}" --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
+    job="$("${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]')" &&
+        grep -qF 'j.json: "{\"deniedTools\":[\"WebFetch\"],\"deny\":[]}"' <<<"$job" && grep -q '^  j.toml: |' <<<"$job" &&
+        grep -qx '    allowed_web_search_modes = \["disabled"\]' <<<"$job" && grep -qx '    allow_managed_hooks_only = true' <<<"$job" ||
+        { echo "a job under a deny rule whose ladder has a Codex tier does not render with its rules for the hook and Codex's requirements of its own" >&2; exit 1; }
     refused 'effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","effort":"ultra","models":["work","work-codex"]}]'
     refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
     refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex

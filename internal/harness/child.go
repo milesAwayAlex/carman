@@ -81,8 +81,9 @@ func ChildMode(k Kind, tier string, p Pod) (string, error) {
 // JobMode is the mode a job's own run on the tier named runs in on
 // harness k from its pod (a routine's attempt, a ladder's rung, a message
 // run; decision 11), or why it is refused: on Codex, refused while a job
-// is not built there, then as ChildMode reckons it (a deny rule until
-// B5, a restricted job until C4, and its routine until C7, auto not
+// is not built there, then as ChildMode reckons it (under a deny rule
+// only where the managed hook has the pod's rules, a restricted job
+// until C4, and its routine until C7, auto not
 // released until A7, a mode that asks a person until a later record);
 // bypass otherwise. routine says it is a routine's run (cmem routine),
 // not a message run.

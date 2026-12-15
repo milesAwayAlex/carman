@@ -873,7 +873,8 @@ tier's model and effort, the prompt on standard input, `TZ=UTC`), its
 last answer the attempt's report, a refused turn a failed rung after
 which the ladder goes on, across harnesses as it likes. Every rung is
 asked of the seam before the first attempt (`harness.JobMode`, as
-`child-harness` is: a deny rule until B5, a restricted routine until C7,
+`child-harness` is: under a deny rule only where the managed hook has
+the pod's rules, a restricted routine until C7,
 auto not released until A7, a session's routine until B3a and B3b), and
 a refused one refuses the run. A run for a message (`agent-resume
 --message`) asks `cmem turn --which` first: the tier's harness it was

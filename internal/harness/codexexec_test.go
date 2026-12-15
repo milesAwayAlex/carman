@@ -164,14 +164,20 @@ func TestM8CodexConversationIsFoundByItsID(t *testing.T) {
 }
 
 // M8: a job's own run on a Codex tier (decision 11): the job row is off
-// the list (B4); from a pod in bypass, Codex in bypass; refused, with the
-// list's reason, under a deny rule (B5), from a restricted pod (its
+// the list (B4); from a pod in bypass, Codex in bypass, under a deny rule
+// too where the hook has the pod's rules (B5), and refused there where it
+// has not; refused, with the list's reason, from a restricted pod (its
 // routine until C7, a message run until C4), in auto not releasing the
 // tier (A7), in a mode that asks a person; and from a pod that does not
 // say its mode.
 func TestM8AJobsRunOnCodexIsHeldAsAChildIs(t *testing.T) {
 	if err := Refused(Codex, Job); err != nil {
 		t.Fatalf("a job's run is still on the list: %v", err)
+	}
+	dir := t.TempDir()
+	held := filepath.Join(dir, "permit.json")
+	if err := os.WriteFile(held, []byte(`{"deniedTools":["WebFetch"],"deny":["Bash(git push *)"]}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	cases := []struct {
 		name    string
@@ -181,8 +187,10 @@ func TestM8AJobsRunOnCodexIsHeldAsAChildIs(t *testing.T) {
 		other   bool
 	}{
 		{name: "a job in bypass", pod: Pod{Effective: Bypass}, routine: true},
+		{name: "under a deny rule the hook holds", pod: Pod{Effective: Bypass, DenyRules: true, Rules: held}, routine: true},
+		{name: "a message run under a deny rule the hook holds", pod: Pod{Effective: Bypass, DenyRules: true, Rules: held}},
+		{name: "under a deny rule, its rules' file missing", pod: Pod{Effective: Bypass, DenyRules: true, Rules: filepath.Join(dir, "none.json")}, routine: true, other: true},
 		{name: "a message run in bypass", pod: Pod{Effective: Bypass}},
-		{name: "under a deny rule", pod: Pod{Effective: Bypass, DenyRules: true}, routine: true, start: DenyRule},
 		{name: "a restricted routine", pod: Pod{Effective: DontAsk, Restricted: true}, routine: true, start: RestrictedRoutine},
 		{name: "a restricted agent's message run", pod: Pod{Effective: DontAsk, Restricted: true}, start: Restricted},
 		{name: "auto, not released", pod: Pod{Effective: AutoMode}, routine: true, start: Auto},
