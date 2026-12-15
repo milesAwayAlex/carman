@@ -71,7 +71,7 @@ case " $* " in
 *" model "*) harness_side claude 'auto mode'\''s classifier on the model (A7)' ;;
 *)
     harness_side claude \
-        'parts 1 to 4 and 7 (B3a, B3b, B4)' \
+        'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' \
         'parts 5 and 6, the standing session (C2)' \
         'part 8, a nested harness held to the entry'\''s mode (B5)' \
         'part 9, auto mode (A7)'

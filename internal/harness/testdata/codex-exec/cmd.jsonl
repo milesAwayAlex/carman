@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a2784c-1f6d-79c0-8281-f9bd421273f1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/bash -lc 'echo hello; exit 3'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"/bin/bash -lc 'echo hello; exit 3'","aggregated_output":"hello\n","exit_code":3,"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"result 1: Script completed Wall time 0.0 seconds Output: hello"}}
+{"type":"turn.completed","usage":{"input_tokens":16235,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0}}

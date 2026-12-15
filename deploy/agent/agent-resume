@@ -20,7 +20,9 @@
 #   agent-resume --message MESSAGE [ID]   the message as the next input of conversation ID,
 #                                   resumed headless as this agent, or of a new conversation;
 #                                   what the run ends with goes back to the sender, unless
-#                                   the session answered by itself
+#                                   the session answered by itself. A run on Codex (its
+#                                   tier's harness, or its conversation's) is cmem turn's
+#                                   (ADR 0148, decision 11)
 #
 # One writer: whatever opens a conversation holds a lock on a file beside it
 # (ID.lock) for as long as it has it open, and writes in the file where that
@@ -222,6 +224,26 @@ EOF
     msg="$2" id="${3:-}"
     trap 'exit 0' HUP INT TERM
     export DISPATCHER_SESSION_KIND=headless DISPATCHER_SESSION_NAME=message
+    # The harness the run is on (ADR 0148, decision 11): its tier's, its
+    # conversation's, or its entry's (cmem turn --which). On another than
+    # the first, or refused there, the run is cmem turn's: it takes the
+    # message, runs the turn, records its use and answers, or answers why
+    # it was refused; nothing falls back to the first harness. Where the
+    # question has no answer and the entry's tiers name Codex, the run is
+    # cmem turn's too: it answers or fails, on no harness it was not given.
+    which="$(cmem turn --which ${id:+--session "$id"} 2>/dev/null || true)"
+    case "$which" in
+    claude) ;;
+    *)
+        case "$which ${AGENT_TIERS:-}" in
+        refused* | *codex*)
+            . /usr/local/lib/agent-env
+            agent_setup || echo "agent-resume: set-up did not finish; see above" >&2
+            exec cmem turn --message "$msg" ${id:+--session "$id"}
+            ;;
+        esac
+        ;;
+    esac
     if [ -n "$id" ]; then
         file="$(ls /var/lib/agent/conversations/*/"$id".jsonl 2>/dev/null | head -1)"
         if [ -n "$file" ]; then

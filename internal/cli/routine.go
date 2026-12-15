@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -50,6 +51,12 @@ type attempt struct {
 	// held says the harness would have changed the model and was not
 	// allowed to (CLAUDE_CODE_NO_MODEL_FALLBACK): it ended on that.
 	held bool
+	// limit says the attempt was refused for the plan's usage limit, and
+	// reset when the harness said it resets (zero where it said no time
+	// that can be read), where the harness says so other than in the
+	// first harness's words (Codex: harness.CodexLimit).
+	limit bool
+	reset time.Time
 }
 
 // noSwitch is how the harness says it would have changed a session's
@@ -235,27 +242,119 @@ func (c *command) runTiers(u *runUsage) {
 	}
 }
 
-// harnessRefused says why this run is not started: the tier it was asked
-// for (TASK_TIER, else its entry's AGENT_TIER where no model was given)
-// is of a harness a run, or a restricted one, is not built on yet.
-func (c *command) harnessRefused() error {
+// rung is one attempt's place on the ladder: the name as the ladder has
+// it, the model and effort it starts with, and its tier and harness (ADR
+// 0148, decision 1: a tier names its harness; a model named directly is
+// the first harness's).
+type rung struct {
+	name, model, effort, tier string
+	kind                      harness.Kind
+}
+
+// rungs reads the ladder: the names given (--models), else the ladder as
+// its entry wrote it (CMEM_ROUTINE_LADDER, tiers' names kept) where it
+// is the models' own (CMEM_ROUTINE_MODELS, each tier made its model), else
+// those models. A tier's name gives its model, its effort and its
+// harness; the first rung of the models alone is its entry's tier where
+// that tier's model is the rung's (AGENT_TIER). The effort of a rung on
+// the first harness is the run's (runEffort), as before tiers named a
+// harness; one on Codex is its tier's, else the run's.
+func (c *command) rungs(models string, given bool) ([]rung, error) {
 	set, err := modeltier.Parse(c.getenv("AGENT_TIERS"))
 	if err != nil {
 		// Which harness a tier is cannot be told: no attempt starts.
+		return nil, fmt.Errorf("AGENT_TIERS: %v; no run starts while the tiers cannot be read", err)
+	}
+	split := func(v string) []string {
+		return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
+	}
+	names := split(models)
+	if len(names) == 0 {
+		names = []string{"claude-sonnet-5-5"}
+	}
+	if written := split(c.getenv("CMEM_ROUTINE_LADDER")); !given && len(written) == len(names) {
+		same := true
+		for i, w := range written {
+			m, _, _ := set.Resolve(w)
+			same = same && m == names[i]
+		}
+		if same {
+			names = written
+		}
+	}
+	runEffort := c.runEffort()
+	out := make([]rung, 0, len(names))
+	for i, n := range names {
+		model, effort, tier := set.Resolve(n)
+		if tier == "" && i == 0 {
+			if t := c.getenv("AGENT_TIER"); t != "" && c.getenv("CMEM_ROUTINE_LADDER") == "" {
+				if m, e, _ := set.Resolve(t); m == model {
+					effort, tier = e, t
+				}
+			}
+		}
+		r := rung{name: n, model: model, tier: tier, kind: set.Harness(tier)}
+		if tier == "" {
+			r.kind = harness.Claude
+		}
+		r.effort = effort
+		if r.kind == harness.Claude || r.effort == "" {
+			r.effort = runEffort
+		}
+		if r.effort == Unknown {
+			r.effort = ""
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// harnessRefused says why this run is not started: a rung of its ladder
+// is on a harness a run, a restricted one, or a run in its pod's mode,
+// is not built on yet (ADR 0148, decisions 1, 9 and 11), or the run is a
+// session's (CMEM_ROUTINE_SESSION) on a harness whose sessions of tasks
+// are not built (its tier, TASK_TIER, or a rung's). Every rung is asked
+// before any attempt starts: nothing falls back to the first harness
+// silently, and no rung is skipped for its harness.
+func (c *command) harnessRefused(ladder []rung) error {
+	set, err := modeltier.Parse(c.getenv("AGENT_TIERS"))
+	if err != nil {
 		return fmt.Errorf("AGENT_TIERS: %v; no run starts while the tiers cannot be read", err)
 	}
-	if len(set) == 0 {
-		return nil
+	session := c.getenv("CMEM_ROUTINE_SESSION") != ""
+	if t := c.getenv("TASK_TIER"); t != "" && session {
+		if err := harness.Refused(set.Harness(t), harness.TaskSession); err != nil {
+			return err
+		}
 	}
-	asked := c.getenv("TASK_TIER")
-	if asked == "" && c.getenv("TASK_MODEL") == "" {
-		asked = c.getenv("AGENT_TIER")
-	}
-	starts := []harness.Start{harness.Job}
+	pod := harness.PodFromEnv(c.getenv)
 	if c.getenv("CMEM_ROUTINE_TOOLS") != "all" {
-		starts = append(starts, harness.Restricted, harness.RestrictedRoutine)
+		// A restricted routine, whatever the chart says of the pod.
+		pod.Restricted = true
+		if pod.Effective == "" {
+			pod.Effective = harness.DontAsk
+		}
+	} else if pod.Effective == "" {
+		// A pod from before the chart said it: its job's own mode.
+		pod.Effective = c.getenv("CMEM_ROUTINE_PERMISSION_MODE")
+		if pod.Effective == "" {
+			pod.Effective = harness.Bypass
+		}
 	}
-	return harness.Refused(set.Harness(asked), starts...)
+	for _, r := range ladder {
+		if r.kind == harness.Claude {
+			continue
+		}
+		if session {
+			if err := harness.Refused(r.kind, harness.TaskSession); err != nil {
+				return fmt.Errorf("%s: %w", r.name, err)
+			}
+		}
+		if _, err := harness.JobMode(r.kind, r.tier, pod, true); err != nil {
+			return fmt.Errorf("%s: %w", r.name, err)
+		}
+	}
+	return nil
 }
 
 var kindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -278,6 +377,8 @@ var runHarness = func(c *command, model, prompt string) attempt {
 	if custom := c.getenv("CMEM_ROUTINE_HARNESS_CMD"); custom != "" {
 		cmd = exec.CommandContext(c.ctx, "sh", "-c", custom)
 		cmd.Stdin = strings.NewReader(prompt)
+	} else if c.rung.kind == harness.Codex {
+		return runCodex(c, model, prompt)
 	} else {
 		// A stream, for the plan's limits as the harness last saw them
 		// beside its result.
@@ -312,6 +413,86 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		a.report = strings.TrimSpace(stderr.String())
 	}
 	return a
+}
+
+// runCodex starts an attempt on Codex (ADR 0148, decision 11): `codex
+// exec` in bypass, the only mode Codex runs in here, which harnessRefused
+// has let this pod's entry have; the prompt on standard input; its home
+// (CODEX_HOME) laid out by the pod's start, the image's managed hooks and
+// settings above it. A routine's run begins a conversation of its own
+// each attempt, as on the first harness. What it used is the
+// conversation's whole use as its last turn said it, and its subagents'
+// from their conversations' files (basis whole); where no turn
+// completed, what its file counted (basis stream: what was answered
+// before it was cut). Codex says no dollars: the attempt's cost is
+// nothing, and the task's budget at the meter is its bound.
+func runCodex(c *command, model, prompt string) attempt {
+	args, err := harness.CodexExec{Model: model, Effort: c.rung.effort}.Args()
+	if err != nil {
+		return attempt{report: "cmem routine: " + err.Error(), failed: true}
+	}
+	cmd := exec.CommandContext(c.ctx, "codex", args...)
+	cmd.Stdin = strings.NewReader(prompt)
+	cmd.Env = append(os.Environ(), harness.CodexEnv...)
+	cmd.Env = append(cmd.Env, "CMEM_ROUTINE_MODEL="+model)
+	if c.resultFile != "" {
+		cmd.Env = append(cmd.Env, "CMEM_ROUTINE_RESULT="+c.resultFile)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	t := harness.ReadCodexExec(out, time.Now())
+	a := attempt{report: t.Result, failed: err != nil || t.Failed, limit: t.Limit, reset: t.Reset}
+	if t.Failed && t.Error != "" {
+		a.report = strings.TrimSpace(t.Error + "\n\n" + t.Result)
+	}
+	if a.failed && a.report == "" {
+		a.report = strings.TrimSpace(stderr.String())
+	}
+	home := codexHome(c.getenv)
+	use, basis := codexRunUse(home, t, nil)
+	if len(use) > 0 {
+		a.usage, _ = json.Marshal(use)
+		a.basis = basis
+	}
+	return a
+}
+
+// codexHome is Codex's home here: CODEX_HOME, else ~/.codex.
+func codexHome(getenv func(string) string) string {
+	if h := getenv("CODEX_HOME"); h != "" {
+		return h
+	}
+	return filepath.Join(getenv("HOME"), ".codex")
+}
+
+// codexRunUse is what a run on Codex used, in the records' kinds, from
+// its stream and the conversations' files under home: the conversation's
+// whole use less what it held before the run (before, nil for one the
+// run began), and each subagent's whole use (a subagent's conversation
+// is the run's own). Its basis is whole where the last turn completed,
+// stream where the conversation's file is all that counted it.
+func codexRunUse(home string, t harness.CodexTurn, before map[string]int64) (map[string]int64, string) {
+	total, basis := t.Total, basisWhole
+	if total == nil && t.Thread != "" {
+		if conv, err := harness.FindCodexConversation(home, t.Thread); err == nil {
+			total, basis = conv.Total, basisStream
+		}
+	}
+	use := harness.CodexUse(total, before)
+	for _, id := range t.Subagents {
+		conv, err := harness.FindCodexConversation(home, id)
+		if err != nil || conv.Total == nil {
+			continue
+		}
+		if use == nil {
+			use = map[string]int64{}
+		}
+		for k, n := range harness.CodexUse(conv.Total, nil) {
+			use[k] += n
+		}
+	}
+	return use, basis
 }
 
 // harnessFlags say what the harness may do. CMEM_ROUTINE_TOOLS=all is for an
@@ -727,10 +908,9 @@ func (c *command) routine(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	ladder := strings.FieldsFunc(*models, func(r rune) bool { return r == ',' || r == ' ' })
-	if len(ladder) == 0 {
-		ladder = []string{"claude-sonnet-5-5"}
-	}
+	given := false
+	c.flags.Visit(func(f *flag.Flag) { given = given || f.Name == "models" })
+	ladder, ladderErr := c.rungs(*models, given)
 	if *budget == 0 {
 		*budget, _ = strconv.ParseFloat(c.getenv("CMEM_ROUTINE_BUDGET_USD"), 64)
 	}
@@ -796,14 +976,18 @@ func (c *command) routine(args []string) (err error) {
 	// A run asked for on a tier of a harness whose runs are not built
 	// is refused, said in its record, never run on the first harness
 	// (ADR 0148, decision 1).
-	if err := c.harnessRefused(); err != nil {
+	if ladderErr != nil {
+		return ladderErr
+	}
+	if err := c.harnessRefused(ladder); err != nil {
 		return err
 	}
 	// refused is why the last rung ended, where the harness would have
 	// changed the model there and may not.
 	refused := ""
 	for rung := 0; rung < len(ladder); rung++ {
-		model := ladder[rung]
+		model := ladder[rung].model
+		c.rung = ladder[rung]
 		if *budget > 0 && spent >= *budget {
 			fmt.Fprintf(c.stdout, "\nStopped before attempt %d: $%.2f spent of the $%.2f this run may spend.\n", rung+1, spent, *budget)
 			break
@@ -833,6 +1017,14 @@ func (c *command) routine(args []string) (err error) {
 		last = a.report
 		spent += a.cost
 		used.add(model, a)
+		// The harness and effort of the attempt that answered last (ADR
+		// 0148): a ladder may cross harnesses.
+		used.HarnessName = string(c.rung.kind)
+		if c.rung.kind != harness.Codex {
+			used.Effort = c.runEffort()
+		} else {
+			used.Effort = orDefault(c.rung.effort, Unknown)
+		}
 		fmt.Fprintf(c.stdout, "%s\n", strings.TrimSpace(a.report))
 		if w := switched(model, a.ran); w != "" {
 			// Said where the job's log ends up, not only in its record of use.
@@ -841,9 +1033,12 @@ func (c *command) routine(args []string) (err error) {
 		if !a.failed {
 			report = a.report
 		}
-		if a.failed && usageLimit.MatchString(a.report) {
+		if a.failed && (a.limit || usageLimit.MatchString(a.report)) {
 			// Nothing was attempted, so this rung is not used up.
 			need := untilReset(a.report, time.Now())
+			if !a.reset.IsZero() {
+				need = max(time.Until(a.reset), 0) + 2*time.Minute
+			}
 			if need > waitLeft {
 				return fmt.Errorf("the plan's usage limit is reached and resets in about %d minutes; this run may wait %d more, so it stops here",
 					int(need.Minutes()), int(waitLeft.Minutes()))
@@ -886,7 +1081,7 @@ func (c *command) routine(args []string) (err error) {
 			// on another model without saying, and was told not to.
 			why = fmt.Sprintf("the harness would have changed the model from %s by itself and is not allowed to (agent.noModelFallback)", model)
 			if rung+1 < len(ladder) {
-				why += fmt.Sprintf("; the ladder's next model, %s, is taken", ladder[rung+1])
+				why += fmt.Sprintf("; the ladder's next model, %s, is taken", ladder[rung+1].model)
 			} else {
 				why += "; the ladder has no model after it"
 				// The run's error carries it: that is what a notice says.

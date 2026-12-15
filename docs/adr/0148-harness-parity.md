@@ -714,6 +714,47 @@ Codex only once decision 9's hook holds; until then such an entry's
 Codex rung is refused at render. `CMEM_ROUTINE_HARNESS_CMD` stays for
 trying a third harness by hand.
 
+Slice B4 built it for unrestricted jobs and tried it on Codex 0.177.4
+against the stand-in (`check-trial-messages.sh`, `check-run-report.sh`,
+`check-queue.sh`, Codex columns). What it settled on the way, each
+reversible:
+
+- **The start.** `internal/harness` has the one start of a headless
+  turn (`CodexExec`): `codex exec --json --skip-git-repo-check
+  --dangerously-bypass-approvals-and-sandbox`, the tier's model and
+  effort, `resume ID` to go on, the prompt on standard input; `TZ=UTC`
+  in its environment (below). B3a's supervisor takes the same start.
+- **The ladder as written.** The chart gives `cmem routine` the rungs'
+  tier names (`CMEM_ROUTINE_LADDER`) beside their models, only when a
+  rung is a Codex tier, so a rung knows its harness and effort. Every
+  rung is asked of decision 1's list and decision 9's modes before the
+  first attempt: a ladder with a rung refused does not start, said with
+  the rung's name. The run's record names the harness and effort of its
+  last attempt.
+- **Message runs.** `agent-resume` asks `cmem turn --which`; on Codex
+  (or refused there) it hands the run to `cmem turn --message`, which
+  takes the message, runs the turn and answers it, failed with the
+  reason where refused. A job pod keeps its Codex conversations under
+  the conversations volume (`codex/`: the thread's id by the dispatcher's
+  session, a lock, the scope), so a run goes on in its conversation
+  after a restart. A conversation kept by the other harness is not
+  continued: a new one is started and the model told so (decision 12).
+- **The use.** `turn.completed`'s `usage` is the conversation's whole
+  total, not the turn's: a run's use is that total less the
+  conversation's before the run (from Codex's file of it), with its
+  subagents' files added, in the kinds the records read for either
+  harness (input not cached apart from cached; output with reasoning).
+  A turn cut short has no `turn.completed`: its use is what the file
+  holds, said as from the stream. Dollars are none; the meter bounds it.
+- **The limit.** The exec stream has no code for the plan's limit
+  (decision 8 expected `usage_limit_reached`): `turn.failed` says
+  "You've hit your usage limit ... try again at 7:04 AM", or another
+  day's date, in the process's zone. So Codex starts in UTC, and the
+  limit and its reset are read from those words, by `cmem routine` and
+  by the dispatcher's reading of a limit (ADR 0067).
+- **A queue item** on a Codex tier is refused only for an agent whose
+  runs are tasks (B3a and B3b); a job's item runs.
+
 ### 12. Across harnesses: the hand-over, and a move the platform makes
 
 A conversation is not continued in the other harness: the files differ,
@@ -780,6 +821,7 @@ otherwise changes the slice, and this record if a decision rested on it.
 | `additionalContext` taken on the events after `SessionStart`; a blocked `Stop` made a new prompt, headless too; Codex's cut of long context turned off for a hook | Source | A6 |
 | Managed hooks run with no trust asked (from `/etc/codex/hooks.json`, the system layer's; `managed_config.toml` above `-c` and a home's settings); skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; `allow_local = false` in `/etc/codex/requirements.toml` refusing every session, bypass included | Seen (B1: `scripts/check-codex-config.sh`, against the stand-in) | |
 | A message delivered at `PostToolUse`, and at a blocked `Stop` headless; `SessionEnd` at the end of `codex exec`; a hook given Codex's environment, and `shell_environment_policy` keeping a variable from its commands | Seen (B2: `check-trial-messages.sh`, Codex column, against the stand-in) | |
+| `codex exec resume ID -` with the prompt on standard input; `turn.failed` for an error of the API and for the plan's limit, in words with no code; `turn.completed`'s use the conversation's whole; the conversation's file under `sessions/` by its id, with its directory, model and totals; a subagent's use in its own file | Seen (B4: the three checks above, Codex columns, against the stand-in) | |
 | `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B3b, C2 |
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API; a way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3a, B3b, C3 |
 | The five conditions of decision 9's hook; `execpolicy` with approvals bypassed | Not known | B5 |

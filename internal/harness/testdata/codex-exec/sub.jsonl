@@ -1,0 +1,11 @@
+{"type":"thread.started","thread_id":"01a2784d-527d-7c90-b69d-06302e1ba567"}
+{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 2/5 (stream disconnected before completion: WebSocket protocol error: HTTP version must be 1.1 or higher)"}
+{"type":"error","message":"Reconnecting... 3/5 (stream disconnected before completion: WebSocket protocol error: HTTP version must be 1.1 or higher)"}
+{"type":"error","message":"Reconnecting... 4/5 (stream disconnected before completion: WebSocket protocol error: HTTP version must be 1.1 or higher)"}
+{"type":"error","message":"Reconnecting... 5/5 (stream disconnected before completion: WebSocket protocol error: HTTP version must be 1.1 or higher)"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport. stream disconnected before completion: WebSocket protocol error: HTTP version must be 1.1 or higher"}}
+{"type":"item.started","item":{"id":"item_1","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"01a2784d-527d-7c90-b69d-06302e1ba567","receiver_thread_ids":[],"prompt":"Say hi, sub.","agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"01a2784d-527d-7c90-b69d-06302e1ba567","receiver_thread_ids":["01a2784d-6b9c-7f71-b8b9-f90ea11e0e08"],"prompt":"Say hi, sub.","agents_states":{"01a2784d-6b9c-7f71-b8b9-f90ea11e0e08":{"status":"pending_init","message":null}},"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"result 1: Script completed Wall time 0.0 seconds Output: {\"agent_id\":\"01a2784d-6b9c-7f71-b8b9-f90ea11e0e08\",\"nickname\":\"Erdos\"}\nresult 2: Script failed Wall time 0.0 seconds Output: Script error: agent ids must be non-empty"}}
+{"type":"turn.completed","usage":{"input_tokens":24711,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":15,"reasoning_output_tokens":0}}

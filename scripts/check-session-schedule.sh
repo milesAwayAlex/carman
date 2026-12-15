@@ -24,7 +24,7 @@
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude \
-    'a scheduled routine as a session (B3a, B4)' \
+    'a scheduled routine as a session (B3a; its runs are B4'\''s)' \
     'the dreamer'\''s part (C7)'
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"

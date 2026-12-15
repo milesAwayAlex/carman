@@ -374,15 +374,26 @@ func (s *Service) strong(hard bool, model string) bool {
 //
 // The item's harness is its tier's, and an item on a harness its run is
 // not built on yet is refused (ADR 0148, decision 1): its run is a task's
-// session or a message run, whichever its agent's work is.
-func (s *Service) tierOf(ch *Change) error {
+// session or a message run, whichever its agent's work is (agent: the
+// one it names, else the one it was named for, else the queue's).
+func (s *Service) tierOf(ch *Change, agent string) error {
 	ch.HarnessName = ""
 	if err := s.resolveTier(ch); err != nil {
 		return err
 	}
 	if ch.ID == "" || ch.Model != "" {
 		k := s.Tiers.Harness(ch.Tier)
-		if err := harness.Refused(k, harness.TaskSession, harness.Job); err != nil {
+		if ch.Agent != "" {
+			agent = ch.Agent
+		}
+		if agent == "" {
+			agent = s.QueueAgent
+		}
+		start := harness.TaskSession
+		if s.Tasks != nil && agent != "" && !s.Tasks(agent) {
+			start = harness.Job
+		}
+		if err := harness.Refused(k, start); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		ch.HarnessName = string(k)
@@ -676,7 +687,11 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 	if !Efforts[ch.Effort] {
 		return Item{}, fmt.Errorf("%w: an effort is low, medium, high, xhigh or max", ErrInvalid)
 	}
-	if err := s.tierOf(&ch); err != nil {
+	named := ""
+	if it, ok := st.items[ch.ID]; ok && ch.ID != "" {
+		named = it.Agent
+	}
+	if err := s.tierOf(&ch, named); err != nil {
 		return Item{}, err
 	}
 	if ch.Scope = strings.TrimSpace(ch.Scope); ch.Scope != "" {

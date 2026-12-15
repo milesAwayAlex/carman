@@ -41,7 +41,7 @@
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude \
-    'an arm on a Codex tier of its trial (B4)'
+    'an arm on a Codex tier of its trial (A5: the meter for trials knowing Codex, deployed; B4'\''s runs are in)'
 
 cd "$(dirname "$0")/.."
 die() { echo "stream: $*" >&2; exit 1; }

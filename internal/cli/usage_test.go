@@ -10,12 +10,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"carman/internal/dispatch/api"
+	"carman/internal/harness"
 )
 
 // TestR7HarnessResultFromAStream: the result and the last reading of the
@@ -559,71 +561,203 @@ func TestR7OnlyTheHarnessOwnWordIsARefusedSwitch(t *testing.T) {
 	}
 }
 
-// TestM8ARunOnACodexTierIsRefused (ADR 0148, decision 1): a run asked
-// for on a Codex tier, by its message or item or by its entry, is refused
-// with the seam's reason, a restricted one too; one on the first
-// harness's tier or a model is not; a run's record says its harness.
-func TestM8ARunOnACodexTierIsRefused(t *testing.T) {
+// TestM8ARungOnCodexIsAskedOfTheSeamFirst (ADR 0148, decisions 1, 9 and
+// 11): every rung of a routine's ladder on a Codex tier is asked of the
+// seam before any attempt starts: from a job in bypass it runs; under a
+// deny rule (B5), a restricted routine (C7), a job in auto not releasing
+// the tier (A7), and a session's routine (a task's session, B3a and B3b)
+// the run is refused with the reason, naming the rung; a ladder of the
+// first harness's alone is not; tiers that do not read start nothing.
+func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 	tiers := `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","effort":"high","harness":"codex"}}`
+	base := map[string]string{"AGENT_TIERS": tiers, "CMEM_ROUTINE_TOOLS": "all", "AGENT_EFFECTIVE_MODE": "bypassPermissions"}
 	for _, c := range []struct {
-		env  map[string]string
-		want string
+		models string
+		env    map[string]string
+		want   string
 	}{
-		{map[string]string{"AGENT_TIER": "work", "CMEM_ROUTINE_TOOLS": "all"}, ""},
-		{map[string]string{"TASK_TIER": "work-codex", "AGENT_TIER": "work", "CMEM_ROUTINE_TOOLS": "all"}, "harness codex: jobs' runs, message runs and ladders' rungs are not built yet"},
-		{map[string]string{"AGENT_TIER": "work-codex", "CMEM_ROUTINE_TOOLS": "all"}, "harness codex: jobs'"},
-		{map[string]string{"AGENT_TIER": "work-codex", "TASK_MODEL": "claude-opus-5-5", "CMEM_ROUTINE_TOOLS": "all"}, ""},
-		{map[string]string{"AGENT_TIER": "work-codex"}, "harness codex: jobs'"},
-		{map[string]string{"AGENT_TIER": "work-codex", "AGENT_TIERS": ""}, ""},
-		{map[string]string{"AGENT_TIER": "work", "AGENT_TIERS": "{bad"}, "no run starts while the tiers cannot be read"},
+		{"work-codex,work", nil, ""},
+		{"work,claude-opus-5-5", nil, ""},
+		{"work,work-codex", map[string]string{"AGENT_DENIED_TOOLS": "WebFetch"}, "work-codex: harness codex: an entry under a deny rule"},
+		{"work,work-codex", map[string]string{"AGENT_DENIED_TOOLS": "WebFetch", "AGENT_TIERS": `{"work":{"model":"claude-opus-5-5"}}`}, ""},
+		{"work-codex", map[string]string{"CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "harness codex: restricted routines and the dreamer are not built yet"},
+		{"work-codex", map[string]string{"AGENT_EFFECTIVE_MODE": "auto"}, "harness codex: auto mode needs Codex's sandbox"},
+		{"work-codex", map[string]string{"AGENT_EFFECTIVE_MODE": "auto", "AGENT_MODE_RELEASED": "work-codex"}, ""},
+		{"work-codex", map[string]string{"CMEM_ROUTINE_SESSION": "3f2b8c1a-0000-4000-8000-000000000000"}, "harness codex: sessions of tasks"},
+		{"work", map[string]string{"CMEM_ROUTINE_SESSION": "3f2b8c1a-0000-4000-8000-000000000000", "TASK_TIER": "work-codex"}, "harness codex: sessions of tasks"},
+		{"work", map[string]string{"AGENT_TIERS": "{bad"}, "no run starts while the tiers cannot be read"},
 	} {
-		if _, ok := c.env["AGENT_TIERS"]; !ok {
-			c.env["AGENT_TIERS"] = tiers
+		env := map[string]string{}
+		for k, v := range base {
+			env[k] = v
 		}
-		cmd := &command{getenv: func(k string) string { return c.env[k] }}
-		err := cmd.harnessRefused()
+		for k, v := range c.env {
+			env[k] = v
+		}
+		cmd := &command{getenv: func(k string) string { return env[k] }}
+		ladder, err := cmd.rungs(c.models, true)
+		if err == nil {
+			err = cmd.harnessRefused(ladder)
+		}
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
-			t.Errorf("%v: %v, want %q", c.env, err, c.want)
+			t.Errorf("%s %v: %v, want %q", c.models, c.env, err, c.want)
 		}
 	}
 }
 
-// TestM8ARoutineOnACodexTierStartsNoHarness (ADR 0148, decision 1): a
-// routine's run asked for on a Codex tier starts no attempt on the first
-// harness: it ends, not finished, with the seam's reason, in its record.
-func TestM8ARoutineOnACodexTierStartsNoHarness(t *testing.T) {
-	var got []runUsage
+// TestM8ALadderIsReadAsItsEntryWroteIt (ADR 0148, decision 1): the
+// ladder's rungs keep their tiers (CMEM_ROUTINE_LADDER, where it is the
+// models' own): a rung on a Codex tier is Codex with its tier's model
+// and effort, one on the first harness's tier or a model the first
+// harness with the run's effort; with the models alone, the first rung is
+// its entry's tier where that tier's model is the rung's.
+func TestM8ALadderIsReadAsItsEntryWroteIt(t *testing.T) {
+	env := map[string]string{"AGENT_TIERS": `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","effort":"xhigh","harness":"codex"}}`,
+		"CMEM_ROUTINE_MODELS": "gpt-6.3-astra,claude-opus-5-5,claude-haiku-5-5", "CMEM_ROUTINE_LADDER": "work-codex,work,claude-haiku-5-5", "AGENT_EFFORT": "medium"}
+	cmd := &command{getenv: func(k string) string { return env[k] }}
+	got, err := cmd.rungs(env["CMEM_ROUTINE_MODELS"], false)
+	want := []rung{{name: "work-codex", model: "gpt-6.3-astra", effort: "xhigh", tier: "work-codex", kind: harness.Codex},
+		{name: "work", model: "claude-opus-5-5", effort: "medium", tier: "work", kind: harness.Claude},
+		{name: "claude-haiku-5-5", model: "claude-haiku-5-5", effort: "medium", kind: harness.Claude}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// A ladder written otherwise than the models (an older render) is not
+	// taken; the first rung is its entry's tier.
+	env["CMEM_ROUTINE_LADDER"], env["AGENT_TIER"] = "", "work-codex"
+	got, _ = cmd.rungs(env["CMEM_ROUTINE_MODELS"], false)
+	if got[0].kind != harness.Codex || got[0].effort != "xhigh" || got[1].kind != harness.Claude || got[1].tier != "" {
+		t.Fatalf("with the models alone: %+v", got)
+	}
+	// Names given (--models) are taken as they are.
+	got, _ = cmd.rungs("claude-opus-5-5", true)
+	if len(got) != 1 || got[0].kind != harness.Claude {
+		t.Fatalf("given: %+v", got)
+	}
+}
+
+// fakeCodex puts a made-up `codex` first on PATH: it keeps its arguments
+// and its standard input in DIR/args and DIR/stdin (one line each, added
+// to), prints the stream in DIR/stream.N (N its call, from 1; the last
+// one there for any after), writes DIR/rollout.N into its home's sessions
+// where there is one, and exits with DIR/exit.N's code (0 where none).
+func fakeCodex(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := `#!/bin/sh
+d="` + dir + `"
+n=$(( $(cat "$d/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$d/calls"
+echo "$*" >> "$d/args"
+echo "TZ=$TZ hook=${DISPATCHER_HOOK_SESSION:-} session=${DISPATCHER_SESSION:-} scope=${CMEM_SCOPE:-} pwd=$(pwd)" >> "$d/env"
+cat >> "$d/stdin"; echo >> "$d/stdin"
+s="$d/stream.$n"; [ -f "$s" ] || s="$(ls "$d"/stream.* | sort | tail -1)"
+[ ! -f "$d/rollout.$n" ] || { mkdir -p "$CODEX_HOME/sessions/2026/12/15"; cp "$d/rollout.$n" "$CODEX_HOME/sessions/2026/12/15/$(cat "$d/rollout.$n.name")"; }
+cat "$s"
+exit $(cat "$d/exit.$n" 2>/dev/null || echo 0)
+`
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	return dir
+}
+
+func codexStream(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "harness", "testdata", "codex-exec", name+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestM8ARoutineRungOnCodexRunsCodex (ADR 0148, decision 11): a routine's
+// rung on a Codex tier is an attempt on Codex: `codex exec` in bypass with
+// the tier's model and effort, the prompt on standard input, in UTC; its
+// last answer is the attempt's report, its use the conversation's in the
+// records' kinds, and a turn Codex refused fails the rung, the ladder going
+// on to the next (here the first harness's); the run's record says the
+// harness of the attempt that answered, every model tried and their use.
+func TestM8ARoutineRungOnCodexRunsCodex(t *testing.T) {
+	_, _, dreamer := newService(t)
+	var emitted []runUsage
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var e api.EmitRequest
 		json.NewDecoder(r.Body).Decode(&e)
 		var u runUsage
-		if json.Unmarshal(e.Data, &u) == nil && u.Outcome != "" {
-			got = append(got, u)
+		if e.Type == "run.usage" && json.Unmarshal(e.Data, &u) == nil {
+			emitted = append(emitted, u)
 		}
 		io.WriteString(w, `{"id":"x"}`)
 	}))
 	defer srv.Close()
-	started := 0
-	realRunHarness := runHarness
-	defer func() { runHarness = realRunHarness }()
+	codex := fakeCodex(t)
+	os.WriteFile(filepath.Join(codex, "stream.1"), codexStream(t, "plain"), 0o644)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	env := dreamer.env
+	env["DISPATCHER_URL"], env["DISPATCHER_TOKEN"] = srv.URL, "agent-token"
+	env["AGENT_TIERS"] = `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","effort":"xhigh","harness":"codex"}}`
+	env["CMEM_ROUTINE_MODELS"], env["CMEM_ROUTINE_LADDER"] = "gpt-6.3-astra,claude-opus-5-5", "work-codex,work"
+	env["CMEM_ROUTINE_TOOLS"], env["AGENT_EFFECTIVE_MODE"], env["AGENT_TIER"] = "all", "bypassPermissions", "work-codex"
+	env["CODEX_HOME"] = t.TempDir()
+	out := dreamer.ok("", "routine", file)
+	args, _ := os.ReadFile(filepath.Join(codex, "args"))
+	stdin, _ := os.ReadFile(filepath.Join(codex, "stdin"))
+	seen, _ := os.ReadFile(filepath.Join(codex, "env"))
+	if string(args) != "exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-6.3-astra -c model_reasoning_effort=\"xhigh\" -\n" ||
+		!strings.Contains(string(stdin), "Tidy the memory.") || !strings.HasPrefix(string(seen), "TZ=UTC ") {
+		t.Fatalf("codex was started with %q, given %q, in %q", args, stdin, seen)
+	}
+	expectContains(t, out, "== attempt 1 of at most 2, gpt-6.3-astra ==", "Done in 1 attempt(s)")
+	if len(emitted) != 1 || emitted[0].HarnessName != "codex" || emitted[0].Effort != "xhigh" || emitted[0].Tokens["input_tokens"] != 8011 ||
+		emitted[0].Tokens["output_tokens"] != 5 || emitted[0].Basis != basisWhole || emitted[0].TierAnswered != "work-codex" {
+		t.Fatalf("the run's record: %+v", emitted)
+	}
+
+	// Refused by the backend: the rung fails, the first harness's rung is
+	// taken, and the record says the harness that answered last.
+	emitted = nil
+	os.WriteFile(filepath.Join(codex, "stream.2"), codexStream(t, "refused"), 0o644)
+	os.WriteFile(filepath.Join(codex, "exit.2"), []byte("1"), 0o644)
+	defer func(h func(*command, string, string) attempt) { runHarness = h }(runHarness)
+	real := runHarness
+	var models []string
 	runHarness = func(c *command, model, p string) attempt {
-		started++
-		return attempt{report: "done"}
+		models = append(models, model+"/"+string(c.rung.kind))
+		if c.rung.kind == harness.Codex {
+			return real(c, model, p)
+		}
+		return attempt{report: "done", ran: []string{model}, usage: json.RawMessage(`{"input_tokens":7,"output_tokens":3}`), basis: basisWhole}
 	}
-	file := filepath.Join(t.TempDir(), "r.md")
-	os.WriteFile(file, []byte("Do it."), 0o600)
-	env := map[string]string{"DISPATCHER_URL": srv.URL, "DISPATCHER_TOKEN": "agent-token", "AGENT_NAME": "review", "CMEM_ROUTINE_TOOLS": "all",
-		"AGENT_TIERS": `{"work":{"model":"claude-opus-5-5"},"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`, "AGENT_TIER": "work-codex"}
-	_, stderr, code := (shell{t, env}).run("", "routine", "--models", "gpt-6.3-astra", file)
-	if code == 0 || started != 0 || !strings.Contains(stderr, "harness codex: jobs' runs") {
-		t.Fatalf("exit %d, %d attempts: %s", code, started, stderr)
+	out = dreamer.ok("", "routine", file)
+	if strings.Join(models, ",") != "gpt-6.3-astra/codex,claude-opus-5-5/claude" {
+		t.Fatalf("the ladder: %v\n%s", models, out)
 	}
-	if len(got) != 1 || got[0].Outcome != "not finished" || !strings.Contains(got[0].Error, "harness codex") || got[0].HarnessName != "claude" {
-		t.Fatalf("the run's record: %+v", got)
+	expectContains(t, out, "unexpected status 415", "Not finished: the attempt ended in an error", "Done in 2 attempt(s)")
+	if len(emitted) != 1 || emitted[0].HarnessName != "claude" || strings.Join(emitted[0].Models, ",") != "gpt-6.3-astra,claude-opus-5-5" || emitted[0].Tokens["input_tokens"] != 7 {
+		t.Fatalf("the run's record after a refused rung: %+v", emitted)
 	}
-	env["AGENT_TIER"] = "work"
-	// (Memory is not set up here, so the run ends after its attempt.)
-	if _, stderr, _ := (shell{t, env}).run("", "routine", "--models", "claude-opus-5-5", file); started != 1 || strings.Contains(stderr, "harness codex") {
-		t.Fatalf("on the first harness's tier: %d attempts: %s", started, stderr)
+}
+
+// TestM8ARoutineOnCodexWaitsForThePlansLimitByItsWords (ADR 0148,
+// decisions 8 and 11): Codex's refusal for the plan's usage limit, which
+// its stream says only in words, is a limit and not a failure of the
+// rung: the run waits for the reset Codex names where it may, and stops
+// saying so where it may not; no next rung is taken.
+func TestM8ARoutineOnCodexWaitsForThePlansLimitByItsWords(t *testing.T) {
+	_, _, dreamer := newService(t)
+	codex := fakeCodex(t)
+	os.WriteFile(filepath.Join(codex, "stream.1"), codexStream(t, "limit2"), 0o644)
+	os.WriteFile(filepath.Join(codex, "exit.1"), []byte("1"), 0o644)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	env := dreamer.env
+	env["AGENT_TIERS"] = `{"work":{"model":"claude-opus-5-5"},"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`
+	env["CMEM_ROUTINE_TOOLS"], env["AGENT_EFFECTIVE_MODE"], env["CODEX_HOME"] = "all", "bypassPermissions", t.TempDir()
+	_, stderr, code := dreamer.run("", "routine", "--models", "work-codex,work", file)
+	calls, _ := os.ReadFile(filepath.Join(codex, "calls"))
+	if code == 0 || !strings.Contains(stderr, "the plan's usage limit is reached and resets in about") || strings.TrimSpace(string(calls)) != "1" {
+		t.Fatalf("exit %d, %s calls: %s", code, calls, stderr)
 	}
 }
