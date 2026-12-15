@@ -2265,7 +2265,8 @@ SH
         export PATH="$wake/bin:$PATH"
         cat > "$wake/codex" <<'SH'
 #!/bin/bash
-bash -c 'exec -a codex sleep 300' &
+# Named codex, a bash: a multicall coreutils' sleep refuses the name.
+bash -c 'exec -a codex bash -c "sleep 300; :"' &
 echo $! > "$1.pid"
 printf '\033[1m\342\200\272\033[0m %s\r\033[2C' "$2"
 IFS= read -r line
