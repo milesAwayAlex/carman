@@ -138,3 +138,9 @@ harness_skip() {
     harness_record "skipped	$*"
     exit 0
 }
+
+# grepq is grep -q that reads all its input. A reader that stops at the first
+# match closes the pipe while the writer may still write: the writer dies of
+# SIGPIPE and, under pipefail, the pipeline fails whenever the timing says so.
+# After a pipe, use grepq where a check would use grep -q.
+grepq() { grep "$@" >/dev/null; }

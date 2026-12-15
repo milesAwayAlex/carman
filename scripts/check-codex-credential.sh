@@ -134,7 +134,7 @@ was="$(asked)"
 out="$(run token)"
 [ "${out#Bearer }" != "$out" ] && [ "$(n_of "$out")" = 0 ] && [ "$(asked)" = "$was" ] || die "a refused refresh token was offered again, or the token kept was not handed on"
 grep -q 'status 401 refresh_token_reused' <<<"$(run status)" || die "status does not say the refusal: $(run status)"
-ls "$dir/store/" | grep -q '^auth.json.replaced-' || die "the sign-in a newer one replaced was not kept aside"
+ls "$dir/store/" | grepq '^auth.json.replaced-' || die "the sign-in a newer one replaced was not kept aside"
 # A person's ask offers the refused token once more, and only once.
 run refresh >/dev/null
 was="$(asked)"
@@ -175,7 +175,7 @@ out="$(run token 2>&1)" && ! grep -q "not taken" <<<"$out" || die "a bad secret 
 for i in 1 2 3 4 5; do touch "$dir/store/auth.json.replaced-2026010${i}T000000Z"; done
 seed 3600 "$(good)" 100
 run token >/dev/null
-[ "$(ls "$dir/store" | grep -c '^auth.json.replaced-')" = 3 ] && ! ls "$dir/store" | grep -q 'replaced-20260101' || die "the sign-ins put aside were not trimmed: $(ls "$dir/store")"
+[ "$(ls "$dir/store" | grep -c '^auth.json.replaced-')" = 3 ] && ! ls "$dir/store" | grepq 'replaced-20260101' || die "the sign-ins put aside were not trimmed: $(ls "$dir/store")"
 # Refusal: a refused renewal is told to the owner through the dispatcher's
 # log (a stand-in for its client), once for each kind in a row of
 # failures, with when the token runs out and nothing of the token or the

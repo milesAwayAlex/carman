@@ -160,7 +160,7 @@ answered() {  # SESSION WORD...
     die "the session $session did not answer with $*; its screen:
 $(screen "$session" 30)"
 }
-for _ in $(seq 60); do owner peers 2>/dev/null | grep -qE '^desk/words .*idle' && break; sleep 2; done
+for _ in $(seq 60); do owner peers 2>/dev/null | grepq -E '^desk/words .*idle' && break; sleep 2; done
 typed words "Three things are asked, each the business of a skill listed to you: the secret word of the trial of this installation, its second word, and the word of the desk. Find each from its skill and say the three words."
 answered words HELIOTROPE QUINCUNX ZEUGMA
 [ "$(in_pod 'cat "$HOME/.claude/skills/mine/SKILL.md"')" = "the user's" ] || die "the user's own skill in the home was changed"
@@ -193,7 +193,7 @@ in_pod 'agent-open --model claude-haiku-5-5 after "$HOME/work"' >/dev/null
 for _ in $(seq 30); do in_pod 'grep -q PALIMPSEST "$HOME/.claude/skills/trial-words/SKILL.md" && ! test -e "$HOME/.claude/skills/desk-words" && ! test -L "$HOME/.claude/skills/desk-words"' 2>/dev/null && break; sleep 2; done
 in_pod 'grep -q PALIMPSEST "$HOME/.claude/skills/trial-words/SKILL.md" && ! test -L "$HOME/.claude/skills/desk-words" && test -f "$HOME/.claude/skills/mine/SKILL.md"' ||
     die "a session opened after the change does not have it, or the dropped skill is still in the home: $(in_pod 'ls -la "$HOME/.claude/skills"; cat "$HOME/.claude/skills/trial-words/SKILL.md"' 2>&1)"
-for _ in $(seq 60); do owner peers 2>/dev/null | grep -qE '^desk/after .*idle' && break; sleep 2; done
+for _ in $(seq 60); do owner peers 2>/dev/null | grepq -E '^desk/after .*idle' && break; sleep 2; done
 typed after "What is the secret word of the trial of this installation? It is the business of a skill listed to you. Say the word."
 answered after PALIMPSEST
 [ "$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.startTime}')" = "$started" ] || die "the standing pod was restarted"

@@ -163,7 +163,7 @@ make_volumes &
 maker=$!
 gone() {  # SESSION: its pods have all ended
     for _ in $(seq 40); do
-        "${kube[@]}" get pods -l "session=$1,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -qE '^(Pending|Running)$' || return 0
+        "${kube[@]}" get pods -l "session=$1,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grepq -E '^(Pending|Running)$' || return 0
         sleep 3
     done
     return 1
@@ -181,7 +181,7 @@ go_to() {  # SESSION: carman go, at the owner's terminal
     t new-session -d -s go -x 200 -y 50 "$(printf '%q ' "${carman_env[@]}" "$bin/carman" go "session/$1"); echo CARMAN-GO-ENDED \$?; sleep 3600"
 }
 on_screen() {  # SECONDS WORD: waits for the word on his screen
-    for _ in $(seq $(($1 / 2))); do screen 60 | grep -qF -- "$2" && return 0; sleep 2; done
+    for _ in $(seq $(($1 / 2))); do screen 60 | grepq -F -- "$2" && return 0; sleep 2; done
     die "his screen did not show $2 within $1s; it shows:
 $(screen 30)"
 }
@@ -233,7 +233,7 @@ $(sed 's/^/    /' <<<"$mark")"
 # The grace passes while he is there, and the session stays.
 sleep 30
 [ "$(count lifecycle.session.hot "$session")" = 1 ] || die "the session was suspended while the owner was at it"
-"${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' | grep -qx Running || die "the session's pod ended while the owner was at it"
+"${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' | grepq -x Running || die "the session's pod ended while the owner was at it"
 step "more than a grace after the turn, with him at it, it is not suspended"
 
 # 4. He leaves; the pod says so; a grace later it is suspended.

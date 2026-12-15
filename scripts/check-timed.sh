@@ -91,7 +91,7 @@ has "$list" "$id"
 has "$(owner message "$id")" "(timed)"
 bad="$(as_session "send --at whenever desk/timer 'x'" 2>&1 || true)"
 has "$bad" "not a time"
-owner dump | grep -qF "message.timed/$id" || die "the dispatcher's dump, which the backup copies, does not hold what was asked"
+owner dump | grepq -F "message.timed/$id" || die "the dispatcher's dump, which the backup copies, does not hold what was asked"
 step "the session asked for a message to itself at a time ($id) and cancelled another ($oid); timed lists what waits, and the dispatcher's dump holds it"
 
 # 2. The trial's dispatcher is started again before the time.

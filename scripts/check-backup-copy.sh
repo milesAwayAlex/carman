@@ -56,8 +56,8 @@ else
         $(sed -n '/^  sessionPaths:/,/^  [a-z]/s/^    - //p' charts/carman/values.yaml))"
 fi
 also="${also//\/var\/lib\/backup/$mnt}"
-echo "$also" | grep -q '"sessions-desk"' || fail "the chart does not copy the standing agent's sessions: $also"
-echo "$also" | grep -q '"conversations"' || fail "the chart does not copy the kept conversations: $also"
+echo "$also" | grepq '"sessions-desk"' || fail "the chart does not copy the standing agent's sessions: $also"
+echo "$also" | grepq '"conversations"' || fail "the chart does not copy the kept conversations: $also"
 
 # Nothing of the installation this is run beside: the script that makes
 # the copy waits for the dispatcher and the memory the environment names,
@@ -87,7 +87,7 @@ export PATH="$t/bin:$(dirname "$CHECK_NOTIFIED"):$PWD/deploy/agent:$PATH" BACKUP
 [ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] || fail "notify-owner is not the checks' stand-in"
 unset CMEM_URL BACKUP_KEEP
 BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "the backup failed"; }
-backup-state list | grep -q sessions-desk || fail "list does not show sessions-desk"
+backup-state list | grepq sessions-desk || fail "list does not show sessions-desk"
 
 mkdir -p "$t/back/home" "$t/back/kept"
 backup-state dump sessions-desk | tar -x -C "$t/back/home"
