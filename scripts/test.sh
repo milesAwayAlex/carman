@@ -2933,7 +2933,11 @@ done
 : > "$child/first"
 seen="$(ch AGENT_EFFECTIVE_MODE=bypassPermissions CMEM_ROUTINE_TOOLS=all BASH_ENV="$child/first" ENV="$child/first" LD_PRELOAD="$child/first" LD_AUDIT="$child/first" sh deploy/agent/child-harness work-codex "say ok" --json 2>/dev/null)"
 [ "$seen" = "$want" ] || { echo "child-harness passes on to a Codex child what its hooks' shell would read first (BASH_ENV, ENV, LD_PRELOAD, LD_AUDIT): $seen" >&2; rm -rf "$child"; exit 1; }
-sets="$(grep -rnE 'BASH_ENV|LD_PRELOAD|LD_AUDIT' deploy/agent charts/carman cmd internal --include='*' 2>/dev/null | grep -v -e '_test\.go:' -e '^deploy/agent/child-harness:[0-9]*:    unset BASH_ENV ENV LD_PRELOAD LD_AUDIT$' || true)"
+sets="$(grep -rnE 'BASH_ENV|LD_PRELOAD|LD_AUDIT' deploy/agent charts/carman cmd internal --include='*' 2>/dev/null | grep -v -e '_test\.go:' -e '^deploy/agent/child-harness:[0-9]*:    unset BASH_ENV ENV LD_PRELOAD LD_AUDIT$' -e '^internal/harness/codexexec.go:[0-9]*:var codexNotPassed = \[\]string{"BASH_ENV", "ENV", "LD_PRELOAD", "LD_AUDIT"}$' || true)"
+# A job's own start of a Codex (cmem routine, cmem turn) takes its
+# environment through the one function that leaves them out.
+[ "$(grep -c 'harness.CodexEnviron(os.Environ())' internal/cli/routine.go internal/cli/turn.go | tr '\n' ' ')" = "internal/cli/routine.go:1 internal/cli/turn.go:1 " ] && ! grep -rn 'harness.CodexEnv\.\.\.' cmd internal >/dev/null ||
+    { echo "a start of a Codex of the platform's own does not take its environment through harness.CodexEnviron, which leaves out what the hooks' shell reads first" >&2; rm -rf "$child"; exit 1; }
 [ -z "$sets" ] || { echo "something of the platform's names what a hook's shell reads first, which would silence Codex's managed hook where it is set for a Codex (ADR 0148, decision 9): $sets" >&2; rm -rf "$child"; exit 1; }
 grep -q '^project_doc_fallback_filenames = \["CLAUDE.md"\]' "$child/home/.codex/config.toml" || { echo "child-harness on a Codex tier: Codex's home not laid out: $(cat "$child/home/.codex/config.toml")" >&2; rm -rf "$child"; exit 1; }
 for case in "AGENT_EFFECTIVE_MODE=auto AGENT_INTERACTIVE=1|auto mode needs Codex's sandbox" \

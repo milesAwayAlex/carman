@@ -44,7 +44,7 @@ func TestM8AMessageRunsHarnessIsItsTiersOrItsConversations(t *testing.T) {
 		{codexSession, map[string]string{"AGENT_TIER": "work"}, "codex", ""},
 		{claudeSession, map[string]string{"AGENT_TIER": "work-codex"}, "claude", ""},
 		{claudeSession, map[string]string{"TASK_TIER": "work-codex"}, "codex", ""},
-		{"", map[string]string{"AGENT_TIER": "work-codex", "AGENT_DENIED_TOOLS": "WebFetch"}, "refused", "an entry under a deny rule"},
+		{"", map[string]string{"AGENT_TIER": "work-codex", "AGENT_DENIED_TOOLS": "WebFetch"}, "refused", "under a deny rule that Codex cannot be held to"},
 		{"", map[string]string{"AGENT_TIER": "work-codex", "CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "refused", "a restricted agent"},
 		{"", map[string]string{"AGENT_TIER": "work-codex", "AGENT_EFFECTIVE_MODE": "auto"}, "refused", "auto mode needs"},
 		{"", map[string]string{"AGENT_TIER": "work-codex", "AGENT_TIERS": ""}, "claude", ""},
@@ -181,7 +181,7 @@ func TestM8AMessageRunOnCodex(t *testing.T) {
 	answer, _ = os.ReadFile(filepath.Join(disp, "answer.m3"))
 	calls, _ = os.ReadFile(filepath.Join(disp, "calls"))
 	if c, _ := os.ReadFile(filepath.Join(codex, "calls")); code == 0 || strings.TrimSpace(string(c)) != "2" ||
-		!strings.Contains(string(answer), "an entry under a deny rule") || !strings.Contains(string(calls), "answer m3 - --failed") {
+		!strings.Contains(string(answer), "under a deny rule that Codex cannot be held to") || !strings.Contains(string(calls), "answer m3 - --failed") {
 		t.Fatalf("refused: exit %d, %s codex calls, answered %q", code, c, answer)
 	}
 	delete(env, "AGENT_DENIED_TOOLS")

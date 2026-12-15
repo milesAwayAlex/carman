@@ -163,6 +163,17 @@ func TestM8CodexConversationIsFoundByItsID(t *testing.T) {
 	}
 }
 
+// M8: the platform's own start of a Codex passes on nothing the shell its
+// hooks run through, or that shell's loader, would read before the
+// managed hook (decision 9, the limit), whatever its own environment holds.
+func TestM8APlatformStartOfCodexPassesOnNothingItsHooksShellReadsFirst(t *testing.T) {
+	got := CodexEnviron([]string{"PATH=/bin", "BASH_ENV=/x", "ENV=/x", "LD_PRELOAD=/x.so", "LD_AUDIT=/x.so", "ENVIRONMENT=kept", "HOME=/h"})
+	want := []string{"PATH=/bin", "ENVIRONMENT=kept", "HOME=/h", "TZ=UTC"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("%q, want %q", got, want)
+	}
+}
+
 // M8: a job's own run on a Codex tier (decision 11): the job row is off
 // the list (B4); from a pod in bypass, Codex in bypass, under a deny rule
 // too where the hook has the pod's rules (B5), and refused there where it
