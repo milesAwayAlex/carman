@@ -170,7 +170,7 @@ for id in "${idlist[@]}"; do
         git -C "$clone" archive "$(field "$c" commit)" | tar -C "$tree" -xf -
         # A cache of the runner's own, kept between cases: what it serves is
         # dependencies only, of this commit and others.
-        mods="$PWD/$work/gomod"
+        mods="$out/.gomod-cache"
         (cd "$tree" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download all >/dev/null 2>&1 ||
             GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download >/dev/null) || die "$id: its Go modules did not come"
         mkdir -p "$g/gomod" && cp -R "$mods/cache/download/." "$g/gomod/"
