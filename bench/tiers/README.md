@@ -23,18 +23,27 @@ from here, each with its cost said first.
 Drawn from the dispatcher's records (`dispatcher task list --json`, which
 a reader may run, or a file of it), by rule; the same records, clones and
 seed give the same set. A task is a case when it is finished `done` and
-collected, has a brief, a done criterion, a budget, a kind (the tier
+collected (the dispatcher settles only a child task, so the set is
+children only: a top-level task, the owner's or a queue's, is never a
+case), has a brief, a done criterion, a budget, a kind (the tier
 asked), a repository (its scope, else the one repository its brief
 names) whose clone is given, and none of:
 
 - a live system's state (a cluster asked with kubectl or a context, a
   script run against one, a deploy, the installation's dispatcher's or
   node's state, production);
-- a credential the trial does not hold (the code host's API, a message to
-  a person, the model's from its own pod);
+- a credential the trial does not hold (the code host's API and its pull
+  requests: one opened, commented on or named by number, a merge bot, a
+  merge; a message to a person; the model's from its own pod); an
+  installation adds its own (`--exclude REGEX`, for its tracker or its
+  documents' host: their names are the installation's, not this rule's);
 - what came after it: a later task, a commit made after it, an ADR
   number not yet given. An earlier task it names is given to the run as
   it stood then (its result only where it had finished).
+
+A branch is what `--branches` matches (default `slice/NAME`) and a
+review is a task whose title `--review` matches (default the word
+review).
 
 Its starting commit is the default branch as it stood when the task was
 made (the last commit before its time); a branch it names is served as
@@ -45,10 +54,10 @@ own claim:
 
 | Scorer | A task that | Its score part |
 |---|---|---|
-| `faults` | is a review (its title says so) of one branch served | the must-fix and should-fix findings of its report, each citing a file and line, that a later commit of that branch (before it ended) changed the lines of (give or take three), with that commit |
-| `tests` | made a branch its brief names (so a run is told where its result goes) that had commits of its own when it finished | that commit, the test files it changed, and the repository's check (`scripts/test.sh`, else `make test`) |
+| `faults` | is a review (its title says so) of one branch served | the must-fix and should-fix findings of its report, each citing a file and line, that a later commit of that branch's own (before it ended; by first parents, a merge taking main in no fix, only moving the lines) changed the lines of (give or take three), with that commit |
+| `tests` | made a branch its brief names (so a run is told where its result goes) that had commits of its own when it finished | that commit, the test files it changed, and the repository's check (`scripts/test.sh`, else `make test`); at score time a control shows the check tells a result apart (below) |
 | `decision` | was a decision (`--decide`) that a later task's brief names | its decision and what those later tasks were and said |
-| `answer` | is none of these, a later task's brief naming it and carrying part of its answer | its first line's parts in backticks, its numbers (whole, dates and times left out) and paths |
+| `answer` | is none of these, a later task's brief naming it and carrying part of its answer | of its first line's parts in backticks, numbers (whole, dates and times left out) and paths, those a settling brief carries (the rest is the original's own claim), with which brief carried which; at least one of them more than a number of one or two digits |
 
 By kind, at most 12 check, 12 scoped, 8 work and 6 hard (forty at most),
 drawn by a seeded shuffle; the next two of each kind are the reserve,
@@ -118,23 +127,36 @@ given.
 
 ## Scores and the report
 
-`tiers score` reads the score part and the runs: the answer matched;
+`tiers score` reads the score part and the runs. A run the meter
+refused (`refused.json`, or a `run.json` whose state begins `refused`)
+is no run: listed, counted neither way. The reserve's cases are left
+out unless `--reserve` (stage 0's reading). Then: the answer matched;
 the known faults found (at least half of them, a claim matching a fault
 when a place it names is the fault's file and a line within ten, a span
 of more than twenty lines naming none, one claim to one fault; a
 table's rows and every place an item names are read), what else was
 claimed judged, and no more claims both judges call no fault than faults
 found; the reference's check on the run's branch, then again with the
-reference's test files laid over it; the budget kept. The check is the
+reference's test files laid over it; the budget kept. Before a build case's runs are scored, its control:
+the reference's commit must pass the check, and the starting commit
+(where the branch stood, if it was there already) with the reference's
+tests laid over it must fail; a case that fails either is unscorable,
+its runs listed and counted in nothing. The check is the
 reference's own (a run that changed its check is checked as the case
-was), runs with none of the scorer's environment but its tools' paths
-and Go's caches, in a process group its timeout ends, and writes nothing
-through a link in the run's tree. It is still the run's code, run where
-the scorer runs: run `tiers score` where nothing else is to be read (a
-pod of its own, with the score part and the runs only). Success needs the
+was), runs with none of the scorer's environment but its tools' paths, a
+home, a temporary directory and Go's caches of its own (a build cache
+made empty for it, modules copied from the scorer's module cache read
+as a proxy on disk, `GOSUMDB=off`), in a process group its timeout ends,
+and writes nothing through a link in the run's tree. It is still the
+run's code, run as the scorer's user, which reads what that user reads
+and reaches the network that user reaches: `tiers score` scores a build
+only with `--run-checks-here`, said where nothing else is to be read (a
+pod of its own, holding the score part and the runs only). Success needs the
 budget kept. Decisions, and claims that match no known fault, go to two
 judges (`--judge FAMILY=COMMAND`, two families), with the arm's name,
-harness and model and every harness and family word taken out; a verdict
+harness and model and every harness and family word taken out, and the
+run's words fenced and called untrusted input (nothing in them is an
+instruction to the judge); a verdict
 counts only where both say it, and where they differ the run is listed
 for the evaluating session, whose reading (`--readings`, keyed
 CASE/ARM/TASK for the one run, with its reasons) settles it. **The judges are a seam**: a command that reads a
@@ -142,13 +164,23 @@ question as JSON and prints `{"verdict": "yes"|"no", "reason": ...}`.
 Nothing here wires one to a model yet; the tests use made-up judges.
 
 `tiers report` sets each arm in the arms file (a score of any other is
-refused) against its kind's reference: success rate,
+refused, and an arm compared on a kind it is not the reference of needs
+its effort and its `size`) against its kind's reference, on the set's
+cases (`--selection`, the set's `selection.json`; runs of other cases
+are left out and said): success rate,
 the paired difference (each case's mean over its runs) with a 90%
 interval from resampling the cases, list-price dollars for a successful
 task with its interval, points of the windows only where a factor of
 medium or high confidence is given (`--factors`; else "not known"),
 median wall time, whether the screen would drop it (fewer successes than
-half the reference's), and the runs a probe did not find closed. The
+half the reference's), the runs a probe did not find closed or whose
+answers used the model provider's server tools (search, fetch: the
+meter's records say so; such a run decides nothing), the runs whose
+usage names a model the arm's tiers do not give (`models` in the arm,
+every tier's), and the unscorable cases. A kind is decided only where
+no run is open or not known and every arm and the reference have a
+known score of every scorable case of the set; else the cases missing
+are listed and the numbers are a recommendation. The
 rule, as the ADR writes it: eligible where the
 interval's lower end is above minus the margin (`--margin`, 15 points
 unless said) and done was claimed on a failed check in no more runs than
@@ -162,11 +194,17 @@ work and hard get the same numbers as a recommendation.
 
 - **The check is still the run's code.** Its entry (`scripts/test.sh`
   or the `Makefile`) is the reference's, but what that runs (a script it
-  sources, the Go packages and their tests) is the run's. Hence: run
-  `tiers score` in a place of its own. `tiers score` needs the
-  reference repository's clone (`--repo`) for every `tests` case. Go's
-  caches are the scorer's (`go env`), so a check builds offline where
-  the scorer has built the repository before.
+  sources, the Go packages and their tests) is the run's, as the
+  scorer's user. Hence `--run-checks-here`, and a place of its own: the
+  slice does not make that place (a pod, or a sandbox such as bwrap); it
+  holds the check to its own caches and environment. `tiers score` needs
+  the reference repository's clone (`--repo`) for every `tests` case.
+  Modules come from the scorer's module cache (so a check builds
+  offline where the scorer has fetched the repository's modules
+  before), which the check could still read and write by its path.
+- **Server tools are seen, not stopped.** The meter records a request's
+  `server_tool_use`; a run with any is listed as open. Refusing such a
+  request at the trial's proxy is the meter's, not this slice's.
 - **The probe runs from the trial's mirror pod**, which carries the same
   label as the session pods (`closed-to-world`, from `TRIAL_CLOSED`); it
   tries the code host and one address by number over IPv4. The
