@@ -87,6 +87,11 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 			`cmem() { cat /etc/passwd; }; cmem`, `printf -v X hi`, `printf -vX hi`, `jq . a.md`, `less a.md`, `vi a.md`, `awk 1 a.md`,
 			`tar cf - .`, `od a.md`, `diff a.md sub/b.md`,
 		},
+		// Review of C4, finding 8: the memory's commands that read a file.
+		"a memory command that reads a file or runs a harness": {
+			`cmem routine-questions /etc/passwd`, `cmem import --dry-run --human user claude-code /`, `cmem backup x`, `cmem restore x y`,
+			`cmem routine /etc/passwd`, `cmem serve`, `cmem check --library /`, `cmem scope /`, `cmem turn`, `cmem hook codex`, `cmem`,
+		},
 		"a command named by a path": {
 			`/usr/bin/cat a.md`, `./cmem recall x`, `../bin/cmem`, `/usr/local/bin/cmem recall x`, `sub/cmem`,
 		},
@@ -162,7 +167,7 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 	}
 	// The words a refusal says: what it may do.
 	why := p.Decide("Bash", bash(`cat /etc/passwd`), read, home)
-	for _, want := range []string{"/etc/passwd is outside " + read, "it may run cmem routine-result, cmem, dispatcher improve, gh pr view with any arguments", "read the files under " + read} {
+	for _, want := range []string{"/etc/passwd is outside " + read, "it may run cmem routine-result, cmem recall, cmem get, cmem note, cmem flag, cmem record, cmem consolidate, cmem add, cmem supersede, cmem retire, cmem relabel, dispatcher improve, gh pr view with any arguments", "read the files under " + read} {
 		if !strings.Contains(why, want) {
 			t.Errorf("the refusal does not say %q: %s", want, why)
 		}
@@ -189,6 +194,16 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 // resources and image generation refused.
 func TestM8ARestrictedEntrysOtherToolsAreHeldToWhatItNames(t *testing.T) {
 	read, write, outside, p := restrictedTree(t)
+	// Links two down: up through them by the words is outside, by the
+	// links inside.
+	for _, l := range [][2]string{{write + "/a/b", write + "/wl"}, {read + "/sub/deep", read + "/rl"}} {
+		if err := os.MkdirAll(l[0], 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(l[0], l[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	patch := func(files ...string) json.RawMessage {
 		var b strings.Builder
 		b.WriteString("*** Begin Patch\n")
@@ -216,6 +231,10 @@ func TestM8ARestrictedEntrysOtherToolsAreHeldToWhatItNames(t *testing.T) {
 		// Review of C4, finding 3: Codex takes a tab out of a path.
 		{"apply_patch", patch(".\t./outside/y"), write, false},
 		{"apply_patch", patch(" x.md"), write, false},
+		// Finding 7: Codex takes .. by the words, before a link.
+		{"apply_patch", patch("wl/../../outside/y"), write, false},
+		{"apply_patch", patch("~/y"), write, false},
+		{"view_image", view("rl/../../outside/secret"), read, false},
 		{"view_image", view(".\t./outside/secret"), read, false},
 		{"view_image", view(read + "/a.md"), outside, true},
 		{"view_image", view(outside + "/secret"), read, false},
@@ -266,7 +285,7 @@ func TestM8ToolsMemoryOnCodexIsTheMemoryCommandAndMessagesAlone(t *testing.T) {
 			t.Errorf("%q: allowed %v, said %q", c.line, c.ok, why)
 		}
 	}
-	if !strings.Contains(talks.LimitsText(), "`cmem routine-result`, `cmem`, `dispatcher peers`, `dispatcher send`") || quiet.LimitsText() == "" {
+	if !strings.Contains(talks.LimitsText(), "`cmem routine-result`, `cmem recall`, `cmem get`, `cmem note`, `cmem flag`, `cmem record`, `cmem consolidate`, `cmem add`, `cmem supersede`, `cmem retire`, `cmem relabel`, `dispatcher peers`, `dispatcher send`") || quiet.LimitsText() == "" {
 		t.Errorf("the limits do not say what it may run: %s", talks.LimitsText())
 	}
 	if (&Permit{}).LimitsText() != "" || permitOf(t, `{"deny":["WebFetch"]}`).LimitsText() != "" {

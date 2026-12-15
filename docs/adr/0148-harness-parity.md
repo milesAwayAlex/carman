@@ -1155,7 +1155,12 @@ saying why and what the entry may do; the session is told the same at
 its start by the hook (`SessionStart`), in place of the first harness's
 flag. What it names:
 
-- *Commands*: the memory's (`cmem`, and `cmem routine-result` always),
+- *Commands*: the memory's that read and write entries through its
+  service (`recall`, `get`, `note`, `flag`, `record`, and the
+  consolidation's `consolidate`, `add`, `supersede`, `retire`, `relabel`;
+  not those that read a file or directory they are named, run a harness
+  or are a hook's; the first harness's `cmem *` is wider, and is C7's to
+  narrow with the routines that use it), `cmem routine-result` always,
   a map's `run` and `commands` by their first words, and for messages
   `dispatcher peers`, `send`, `reply`, `inbox` and `message` (not the
   whole client, whose `run` and `slot run` start other commands; the
@@ -1184,7 +1189,10 @@ flag. What it names:
   the words (bash's `-L`: `..` after a link goes back where the link
   stands) and by the links. `ls` and `stat` take `-` as a name.
 - *Writing*: only with the patch tool, inside the directories for
-  writing (a path given the patch tool or the viewer with a control
+  writing (held both as Codex joins it, its `..` taken by the words
+  before any link, and as the kernel follows it; a path that begins with
+  `~`, which Codex does not take for the home, or one given the patch
+  tool or the viewer with a control
   character, which Codex takes out before it joins the path, or a blank
   after the patch line's colon, which it keeps, is refused; so it is
   under B5's rules on files) (none for `tools: memory`; the chart gives a map none today),

@@ -84,6 +84,10 @@ type restrictedHold struct {
 // fails closed), saying why.
 var RunsOthers = words("sh bash zsh dash ksh ash env sudo xargs eval exec command nohup time timeout nice watch find busybox python3 python perl node")
 
+// cmemHeld are the memory's commands a restricted entry with memory may
+// run on Codex.
+var cmemHeld = []string{"recall", "get", "note", "flag", "record", "consolidate", "add", "supersede", "retire", "relabel"}
+
 var restrictedPrefix = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*( [a-z0-9][a-z0-9._-]*){1,3}$`)
 
 // readRestricted checks and reads an allowance.
@@ -93,7 +97,14 @@ func readRestricted(r PermitRestricted) (*restrictedHold, error) {
 	// agent without memory may run too (harnessFlags).
 	h.prefixes = append(h.prefixes, []string{"cmem", "routine-result"})
 	if r.Memory {
-		h.prefixes = append(h.prefixes, []string{"cmem"})
+		// The memory's commands that read and write entries, through its
+		// service; not the whole program, which has commands that read a
+		// file or directory they are named (import, backup, restore,
+		// routine, routine-questions, scope, serve, check), run a harness
+		// (turn) or are a hook's (hook). Found by C4's first hard review.
+		for _, sub := range cmemHeld {
+			h.prefixes = append(h.prefixes, []string{"cmem", sub})
+		}
 	}
 	if r.Messages {
 		// The client's commands for messages, as the first harness's
@@ -427,6 +438,25 @@ func heldPlain(tool string) bool {
 	return n == "updateplan" || n == "listagentmodels" || strings.HasPrefix(n, "goals")
 }
 
+// toolPath holds a path the patch tool or the viewer is given. Codex joins
+// it to the call's directory and takes its .. off by the words, before
+// any link (its PathUri), and takes no ~ for the home: the path is held
+// both so and as the kernel follows it, and one that begins with ~ is
+// refused.
+func (h *restrictedHold) toolPath(f, dir, home string, roots []string) string {
+	if strings.HasPrefix(f, "~") {
+		return fmt.Sprintf("the path %s begins with ~, which Codex does not take for the home", f)
+	}
+	if why := h.inside(f, []string{dir}, home, roots); why != "" {
+		return why
+	}
+	whole := f
+	if !strings.HasPrefix(f, "/") {
+		whole = dir + "/" + f
+	}
+	return h.inside(path.Clean(whole), []string{dir}, home, roots)
+}
+
 // heldDecide says why a call is refused under the allowance, or "".
 func (p *Permit) heldDecide(tool string, input json.RawMessage, dir, home string) string {
 	h := p.held
@@ -453,7 +483,7 @@ func (p *Permit) heldDecide(tool string, input json.RawMessage, dir, home string
 		if err := json.Unmarshal(input, &in); err != nil || in.Path == "" || unclearPath(in.Path) {
 			return no("the path this tool reads cannot be told")
 		}
-		if why := h.inside(in.Path, []string{dir}, home, h.read); why != "" {
+		if why := h.toolPath(in.Path, dir, home, h.read); why != "" {
 			return no(why)
 		}
 		return ""
@@ -470,7 +500,7 @@ func (p *Permit) heldDecide(tool string, input json.RawMessage, dir, home string
 			return no("the patch names no file that can be told")
 		}
 		for _, f := range files {
-			if why := h.inside(f, []string{dir}, home, h.write); why != "" {
+			if why := h.toolPath(f, dir, home, h.write); why != "" {
 				return no(why)
 			}
 		}
