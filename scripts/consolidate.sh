@@ -32,7 +32,11 @@ while [ $# -gt 0 ]; do
         shift 2
         ;;
     --model) model="${2:?--model needs a value}"; shift 2 ;;
-    *) die "unknown argument $1; say: scripts/consolidate.sh [--harness claude|codex] [--model MODEL]" ;;
+    *)
+        # Asked only which harnesses it is built for, it reads no further.
+        [ -z "${PARITY_PROBE:-}" ] || break
+        die "unknown argument $1; say: scripts/consolidate.sh [--harness claude|codex] [--model MODEL]"
+        ;;
     esac
 done
 
