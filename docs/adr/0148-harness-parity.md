@@ -1641,7 +1641,8 @@ harnesses in one trial). What it settled on the way, each reversible:
   that is not in a turn again is moved when every account of its
   provider refuses the tier's model until after the wake Revive would
   make for that failed turn were no limit holding it (two minutes after
-  the first failure, longer after each try), or with no reset said. A
+  the first failure, longer after each try). A refusal that says no
+  reset moves nothing, as it holds nothing in the admission rule. A
   session idle on a child, an answer or a timed message is not moved
   ahead of its wake: when that wake's turn is refused, it is. So a
   refusal that ends within the retries' wait moves nothing, and one
@@ -1651,14 +1652,21 @@ harnesses in one trial). What it settled on the way, each reversible:
   (`Retries`, three) and then escalated. The rule moves such a task where
   Revive would escalate it, when each failure was a cut: an error of the
   model's API, not a limit (`turn_cut` on the session: Codex's code, the
-  first harness's result beginning `API Error`). Its provider need not
-  refuse; the else's must not.
-- **Every account** of the first provider is every account the log knows
-  where it knows two or more (the meter's switch and bindings send work to
+  first harness's result beginning `API Error`) of the provider's own: a
+  server's error, overload, a connection or stream cut, a rate refused
+  (`API Error: 5xx`, `408`, `429`; Codex's connection, stream and server
+  codes), not the task's (a prompt too long, a bad request, a refused
+  credential), which escalates as before. Its provider need not refuse;
+  the else's must not.
+- **Every account** of the first provider is every account the log knows,
+  the one held and those the bindings may place a session of the model on,
+  where that is two or more (the meter's switch and bindings send work to
   any of them), else the one held; each refuses by its latest reading of
   the model (a dated name the same), or a refusal of a window every model
   shares with no answer of the account after it, until a time to come and
-  not answered on extra usage, as the admission rule has it. An account
+  not answered on extra usage, as the admission rule has it (a model
+  answered on extra usage is held by the admission rule and not moved by
+  this one: that usage is the owner's money to spend or not). An account
   with no reading of the model answers: nothing moves while one may. In
   the manual mode an account the owner does not hold is counted too, so
   the rule waits for his switch there. Codex's account refuses by its
@@ -1668,7 +1676,13 @@ harnesses in one trial). What it settled on the way, each reversible:
   model's tier and move a decision child; its moves count toward the
   hand-overs' cap as a session's do, so that work sent back and forth by
   refusals that alternate is held as such a session's is. Its hand-over
-  and event say `rule`, and its reason the refusal's.
+  and event say `rule`, and its reason the refusal's. So an else written
+  on the strongest model's tier moves a decision child off it, and a task
+  the owner moved by hand to a tier with an else is moved again when that
+  tier's provider refuses: the else is his word for the tier, not for the
+  task. The records check, in the move's own transaction, that the
+  session is still of the tier whose else is named and its turn still
+  failed, not in a turn, nobody at its terminal and no follow-up on.
 - **New work** is a task whose first session is to be made: its tier (the
   one asked, else its agent's, where it names no model) is changed to the
   else before that session is made (`records.StartOnElse`,
