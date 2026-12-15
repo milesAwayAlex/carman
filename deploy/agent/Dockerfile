@@ -32,29 +32,36 @@ ARG RESTIC_VERSION=0.19.1
 # What adds the harness to this image in the installation's registry, for
 # the warm image (warm-harness, ADR 0041): no daemon, no privilege.
 ARG CRANE_VERSION=0.22.1
+# Each download is tried again on any error, a name that did not resolve
+# included, for about two minutes (1 s, 2 s, ... 64 s apart): the build
+# host's resolver can fail while a large download fills its line. Each is
+# kept in a file, so that a try again never adds to what a pipe was given.
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends ca-certificates curl git jq gnupg tmux less vim-tiny procps \
- && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
+ && get() { curl -fsSL --retry 7 --retry-all-errors --retry-max-time 150 -o "$1" "$2"; } \
+ && get /tmp/apt-key.gpg https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+ && gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg /tmp/apt-key.gpg \
  && echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" > /etc/apt/sources.list.d/google-cloud-sdk.list \
  && apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends python3 google-cloud-cli google-cloud-cli-gke-gcloud-auth-plugin \
  && rm -rf /var/lib/apt/lists/* /usr/lib/google-cloud-sdk/platform/bundledpythonunix \
  && gcloud --version | head -1 && gcloud info --format='value(basic.python_location)' \
  && arch="$(dpkg --print-architecture)" \
- && curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz" \
-    | tar -xz -C /usr/local/bin --strip-components=2 "gh_${GH_VERSION}_linux_${arch}/bin/gh" \
- && curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" \
+ && get /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz" \
+ && tar -xzf /tmp/gh.tar.gz -C /usr/local/bin --strip-components=2 "gh_${GH_VERSION}_linux_${arch}/bin/gh" \
+ && get /usr/local/bin/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" \
  && chmod 0755 /usr/local/bin/kubectl && gh --version && kubectl version --client \
- && curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${arch}.tar.gz" \
-    | tar -xz -C /usr/local/bin tofu \
+ && get /tmp/tofu.tar.gz "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${arch}.tar.gz" \
+ && tar -xzf /tmp/tofu.tar.gz -C /usr/local/bin tofu \
  && tofu version | head -1 \
- && curl -fsSL "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${arch}.bz2" \
-    | python3 -c 'import bz2, sys; sys.stdout.buffer.write(bz2.decompress(sys.stdin.buffer.read()))' > /usr/local/bin/restic \
+ && get /tmp/restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${arch}.bz2" \
+ && python3 -c 'import bz2, sys; sys.stdout.buffer.write(bz2.decompress(sys.stdin.buffer.read()))' < /tmp/restic.bz2 > /usr/local/bin/restic \
  && chmod 0755 /usr/local/bin/restic && restic version \
  && case "$arch" in amd64) crane_arch=x86_64 ;; *) crane_arch="$arch" ;; esac \
- && curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_${crane_arch}.tar.gz" \
-    | tar -xz -C /usr/local/bin crane \
+ && get /tmp/crane.tar.gz "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_${crane_arch}.tar.gz" \
+ && tar -xzf /tmp/crane.tar.gz -C /usr/local/bin crane \
  && crane version \
+ && rm -f /tmp/apt-key.gpg /tmp/gh.tar.gz /tmp/tofu.tar.gz /tmp/restic.bz2 /tmp/crane.tar.gz \
  && if [ "$HARNESS" = included ]; then npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && claude --version; fi \
  && { id agent >/dev/null 2>&1 || useradd --uid 10001 --create-home --shell /bin/bash agent; }
 ARG TARGETARCH
@@ -72,6 +79,10 @@ COPY codex-placeholder.json /usr/local/lib/codex/auth.json
 # its sandbox's bwrap, beside each other as it looks for them; it does not
 # update itself. Codex is the vendor's open-source release (Apache-2.0),
 # so an image that is published carries it too, whatever HARNESS says.
+# The archives are kept between builds in a cache of the builder's
+# (CODEX_FETCH_CACHE), not in the image, so a build that failed does not
+# fetch again what it had; codex-fetch checks their digests each time. The
+# architectures built side by side share it: an archive's name has its digest.
 # The settings that are the image's and the platform's hooks, as managed
 # configuration, which Codex runs with no trust asked and puts above a
 # home's and a command line's; root's, read-only to the agent. The hooks
@@ -79,8 +90,8 @@ COPY codex-placeholder.json /usr/local/lib/codex/auth.json
 # image's context, kept equal by a test.
 COPY codex-managed-config.toml /etc/codex/managed_config.toml
 COPY codex-hooks.json /etc/codex/hooks.json
-RUN chmod 0755 /usr/local/bin/codex-fetch \
- && CODEX_RELEASE=/usr/local/lib/codex/release CODEX_FETCH_ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" codex-fetch /usr/local/lib/codex/bin \
+RUN --mount=type=cache,target=/var/cache/codex-fetch chmod 0755 /usr/local/bin/codex-fetch \
+ && CODEX_RELEASE=/usr/local/lib/codex/release CODEX_FETCH_ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" CODEX_FETCH_CACHE=/var/cache/codex-fetch codex-fetch /usr/local/lib/codex/bin \
  && chmod -R a+rX,go-w /usr/local/lib/codex /etc/codex && chmod 0644 /etc/codex/managed_config.toml /etc/codex/hooks.json \
  && ln -s /usr/local/lib/codex/bin/codex /usr/local/bin/codex \
  && codex --version

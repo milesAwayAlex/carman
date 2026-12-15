@@ -9,8 +9,9 @@
 # CODEX_RELEASE names the release file (the image's
 # /usr/local/lib/codex/release, else codex-release beside this script);
 # CODEX_FETCH_ARCH an architecture other than this machine's (arm64, amd64);
-# CODEX_FETCH_CACHE a directory where the unpacked files are kept by digest
-# between fetches. An archive whose digest is not the release file's is
+# CODEX_FETCH_CACHE a directory where the archives are kept by digest
+# between fetches; CODEX_FETCH_WAITS the seconds waited before each try
+# again of a download that failed. An archive whose digest is not the release file's is
 # refused, and nothing of it is laid in DIR. A DIR that already holds the
 # release named is left as it is.
 set -euo pipefail
@@ -26,6 +27,21 @@ fi
 [ -f "$release" ] || die "no release file at $release (CODEX_RELEASE)"
 arch="${CODEX_FETCH_ARCH:-$(uname -m)}"
 case "$arch" in aarch64 | arm64) arch=arm64 ;; x86_64 | amd64) arch=amd64 ;; *) die "no release for the architecture $arch" ;; esac
+# A download that fails for any reason is tried again, a name that did not
+# resolve included (curl takes that for final, and its --retry does not):
+# a host's resolver can fail for as long as a large download fills its
+# line, and answer again after it. The waits add up to about two minutes.
+fetch() {
+    local wait code
+    for wait in ${CODEX_FETCH_WAITS-5 10 20 40 60} ""; do
+        code=0
+        curl -fsSL -o "$2" "$1" || code=$?
+        [ "$code" != 0 ] || return 0
+        [ -n "$wait" ] || return "$code"
+        echo "codex-fetch: $1 did not come (curl exit $code); trying again in ${wait}s" >&2
+        sleep "$wait"
+    done
+}
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 tag="$(awk '$1 == "tag" {print $2}' "$release")"
@@ -42,16 +58,17 @@ trap 'rm -rf "$work"' EXIT
 for what in codex codex-code-mode-host bwrap; do
     read -r target digest < <(awk -v what="$what" -v arch="$arch" '$1 == what && $2 == arch {print $3, $4}' "$release") || true
     [ -n "${digest:-}" ] || die "$release names no $what for $arch"
-    # The cache keeps the archive, whose digest is checked each time it is used.
+    # The cache keeps the archive, whose digest is checked on the copy used,
+    # each time; one that differs is fetched again.
     kept="${CODEX_FETCH_CACHE:+$CODEX_FETCH_CACHE/$what-$digest.tar.gz}"
-    if [ -n "$kept" ] && [ -s "$kept" ] && [ "$(sha "$kept")" = "$digest" ]; then
-        cp "$kept" "$work/$what.tar.gz"
+    if [ -n "$kept" ] && [ -s "$kept" ] && cp "$kept" "$work/$what.tar.gz" && [ "$(sha "$work/$what.tar.gz")" = "$digest" ]; then
+        :
     else
-        curl -fsSL --retry 2 -o "$work/$what.tar.gz" "https://github.com/openai/codex/releases/download/$tag/$what-$target.tar.gz" ||
+        fetch "https://github.com/openai/codex/releases/download/$tag/$what-$target.tar.gz" "$work/$what.tar.gz" ||
             die "the release's $what-$target.tar.gz did not come"
         [ "$(sha "$work/$what.tar.gz")" = "$digest" ] ||
             die "$what-$target.tar.gz of $tag is not the archive $release names (its digest differs)"
-        [ -z "$kept" ] || { mkdir -p "$CODEX_FETCH_CACHE" && cp "$work/$what.tar.gz" "$kept.new" && mv "$kept.new" "$kept"; }
+        [ -z "$kept" ] || { mkdir -p "$CODEX_FETCH_CACHE" && new="$(mktemp "$kept.XXXXXX")" && cp "$work/$what.tar.gz" "$new" && mv "$new" "$kept"; }
     fi
     tar -xzf "$work/$what.tar.gz" -C "$work" "$what-$target" && mv "$work/$what-$target" "$work/$what"
     chmod 0755 "$work/$what"
