@@ -20,15 +20,18 @@ import (
 // noticeCmd records a call of the installation's notify-owner
 // (notice.called), as the image's wrapper of it does after it ran:
 //
-//	dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE TEXT
+//	dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] [--way W] [--first-failed WHY] TITLE TEXT
 //
-// The session is DISPATCHER_SESSION's, the task TASK_ID's.
+// The session is DISPATCHER_SESSION's, the task TASK_ID's; --way and
+// --first-failed say which way the command sent it and why its first
+// way failed, as it said.
 func noticeCmd(ctx context.Context, c *api.Client, pos []string, flags map[string][]string) error {
 	if len(pos) == 0 || len(pos) > 2 {
 		return errors.New("say: notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE [TEXT]")
 	}
 	req := api.NoticeCall{Title: pos[0], Urgency: one(flags, "urgency", ""), Importance: one(flags, "importance", ""),
-		Link: one(flags, "link", ""), Session: session(flags), Task: os.Getenv("TASK_ID")}
+		Link: one(flags, "link", ""), Session: session(flags), Task: os.Getenv("TASK_ID"),
+		Way: one(flags, "way", ""), FirstFailed: one(flags, "first-failed", "")}
 	if len(pos) == 2 {
 		req.Text = pos[1]
 	}
@@ -124,6 +127,12 @@ func noticeLine(r api.Record) string {
 		how := "exit unknown"
 		if c.Exit != nil {
 			how = "exit " + strconv.Itoa(*c.Exit)
+		}
+		if c.Way != "" {
+			how += ", by " + c.Way
+		}
+		if c.FirstFailed != "" {
+			how += ", the first way failed: " + oneLine(c.FirstFailed, 160)
 		}
 		return fmt.Sprintf("%s  called    by %s (notify-owner, %s): %s", when, who, how, oneLine(c.Title, 120))
 	case notice.TypeReplaced:

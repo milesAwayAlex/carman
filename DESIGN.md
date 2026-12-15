@@ -155,7 +155,12 @@ of its own, the event that made it send it (`because` on the message);
 and a call of the installation's `notify-owner` that an agent or a job
 makes itself as `notice.called`, recorded by the image's wrapper of that
 command after it ran, by the caller's token, failing open; what the
-caller says in it is its claim. Before it runs the command, the wrapper
+caller says in it is its claim. The dispatcher's own notice task's call
+is recorded so too, beside its `notice.sent`, and each record says the
+way the command says it sent the notice and why its first way failed
+(`way`, `first_failed`: the command writes them to the file
+`NOTIFY_OWNER_RESULT` names), so a fallback is seen in the log and in
+`dispatcher notices`. Before it runs the command, the wrapper
 asks the dispatcher whether a maker takes the notice (`dispatcher notice
 --maker`, `/v1/notices/maker`; ADR 0138): from a pod made
 for a session of a task another session made (the session the pod

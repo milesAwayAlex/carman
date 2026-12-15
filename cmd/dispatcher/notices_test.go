@@ -22,7 +22,8 @@ import (
 func TestR10NoticesAreListedWithWhoRaisedThem(t *testing.T) {
 	at := time.Date(2026, 12, 5, 9, 7, 0, 0, time.UTC)
 	exit := 0
-	called, _ := json.Marshal(notice.Called{Title: "A pull request waits", By: "agent/builder", Session: "0123456789ab", Task: "message/m-1", Exit: &exit})
+	called, _ := json.Marshal(notice.Called{Title: "A pull request waits", By: "agent/builder", Session: "0123456789ab", Task: "message/m-1", Exit: &exit,
+		Way: "second-bot", FirstFailed: "HTTP 503 from slack.com or the proxy:\nupstream connect error"})
 	sent, _ := json.Marshal(notice.Given{Notice: notice.Notice{Title: "A message from dispatcher"}, About: message.TypeSent, RaisedBy: "dispatcher",
 		Because: &message.Cause{Event: "meter/model.binding/7", Type: "model.binding", Source: "meter/agent-egress-0"}})
 	byType := map[string][]api.Record{
@@ -42,11 +43,11 @@ func TestR10NoticesAreListedWithWhoRaisedThem(t *testing.T) {
 	c := &api.Client{URL: srv.URL, Token: "t"}
 	t.Setenv("DISPATCHER_SESSION", "s-1")
 	t.Setenv("TASK_ID", "nightly-1")
-	if err := noticeCmd(context.Background(), c, []string{"The nightly backup failed", "Not copied."}, map[string][]string{"urgency": {"today"}, "exit": {"1"}}); err != nil {
+	if err := noticeCmd(context.Background(), c, []string{"The nightly backup failed", "Not copied."}, map[string][]string{"urgency": {"today"}, "exit": {"1"}, "way": {"slack-app"}, "first-failed": {"no answer"}}); err != nil {
 		t.Fatal(err)
 	}
 	if posted.Title != "The nightly backup failed" || posted.Text != "Not copied." || posted.Urgency != "today" || posted.Session != "s-1" || posted.Task != "nightly-1" ||
-		posted.Exit == nil || *posted.Exit != 1 {
+		posted.Exit == nil || *posted.Exit != 1 || posted.Way != "slack-app" || posted.FirstFailed != "no answer" {
 		t.Errorf("posted %+v", posted)
 	}
 	var out bytes.Buffer
@@ -55,7 +56,7 @@ func TestR10NoticesAreListedWithWhoRaisedThem(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 ||
-		lines[0] != "2026-12-05 08:07  called    by agent/builder, session 01234567, task message/m-1 (notify-owner, exit 0): A pull request waits" ||
+		lines[0] != "2026-12-05 08:07  called    by agent/builder, session 01234567, task message/m-1 (notify-owner, exit 0, by second-bot, the first way failed: HTTP 503 from slack.com or the proxy: upstream connect error): A pull request waits" ||
 		lines[1] != "2026-12-05 09:07  sent      raised by dispatcher, on model.binding from meter/agent-egress-0 (meter/model.binding/7): A message from dispatcher" {
 		t.Errorf("listed:\n%s", out.String())
 	}
