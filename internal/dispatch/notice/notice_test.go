@@ -18,6 +18,7 @@ import (
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/owners"
 )
 
@@ -716,7 +717,9 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 	// A window's end is told by its summary, not composed from the event,
 	// and its opening by nothing: TestR10TheNoticeAtTheEndIsShort and
 	// TestR10ANoticeFitsInBytes hold the summary to the bound.
-	elsewhere := []string{maintenance.TypeOpened, maintenance.TypeClosed}
+	// A rest of an account is the dispatcher's message, or a record
+	// withheld (rest), fitted there: TestR10ARestNotToldIsRecordedWithheld.
+	elsewhere := []string{maintenance.TypeOpened, maintenance.TypeClosed, meter.TypeBinding}
 	for _, typ := range Watched {
 		if slices.Contains(elsewhere, typ) {
 			continue

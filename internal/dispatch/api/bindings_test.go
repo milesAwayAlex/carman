@@ -14,6 +14,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
+	"carman/internal/dispatch/notice"
 )
 
 // bindingStore is an accountStore that also gives the events of a type
@@ -198,17 +199,17 @@ func TestR10WhereBindingsDecide(t *testing.T) {
 // the owner gets.
 func TestR10TheOwnerIsToldWhatARestIs(t *testing.T) {
 	until := time.Date(2026, 12, 3, 19, 0, 0, 0, time.UTC).Unix()
-	refused := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until})
+	refused := notice.RestLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until})
 	if !strings.Contains(refused, "account a was refused by the API for five_hour") || strings.Contains(refused, "extra usage") {
 		t.Errorf("refused: %s", refused)
 	}
-	over := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "own/claude-fable-5-2", Until: until, Over: true, Extra: "avoid"})
+	over := notice.RestLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "own/claude-fable-5-2", Until: until, Over: true, Extra: "avoid"})
 	if !strings.Contains(over, "account a is past its limit for claude-fable-5-2 and the API answers it on extra usage, which is paid for apart from the plan") ||
 		!strings.Contains(over, "until 2026-12-03 19:00 UTC") || strings.Contains(over, "was refused by the API") ||
 		!strings.Contains(over, "No new session is placed on it: when every other account is refused, new work waits (extraUsage: avoid)") {
 		t.Errorf("past its limit: %s", over)
 	}
-	compact := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "compact, over 200k tokens, within 12 requests or 10m0s"})
+	compact := notice.RestLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "compact, over 200k tokens, within 12 requests or 10m0s"})
 	for _, want := range []string{"is asked to compact first, which those usage credits pay for", "one whose turn in flight ends within the bound", "a longer turn moves as it is",
 		"(extraUsage: compact, over 200k tokens, within 12 requests or 10m0s)"} {
 		if !strings.Contains(compact, want) {
@@ -217,14 +218,14 @@ func TestR10TheOwnerIsToldWhatARestIs(t *testing.T) {
 	}
 	// At its line, not refused: the meter's own words, and a session
 	// kept there to be compacted is asked in the words for the line.
-	full := restedLine(meter.Would{Kind: "full", Live: true, From: "a", Limit: "seven_day", Until: until, Line: true, Why: "a reading shows account a's week at 98%, its line 98%: ..."})
+	full := notice.RestLine(meter.Would{Kind: "full", Live: true, From: "a", Limit: "seven_day", Until: until, Line: true, Why: "a reading shows account a's week at 98%, its line 98%: ..."})
 	if !strings.Contains(full, "account a is at its line, short of its limit: a reading shows account a's week at 98%") || strings.Contains(full, "refused by the API") || strings.Contains(full, "extra usage") {
 		t.Errorf("at its line: %s", full)
 	}
 	if compactReason(meter.Would{Kind: "leaving", Line: true}) != message.CompactAtLine || compactReason(meter.Would{Kind: "leaving", Over: true}) != message.CompactAtLimit {
 		t.Error("a session kept to be compacted at the line is asked for the limit's reason, or the other way round")
 	}
-	use := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "use"})
+	use := notice.RestLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "use"})
 	if !strings.Contains(use, "on it, on extra usage, when every account rests (extraUsage: use)") || strings.Contains(use, "avoid") {
 		t.Errorf("past its limit, extra usage to be used: %s", use)
 	}
