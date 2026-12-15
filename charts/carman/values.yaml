@@ -1102,6 +1102,11 @@ backup:
   # transcripts, the list agent-open reopens at start, the harness's state
   # and settings, and the user-level instructions, skills, subagents and
   # commands a session may lean on. Checkouts, caches and plugins are not.
+  # Codex's (ADR 0148, slice C2), in its home on the same volume
+  # (CODEX_HOME, ~/.codex): its conversations, their index and its history,
+  # and which conversation each named session of the pod's is; not its
+  # sign-in (the placeholder, laid again at each start), its config.toml
+  # (written at each start), its logs or caches.
   sessionPaths:
     - .claude/projects
     - .claude/todos
@@ -1114,6 +1119,10 @@ backup:
     - .claude/skills
     - .claude.json
     - .config/agent/sessions
+    - .codex/sessions
+    - .codex/session_index.jsonl
+    - .codex/history.jsonl
+    - .config/agent/codex-sessions
   # More of the job's environment (and session-tier's), such as a store's
   # region, or BACKUP_STUCK_REQUEST (how long restic lets a request to the
   # store make no progress before it tries it again on a new connection:
