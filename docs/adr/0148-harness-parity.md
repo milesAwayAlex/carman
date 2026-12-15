@@ -554,7 +554,16 @@ a pod in `auto`, refused unless the sandbox starts or the entry releases
 that tier. The pod's effective mode is read as this decision defines it
 (the chart's default where the entry names none), not from the variable
 `child-harness` reads today, which is unset, and so taken for bypass,
-in a standing agent's pod and in a restricted one.
+in a standing agent's pod and in a restricted one. (Slice B1: the chart gives every agent pod its entry's effective mode
+and the tiers it releases, `AGENT_EFFECTIVE_MODE` and
+`AGENT_MODE_RELEASED`. A session can set those in its own shell, as it
+can the first harness's variable, so they refuse the honest path with
+the reason. The hold is root's: the pods of an entry with a free shell
+whose effective mode is not bypass and that releases no tier get
+`/etc/codex/requirements.toml` with `allow_local = false`, under which
+Codex starts no session at all, as `disableBypassPermissionsMode` holds
+the first harness in a job not in bypass. A deny rule is held on Codex
+only from B5.)
 `check-lead-tasks.sh` part 8 gets the case of a lead on the first
 harness starting a Codex child.
 
@@ -662,7 +671,7 @@ otherwise changes the slice, and this record if a decision rested on it.
 | What the open paths answer under a real sign-in (the account's settings, the plan's standing) | Seen (A3): both name the person; closed as decision 2 says | A3 |
 | The standing headers' window minutes and resets; whether output counts reasoning; the `session-id` header; the shape of a refusal Codex takes as final; `usage_limit_reached` as the plan's refusal; a setting that skips the WebSocket under a plan's sign-in | Source | A5 |
 | `additionalContext` taken on the events after `SessionStart`; a blocked `Stop` made a new prompt, headless too; Codex's cut of long context turned off for a hook | Source | A6 |
-| Managed hooks run with no trust asked; skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; Codex's own memory off | Source | B1 |
+| Managed hooks run with no trust asked (from `/etc/codex/hooks.json`, the system layer's; `managed_config.toml` above `-c` and a home's settings); skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; `allow_local = false` in `/etc/codex/requirements.toml` refusing every session, bypass included | Seen (B1: `scripts/check-codex-config.sh`, against the stand-in) | |
 | A message delivered at `PostToolUse`; `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B2, B3b, C2 |
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API; a way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3a, B3b, C3 |
 | The five conditions of decision 9's hook; `execpolicy` with approvals bypassed | Not known | B5 |
