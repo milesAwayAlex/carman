@@ -1433,9 +1433,13 @@ requests and weighted tokens a day.
 **What slice E2 settled where this was silent** (each reversible;
 `bench/tiers/README.md` has the whole rule):
 
-- A case's starting commit is the repository's default branch as it
-  stood when the task was made (its last commit before then): the
-  records hold no starting commit of their own. A branch the brief names
+- The set is drawn from finished, collected tasks; only a child task is
+  ever collected, so the set is children only. A case's starting commit
+  is the repository's default branch as it stood when the task was made
+  (its last commit before then, along the line the default branch moved
+  by, so a branch fast-forwarded onto it after a merge that took it in
+  is not taken for it): the records hold no starting commit of their
+  own. A branch the brief names
   is served as it stood then, where it had commits of its own; a commit
   it names that no served branch holds is served beside them. Its repository is the task's scope
   (its session's, where the task names none), else the one repository
@@ -1443,9 +1447,15 @@ requests and weighted tokens a day.
 - A check's reference answer, a decision's outcome and a review's known
   faults are admitted only where a later record settles them: a later
   task's brief that names the task (for an answer, and carries what it
-  answered), or (for faults) a later commit of the branch reviewed that
-  changed the lines a must-fix or should-fix cited. A build is scored
-  only where its brief names the branch and its result changed a test. Earlier tasks a
+  answered: the answer's parts are only those a settling brief carries,
+  at least one more than a number of one or two digits), or (for faults)
+  a later commit of the branch reviewed, its own and not a merge that
+  took the default branch in, that changed the lines a must-fix or
+  should-fix cited. A build is scored only where its brief names the
+  branch and its result changed a test, and where a control holds: the
+  reference passes the check, and the starting commit with the
+  reference's tests laid over it fails; else the case is unscorable,
+  listed and left out. Earlier tasks a
   brief names are given to the run as they stood then; a later one, a
   commit made after, or an ADR not yet numbered leaves the case out. No
   brief is cut back yet.
@@ -1489,8 +1499,17 @@ requests and weighted tokens a day.
   with none of the scorer's environment. Every success needs the budget
   kept. The rank is by dollars, by points where every eligible arm has a
   factor of medium or high confidence; the screen's drop rule is
-  reported beside each arm. The judges are a seam (a command each, one of each
-  family); wiring them to models is E3's.
+  reported beside each arm. A kind is decided only where every arm and
+  the reference have a known score of every scorable case of the set (a
+  run the judges differ on, or one not judged, is not known until the
+  evaluating session's reading); else the numbers are a recommendation.
+  The reserve is not scored unless asked (stage 0's reading). The judges
+  are a seam (a command each, one of each family, the run's words given
+  them fenced as untrusted); wiring them to models is E3's. A build's
+  check runs the run's code as the scorer's user: the scorer gives it
+  caches of its own and none of its environment, and refuses to run it
+  unless told it runs where it may (a pod of its own, with no score
+  part, no runs and no credential in reach); making that place is E3's.
 
 ## What this does not settle
 
