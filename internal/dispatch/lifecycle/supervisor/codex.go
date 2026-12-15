@@ -100,8 +100,7 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	// its commands, so that a Codex one of them starts is a session of its
 	// own (ADR 0148, decision 7). Codex says a limit's reset in its zone:
 	// UTC (harness.CodexEnv).
-	c.Env = append(append(os.Environ(), harness.CodexEnv...), "DISPATCHER_SESSION_NAME="+t.Name, "CODEX_HOME="+home,
-		"DISPATCHER_HOOK_SESSION="+t.Session, "DISPATCHER_SESSION="+t.Session)
+	c.Env = e.codexEnv(t)
 	c.Stdin = strings.NewReader(t.Prompt)
 	pr, pw := io.Pipe()
 	c.Stdout, c.Stderr = io.MultiWriter(out, pw), errs

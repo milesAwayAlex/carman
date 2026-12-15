@@ -211,19 +211,10 @@ func TestM8CodexSessionRefusedWhereItsModeIsNotBypass(t *testing.T) {
 }
 
 // M8: what a session on Codex has not got yet ends the pod saying why: a
-// pod only to compact (no headless way here before B3b), a person's
-// terminal (C3).
-func TestM8CodexSessionNotYetCompactOrAttach(t *testing.T) {
-	s, d, h := newCodexSupervisor(t, runner.Compact)
-	wait(t, run(t, s), 5*time.Second)
-	if len(h.all()) != 0 {
-		t.Fatalf("a compaction's turn ran: %+v", h.all())
-	}
-	hot := d.reportsOf(runner.KindHot)
-	if len(hot) != 1 || !strings.Contains(hot[0].Reason, "compacts by itself") {
-		t.Fatalf("hot: %+v", hot)
-	}
-	s, _, _ = newCodexSupervisor(t, runner.Start)
+// person's terminal (C3). (A pod only to compact compacts since B3b:
+// codexcompact_test.go.)
+func TestM8CodexSessionNotYetAttach(t *testing.T) {
+	s, _, _ := newCodexSupervisor(t, runner.Start)
 	s.Harness = &Exec{}
 	s.reply.Profile.HarnessName = "codex"
 	if r := s.attachAsked(""); !strings.Contains(r.Error, "harness codex: sessions at the owner's terminal") {

@@ -422,16 +422,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if reply.HarnessConversation == "" {
 			s.recoverConversation(ctx)
 		}
-		if s.Lifecycle == runner.Compact {
-			// Codex has no headless compaction here yet (B3b): it compacts
-			// by itself, and the hand-over at the second compaction stands.
-			s.end(ctx, "nothing to compact: a session on Codex compacts by itself (no headless way here yet, ADR 0148, slice B3b)")
-			return nil
-		}
 	}
 	if s.Lifecycle == runner.Compact && reply.Skip != "" {
 		s.end(ctx, "nothing to compact: "+reply.Skip)
 		return nil
+	}
+	if s.Lifecycle == runner.Compact && s.kind() == harness.Codex {
+		// No turn on Codex compacts: its app-server does (slice B3b).
+		return s.compactCodex(ctx)
 	}
 
 	if s.Lifecycle == runner.Compact {

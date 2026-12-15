@@ -32,14 +32,17 @@ import (
 //     (Codex has no event for a batch of calls), as added context;
 //   - Stop hands it what waits at the end of its turn as a blocked Stop,
 //     whose reason Codex makes the next prompt of the same turn; with
-//     nothing waiting, the session is idle;
+//     nothing waiting, it asks the session's supervisor whether anything
+//     still runs that would outlive the turn (the gate, slice B3b: a
+//     command Codex left running, a subagent in flight), whose refusal is
+//     a blocked Stop too; else the session is idle;
+//   - PostCompact says the harness compacted the conversation, counted for
+//     the hand-over at the second (B3b; the SessionStart after it, source
+//     compact, is not counted);
 //   - SessionEnd says it has ended, within the three seconds Codex gives a
 //     hook there.
 //
-// What it does not do yet, each the slice's that builds it: the gate on
-// background work at Stop and compaction counted (B3b; until then Codex's
-// SessionStart after a compaction is told as the first harness's is), the
-// learned conversation id on the record (B3a), a standing session's
+// What it does not do yet, each the slice's that builds it: a standing session's
 // terminal, its wake, its cut turns and whether a person is at it (C2,
 // C3). Nothing is read from Codex's conversation file: the model that
 // answered is the meter's (decision 3), and the wakes a turn arms for
@@ -243,10 +246,29 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 			say(text)
 			return nil
 		}
+		// A lifecycle session's pod ends after its turn (ADR 0099): its
+		// supervisor says whether anything still runs that would outlive
+		// it, within the hook's time (a gate not answered lets the turn
+		// end; the supervisor ends what runs at its own second refusal).
+		if !nested {
+			if block, reason := gateWithin(ctx, session, in.TranscriptPath); block {
+				say(reason)
+				return nil
+			} else if reason != "" {
+				fmt.Fprintln(os.Stderr, reason)
+			}
+		}
 		_ = present(message.Idle)
 		if f := codexIdleFile(session); f != "" && os.MkdirAll(filepath.Dir(f), 0o700) == nil {
 			_ = os.WriteFile(f, nil, 0o600)
 		}
+	case "PostCompact":
+		// Codex compacted the conversation (after a compaction that
+		// succeeded alone): by its own rule (auto) or asked (manual, the
+		// supervisor's compaction pod). Counted for the dispatcher's
+		// session, whose hand-over comes at the second.
+		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session,
+			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: or(in.Trigger, "post")}, nil)
 	case "SessionEnd":
 		if f := codexIdleFile(session); f != "" {
 			_ = os.Remove(f)
@@ -262,4 +284,25 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		_ = present(message.Ended)
 	}
 	return nil
+}
+
+// gateWithin asks the session's supervisor at Stop whether the turn may end
+// (gateAsk), no longer than ctx allows: Codex kills a hook at its timeout,
+// and an answer not had in time lets the turn end.
+func gateWithin(ctx context.Context, session, transcript string) (block bool, reason string) {
+	type answer struct {
+		block  bool
+		reason string
+	}
+	got := make(chan answer, 1)
+	go func() {
+		b, r := gateAsk(session, transcript)
+		got <- answer{b, r}
+	}()
+	select {
+	case a := <-got:
+		return a.block, a.reason
+	case <-ctx.Done():
+		return false, ""
+	}
 }

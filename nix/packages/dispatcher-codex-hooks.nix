@@ -45,6 +45,14 @@ writeText "dispatcher-codex-hooks.json" (
           ];
         }
       ];
+      # It adds nothing at PostCompact: it says the compaction.
+      PostCompact = [
+        {
+          hooks = [
+            (builtins.removeAttrs hook [ "additionalContextLimit" ])
+          ];
+        }
+      ];
       SessionEnd = [
         {
           hooks = [
