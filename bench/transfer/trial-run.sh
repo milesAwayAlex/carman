@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
-# The transfer benchmark's run on Codex (ADR 0148, slice E1), made from an
-# agent's pod of a trial: scripts/bench-transfer.sh run --harness codex
-# --context CONTEXT calls this, with TRIAL_AGENT_BASE and TRIAL_MODEL set.
+# The transfer benchmark's run made from an agent's pod of a trial, on
+# either harness (ADR 0148, slice E1; the first harness's since the parity
+# runs): scripts/bench-transfer.sh run --context CONTEXT calls this, with
+# HARNESS, TRIAL_AGENT_BASE and TRIAL_MODEL set.
 #
-#   bench/transfer/codex-trial.sh CONTEXT KEEP RUN-ARGS...
+#   bench/transfer/trial-run.sh CONTEXT KEEP RUN-ARGS...
 #
-# A trial on Codex (TRIAL_HARNESS=codex, TRIAL_PROXY) whose meter sends the
-# plan's host to the installation's meter for trials (TRIAL_MODEL), which
-# puts the plan's sign-in on: no pod of the trial holds one. Its one agent,
-# `bench` (trial-values.yaml), is a job with every tool, so in bypass, the
-# one mode Codex runs in here. A pod of that agent is made, the benchmark
-# copied into it and started there detached (run.py run --harness codex),
-# its log followed; at its end its run directory is copied back under
+# A trial on the run's harness (TRIAL_HARNESS, TRIAL_PROXY) whose meter
+# sends the model's host (on Codex, the plan's) to the installation's meter
+# for trials (TRIAL_MODEL), which puts the credential on: no pod of the
+# trial holds one, only a placeholder. Its one agent, `bench`
+# (trial-values.yaml), is a job with every tool, so in bypass, the one mode
+# Codex runs in here and the mode the first harness's benchmark has always
+# run in. A pod of that agent is made, the benchmark copied into it and
+# started there detached (run.py run --harness HARNESS), its log followed;
+# at its end its run directory is copied back under
 # CARMAN_BENCH_ROOT/transfer, beside the meter's records of the pod's use
-# (meter.json: the trial's own meter's model.usage, provider codex). The
-# trial is taken down at the end unless KEEP is 1 (--keep).
+# (meter.json: the trial's own meter's model.usage). The trial is taken
+# down at the end unless KEEP is 1 (--keep).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 die() { echo "bench-transfer: $*" >&2; exit 1; }
 context="${1:?}" keep="${2:-}"
 shift 2
+harness="${HARNESS:-claude}"
+case "$harness" in claude | codex) ;; *) die "HARNESS=$harness: say claude or codex" ;; esac
 
 # A trial of the run's own: two runs at once never share one, nor take down
 # each other's (scripts/check-parity.sh names its own).
@@ -47,10 +52,14 @@ finish() {
 trap finish EXIT
 
 # What it will spend, said first (ADR 0148, row E1).
-sessions="$(python3 bench/transfer/run.py run --harness codex --count "$@")" || die "the run's arguments are not right: $sessions"
-echo "bench-transfer: $sessions on the plan; the pilot's (2026-12-15, gpt-6-luna) were some 55k input tokens each, 95% of them cached, and 0.6k output" >&2
+sessions="$(python3 bench/transfer/run.py run --harness "$harness" --count "$@")" || die "the run's arguments are not right: $sessions"
+if [ "$harness" = codex ]; then
+    echo "bench-transfer: $sessions on the plan; the pilot's (2026-12-15, gpt-6-luna) were some 55k input tokens each, 95% of them cached, and 0.6k output" >&2
+else
+    echo "bench-transfer: $sessions on the subscription, through the installation's meter for trials (its models and its requests a day); a session is some ten requests" >&2
+fi
 
-TRIAL_HARNESS=codex TRIAL_PROXY=1 TRIAL_VALUES=bench/transfer/trial-values.yaml scripts/trial.sh "$context" up | tail -1
+TRIAL_HARNESS="$harness" TRIAL_PROXY=1 TRIAL_VALUES=bench/transfer/trial-values.yaml scripts/trial.sh "$context" up | tail -1
 "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=240s >/dev/null
 
 # A pod of the agent, as a run of it would be (its labels name the trial
@@ -95,18 +104,22 @@ done
 "${kube[@]}" wait --for=condition=Ready "pod/$pod" --timeout=300s >/dev/null || die "the pod $pod did not start: $("${kube[@]}" describe pod "$pod" | tail -5)"
 
 # The benchmark, and how it is started there: the arguments written as
-# words for bash, the cmem of the trial's image (this checkout's).
+# words for bash, the cmem on the pod's path (the trial lays this
+# checkout's binaries over its image).
 stage="$(mktemp -d)"
 mkdir -p "$stage/bench/transfer" "$stage/bench/retrieval"
+mkdir -p "$stage/adapters/claude-code"
 cp bench/transfer/run.py bench/transfer/cmem_arm.py bench/transfer/codex_arm.py bench/transfer/cases.json bench/transfer/crowd.json "$stage/bench/transfer/"
 cp bench/retrieval/set.json "$stage/bench/retrieval/"
+# The cmem hook as a user of the first harness installs it (cmem_arm.py).
+cp adapters/claude-code/settings.example.json "$stage/adapters/claude-code/"
 {
     # The environment an agent's run has: trust in the proxy's authority
     # above all (its interception of the plan's host).
     echo '. /usr/local/lib/agent-env || exit 1'
     echo 'cd "$HOME/bench" || exit 1'
     echo 'export CARMAN_BENCH_TRIAL_POD=1'
-    printf 'CARMAN_BENCH_ROOT="$HOME/bench/out" CARMAN_CMEM_BIN="$(command -v cmem)" python3 bench/transfer/run.py run --harness codex'
+    printf 'CARMAN_BENCH_ROOT="$HOME/bench/out" CARMAN_CMEM_BIN="$(command -v cmem)" python3 bench/transfer/run.py run --harness %q' "$harness"
     printf ' %q' "$@"
     echo ' > run.log 2>&1'
     echo 'echo $? > exit'

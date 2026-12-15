@@ -105,7 +105,7 @@ def main() -> int:
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CARMAN_BENCH_ROOT": str(tmp / "runs"),
                "CARMAN_CMEM_BIN": str(Path(cmem).resolve()), "CARMAN_CODEX_MANAGED": str(managed),
                "CARMAN_CODEX_PLACEHOLDER": str(placeholder),
-               # As codex-trial.sh says it in the pod it made for the run.
+               # As trial-run.sh says it in the pod it made for the run.
                "CARMAN_BENCH_TRIAL_POD": "1",
                # The pod's own memory and dispatcher, which no session may be given.
                "CMEM_URL": "http://pod-memory.invalid", "CMEM_TOKEN": "pod-token",

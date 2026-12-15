@@ -57,7 +57,7 @@ PLACEHOLDERS = tuple(Path(p) for p in (os.environ.get("CARMAN_CODEX_PLACEHOLDER"
 # harness's cheapest, the benchmark's default there. The installation's meter
 # for trials must list it (egress.model.trials.models).
 DEFAULT_MODEL = "gpt-6-luna"
-# Set by bench/transfer/codex-trial.sh in the pod of the trial it made for
+# Set by bench/transfer/trial-run.sh in the pod of the trial it made for
 # the run, and nowhere else: Codex runs in bypass only where it is said so.
 TRIAL_POD = "CARMAN_BENCH_TRIAL_POD"
 
@@ -67,7 +67,7 @@ TRIAL_POD = "CARMAN_BENCH_TRIAL_POD"
 # the pod, a credential, or the cluster the pod is in (kubectl's in-cluster
 # configuration is read from KUBERNETES_SERVICE_*): the cases are about
 # kubectl, and a session in bypass must reach no cluster, as Claude Code's,
-# in a container, reached none. codex-trial.sh also makes the pod with none
+# in a container, reached none. trial-run.sh also makes the pod with none
 # of those in its own environment or volumes.
 KEPT = ("PATH", "LANG", "LANGUAGE", "TERM", "USER", "LOGNAME", "SHELL", "TMPDIR",
         "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
@@ -80,7 +80,7 @@ def unusable() -> str:
     never where the image's requirements hold Codex (ADR 0148, decision 9).
     Never on a person's machine or in another agent's pod."""
     if os.environ.get(TRIAL_POD) != "1":
-        return "this is not the trial's pod made for the run (bench/transfer/codex-trial.sh)"
+        return "this is not the trial's pod made for the run (bench/transfer/trial-run.sh)"
     if not shutil.which(BIN):
         return f"no {BIN} on the path"
     requirements = MANAGED / "requirements.toml"

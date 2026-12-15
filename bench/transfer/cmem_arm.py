@@ -166,11 +166,13 @@ echo "$reply"
 """
 
 
-def hook_settings(service: Service, brief: bool = False, parts: int = 1) -> dict:
-    """Claude Code settings that install the cmem hook, as a user would."""
+def hook_settings(service: Service, brief: bool = False, parts: int = 1, host: str = CONTAINER_HOST) -> dict:
+    """Claude Code settings that install the cmem hook, as a user would; the
+    service reached from a container, or from the same machine (host
+    127.0.0.1, in a trial's pod)."""
     settings = json.loads((REPO / "adapters" / "claude-code" / "settings.example.json").read_text())
     env = settings.setdefault("env", {})
-    env["CMEM_URL"] = service.env()["CMEM_URL"]
+    env["CMEM_URL"] = service.env(host)["CMEM_URL"]
     if parts > 1:
         # One hook's output is capped by Claude Code, so a larger index is
         # delivered as several hooks, one part each.

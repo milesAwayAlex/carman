@@ -24,6 +24,11 @@ consolidated library with the same tasks, and finally reverts the run.
 
 Sessions run in containers, one case at a time unless --jobs says otherwise,
 and call a model on the owner's subscription; use scripts/bench-transfer.sh, which supplies the token.
+In an agent's pod of a trial made for the run (CARMAN_BENCH_TRIAL_POD=1,
+bench/transfer/trial-run.sh) a session of the first harness runs here
+instead, with no container, as a Codex session does: its checkouts and
+config directory under the workspace's own path, the memory's service on
+127.0.0.1, and the trial's proxy putting the credential on.
 
 With --harness codex (ADR 0148, slice E1) each session is a `codex exec` turn
 run here, with no container: the arms keep their names and are configured
@@ -38,6 +43,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -56,7 +62,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("CARMAN_BENCH_ROOT") or Path.home() / "carman-bench") / "transfer"
 IMAGE = os.environ.get("CARMAN_BENCH_IMAGE", "carman-clbench-cmem:2.1.311")
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
-CONFIG = "/workspace/.claude"
 
 # name -> (teaches, description). What each arm sets up is in prepare().
 ARMS = {
@@ -133,6 +138,13 @@ class Workspace:
         self.arm, self.case, self.out, self.model, self.lessons = arm, case, out, model, lessons
         self.harness, self.effort = harness, effort
         self.dir = out / "workspace"
+        # On the first harness: a session here (the trial's pod made for
+        # the run) or in a container, which sees the workspace at /workspace.
+        self.here = harness == "claude" and os.environ.get(codex_arm.TRIAL_POD) == "1"
+        # The harness keys its project directories by the real path of the
+        # checkout it runs in.
+        self.root = str(self.dir.resolve()) if self.here else "/workspace"
+        self.host = "127.0.0.1" if self.here else cmem_arm.CONTAINER_HOST
         self.env: dict[str, str] = {}
         self.calls: list[dict] = []
         # A Codex conversation's whole use as its last exec said it, by its
@@ -160,7 +172,7 @@ class Workspace:
             return []
         if self.arm in SHARED:
             return [self.dir / ".claude" / "shared-memory"]
-        return [self.dir / ".claude" / "projects" / slug(f"/workspace/{r}") / "memory" for r in CHECKOUTS]
+        return [self.dir / ".claude" / "projects" / slug(f"{self.root}/{r}") / "memory" for r in CHECKOUTS]
 
     def prepare(self) -> None:
         if self.harness == "codex":
@@ -175,7 +187,7 @@ class Workspace:
         if self.arm == "none":
             self.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
         if self.arm in SHARED:
-            settings["autoMemoryDirectory"] = f"{CONFIG}/shared-memory"
+            settings["autoMemoryDirectory"] = f"{self.root}/.claude/shared-memory"
         if self.arm == "oracle" and "lesson" in self.case:
             for memory in self.memory_dirs():
                 write_memories(memory, [("lesson", self.case["lesson"])])
@@ -188,10 +200,11 @@ class Workspace:
             write_memories(self.memory_dirs()[0], items)
         if self.arm in CMEM:
             self.service = cmem_arm.Service(self.out / "library")
-            self.env.update(self.service.env())
+            self.env.update(self.service.env(host=self.host))
             if self.arm in HOOKED:
                 settings.update(cmem_arm.hook_settings(
-                    self.service, brief=self.arm == "cmem_hook_brief", parts=5 if self.arm == "cmem_hook_wide" else 1))
+                    self.service, brief=self.arm == "cmem_hook_brief", parts=5 if self.arm == "cmem_hook_wide" else 1,
+                    host=self.host))
                 if self.arm == "cmem_hook_brief":
                     (self.dir / ".claude" / "brief.sh").write_text(cmem_arm.BRIEF_SCRIPT)
                 if self.arm == "cmem_hook_unscoped":
@@ -237,22 +250,8 @@ class Workspace:
     def codex(self, step: str, repo: str, prompt: str, resume: str | None = None) -> dict:
         """A `codex exec` turn in the checkout, here (codex_arm.py)."""
         started = time.time()
-        # In a group of its own, so that what the session left running (a
-        # server, a command that hangs) goes with it at the end.
-        process = subprocess.Popen(codex_arm.args(self.model, self.effort, resume), stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.dir / repo,
-                                   env=codex_arm.environment(dict(os.environ), self), start_new_session=True)
-        try:
-            stdout, stderr = process.communicate(prompt, timeout=600)
-            code = process.returncode
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            stdout, _ = process.communicate()
-            stderr, code = "timed out after 600 s", 124
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        stdout, stderr, code = here(codex_arm.args(self.model, self.effort, resume), self.dir / repo,
+                                    codex_arm.environment(dict(os.environ), self), prompt)
         (self.out / f"{step}.jsonl").write_text(stdout)
         seen = codex_arm.read_stream(stdout)
         thread = seen["thread"] or resume
@@ -281,31 +280,41 @@ class Workspace:
         return call
 
     def claude(self, step: str, repo: str, prompt: str, resume: str | None = None) -> dict:
-        (self.dir / ".prompt").write_text(prompt)
-        args = f'claude -p "$(cat /workspace/.prompt)" --output-format stream-json --verbose ' \
-               f"{self.permissions} --model {self.model}"
+        flags = f"--output-format stream-json --verbose {self.permissions} --model {self.model}"
         if resume:
-            args += f" --resume {resume}"
-        env = {"CLAUDE_CONFIG_DIR": CONFIG, "IS_SANDBOX": "1", "DISABLE_AUTOUPDATER": "1",
+            flags += f" --resume {resume}"
+        env = {"CLAUDE_CONFIG_DIR": f"{self.root}/.claude", "IS_SANDBOX": "1", "DISABLE_AUTOUPDATER": "1",
                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **self.env}
-        cmd = ["docker", "run", "--rm", "-v", f"{self.dir}:/workspace", "-w", f"/workspace/{repo}", "-e", TOKEN]
-        child_env = None
-        if self.arm == "cmem_hook_brief":
-            # The brief starts a model session of its own from inside a hook.
-            # In case the harness does not hand its credential down to hooks,
-            # the same token is also passed under a second name. By name only,
-            # as above: the value is never on a command line or on disk.
-            cmd += ["-e", "CARMAN_BRIEF_TOKEN"]
-            child_env = {**os.environ, "CARMAN_BRIEF_TOKEN": os.environ[TOKEN]}
-        for key, value in env.items():
-            cmd += ["-e", f"{key}={value}"]
-        cmd += [IMAGE, "sh", "-c", args]
         started = time.time()
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=child_env)
+        if self.here:
+            # As a Codex session is given it (codex_arm.environment): the
+            # pod's way out and its trust in the proxy, a home of the
+            # workspace's own, and the placeholder credential the proxy
+            # replaces; nothing of the pod's memory, dispatcher or cluster.
+            (self.dir / ".home").mkdir(exist_ok=True)
+            base = {k: v for k, v in os.environ.items() if k in codex_arm.KEPT or k.startswith("LC_")}
+            base.update({TOKEN: os.environ[TOKEN], "HOME": str(self.dir / ".home"), **env})
+            stdout, stderr, code = here(["claude", "-p", prompt, *shlex.split(flags)], self.dir / repo, base)
+        else:
+            (self.dir / ".prompt").write_text(prompt)
+            cmd = ["docker", "run", "--rm", "-v", f"{self.dir}:/workspace", "-w", f"/workspace/{repo}", "-e", TOKEN]
+            child_env = None
+            if self.arm == "cmem_hook_brief":
+                # The brief starts a model session of its own from inside a hook.
+                # In case the harness does not hand its credential down to hooks,
+                # the same token is also passed under a second name. By name only,
+                # as above: the value is never on a command line or on disk.
+                cmd += ["-e", "CARMAN_BRIEF_TOKEN"]
+                child_env = {**os.environ, "CARMAN_BRIEF_TOKEN": os.environ[TOKEN]}
+            for key, value in env.items():
+                cmd += ["-e", f"{key}={value}"]
+            cmd += [IMAGE, "sh", "-c", f'claude -p "$(cat /workspace/.prompt)" {flags}']
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=child_env)
+            stdout, stderr, code = done.stdout, done.stderr, done.returncode
         transcript = self.out / f"{step}.jsonl"
-        transcript.write_text(done.stdout)
+        transcript.write_text(stdout)
         result, session = {}, None
-        for line in done.stdout.splitlines():
+        for line in stdout.splitlines():
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:
@@ -315,15 +324,15 @@ class Workspace:
                 result = event
         usage = result.get("usage") or {}
         call = {
-            "step": step, "session": session, "exit": done.returncode, "seconds": round(time.time() - started, 1),
-            "error": bool(result.get("is_error")) or done.returncode != 0 or not result,
+            "step": step, "session": session, "exit": code, "seconds": round(time.time() - started, 1),
+            "error": bool(result.get("is_error")) or code != 0 or not result,
             "turns": result.get("num_turns"), "cost": result.get("total_cost_usd") or 0,
             "input": sum(usage.get(k, 0) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")),
             "output": usage.get("output_tokens", 0) or 0,
             "reply": (result.get("result") or "")[:400],
         }
         if call["error"]:
-            call["stderr"] = done.stderr[-400:]
+            call["stderr"] = stderr[-400:]
         self.calls.append(call)
         return call
 
@@ -345,6 +354,28 @@ class Workspace:
         if ok and self.case.get("fail") and re.search(self.case["fail"], text, re.M):
             ok = False
         return ok, answer.strip()[:300] or f"(no {self.case['answer_file']}; reply: {reply[:200]})"
+
+
+def here(args: list[str], cwd: Path, env: dict[str, str], stdin: str | None = None) -> tuple[str, str, int]:
+    """A harness's session started here (in the trial's pod made for the
+    run): its standard output and error and its exit, at most ten minutes.
+    In a group of its own, so that what the session left running (a
+    server, a command that hangs) goes with it at the end."""
+    process = subprocess.Popen(args, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env,
+                               start_new_session=True)
+    try:
+        stdout, stderr = process.communicate(stdin, timeout=600)
+        code = process.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        stdout, _ = process.communicate()
+        stderr, code = "timed out after 600 s", 124
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return stdout, stderr, code
 
 
 def sessions(arm: str, case: dict) -> int:
@@ -911,6 +942,13 @@ def main() -> int:
     for arm in arms:
         if arm not in ARMS and arm not in codex_arm.REFUSED:
             print(f"unknown arm {arm!r}; known: {', '.join(ARMS)}", file=sys.stderr)
+            return 1
+        if harness == "claude" and os.environ.get(codex_arm.TRIAL_POD) == "1" and not shutil.which("claude"):
+            print("the first harness cannot run a session here: no claude on the path", file=sys.stderr)
+            return 1
+        if harness == "claude" and arm == "cmem_hook_brief" and os.environ.get(codex_arm.TRIAL_POD) == "1":
+            print("the arm 'cmem_hook_brief' is not run in a trial's pod: its brief hands a credential to a hook, "
+                  "which only the container's run does", file=sys.stderr)
             return 1
         if harness == "codex" and arm not in codex_arm.ARMS:
             why = codex_arm.REFUSED.get(arm, "an arm of Claude Code's built-in memory")
