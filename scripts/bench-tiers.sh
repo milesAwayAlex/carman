@@ -457,10 +457,12 @@ policy="closed pods' policy deployed"
 # trial's proxy in the namespace (reached only where the sandbox lets a
 # closed pod reach pods not closed; one that makes the tunnel stops the run).
 "${kube[@]}" get cronjobs -l "$lbl" -o json > "$tw/cronjobs.json" || die "the trial's templates could not be read"
-python3 - "$name" "${pre}probe" "$tw/cronjobs.json" > "$tw/probe-pod.json" <<'PY'
+python3 - "$name" "${pre}probe" "$tw/cronjobs.json" > "$tw/probe-pod.json" <<'PY' || die "the probe pod could not be made from the agent's template"
 import json, sys
 items = json.load(open(sys.argv[3]))["items"]
-cj = next((c for c in items if c["metadata"]["name"].endswith("agent-bench")), items[0])
+cj = next((c for c in items if c["metadata"]["name"].endswith("agent-bench")), None)
+if cj is None:
+    sys.exit("the trial has no CronJob of the agent bench")
 tpl = cj["spec"]["jobTemplate"]["spec"]["template"]
 spec = tpl["spec"]
 spec.pop("initContainers", None)
@@ -474,7 +476,14 @@ meta = {"name": sys.argv[2], "labels": dict(tpl.get("metadata", {}).get("labels"
 json.dump({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}, sys.stdout)
 PY
 "${kube[@]}" delete pod "${pre}probe" --wait=true >/dev/null 2>&1 || true
-"${kube[@]}" apply -f "$tw/probe-pod.json" >/dev/null || die "the probe pod (the agent's template) was not made"
+# The trial's room was counted without it: where the quota has none yet,
+# wait, as for the mirror.
+for _ in $(seq $(($(seconds "$deadline") / 60))); do
+    err="$("${kube[@]}" apply -f "$tw/probe-pod.json" 2>&1 >/dev/null)" && break
+    grep -q 'exceeded quota' <<<"$err" || { echo "$err" >&2; die "the probe pod (the agent's template) was not made"; }
+    sleep 60
+done
+[ -z "${err:-}" ] || ! grep -q 'exceeded quota' <<<"$err" || die "the namespace had no room for the probe pod within $deadline"
 "${kube[@]}" wait --for=condition=Ready "pod/${pre}probe" --timeout=180s >/dev/null || die "the probe pod did not start"
 proxies="$("${kube[@]}" get services -o 'jsonpath={range .items[*]}{.metadata.name}{" "}{.metadata.labels.trial}{"\n"}{end}' |
     awk -v me="$name" '$1 ~ /-egress$/ && $2 != me {print $1}' | tr '\n' ' ')"

@@ -46,7 +46,16 @@ review is a task whose title `--review` matches (default the word
 review).
 
 Its starting commit is the default branch as it stood when the task was
-made (the last commit before its time); a branch it names is served as
+made (the last commit before its time). Where the default branch moves
+by fast-forwards to merge branches that took it in, its line is followed
+as it moved: at a merge whose subject says it took main in (`Merge
+[origin/]main [(…)] into …`, the forms git and this repository's
+sessions write) the walk goes to main's side, not down the slice's.
+Without the clone's own record of where it saw main (a remote-tracking
+reflog; a fresh clone has one entry), the base is the main the last such
+merge took in, which can lag the real one by a slice or a day; a later
+commit or ADR a brief names then leaves the case out rather than serving
+it wrong. A branch it names is served as
 it stood then, where it had commits of its own; a commit it names that
 no served branch holds is served too. Then by what the task was, each
 admitted only where the records settle the result beyond the original's
@@ -218,9 +227,19 @@ work and hard get the same numbers as a recommendation.
   Modules come from the scorer's module cache (so a check builds
   offline where the scorer has fetched the repository's modules
   before), which the check could still read and write by its path.
-- **Server tools are seen, not stopped.** The meter records a request's
-  `server_tool_use`; a run with any is listed as open. Refusing such a
-  request at the trial's proxy is the meter's, not this slice's.
+- **Server tools are seen, not stopped, and on the first provider
+  only in full.** The meter records a request's `server_tool_use` (the
+  first provider's), and the harness's own conversation keeps its hosted
+  search (Codex's `web_search_call`, the first harness's
+  `server_tool_use`); a run with any is listed as open. The meter counts
+  no hosted search of Codex's, so a request a Codex run sends the model's
+  API itself with a search tool is not seen: the report says so of every
+  Codex arm's kind. Refusing such requests at the trial's proxy, for
+  both providers, is the meter's, not this slice's.
+- **Other models.** A run's usage of a model its arm's tiers do not give
+  (a dated name of one is its own) is listed: a harness's own helper
+  calls (the first harness's to a small model) show there for every arm
+  whose tiers do not name that model.
 - **The namespace's DNS stays reachable**, and one closed trial reaches
   another's pods (hence one bench trial at a time). The trial's
   dispatcher and meter reach the cluster's API with the trial's own
