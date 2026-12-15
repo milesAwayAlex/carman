@@ -3,6 +3,7 @@ package meter
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -299,8 +300,15 @@ func TestR10M8CodexCut(t *testing.T) {
 	var got answer
 	r := &responsesReading{body: io.NopCloser(strings.NewReader(strings.SplitAfter(codexStream, "\n\n")[0] + strings.SplitAfter(codexStream, "\n\n")[1])), sse: true, done: func(u answer) { got = u }}
 	_, _ = io.ReadAll(r)
-	if !got.cut || got.tokens["output_tokens"] != 10 || got.model != "gpt-5.5" {
+	if !got.cut || got.tokens["output_tokens"] != 10 || got.model != "gpt-5.5" || got.tokens["input_tokens"] != 0 {
 		t.Errorf("cut: %+v", got)
+	}
+	// Cut before its use was said, the input is counted from the
+	// request's body (review of slice A5: a cut stream counted none).
+	r = &responsesReading{body: io.NopCloser(strings.NewReader(strings.SplitAfter(codexStream, "\n\n")[0])), sse: true, asked: 3000, done: func(u answer) { got = u }}
+	_, _ = io.ReadAll(r)
+	if !got.cut || got.tokens["input_tokens"] != 1000 || got.tokens["cache_read_input_tokens"] != 0 {
+		t.Errorf("cut, the input: %+v", got)
 	}
 	r = &responsesReading{body: io.NopCloser(strings.NewReader(`{"id":"r","model":"gpt-5.5","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)), done: func(u answer) { got = u }}
 	_, _ = io.ReadAll(r)
@@ -389,5 +397,148 @@ func TestR10M8CodexTrials(t *testing.T) {
 	}
 	if code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "", nil, codexTurnBody); code != 403 || !strings.Contains(body, "their 1 requests") {
 		t.Errorf("past the trials' count: %d %s", code, body)
+	}
+}
+
+// TestR10M8CodexCredentialHalfWritten: a sign-in file that is JSON but not
+// the renewal's form, or the renewal's half written, or a value of more
+// than one line, is no sign-in: the one read before is kept, and nothing
+// of the file goes to the backend as a token. The account's placeholder
+// is no account.
+func TestR10M8CodexCredentialHalfWritten(t *testing.T) {
+	for _, b := range []string{`{"resources":[{"generic_secret":{"secret":{"inline_string":"Bearer t`, `{"other":"shape"}`, `[]`, `"quoted"`, "Bearer a\nBearer b", `{"resources":[]}`} {
+		if v := RenewedValue([]byte(b)); v != "" {
+			t.Errorf("RenewedValue(%q) = %q, want none", b, v)
+		}
+	}
+	dir := t.TempDir()
+	tok, acct := filepath.Join(dir, "codex.yaml"), filepath.Join(dir, "codex-account.yaml")
+	os.WriteFile(tok, []byte(`{"resources":[{"generic_secret":{"secret":{"inline_string":"Bearer t1"}}}]}`), 0o600)
+	os.WriteFile(acct, []byte(`{"resources":[{"generic_secret":{"secret":{"inline_string":"Bearer not-renewed-yet"}}}]}`), 0o600)
+	c := &CodexCredential{TokenFile: tok, AccountFile: acct}
+	if v, a, err := c.Get(); err != nil || v != "Bearer t1" || a != "" {
+		t.Errorf("%q %q %v", v, a, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	os.WriteFile(tok, []byte(`{"resources":[{"generic_secret":{"secret":{"inline_str`), 0o600)
+	if v, _, err := c.Get(); err != nil || v != "Bearer t1" {
+		t.Errorf("a half-written file: %q %v", v, err)
+	}
+}
+
+// TestR10M8CodexSessionsBounded: sessions are kept a day from when they
+// were last named and at most Most of them, the least lately named
+// forgotten first; an id not in Codex's form is passed but not kept.
+func TestR10M8CodexSessionsBounded(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := &CodexSessions{Most: 3, Keep: time.Hour, Now: func() time.Time { return now }}
+	a, b := message.Caller{Agent: "a"}, message.Caller{Agent: "b"}
+	for _, id := range []string{"s1", "s2", "s3"} {
+		if !s.Name(id, a) {
+			t.Fatal(id)
+		}
+	}
+	now = now.Add(time.Minute)
+	s.Name("s1", a) // s2 is now the least lately named
+	if !s.Name("s4", a) || s.Name("s1", b) || s.Name("s3", b) {
+		t.Error("a kept session given to another agent")
+	}
+	if !s.Name("s2", b) {
+		t.Error("the least lately named was not forgotten")
+	}
+	now = now.Add(2 * time.Hour)
+	if !s.Name("s1", b) || len(s.seen) != 1 {
+		t.Errorf("expired sessions kept: %d", len(s.seen))
+	}
+	if codexSessionID(strings.Repeat("x", 129)) || codexSessionID("a b") || !codexSessionID("0193b0a0-0000-7000-8000-000000000001") {
+		t.Error("codexSessionID")
+	}
+}
+
+// TestR10M8CodexTurnBody: a turn whose body names its model twice, or no
+// model, or is not one JSON object, or is larger than the meter reads, is
+// refused before it reaches the backend; what passes keeps its length.
+func TestR10M8CodexTurnBody(t *testing.T) {
+	got := make(chan codexSeen, 8)
+	ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
+	front := codexFor(t, plan(t, got), ledger, func(c *Codex) {
+		c.Admit = func(_ message.Caller, model string, _ bool) error {
+			if model != "gpt-5.5" {
+				return codexError("not a trial's model")
+			}
+			return nil
+		}
+	})
+	for _, body := range []string{`{"model":"gpt-5.5","model":"o-dear"}`, `{"input":[]}`, `[{"model":"gpt-5.5"}]`, `{"model":"gpt-5.5"} {"model":"x"}`, `{"model":"gpt-5.5"`} {
+		code, _, b := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, body)
+		if code != http.StatusForbidden || !strings.Contains(b, CodexRefusalCode) {
+			t.Errorf("%s: %d %s", body, code, b)
+		}
+	}
+	select {
+	case s := <-got:
+		t.Errorf("a refused turn reached the backend: %+v", s)
+	default:
+	}
+	r, _ := http.NewRequest(http.MethodPost, "/", io.MultiReader(strings.NewReader(`{"model":"m","input":"`), io.LimitReader(zeros{}, codexMostTurn)))
+	if _, _, err := codexModel(r); err != errTooLarge {
+		t.Errorf("a body larger than the meter reads: %v", err)
+	}
+	if code, _, _ := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, codexTurnBody); code != http.StatusOK {
+		t.Errorf("a turn: %d", code)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(b []byte) (int, error) {
+	for i := range b {
+		b[i] = '0'
+	}
+	return len(b), nil
+}
+
+// TestR10M8CodexStripHeaders: what an answer says of the plan's credits,
+// offers, kind or account does not reach the pod; its standing does.
+func TestR10M8CodexStripHeaders(t *testing.T) {
+	h := http.Header{}
+	for _, n := range []string{"X-Codex-Credits-Balance", "X-Codex-Credits-Has-Credits", "X-Codex-Promo-Message", "X-Codex-Plan-Type", "X-Openai-Account-Id", "Openai-Organization", "Set-Cookie"} {
+		h.Set(n, "x")
+	}
+	h.Set("X-Codex-Primary-Used-Percent", "1")
+	h.Set("Openai-Model", "gpt-5.5")
+	codexStripHeaders(h)
+	if len(h) != 2 || h.Get("X-Codex-Primary-Used-Percent") == "" || h.Get("Openai-Model") == "" {
+		t.Errorf("%v", h)
+	}
+}
+
+// TestR10M8LastOfFirst: the second provider's records do not push the
+// first provider's out of the last n looked back over; with none of them,
+// one read of n, as before.
+func TestR10M8LastOfFirst(t *testing.T) {
+	var log [][]byte
+	for i := 0; i < 40; i++ {
+		if i%4 == 0 {
+			log = append(log, []byte(`{"model":"m"}`))
+		} else {
+			log = append(log, []byte(`{"model":"m","provider":"codex"}`))
+		}
+	}
+	var asked []int
+	fetch := func(n int) ([][]byte, error) {
+		asked = append(asked, n)
+		return log[max(0, len(log)-n):], nil
+	}
+	rs, err := LastOfFirst(5, fetch, func(b []byte) []byte { return b })
+	if err != nil || len(rs) != 5 || OfProvider(rs[0]) != "" || fmt.Sprint(asked) != "[5 10 20]" {
+		t.Errorf("%d %v %v", len(rs), asked, err)
+	}
+	log, asked = log[:0:0], nil
+	for i := 0; i < 40; i++ {
+		log = append(log, []byte(`{"model":"m"}`))
+	}
+	if rs, _ := LastOfFirst(5, fetch, func(b []byte) []byte { return b }); len(rs) != 5 || fmt.Sprint(asked) != "[5]" {
+		t.Errorf("first only: %d %v", len(rs), asked)
 	}
 }

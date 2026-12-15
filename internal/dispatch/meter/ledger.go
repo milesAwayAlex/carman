@@ -201,6 +201,12 @@ func (l *Ledger) addFor(provider string, who message.Caller, model, account stri
 	l.tally(key{agent: who.Agent, pod: who.Pod, uid: who.PodUID, model: model, account: account, provider: provider}, f)
 }
 
+// refuseFor counts a request refused at a provider other than the first's
+// socket, from a pod that is no agent's.
+func (l *Ledger) refuseFor(provider, address, pod string) {
+	l.tally(key{pod: pod, address: address, provider: provider}, func(t *Record) { t.Requests++; t.Refused++ })
+}
+
 func (l *Ledger) refuse(address, pod string) {
 	l.tally(key{pod: pod, address: address}, func(t *Record) { t.Requests++; t.Refused++ })
 }

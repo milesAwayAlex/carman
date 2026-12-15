@@ -886,8 +886,12 @@ func sendReading(ctx context.Context, dispatcher func() (*api.Client, error), rd
 	data, _ := json.Marshal(rd)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	id := meter.TypeUsageObserved + "/" + rd.Model + "/" + rd.Seen.UTC().Format(time.RFC3339Nano)
+	if rd.Provider != "" {
+		id = meter.TypeUsageObserved + "/" + rd.Provider + ":" + rd.Model + "/" + rd.Seen.UTC().Format(time.RFC3339Nano)
+	}
 	return c.Do(ctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
-		ID:   meter.TypeUsageObserved + "/" + rd.Model + "/" + rd.Seen.UTC().Format(time.RFC3339Nano),
+		ID:   id,
 		Type: meter.TypeUsageObserved, Subject: rd.Model, Source: "proxy", Time: rd.Seen, Data: data}, nil)
 }
 

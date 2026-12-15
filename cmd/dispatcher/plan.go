@@ -889,11 +889,10 @@ func planCmd(ctx context.Context, c *api.Client, flags map[string][]string) erro
 		}
 		return rs, nil
 	}
-	rs, err := get(TypeUsageObserved, planReadings)
+	rs, err := meter.LastOfFirst(planReadings, func(n int) ([]dispatch.Record, error) { return get(TypeUsageObserved, n) }, func(r dispatch.Record) []byte { return r.Data })
 	if err != nil {
 		return err
 	}
-	rs = firstProvider(rs)
 	changes, err := get(TypeModelAccount, 200)
 	if err != nil {
 		return err

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/meter"
@@ -28,4 +30,11 @@ func firstProviderAPI(rs []api.Record) []api.Record {
 		}
 	}
 	return out
+}
+
+// lastOfFirst is the last n records of type typ of the first provider, as
+// meter.LastOfFirst reads them from the dispatcher's log.
+func lastOfFirst(ctx context.Context, last func(context.Context, string, int) ([]dispatch.Record, error), typ string, n int) ([]dispatch.Record, error) {
+	return meter.LastOfFirst(n, func(n int) ([]dispatch.Record, error) { return last(ctx, typ, n) },
+		func(r dispatch.Record) []byte { return r.Data })
 }

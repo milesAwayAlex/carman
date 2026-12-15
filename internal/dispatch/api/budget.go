@@ -106,11 +106,11 @@ type UsageLatest struct {
 // usageLatest lets the reading job leave out a model whose standing is
 // fresh.
 func (s *Server) usageLatest(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
-	rs, err := s.Store.Last(r.Context(), meter.TypeUsageObserved, 300)
+	rs, err := meter.LastOfFirst(300, func(n int) ([]dispatch.Record, error) { return s.Store.Last(r.Context(), meter.TypeUsageObserved, n) },
+		func(r dispatch.Record) []byte { return r.Data })
 	if err != nil {
 		return nil, err
 	}
-	rs = slices.DeleteFunc(rs, func(r dispatch.Record) bool { return meter.OfProvider(r.Data) != "" })
 	changed, err := s.Store.Last(r.Context(), "model.account", 1)
 	if err != nil {
 		return nil, err

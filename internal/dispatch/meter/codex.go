@@ -19,6 +19,7 @@ package meter
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/json"
 	"io"
@@ -96,15 +97,15 @@ type Codex struct {
 }
 
 type codexRequest struct {
-	who        message.Caller
-	path       string
-	token      string
-	accountID  string
-	metered    bool
-	model      string // the model the request asked for
-	session    string
-	usage      bool // the plan's standing, asked by the reading agent
-	compressed bool
+	who       message.Caller
+	path      string
+	token     string
+	accountID string
+	metered   bool
+	model     string // the model the request asked for
+	session   string
+	usage     bool  // the plan's standing, asked by the reading agent
+	asked     int64 // the turn's body, in bytes: its input, where the answer is cut before it says
 }
 
 func (c *Codex) log() *slog.Logger {
@@ -167,7 +168,7 @@ func (c *Codex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		who, ok = c.Identify(r.Context(), ip)
 	}
 	if !ok || who.Agent == "" {
-		c.Ledger.refuse(ip, who.Pod)
+		c.Ledger.refuseFor(ProviderCodex, ip, who.Pod)
 		c.log().Warn("refused: not an agent's pod", "provider", ProviderCodex, "from", ip, "pod", who.Pod, "path", r.URL.Path)
 		codexRefuse(w, http.StatusForbidden, NotAgents(ip))
 		return
@@ -220,18 +221,16 @@ func (c *Codex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			codexRefuse(w, http.StatusBadRequest, refusalPrefix+"a request in "+enc+" is not read here: Codex sends it plain with [features] enable_request_compression = false, as the image's managed configuration has it")
 			return
 		}
-		model, err := codexModel(r)
-		rq.model = model
-		if c.Admit != nil {
-			if err == nil {
-				err = c.Admit(who, model, true)
-			}
-			if err != nil {
-				c.Ledger.addFor(ProviderCodex, who, askedFor(model), "", func(t *Record) { t.Requests++; t.Errors++ })
-				c.log().Warn("refused: not admitted", "provider", ProviderCodex, "agent", who.Agent, "pod", who.Pod, "reason", err)
-				codexRefuse(w, http.StatusForbidden, NotAdmitted(err))
-				return
-			}
+		model, asked, err := codexModel(r)
+		rq.model, rq.asked = model, asked
+		if err == nil && c.Admit != nil {
+			err = c.Admit(who, model, true)
+		}
+		if err != nil {
+			c.Ledger.addFor(ProviderCodex, who, askedFor(model), "", func(t *Record) { t.Requests++; t.Errors++ })
+			c.log().Warn("refused: not admitted", "provider", ProviderCodex, "agent", who.Agent, "pod", who.Pod, "reason", err)
+			codexRefuse(w, http.StatusForbidden, NotAdmitted(err))
+			return
 		}
 		if why, over := c.Budget.Over(who); over {
 			c.Ledger.addFor(ProviderCodex, who, "", "", func(t *Record) { t.Requests++; t.OverBudget++ })
@@ -240,6 +239,12 @@ func (c *Codex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rq.session = strings.TrimSpace(r.Header.Get(CodexSessionHeader))
+		if rq.session != "" && !codexSessionID(rq.session) {
+			// Not a session as Codex names one: passed, but neither kept
+			// nor recorded (Codex's are uuids, or keys derived from them).
+			c.log().Warn("a request names a session not in Codex's form; not kept", "agent", who.Agent, "pod", who.Pod, "length", len(rq.session))
+			rq.session = ""
+		}
 		if rq.session != "" && !c.Sessions.Name(rq.session, who) {
 			c.Ledger.addFor(ProviderCodex, who, askedFor(model), "", func(t *Record) { t.Requests++; t.Errors++ })
 			c.log().Warn("refused: a request names a session another agent's pod named first", "agent", who.Agent, "pod", who.Pod, "session", rq.session)
@@ -293,9 +298,43 @@ func codexRefuseAs(w http.ResponseWriter, code int, kind, msg string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"type": kind, "code": kind, "message": msg}})
 }
 
-// codexStrip are the headers of an answer that say whose plan it is: taken
-// off before the pod has the answer (ADR 0148, decision 2).
-var codexStrip = []string{"X-Codex-Plan-Type", "Openai-Organization", "Openai-Project", "X-Openai-Account-Id", "X-Openai-User-Id", "Set-Cookie"}
+// codexStrip are the headers of an answer that say whose plan it is, what
+// it holds or what it is offered: taken off before the pod has the answer
+// (ADR 0148, decision 2); and codexStripPrefixes the names whose every
+// header is.
+var (
+	codexStrip         = []string{"X-Codex-Plan-Type", "Openai-Organization", "Openai-Project", "Set-Cookie"}
+	codexStripPrefixes = []string{"X-Codex-Credits-", "X-Codex-Promo", "X-Codex-Plan-", "X-Openai-"}
+)
+
+func codexStripHeaders(h http.Header) {
+	for _, n := range codexStrip {
+		h.Del(n)
+	}
+	for n := range h {
+		c := http.CanonicalHeaderKey(n)
+		for _, p := range codexStripPrefixes {
+			if strings.HasPrefix(c, p) {
+				h.Del(n)
+				break
+			}
+		}
+	}
+}
+
+// codexSessionID is whether id is a session's id as Codex names one: at
+// most 128 printable characters, none a space.
+func codexSessionID(id string) bool {
+	if len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] <= ' ' || id[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
 
 func (c *Codex) build() {
 	c.rp = &httputil.ReverseProxy{
@@ -333,9 +372,7 @@ func (c *Codex) build() {
 					"content_type", resp.Header.Get("Content-Type"), "headers", names(resp.Header))
 			}
 			header := resp.Header.Clone()
-			for _, n := range codexStrip {
-				resp.Header.Del(n)
-			}
+			codexStripHeaders(resp.Header)
 			if rq.usage {
 				// The plan's standing, for the reading job: its windows,
 				// and nothing that names the person, the account or the plan.
@@ -384,7 +421,7 @@ func (c *Codex) build() {
 			}
 			sse := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
 			served := askedFor(strings.TrimSpace(header.Get("Openai-Model")))
-			resp.Body = &responsesReading{body: resp.Body, sse: sse, shapes: c.Shapes, log: c.log(), done: func(u answer) {
+			resp.Body = &responsesReading{body: resp.Body, sse: sse, shapes: c.Shapes, log: c.log(), asked: rq.asked, done: func(u answer) {
 				// The model that answered: the stream's word, else the
 				// answer's header, else the one asked for.
 				if u.model == "unknown" && served != "" {
@@ -561,18 +598,20 @@ func CodexStanding(h http.Header) (LimitInfo, bool) {
 }
 
 // CodexSessions keeps which agent named each session first, for a day
-// after it was last named, and at most Most of them (the oldest named
-// forgotten first).
+// after it was last named, and at most Most of them (the one named least
+// lately forgotten first).
 type CodexSessions struct {
 	Most int
 	Keep time.Duration
 	Now  func() time.Time
 
-	mu   sync.Mutex
-	seen map[string]codexSession
+	mu    sync.Mutex
+	seen  map[string]*list.Element
+	order *list.List // of *codexSession, the one named last at the front
 }
 
 type codexSession struct {
+	id    string
 	agent string
 	last  time.Time
 }
@@ -597,23 +636,29 @@ func (s *CodexSessions) Name(id string, who message.Caller) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.seen == nil {
-		s.seen = map[string]codexSession{}
+		s.seen, s.order = map[string]*list.Element{}, list.New()
 	}
-	if x, ok := s.seen[id]; ok && now.Sub(x.last) < keep {
+	// Forget what was last named longer ago than keep, and what is more
+	// than most where a new one is to be kept.
+	_, known := s.seen[id]
+	for e := s.order.Back(); e != nil; e = s.order.Back() {
+		x := e.Value.(*codexSession)
+		if now.Sub(x.last) < keep && (known || s.order.Len() < most) {
+			break
+		}
+		s.order.Remove(e)
+		delete(s.seen, x.id)
+	}
+	if e, ok := s.seen[id]; ok {
+		x := e.Value.(*codexSession)
 		if x.agent != who.Agent {
 			return false
 		}
+		x.last = now
+		s.order.MoveToFront(e)
+		return true
 	}
-	if _, ok := s.seen[id]; !ok && len(s.seen) >= most {
-		oldest, at := "", now
-		for k, v := range s.seen {
-			if v.last.Before(at) || oldest == "" {
-				oldest, at = k, v.last
-			}
-		}
-		delete(s.seen, oldest)
-	}
-	s.seen[id] = codexSession{agent: who.Agent, last: now}
+	s.seen[id] = s.order.PushFront(&codexSession{id: id, agent: who.Agent, last: now})
 	return true
 }
 
@@ -640,8 +685,11 @@ func (c *CodexCredential) Get() (string, string, error) {
 	if c.AccountFile != "" {
 		c.account, c.acctSig = c.reread(c.AccountFile, c.account, c.acctSig)
 	}
-	if c.token == "" || strings.Contains(c.token, "not-renewed-yet") {
+	if c.token == "" || strings.Contains(c.token, notRenewed) {
 		return "", "", errNoSignIn
+	}
+	if strings.Contains(c.account, notRenewed) {
+		return c.token, "", nil
 	}
 	return c.token, c.account, nil
 }
@@ -651,6 +699,9 @@ type codexError string
 func (e codexError) Error() string { return string(e) }
 
 const errNoSignIn = codexError("no sign-in for the plan has been read")
+
+// notRenewed is what the renewal writes before it holds a value.
+const notRenewed = "not-renewed-yet"
 
 func (c *CodexCredential) reread(path, old, oldSig string) (string, string) {
 	fi, err := os.Stat(path)
@@ -677,8 +728,26 @@ func (c *CodexCredential) reread(path, old, oldSig string) (string, string) {
 
 // RenewedValue is the value a renewal's file holds (the proxy's form for a
 // secret it reads again, written by renew-credential), or the file's
-// content where it is not in that form.
+// content where it is not JSON. A file that is JSON but not that form, or
+// is that form half written, or a value of more than one line, holds none:
+// "" (the one read before is kept).
 func RenewedValue(b []byte) string {
+	t := bytes.TrimSpace(b)
+	if len(t) > 0 && (t[0] == '{' || t[0] == '[' || t[0] == '"') {
+		return oneLine(renewedJSON(t))
+	}
+	return oneLine(string(t))
+}
+
+func oneLine(v string) string {
+	v = strings.TrimSpace(v)
+	if strings.ContainsAny(v, "\r\n\x00") {
+		return ""
+	}
+	return v
+}
+
+func renewedJSON(b []byte) string {
 	var f struct {
 		Resources []struct {
 			GenericSecret struct {
@@ -688,10 +757,10 @@ func RenewedValue(b []byte) string {
 			} `json:"generic_secret"`
 		} `json:"resources"`
 	}
-	if json.Unmarshal(b, &f) == nil && len(f.Resources) > 0 {
-		return strings.TrimSpace(f.Resources[0].GenericSecret.Secret.InlineString)
+	if json.Unmarshal(b, &f) != nil || len(f.Resources) == 0 {
+		return ""
 	}
-	return strings.TrimSpace(string(b))
+	return f.Resources[0].GenericSecret.Secret.InlineString
 }
 
 // responsesReading passes an answer of the Responses API on unchanged and
@@ -706,6 +775,7 @@ type responsesReading struct {
 	sse    bool
 	shapes bool
 	log    *slog.Logger
+	asked  int64 // the request's body, in bytes
 	done   func(answer)
 
 	buf      []byte
@@ -892,11 +962,16 @@ func (r *responsesReading) end() {
 		}
 	}()
 	if !r.final {
-		if est := (r.streamed + 2) / 3; est > 0 {
+		// Cut before its use was said: the input counted from the
+		// request, all of it as not cached, and the output from what came,
+		// at about three bytes a token.
+		in, out := (r.asked+2)/3, (r.streamed+2)/3
+		if in > 0 || out > 0 {
 			if r.u.tokens == nil {
 				r.u.tokens = map[string]int64{}
 			}
-			r.u.tokens["output_tokens"] = max(r.u.tokens["output_tokens"], est)
+			r.u.tokens["input_tokens"] = max(r.u.tokens["input_tokens"], in)
+			r.u.tokens["output_tokens"] = max(r.u.tokens["output_tokens"], out)
 			r.u.cut = true
 		}
 	}
@@ -923,27 +998,63 @@ func Trials(first http.Handler, codex *Codex) http.Handler {
 	})
 }
 
-// codexModel reads which model a turn asks for, and puts the body back.
-func codexModel(r *http.Request) (string, error) {
+// codexMostTurn is the largest turn's body the meter reads, and passes.
+const codexMostTurn = 64 << 20
+
+// codexModel reads which model a turn asks for, and how long its body is,
+// and puts the body back. A body that is not a JSON object naming one
+// model, once, is refused: what the meter admits is what the backend reads.
+func codexModel(r *http.Request) (string, int64, error) {
 	if r.Body == nil {
-		return "", errNoModel
+		return "", 0, errNoModel
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, codexMostTurn+1))
 	if err != nil {
-		return "", err
+		return "", 0, err
+	}
+	if len(body) > codexMostTurn {
+		return "", 0, errTooLarge
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
-	if m := modelIn(body); m != "" {
-		return m, nil
+	r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	r.Header.Del("Transfer-Encoding")
+	r.TransferEncoding = nil
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return "", int64(len(body)), errNoModel
 	}
-	var m struct {
-		Model string `json:"model"`
+	model, named := "", 0
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			return "", int64(len(body)), errNoModel
+		}
+		if k == "model" {
+			named++
+			if dec.Decode(&model) != nil {
+				return "", int64(len(body)), errNoModel
+			}
+			continue
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return "", int64(len(body)), errNoModel
+		}
 	}
-	if json.Unmarshal(body, &m) != nil || m.Model == "" {
-		return "", errNoModel
+	if named != 1 || model == "" {
+		return "", int64(len(body)), errNoModel
 	}
-	return m.Model, nil
+	if _, err := dec.Token(); err != nil {
+		return "", int64(len(body)), errNoModel
+	}
+	if dec.More() {
+		return "", int64(len(body)), errNoModel
+	}
+	return model, int64(len(body)), nil
 }
 
-const errNoModel = codexError("the request does not say which model it is for")
+const (
+	errNoModel  = codexError("the request is not a JSON object that names its model once")
+	errTooLarge = codexError("the request is larger than the meter reads (64 MiB)")
+)

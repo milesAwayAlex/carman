@@ -390,3 +390,27 @@ func OfProvider(data []byte) string {
 	_ = json.Unmarshal(data, &d)
 	return d.Provider
 }
+
+// LastOfFirst is the last n of the first provider's records, read by
+// fetch (the last so many of a type, oldest first), with data their data:
+// where the second provider's records take places among the last n, more
+// are read, up to eight times as many, so that they do not push the first
+// provider's out of what is looked back over. Where there are none, it
+// reads what fetch(n) reads, once.
+func LastOfFirst[R any](n int, fetch func(int) ([]R, error), data func(R) []byte) ([]R, error) {
+	for asked := n; ; asked *= 2 {
+		rs, err := fetch(asked)
+		if err != nil {
+			return nil, err
+		}
+		first := make([]R, 0, len(rs))
+		for _, r := range rs {
+			if OfProvider(data(r)) == "" {
+				first = append(first, r)
+			}
+		}
+		if len(first) >= n || len(rs) < asked || asked >= 8*n {
+			return first[max(0, len(first)-n):], nil
+		}
+	}
+}
