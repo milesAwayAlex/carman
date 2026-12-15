@@ -214,3 +214,22 @@ func TestM8CodexHomeIsLaidOut(t *testing.T) {
 		t.Fatal("a placeholder that is not there taken")
 	}
 }
+
+// TestM8TheImagesCodexHooksAreCmemsAdapter: the hooks the image lays as
+// Codex's managed hooks (deploy/agent/codex-hooks.json, in the image's
+// build context) are cmem's adapter for Codex, byte for byte, so the
+// platform's sessions on Codex run cmem's hook as its slice built it
+// (ADR 0148, slices A6 and B1).
+func TestM8TheImagesCodexHooksAreCmemsAdapter(t *testing.T) {
+	image, err := os.ReadFile("../../deploy/agent/codex-hooks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := os.ReadFile("../../adapters/codex/hooks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(image) != string(adapter) {
+		t.Fatal("deploy/agent/codex-hooks.json is not adapters/codex/hooks.json: copy the adapter over it")
+	}
+}
