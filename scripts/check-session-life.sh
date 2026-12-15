@@ -53,7 +53,7 @@ cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 parts="${LIFE_PARTS:-life across}"
 [ "$HARNESS" = codex ] || parts="${parts/across/}"
-case " $parts " in *" life "* | *" across "*) ;; *) echo "check-session-life: LIFE_PARTS says life, across or both" >&2; exit 2 ;; esac
+case " $parts " in *" life "* | *" across "*) ;; *) echo "check-session-life: LIFE_PARTS says life, across or both (across runs in the Codex column only: HARNESS=codex)" >&2; exit 2 ;; esac
 die() { echo "check-session-life: $*" >&2; exit 1; }
 step() { echo "ok $(date -u +%H:%M:%S): $*"; }
 [ -n "$context" ] || die "say: TRIAL_AGENT_BASE=IMAGE scripts/check-session-life.sh CONTEXT [--keep]"
@@ -479,9 +479,11 @@ EOF
     owner send "session/$s2" 'ACROSS-WAKE: go on' >/dev/null
     await 420 lifecycle.session.idle "$s2" '"failed":true' >/dev/null
     step "across: the stand-in refused Codex's turn"
-    standing "$codex_allowed"
     owner task move "$task" --tier work 'the plan refuses Codex: back to the first harness' >/dev/null
     await 120 lifecycle.task.handover "$task" "\"from\":\"$s2\"" '"why":"move"' '"tier":"work"' >/dev/null
+    # Moved while Codex still refused; the first harness's sessions do not
+    # ask it, and the last leg's does.
+    standing "$codex_allowed"
     s3="$(nth 2)"
     await 300 lifecycle.task.progress "$task" 'ACROSS leg 3, on the first harness: tree=yes said=yes' >/dev/null
     step "across: moved to the first harness; its session $s3 read the tree and what the Codex session said last"
@@ -506,7 +508,7 @@ ss = {s["id"]: s for s in t["sessions"]}
 assert [s["id"] for s in t["sessions"]] == ids, [s["id"] for s in t["sessions"]]
 assert [(ss[i].get("profile") or {}).get("harness_name") for i in ids] == ["claude", "codex", "claude", "codex"], [ss[i].get("profile") for i in ids]
 h = t["handovers"]
-assert [(x["why"], x.get("tier"), x.get("before"), x.get("harness")) for x in h] == [
+assert [(x["why"], x.get("tier"), x.get("before"), x.get("harness_name")) for x in h] == [
     ("own", "work-codex", "claude", "codex"), ("move", "work", "codex", "claude"), ("move", "work-codex", "claude", "codex")], h
 vol = h[0]["volume"]
 assert vol and all(x.get("volume") == vol for x in h), h

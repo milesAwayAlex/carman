@@ -70,7 +70,18 @@ func madeWords(ctx context.Context, dir string, t runner.Task, h records.Handove
 	} else {
 		b.WriteString(treeWords(ctx, filepath.Join(dir, "work")))
 		b.WriteString("\n")
-		b.WriteString(digestWords(dir, h.From))
+		w, spoke := digestWords(dir, h.From)
+		b.WriteString(w)
+		if !spoke {
+			// Moved before it said anything (its provider refused at once):
+			// the last session before it that did.
+			for j := slices.Index(t.Sessions, h.From) - 1; j >= 0; j-- {
+				if w, spoke := digestWords(dir, t.Sessions[j]); spoke {
+					fmt.Fprintf(&b, "\nThe last session of the task before it that said anything, %s, on this volume:\n%s", t.Sessions[j], w)
+					break
+				}
+			}
+		}
 	}
 	out := b.String()
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err == nil {
@@ -81,28 +92,36 @@ func madeWords(ctx context.Context, dir string, t runner.Task, h records.Handove
 
 // digestWords is the digest of what session said last, from its
 // conversation's file on this volume.
-func digestWords(dir, session string) string {
+func digestWords(dir, session string) (string, bool) {
 	rel := transcriptOf(dir, session)
 	if rel == "" {
-		return fmt.Sprintf("What session %s said last: its conversation's file is not on this volume.\n", session)
+		return fmt.Sprintf("What session %s said last: its conversation's file is not on this volume.\n", session), false
 	}
-	said, err := harness.LastSaid(filepath.Join(dir, rel), digestTexts, digestTextMax)
+	file := filepath.Join(dir, rel)
+	said, err := harness.LastSaid(file, digestTexts, digestTextMax)
 	switch {
 	case errors.Is(err, harness.ErrCompressed):
-		return fmt.Sprintf("What session %s said last: its conversation, /session/%s, is compressed by its harness and was not read; zstd -dc reads it.\n", session, filepath.ToSlash(rel))
+		return fmt.Sprintf("What session %s said last: its conversation, /session/%s, is compressed by its harness and was not read; zstd -dc reads it.\n", session, filepath.ToSlash(rel)), true
 	case err != nil:
-		return fmt.Sprintf("What session %s said last: its conversation, /session/%s, was not read: %v\n", session, filepath.ToSlash(rel), err)
-	case len(said) == 0:
-		return fmt.Sprintf("What session %s said last: nothing; its conversation, /session/%s, holds no text of its assistant.\n", session, filepath.ToSlash(rel))
+		return fmt.Sprintf("What session %s said last: its conversation, /session/%s, was not read: %v\n", session, filepath.ToSlash(rel), err), true
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "What session %s said last: the last %d texts of its conversation (/session/%s), oldest first, each cut in the middle where long; its tool calls and their results are in the file:\n",
-		session, len(said), filepath.ToSlash(rel))
-	for i, s := range said {
-		fmt.Fprintf(&b, "\n--- %d ---\n%s\n", i+1, s.Text)
+	if len(said) == 0 {
+		fmt.Fprintf(&b, "What session %s said last: nothing; its conversation, /session/%s, holds no text of its assistant.\n", session, filepath.ToSlash(rel))
+	} else {
+		fmt.Fprintf(&b, "What session %s said last: the last %d texts of its conversation (/session/%s), oldest first, each cut in the middle where long; its tool calls and their results are in the file:\n",
+			session, len(said), filepath.ToSlash(rel))
+		for i, s := range said {
+			fmt.Fprintf(&b, "\n--- %d ---\n%s\n", i+1, s.Text)
+		}
+		b.WriteString("--- end ---\n")
 	}
-	b.WriteString("--- end ---\n")
-	return b.String()
+	// What it was asked last: for a session whose turns failed, the prompt
+	// no turn acted on (a message to it, the end of a child).
+	if asked, err := harness.LastAsked(file, digestTextMax); err == nil && asked.Text != "" {
+		fmt.Fprintf(&b, "\nWhat session %s was asked last (the prompt of its last turn, which may not have been acted on):\n\n%s\n--- end ---\n", session, asked.Text)
+	}
+	return b.String(), len(said) > 0
 }
 
 // treeWords says what the working tree holds that no commit does: in each
@@ -226,7 +245,7 @@ func repoWords(ctx context.Context, repo string) string {
 	} else if key != "" {
 		return fmt.Sprintf("not read: its own configuration sets %s, which could make git run a program; look at it yourself", clip(key, lineMax))
 	}
-	status, err := git(ctx, repo, "status", "--porcelain=v1", "--branch", "--untracked-files=normal")
+	status, err := git(ctx, repo, "status", "--porcelain=v1", "--branch", "--untracked-files=normal", "--ignore-submodules=all")
 	if err != nil {
 		return "git could not read it: " + err.Error()
 	}
@@ -251,7 +270,7 @@ func repoWords(ctx context.Context, repo string) string {
 	if st, err := git(ctx, repo, "stash", "list"); err == nil && strings.TrimSpace(st) != "" {
 		parts = append(parts, fmt.Sprintf("%d stashed", len(strings.Split(strings.TrimSpace(st), "\n"))))
 	}
-	if lg, err := git(ctx, repo, "log", "--branches", "--not", "--remotes", "--oneline", "--no-decorate", "-n", fmt.Sprint(treeLines+1)); err == nil && strings.TrimSpace(lg) != "" {
+	if lg, err := git(ctx, repo, "log", "HEAD", "--branches", "--not", "--remotes", "--oneline", "--no-decorate", "-n", fmt.Sprint(treeLines+1)); err == nil && strings.TrimSpace(lg) != "" {
 		commits := clipAll(strings.Split(strings.TrimSpace(lg), "\n"))
 		more := ""
 		if len(commits) > treeLines {

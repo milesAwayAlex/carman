@@ -214,6 +214,11 @@ type Task struct {
 	// HardGrant: a child on the strongest model made under its agent's
 	// grant (hardChildren on its entry), past what its parent task may.
 	HardGrant bool `json:"hard_grant,omitempty"`
+	// RanStrong: the task ran on the strongest model and has since been
+	// handed over or moved to a tier below it (ADR 0148, decision 12). The
+	// counts of work made on the strongest model count it still: a move
+	// down does not give a maker back what it spent.
+	RanStrong bool `json:"ran_strong,omitempty"`
 	// Follows is the finished task this one goes on from: new work asked
 	// of a finished task is a new task linked to it (ADR 0101).
 	Follows string `json:"follows,omitempty"`
@@ -609,10 +614,14 @@ type Handover struct {
 	Tier    string `json:"tier,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
-	Harness string `json:"harness,omitempty"`
+	Harness string `json:"harness_name,omitempty"`
 	// Before is the harness of the session that handed over, where a tier
 	// was named: the next session is told when it crosses harnesses.
 	Before string `json:"before,omitempty"`
+	// HeldAt is the limit (budget or deadline) a move was held at: Why
+	// says it was a move, and an ancestor's extension lets it go on as it
+	// does a hand-over at that limit.
+	HeldAt string `json:"held_at,omitempty"`
 }
 
 // ProgressLine is a progress line of a task, as its session said it.

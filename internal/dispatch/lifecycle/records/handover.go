@@ -533,7 +533,9 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	if h.Tier != "" {
 		// The task runs on the tier named from now: a child that inherits
 		// its model inherits this, and a session started again from its
-		// record starts on it.
+		// record starts on it. What it ran on before is kept for the
+		// counts of work on the strongest model.
+		t.RanStrong = t.RanStrong || s.strong(t.Model)
 		t.Model, t.Effort, t.TierAsked, t.HarnessName = h.Model, h.Effort, h.Tier, h.Harness
 	}
 	data := map[string]any{"after": ss.ID}
@@ -741,7 +743,7 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 		}
 		k, err := s.act(ctx, k.ID, func(tx Tx, t *Task) (string, map[string]any, error) {
 			n := len(t.Handovers)
-			if !heldForMore(*t) || !limited(t.Handovers[n-1].Why) {
+			if !heldForMore(*t) || !limited(t.Handovers[n-1].Why) && !limited(t.Handovers[n-1].HeldAt) {
 				return "", nil, nil
 			}
 			was := t.State

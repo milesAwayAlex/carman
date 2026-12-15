@@ -2103,17 +2103,23 @@ volume it took over holds: the working tree's state that no commit has
 few levels down whose own configuration names no program git could
 run, git given nothing of the pod's environment and bounded in time;
 what is in no repository), and a digest of the last
-texts the session before wrote, read from its conversation's file by the
-seam (`harness.LastSaid`), whichever harness wrote it; written once beside
-the hand-over (`/session/handovers/N-FROM.made.md`). A move at a limit
-holds the task as a hand-over there does; a session's moves count toward
-the cap of hand-overs; a task with no live session is not moved, a
-decision child only by the owner; an owner's
-conversation is never moved. Either is refused before the session ends
-where the tier is unknown, its harness's kind of start is not built, the
-agent's pods would not run it (decision 9, asked of the runner), or it is
-the strongest model's and the task is not on it already, unless the owner
-names it.
+texts the session before wrote and the prompt it was given last, read
+from its conversation's file by the seam (`harness.LastSaid`,
+`harness.LastAsked`), whichever harness wrote it (the session before it,
+where that one said nothing); written once beside the hand-over
+(`/session/handovers/N-FROM.made.md`); and the task's children. A move
+at a limit holds the task as a hand-over there does (`held_at`); a move
+of a session in no pod waits for room as a held hand-over does; a
+session's moves count toward the cap of hand-overs, and the owner's
+starts it again; a task with no live session is not moved, a decision
+child only by the owner; an owner's conversation and a routine's task
+are never moved or handed over to a tier. Either is refused before the
+session ends where the tier is unknown, its harness's kind of start is
+not built, the agent's pods would not run it (decision 9, asked of the
+runner), or it is the strongest model's and the task is not on it
+already, unless the owner names it. A task that ran on the strongest
+model keeps `ran_strong` when it goes below it, and the counts of work
+on that model count it still.
 
 ### The owner's conversations (ADR 0118, proposed)
 

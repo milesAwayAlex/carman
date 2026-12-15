@@ -1419,13 +1419,17 @@ reversible):
 
 - **The tier is resolved as it is named.** The hand-over keeps the
   tier's model, effort and harness as they are when named, and the
-  harness of the session before (`tier`, `model`, `effort`, `harness`,
-  `before` on the hand-over and its event, `across` where they differ):
+  harness of the session before (`tier`, `model`, `effort`,
+  `harness_name`, `before` on the hand-over and its event, `across`
+  where they differ):
   a task held at a limit goes on on that tier when it is given more, as
   ADR 0106 has a tier redefined later change no work already made. The
   task's own model, effort, tier and harness become the tier's, so that
   a child that inherits, and a session started again from the record,
-  take them.
+  take them. A task that ran on the strongest model and goes on below it
+  keeps `ran_strong`, which the counts of work made on the strongest
+  model (a task's children, the grants' daily counts) read with its
+  model: a move down does not give a maker its place back.
 - **Refused before the session ends**, so that nothing is left between
   two sessions: a tier the installation has not; a kind of start not
   built on its harness (decision 1's list, `task-session` and, for an
@@ -1435,11 +1439,15 @@ reversible):
   give); and the strongest model's tier, named by
   anyone but the owner or his machine for a task not on it already: a
   session does not raise its own task there, as a child would need a
-  grant to be, and its way to the strongest is a decision child. One
-  check stays the pod's: whether its file of the entry's deny rules
+  grant to be, and its way to the strongest is a decision child. A
+  routine's task is refused a tier: its session's first turn runs the
+  routine on the entry's own ladder of models, whose rungs cross
+  providers by themselves. Two checks stay the pod's, where the
+  dispatcher cannot know: whether its file of the entry's deny rules
   reads (B5), which the render already holds to a rule the seam can
-  translate; where it does not, the next session fails at its start and
-  is moved back.
+  translate, and a job template whose tiers differ from the
+  dispatcher's; where either refuses, the next session fails at its
+  start, its task is escalated, and it is moved back.
 - **Who moves.** The owner, his machine, the session of the task's
   parent (the session that made a child) and the session that made an
   agent's top-level task, as for a cancel; the task's own session is
@@ -1451,12 +1459,18 @@ reversible):
   as a hand-over's does. The task goes on open: an escalation after its
   turns failed, or a wait for a limit's reset, was that session's. A task
   its budget or deadline holds is held, as a hand-over at the limit is,
-  the tier kept for when it is given more. A move by a session counts
-  with the hand-overs toward their cap and is held at it, as they are;
-  the owner's is not held. A task whose last session has handed over and
-  whose next has not started has no session to move, and is refused. The
-  next pod takes the volume once the old pod is stopped, as after a turn
-  cut at a limit.
+  the tier kept for when it is given more (`held_at` on the hand-over
+  says which limit, so that an ancestor's extension lets it go on as it
+  does a hand-over at that limit, whose `why` is the limit). A move of a
+  session in no pod (its turns failed and its pod ended, or it is
+  suspended) is not one pod swapped for another: with no room for the
+  agent, the next waits for room, the hand-over open, in its agent's
+  order (ADR 0145). A move by a session counts with the hand-overs
+  toward their cap and is held at it, as they are; the owner's is not
+  held, and his word starts the count again, as his extension does. A
+  task with no live session (its first not started, or its last handed
+  over and the next not started) is refused. The next pod takes the
+  volume once the old pod is stopped, as after a turn cut at a limit.
 - **What the platform's hand-over carries.** Its records: the task's
   latest progress lines (the record now keeps twenty, `progress_lines`;
   only the last was kept before), the state and wait the task had (it
@@ -1482,7 +1496,13 @@ reversible):
   `harness.LastSaid`, which reads either harness's (not a subagent's,
   nor the harness's own words of an API error or a limit, which fill a
   conversation whose model does not answer; a compressed Codex file is
-  named, not read). It is written once beside the hand-over
+  named, not read), and the prompt it was given last (for a session
+  whose turns failed, the message or the child's end that no turn acted
+  on); where the session moved from said nothing (moved again before
+  its provider answered), the last session before it that did is read
+  too. The children of the task, as the dispatcher has them, follow it
+  in the first prompt, as a session's own hand-over lists them. It is
+  written once beside the hand-over
   (`/session/handovers/N-FROM.made.md`), so that a first turn tried
   again is given the same; the session before could have written one
   there, which is the trust its hand-over has.
@@ -1496,9 +1516,13 @@ reversible):
   `LIFE_PARTS=across` runs it alone. The first provider's refusal is the
   stand-in's own weekly limit of the model (`7d_haiku`), Codex's the
   plan's five-hour window: each refuses one harness alone.
-- **Not built here:** the rule that moves a task by itself (C8); a
-  session in an owner's terminal (C3) is moved as any other, its person
-  left at a pod that has ended.
+- **Not built here:** the rule that moves a task by itself (C8); naming
+  another tier for a task with no live session (one held after a
+  hand-over, or whose first session has not started), which C8 will
+  want; a session in an owner's terminal (C3) is moved as any other, its
+  person left at a pod that has ended. The check moves idle sessions
+  only: a move in a turn, at a limit, of a suspended session or during a
+  storage step are tried by the records' and the runner's tests.
 
 ### 13. Equal is a matrix of checks
 

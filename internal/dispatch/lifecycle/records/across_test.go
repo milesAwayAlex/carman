@@ -67,7 +67,7 @@ func TestM8AHandoverNamesTheNextSessionsTier(t *testing.T) {
 			ev = string(e.Data)
 		}
 	}
-	for _, w := range []string{`"tier":"work-codex"`, `"harness":"codex"`, `"before":"claude"`, `"across":true`} {
+	for _, w := range []string{`"tier":"work-codex"`, `"harness_name":"codex"`, `"before":"claude"`, `"across":true`} {
 		if !strings.Contains(ev, w) {
 			t.Fatalf("the hand-over's event has no %s: %s", w, ev)
 		}
@@ -250,7 +250,7 @@ func TestM8AWhoMovesATask(t *testing.T) {
 // hand-over at the limit does; the owner's extension starts the next
 // session on the tier the move named.
 func TestM8AMovedAtALimitGoesOnOnTheTierNamedWhenExtended(t *testing.T) {
-	s, _, _, _, _ := acrossService(t)
+	s, _, _, tl, _ := acrossService(t)
 	ctx := context.Background()
 	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Tier: "work", Budget: 1000}))
 	first := running(t, s, tk, "vol-1")
@@ -258,6 +258,13 @@ func TestM8AMovedAtALimitGoesOnOnTheTierNamedWhenExtended(t *testing.T) {
 	tk = must[Task](t)(s.Move(ctx, owner, "", tk.ID, "work-codex", "refused"))
 	if tk.State != Escalated || len(tk.Sessions) != 1 || tk.Handovers[0].To != "" || tk.Handovers[0].Tier != "work-codex" {
 		t.Fatalf("moved at its budget: %+v", tk)
+	}
+	// The owner is told the hand-over is the platform's, not the session's.
+	tl.mu.Lock()
+	said := strings.Join(tl.msgs, "\n")
+	tl.mu.Unlock()
+	if !strings.Contains(said, "Its session was ended by a move owner made; the hand-over is the platform's") || strings.Contains(said, "wrapped up and wrote") {
+		t.Fatalf("the hold told as: %s", said)
 	}
 	tk = must[Task](t)(s.Extend(ctx, owner, tk.ID, 5000, time.Time{}))
 	if len(tk.Sessions) != 2 {
@@ -321,5 +328,106 @@ func TestM8ASessionsMovesAreCapped(t *testing.T) {
 	running(t, s, d, "vol-d")
 	if _, err := s.Move(ctx, pa, rs.ID, d.ID, "work", "cheaper"); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "decision child") {
 		t.Fatalf("a decision child moved by its parent's session: %v", err)
+	}
+}
+
+// M8, R7 (hard review M1): a child moved while its parent's budget holds
+// the tree is held at that limit, as a hand-over is; the parent's
+// extension starts its next session, on the tier the move named.
+func TestM8AMovedUnderAnAncestorsLimitGoesOnWhenTheAncestorIsExtended(t *testing.T) {
+	for _, how := range []string{"handover", "move"} {
+		s, _, _, _, _ := acrossService(t)
+		ctx := context.Background()
+		pa := agent("platform")
+		p := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "p", Done: "d", Agent: "platform", Tier: "work", Budget: 1000}))
+		ps := running(t, s, p, "vol-p")
+		k := must[Task](t)(child(t, s, p, "k", NewTask{Tier: "work"}))
+		ks := running(t, s, k, "vol-k")
+		spend(t, s, ps.ID, 1200)
+		if how == "move" {
+			k = must[Task](t)(s.Move(ctx, owner, "", k.ID, "work-codex", "refused"))
+		} else {
+			if _, _, err := s.Handovers(ctx); err != nil {
+				t.Fatal(err)
+			}
+			k = must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "Done: A.", "work-codex"))
+		}
+		if len(k.Sessions) != 1 || k.Handovers[0].To != "" {
+			t.Fatalf("%s: not held: %+v", how, k)
+		}
+		if how == "move" && k.Handovers[0].HeldAt != ByBudget {
+			t.Fatalf("the move's limit is not on record: %+v", k.Handovers[0])
+		}
+		if _, err := s.Extend(ctx, owner, p.ID, 50_000, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		k, _, _ = s.Task(ctx, k.ID)
+		if len(k.Sessions) != 2 || k.State != Open || k.HarnessName != "codex" {
+			t.Fatalf("%s: the parent's extension did not let it go on, on the tier named: %s %q, %d sessions, harness %s", how, k.State, k.Waits, len(k.Sessions), k.HarnessName)
+		}
+	}
+}
+
+// M8, ADR 0145 (hard review S2): a move of a session in no pod (here hot)
+// is no swap of one pod for another: with no room for the agent, the next
+// waits for room, its hand-over open, and starts on the tier named when
+// there is room.
+func TestM8AMoveOfASessionInNoPodWaitsForRoom(t *testing.T) {
+	s, _, _, _, _ := acrossService(t)
+	s.MaxLive = 1
+	ctx := context.Background()
+	a := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "a", Done: "d", Agent: "platform", Tier: "work"}))
+	as := running(t, s, a, "vol-a")
+	must[Session](t)(s.SessionEvent(ctx, as.ID, "hot", nil, func(x *Session) error { x.Tier, x.Activity, x.Pod = TierHot, NoHarn, ""; return nil }))
+	b := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "b", Done: "d", Agent: "platform", Tier: "work"}))
+	running(t, s, b, "vol-b")
+	a = must[Task](t)(s.Move(ctx, owner, "", a.ID, "work-codex", "refused"))
+	if a.State != Waiting || !strings.HasPrefix(a.Waits, WaitsRoom) || len(a.Sessions) != 1 || a.Handovers[0].To != "" {
+		t.Fatalf("moved past sessions.maxLive: %s %q, %d sessions", a.State, a.Waits, len(a.Sessions))
+	}
+	s.MaxLive = 2
+	if _, err := s.StartHeld(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ = s.Task(ctx, a.ID)
+	if a.State != Open || len(a.Sessions) != 2 || a.HarnessName != "codex" || a.Handovers[0].To != a.Sessions[1] {
+		t.Fatalf("with room: %s %q, %d sessions, harness %s", a.State, a.Waits, len(a.Sessions), a.HarnessName)
+	}
+}
+
+// M8 (hard review S3): a task that ran on the strongest model counts as
+// one in its maker's count when moved down: a parent's session does not
+// free its place by moving its child to a weaker tier.
+func TestM8AMoveDownKeepsItsPlaceInTheStrongestCount(t *testing.T) {
+	s, _, _, _, _ := acrossService(t)
+	ctx := context.Background()
+	p := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "p", Done: "d", Agent: "platform", Tier: "work"}))
+	ps := running(t, s, p, "vol-p")
+	k1 := must[Task](t)(child(t, s, p, "k1", NewTask{Tier: "hard"}))
+	running(t, s, k1, "vol-k1")
+	if _, err := child(t, s, p, "k2", NewTask{Tier: "hard"}); err == nil {
+		t.Fatal("a second child on the strongest model was made with no grant")
+	}
+	k1 = must[Task](t)(s.Move(ctx, agent("platform"), ps.ID, k1.ID, "work", "down"))
+	if !k1.RanStrong || k1.Model != "opus" {
+		t.Fatalf("moved down: %+v", k1)
+	}
+	if k2, err := child(t, s, p, "k2", NewTask{Tier: "hard"}); err == nil {
+		t.Fatalf("after k1 moved down, a second child %s on model %s", k2.ID, k2.Model)
+	}
+}
+
+// M8 (hard review S1): a routine's task runs its entry's ladder of models:
+// it is not handed over or moved to a tier.
+func TestM8ARoutinesTaskIsNotMovedToATier(t *testing.T) {
+	s, _, _, _, _ := acrossService(t)
+	ctx := context.Background()
+	rt := must[Task](t)(s.CreateAs(ctx, message.Owner, "", NewTask{Title: "the routine consolidate", Agent: "platform", Routine: "consolidate"}))
+	rs := running(t, s, rt, "vol-r")
+	if _, err := s.Move(ctx, owner, "", rt.ID, "work-codex", "refused"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "ladder") {
+		t.Fatalf("a routine's task moved: %v", err)
+	}
+	if _, err := s.Handover(ctx, agent("platform"), rs.ID, rt.ID, "Done: A.", "work-codex"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a routine's task handed over to a tier: %v", err)
 	}
 }

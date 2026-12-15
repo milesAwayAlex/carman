@@ -92,6 +92,7 @@ func TestR6_AMovedTasksSessionIsGivenWhatItsVolumeHolds(t *testing.T) {
 	movedVolume(t, s.Dir, old)
 	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	d.reply.Task.Sessions = []string{old, sid}
+	d.reply.Children = []runner.Child{{ID: "t1-c1", Title: "the part", State: "done", Agent: "builder", First: "built it"}}
 	d.reply.Task.Handovers = []records.Handover{{From: old, To: sid, At: at, Why: records.ByMove, By: "owner",
 		Text: "The platform moved this task from session " + old + " ...", Volume: "session-" + old,
 		Tier: "work", Model: "claude-haiku-5-5", Harness: "claude", Before: "codex"}}
@@ -155,6 +156,22 @@ func TestR6_WhatAMovedTasksVolumeDoesNotHold(t *testing.T) {
 	w := madeWords(ctx, dir, task(h), h)
 	if !strings.Contains(w, "The working tree (/session/work): empty.") || !strings.Contains(w, "What session s0 said last: its conversation's file is not on this volume.") {
 		t.Fatalf("an empty volume: %s", w)
+	}
+	// Moved again before the session moved to said anything: the last
+	// session before it that did, read too.
+	h2 := records.Handover{From: "s1", To: "s2", Why: records.ByMove, Volume: "session-s0"}
+	mark := filepath.Join(dir, codexDir)
+	day := filepath.Join(mark, "sessions", "2026", "12", "14")
+	must0(t, os.MkdirAll(day, 0o755))
+	b, err := os.ReadFile("../../../harness/testdata/codex-session-rollout-two-turns.jsonl")
+	must0(t, err)
+	must0(t, os.WriteFile(filepath.Join(day, "rollout-2026-12-14T23-03-04-01a2784c-1e6a-7dc0-8351-3607ab0fadef.jsonl"), b, 0o644))
+	must0(t, harness.WriteCodexMark(mark, "s0", "01a2784c-1e6a-7dc0-8351-3607ab0fadef"))
+	moved := records.Task{ID: "t1", Sessions: []string{"s0", "s1", "s2"}, Handovers: []records.Handover{h, h2}}
+	w = madeWords(ctx, dir, moved, h2)
+	if !strings.Contains(w, "What session s1 said last: its conversation's file is not on this volume.") ||
+		!strings.Contains(w, "The last session of the task before it that said anything, s0, on this volume:\nWhat session s0 said last: the last 2 texts") {
+		t.Fatalf("moved again: %s", w)
 	}
 	h.Why = records.ByCompactions
 	if w := madeWords(ctx, t.TempDir(), task(h), h); w != "" {

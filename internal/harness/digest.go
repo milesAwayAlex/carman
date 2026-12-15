@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,7 +80,7 @@ func LastSaid(file string, n, max int) ([]Said, error) {
 // Codex's event_msg agent_message says the same text again, and is not
 // read.
 func saidIn(line []byte) []string {
-	if !strings.Contains(string(line), `"assistant"`) {
+	if !bytes.Contains(line, []byte(`"assistant"`)) {
 		return nil
 	}
 	var rec struct {
@@ -134,6 +135,101 @@ func saidIn(line []byte) []string {
 		return nil
 	}
 	return []string{strings.Join(texts, "\n")}
+}
+
+// LastAsked reads a conversation's file, of either harness, and gives the
+// last prompt its main conversation was given (cut to max bytes as
+// LastSaid cuts): for a session whose turns failed, what it was asked and
+// did not do. A tool's result is not a prompt, nor what the harness puts
+// in the user's place (the first harness's meta records, Codex's
+// environment context and instructions, which begin with a tag); a
+// subagent's prompt is not the session's. Found nothing: an empty Said.
+func LastAsked(file string, max int) (Said, error) {
+	if strings.HasSuffix(file, ".zst") {
+		return Said{}, ErrCompressed
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return Said{}, err
+	}
+	defer f.Close()
+	var last string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		if t := askedIn(sc.Bytes()); t != "" {
+			last = t
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return Said{}, fmt.Errorf("%s: %w", file, err)
+	}
+	out := Said{Text: last}
+	if max > 0 && len(last) > max {
+		out.Text, out.Cut = cutMiddle(last, max), true
+	}
+	return out, nil
+}
+
+// askedIn is the prompt one line of a conversation's file holds, if it
+// holds one: the first harness's {"type": "user", "message": {"content":
+// "..." or [{"type": "text", ...}]}} (not a tool's result, a meta record
+// or a subagent's), or Codex's {"type": "response_item", "payload":
+// {"type": "message", "role": "user", "content": [{"type": "input_text",
+// ...}]}}.
+func askedIn(line []byte) string {
+	if !bytes.Contains(line, []byte(`"user"`)) {
+		return ""
+	}
+	var rec struct {
+		Type      string `json:"type"`
+		Sidechain bool   `json:"isSidechain"`
+		Meta      bool   `json:"isMeta"`
+		Message   struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+		Payload struct {
+			Type    string          `json:"type"`
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &rec) != nil {
+		return ""
+	}
+	var content json.RawMessage
+	switch {
+	case rec.Type == "user" && rec.Message.Role == "user" && !rec.Sidechain && !rec.Meta:
+		content = rec.Message.Content
+	case rec.Type == "response_item" && rec.Payload.Type == "message" && rec.Payload.Role == "user":
+		content = rec.Payload.Content
+	default:
+		return ""
+	}
+	var texts []string
+	var whole string
+	if json.Unmarshal(content, &whole) == nil {
+		texts = []string{whole}
+	} else {
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(content, &blocks)
+		for _, b := range blocks {
+			if b.Type == "text" || b.Type == "input_text" {
+				texts = append(texts, b.Text)
+			}
+		}
+	}
+	var kept []string
+	for _, t := range texts {
+		if t = strings.TrimSpace(t); t != "" && !strings.HasPrefix(t, "<") {
+			kept = append(kept, t)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // cutMiddle keeps a text's start and end within max bytes, whole runes,

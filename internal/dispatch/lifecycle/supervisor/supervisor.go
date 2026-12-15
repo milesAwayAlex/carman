@@ -990,6 +990,14 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 			fmt.Fprintf(&b, "\n%s", handoverWords(t, h))
 			if w := madeWords(context.Background(), s.Dir, t, h); w != "" {
 				fmt.Fprintf(&b, "\n%s", w)
+				// A session's own hand-over lists its children; the
+				// platform's does not know what they are to the task.
+				if len(s.reply.Children) > 0 {
+					b.WriteString("\nThe task's children, as the dispatcher has them now:\n")
+					for _, c := range s.reply.Children {
+						fmt.Fprintf(&b, "- %s (%s, agent %s): %s%s%s\n", c.ID, c.State, c.Agent, c.Title, prefixed(": ", c.First), prefixed(", settled ", c.Settled))
+					}
+				}
 			}
 			if w := historyWords(s.Dir, t, s.Session); w != "" {
 				fmt.Fprintf(&b, "\n%s", w)

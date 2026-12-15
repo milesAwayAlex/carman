@@ -38,6 +38,48 @@ func TestM8LastSaidReadsEitherHarnesssConversation(t *testing.T) {
 			t.Fatalf("%s: the last one: %+v", c.file, one)
 		}
 	}
+	// What each was asked last: the second turn's prompt (a tool's result,
+	// Codex's environment context and instructions are not prompts); a
+	// turn refused by Codex's limit leaves its prompt and no text.
+	for file, want := range map[string]string{
+		"testdata/claude-transcript-two-turns.jsonl":     "Again, with a second line.",
+		"testdata/codex-session-rollout-two-turns.jsonl": "Again.",
+		"testdata/codex-session-rollout-limit.jsonl":     "Hello again.",
+	} {
+		if asked, err := LastAsked(file, 0); err != nil || asked.Text != want {
+			t.Fatalf("%s: asked %q (%v), want %q", file, asked.Text, err, want)
+		}
+	}
+	if said, _ := LastSaid("testdata/codex-session-rollout-limit.jsonl", 5, 0); len(said) != 0 {
+		t.Fatalf("a refused turn's text: %+v", said)
+	}
+}
+
+// M8: the last prompt is the main conversation's, not a tool's result, a
+// meta record, a subagent's or one in a tag; cut as a text is.
+func TestM8LastAskedIsTheLastPrompt(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "c.jsonl")
+	lines := []string{
+		`{"type":"user","message":{"role":"user","content":"the first"}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"ACROSS-WAKE: go on"}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"a result"}]}}`,
+		`{"type":"user","isMeta":true,"message":{"role":"user","content":"a caveat"}}`,
+		`{"type":"user","isSidechain":true,"message":{"role":"user","content":"a subagent's prompt"}}`,
+		`{"type":"user","message":{"role":"user","content":"<command-name>/x</command-name>"}}`,
+		`{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API Error: 429"}]},"isApiErrorMessage":true}`,
+	}
+	if err := os.WriteFile(f, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := LastAsked(f, 0); err != nil || a.Text != "ACROSS-WAKE: go on" {
+		t.Fatalf("asked %+v, %v", a, err)
+	}
+	if a, _ := LastAsked(f, 10); !a.Cut || len(a.Text) > 10 {
+		t.Fatalf("cut: %+v", a)
+	}
+	if _, err := LastAsked(f+".zst", 0); !errors.Is(err, ErrCompressed) {
+		t.Fatalf("a compressed file: %v", err)
+	}
 }
 
 // M8: what is not the session's own text is left out (a subagent's of the

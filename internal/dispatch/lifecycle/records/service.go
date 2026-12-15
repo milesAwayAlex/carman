@@ -927,7 +927,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			}
 			hard := 0
 			for _, m := range made {
-				if strong(m.Model) {
+				if strong(m.Model) || m.RanStrong {
 					hard++
 				}
 			}
@@ -1003,7 +1003,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 					}
 					hard := 0
 					for _, m := range made {
-						if strong(m.Model) && m.HardGrant {
+						if (strong(m.Model) || m.RanStrong) && m.HardGrant {
 							hard++
 						}
 					}
@@ -1090,7 +1090,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 func hardMade(kids []Task, strong func(string) bool) int {
 	n := 0
 	for _, k := range kids {
-		if strong(k.Model) && !k.HardGrant && strings.HasPrefix(k.Creator, "agent/") {
+		if (strong(k.Model) || k.RanStrong) && !k.HardGrant && strings.HasPrefix(k.Creator, "agent/") {
 			n++
 		}
 	}

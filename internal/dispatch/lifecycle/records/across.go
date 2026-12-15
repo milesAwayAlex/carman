@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"carman/internal/dispatch/message"
@@ -46,7 +47,7 @@ type onward struct {
 func (o *onward) put(h *Handover, before Profile, data map[string]any) {
 	h.Tier, h.Model, h.Effort, h.Harness = o.tier, o.model, o.effort, string(o.harness)
 	h.Before = harnessOf(before)
-	data["tier"], data["model"], data["harness"], data["before"] = o.tier, o.model, h.Harness, h.Before
+	data["tier"], data["model"], data["harness_name"], data["before"] = o.tier, o.model, h.Harness, h.Before
 	if h.Before != h.Harness {
 		data["across"] = true
 	}
@@ -73,6 +74,13 @@ func (s *Service) onward(ctx context.Context, a actor, t Task, cur Profile, tier
 	if t.Conversation() {
 		return nil, fmt.Errorf("%w: task %s is the owner's conversation %s: it is not moved (he may open a new one on another tier)", ErrForbidden, t.ID, t.Name)
 	}
+	if t.Routine != "" {
+		// Its session's first turn runs the routine on the entry's own
+		// ladder of models, whose rungs cross providers by themselves; a
+		// tier would be recorded and not used, or, on the other harness,
+		// fail every rung.
+		return nil, fmt.Errorf("%w: task %s runs routine %s, on its entry's ladder of models: it is not handed over or moved to a tier", ErrInvalid, t.ID, t.Routine)
+	}
 	model, effort, _ := s.Tiers.Resolve(tier)
 	o := &onward{tier: tier, model: model, effort: effort, harness: s.Tiers.Harness(tier)}
 	if err := s.refusedOn(o.harness, t.Agent); err != nil {
@@ -98,7 +106,12 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 	if err != nil {
 		return Task{}, err
 	}
-	why = strings.TrimSpace(strings.ReplaceAll(why, "\n", " "))
+	why = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, why))
 	if why == "" {
 		return Task{}, fmt.Errorf("%w: a move says why (the words go to the next session and on record)", ErrInvalid)
 	}
@@ -126,9 +139,13 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		return Task{}, err
 	}
 	if from == "" || !ok || !ss.Ended.IsZero() {
-		return Task{}, fmt.Errorf("%w: task %s has no live session to move (its last one handed over, and the next has not started); its next session keeps the tier its hand-over named", ErrInvalid, id)
+		return Task{}, fmt.Errorf("%w: task %s has no live session to move: its first has not started, or its last handed over and the next has not (that one starts on the tier its hand-over named, if it named one)", ErrInvalid, id)
 	}
 	on, err := s.onward(ctx, a, t, ss.Profile, tier)
+	if err != nil {
+		return Task{}, err
+	}
+	waiting, err := s.waitingOf(ctx, t.Agent)
 	if err != nil {
 		return Task{}, err
 	}
@@ -167,14 +184,22 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		if err != nil {
 			return "", nil, err
 		}
+		capAt := !a.owns && s.capped(*t)
+		roomless := false
+		if !pod && lw == "" && !capAt {
+			if roomless, err = s.noRoom(tx, t, waiting, now); err != nil {
+				return "", nil, err
+			}
+		}
 		switch {
 		case lw != "":
 			if err := holdAt(tx, t, lwords, over); err != nil {
 				return "", nil, err
 			}
 			held, heldWords = over == t.ID, lwords
-			data["held"] = lwords
-		case !a.owns && s.capped(*t):
+			h.HeldAt = lw
+			data["held"], data["held_at"] = lwords, lw
+		case capAt:
 			// A session's moves are hand-overs as the cap counts them: one
 			// that moves a task again and again is held as one that hands
 			// over again and again is. The owner's word is not held.
@@ -182,6 +207,12 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 			s.holdCapped(t, n)
 			data["capped"] = true
 			held, capped, heldWords = true, true, fmt.Sprintf("has been handed over or moved %d times since it was last let go on (sessions.handover.max: %d)", n, s.maxHandovers())
+		case !pod && roomless:
+			// A session in no pod (its turns failed and its pod ended, or
+			// it is suspended) is not one pod swapped for another: the next
+			// waits for room as a held hand-over does, in its agent's order
+			// (ADR 0145), and StartHeld starts it on the tier named.
+			data["waits"] = t.Waits
 		default:
 			t.State, t.Waits = Open, ""
 			n, err := s.continueIn(tx, t, &ss, &h)
@@ -202,6 +233,11 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 			return "", nil, err
 		}
 		t.Handovers = append(t.Handovers, h)
+		if a.owns && !held {
+			// The owner's word lets it go on as his extension does: the
+			// cap counts the session's hand-overs from here.
+			t.HandoverBase = len(t.Handovers)
+		}
 		data["to"], data["volume"] = h.To, h.Volume
 		return TaskHandover, data, nil
 	})
@@ -220,6 +256,22 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		s.tellHeld(ctx, out, heldWords, out.Handovers[len(out.Handovers)-1], capped)
 	}
 	return s.beginNext(ctx, out, next), nil
+}
+
+// noRoom says the agent has no room for a moved task's next session, and
+// sets it waiting for room from now.
+func (s *Service) noRoom(tx Tx, t *Task, waiting []Task, now time.Time) (bool, error) {
+	live, err := tx.LiveSessions(t.Agent)
+	if err != nil {
+		return false, err
+	}
+	why, _ := s.roomWhy(live, t.Agent, t.ID, aheadOf(roomOrder(waiting, live, now), t.ID, now))
+	if why == "" {
+		return false, nil
+	}
+	t.RoomSince = now
+	t.State, t.Waits = Waiting, WaitsRoom+why
+	return true, nil
 }
 
 // mayMove: the owner, his machine, the session of the task's parent, or
@@ -269,7 +321,7 @@ func madeText(t Task, ss Session, by, why string, on *onward) string {
 		h := t.Handovers[n-1]
 		text := h.Text
 		if len(text) > 16<<10 {
-			text = text[:16<<10] + "\n[... cut here: the whole is in /session/handovers on the volume, and in dispatcher task show ...]"
+			text = clipText(text, 16<<10) + " the whole is in /session/handovers on the volume, and in dispatcher task show"
 		}
 		fmt.Fprintf(&b, "\nThe task's last hand-over, from session %s (%s, by %s, at %s):\n\n%s\n", h.From, h.Why, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(text))
 	}
