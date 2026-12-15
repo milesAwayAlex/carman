@@ -2270,8 +2270,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
 
 - Listing episodes for the dreamer.
 - Picking up hand-added notes without a restart.
-- The second harness's adapter on a person's own machine as a place (ADR
-  0148, slice C9); its hook is built (`adapters/codex`).
+- Opening a session again on a person's own machine, for either harness
+  (ADR 0049). The second harness's hooks there, memory and messages, are
+  built (`adapters/codex`, ADR 0148 slice C9).
 
 ### Roles around the store
 
