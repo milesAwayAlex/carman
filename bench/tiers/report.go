@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -47,10 +48,13 @@ func checkArms(arms []Arm, scores []Score) error {
 }
 
 // ownModel says whether a model is one the arm's tiers give.
+var reDate = regexp.MustCompile(`^\d{8}$`)
+
 func (a Arm) ownModel(m string) bool {
 	for _, o := range append([]string{a.Model}, a.Models...) {
-		// A dated name of the same model is the same model.
-		if o != "" && (m == o || strings.HasPrefix(m, o+"-")) {
+		// A dated name of the same model is the same model; a longer
+		// name is another model (re-review nit 3).
+		if o != "" && (m == o || (strings.HasPrefix(m, o+"-") && reDate.MatchString(m[len(o)+1:]))) {
 			return true
 		}
 	}
@@ -186,6 +190,12 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 					kr.Reference = a.Name
 				}
 			}
+		}
+		for _, a := range cfg.Arms {
+			if a.Harness != "codex" || !slices.ContainsFunc(ks, func(s Score) bool { return s.Arm == a.Name }) {
+				continue
+			}
+			kr.Notes = append(kr.Notes, "Arm "+a.Name+" (codex): search use not observable in full: the meter counts no hosted search of the second provider's, so only what its harness's own conversation keeps is seen, not a request a run sends the model's API itself")
 		}
 		for _, s := range ks {
 			if n := "Arm " + s.Arm + ": " + s.Run.Note; s.Run.Note != "" && !slices.Contains(kr.Notes, n) {

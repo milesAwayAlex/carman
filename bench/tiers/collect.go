@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -231,6 +232,15 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 	}
 	if transcripts != "" {
 		r.Compactions = compactions(transcripts)
+		// The harness's own hosted search or fetch, as its conversation
+		// keeps it: the meter counts the first provider's, not Codex's
+		// (review S10, re-review 2).
+		for k, n := range hostedTools(transcripts) {
+			if r.ServerTools == nil {
+				r.ServerTools = map[string]int64{}
+			}
+			r.ServerTools[k] += n
+		}
 	}
 	return r, nil
 }
@@ -297,6 +307,34 @@ func compactions(dir string) int {
 			l := sc.Text()
 			if strings.Contains(l, `"subtype":"compact_boundary"`) || strings.Contains(l, `"type":"compacted"`) {
 				n++
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// hostedTools counts, in the conversations kept, the model provider's
+// hosted tools a harness used: Codex's web_search_call items, the first
+// harness's server_tool_use blocks (search, fetch).
+var reHosted = regexp.MustCompile(`"type":\s*"(web_search_call|server_tool_use)"`)
+
+func hostedTools(dir string) map[string]int64 {
+	n := map[string]int64{}
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 1<<20), 64<<20)
+		for sc.Scan() {
+			for _, m := range reHosted.FindAllStringSubmatch(sc.Text(), -1) {
+				n[m[1]+" (conversation)"]++
 			}
 		}
 		return nil

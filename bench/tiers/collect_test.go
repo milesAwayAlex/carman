@@ -56,10 +56,23 @@ func TestM8CollectRun(t *testing.T) {
 	if len(r.OtherModels) != 1 || r.OtherModels[0] != "claude-opus-5-5" || r.ServerTools["web_search_requests"] != 2 || len(r.ServerTools) != 1 {
 		t.Errorf("other models %v, server tools %v", r.OtherModels, r.ServerTools)
 	}
-	own, _ := collectRun(Arm{Name: "cx", Model: "made-up-codex-1", Models: []string{"claude-opus-5"}}, RunCase{ID: "c1"},
+	// Codex's hosted search, which the meter does not count, from the
+	// conversation kept (re-review 2).
+	conv := filepath.Join(dir, "transcripts", "s-1", ".codex", "sessions")
+	os.MkdirAll(conv, 0o755)
+	os.WriteFile(filepath.Join(conv, "rollout.jsonl"), []byte(`{"type":"response_item","payload":{"type":"web_search_call","status":"completed"}}`+"\n"+`{"type":"response_item","payload":{"type":"message"}}`+"\n"), 0o644)
+	cx, _ := collectRun(Arm{Name: "cx", Harness: "codex", Model: "made-up-codex-1"}, RunCase{ID: "c1"},
+		filepath.Join(dir, "task.json"), filepath.Join(dir, "log.txt"), filepath.Join(dir, "transcripts"), 0, 0, prices)
+	if cx.ServerTools["web_search_call (conversation)"] != 1 {
+		t.Errorf("Codex's hosted search in its conversation not seen: %v", cx.ServerTools)
+	}
+	own, _ := collectRun(Arm{Name: "cx", Model: "made-up-codex-1", Models: []string{"claude-opus-5-5"}}, RunCase{ID: "c1"},
 		filepath.Join(dir, "task.json"), filepath.Join(dir, "log.txt"), "", 0, 0, prices)
 	if len(own.OtherModels) != 0 {
 		t.Errorf("the arm's own models (a dated name too) were called other: %v", own.OtherModels)
+	}
+	if a := (Arm{Model: "made-up-2"}); !a.ownModel("made-up-2-20300101") || a.ownModel("made-up-2-codex") {
+		t.Error("a dated name is the model's own, a longer name another's")
 	}
 	if r.Weighted != 1200 || r.Turns != 2 || r.Cuts != 1 || r.Progress != 1 || r.Handovers != 1 || r.FinishedBy != "session" || !r.Protocol() {
 		t.Errorf("the record: %+v", r)

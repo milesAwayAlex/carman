@@ -1485,8 +1485,12 @@ requests and weighted tokens a day.
   tiers, so that a child on another tier runs on the arm's models too.
   What is left: the model's own API takes a request an agent sends
   itself, with a server-side search or fetch tool; the trial's meter does
-  not refuse it yet (a change to the shared meter, not this slice), so a
-  run whose meter records show one is listed and decides nothing. A Go
+  not refuse it yet (a change to the shared meter, not this slice). A
+  run whose meter records (the first provider's) or whose harness's
+  conversation (either harness's hosted search) show one is listed and
+  decides nothing; the meter counts no hosted search of Codex's, so a
+  Codex run's own request with one is not seen, and the report says so
+  of every Codex arm. A Go
   repository's modules at the case's commit are served beside the mirror,
   since the trial reaches no module proxy. The score part is kept outside
   every pod's mounts and the definition's copy; the runner is never told

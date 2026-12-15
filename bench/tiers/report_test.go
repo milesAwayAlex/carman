@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -196,6 +197,12 @@ func TestM8ReportPointsScreenAndOpenRuns(t *testing.T) {
 	if w := rowOf(kr, "weak"); w.Successes != 5 || w.RefSucc != 12 || !strings.Contains(w.Screen, "dropped at the screen") {
 		t.Errorf("the screen: %+v", w)
 	}
+	// A Codex arm's search use is not seen in full: said (re-review 2).
+	cfg.Arms[1].Harness = "codex"
+	if kr := report(scores, cfg)[0]; !slices.ContainsFunc(kr.Notes, func(n string) bool { return strings.Contains(n, "cheap (codex): search use not observable") }) {
+		t.Errorf("a Codex arm's search use not said to be unobservable: %v", kr.Notes)
+	}
+	cfg.Arms[1].Harness = ""
 	if rowOf(kr, "cheap").Screen != "" {
 		t.Errorf("an arm as good as the reference dropped at the screen")
 	}
