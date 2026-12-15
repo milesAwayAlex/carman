@@ -31,9 +31,11 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 root="${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/transfer"
 mkdir -p "$root"
 pod=""
+work="$(mktemp -d)"
 
 finish() {
     local code=$?
+    rm -rf "$work"
     [ -z "$pod" ] || "${kube[@]}" delete pod "$pod" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     if [ "$keep" = 1 ]; then
         echo "bench-transfer: the trial $name is left up (scripts/trial.sh $context down)" >&2
@@ -80,7 +82,14 @@ owner = {"apiVersion": "batch/v1", "kind": "CronJob", "name": cron["metadata"]["
 print(json.dumps({"apiVersion": "v1", "kind": "Pod",
     "metadata": {"name": sys.argv[1], "labels": labels, "annotations": template["spec"]["template"].get("metadata", {}).get("annotations", {}), "ownerReferences": [owner]},
     "spec": spec}))
-' "$pod" <<<"$cron" | "${kube[@]}" create -f - >/dev/null
+' "$pod" <<<"$cron" > "$work/pod.json"
+# The namespace's quota is shared with other trials: while it has no room for
+# the pod, it is asked again, for half an hour at most.
+for _ in $(seq 60); do
+    if out="$("${kube[@]}" create -f "$work/pod.json" 2>&1)"; then break; fi
+    case "$out" in *"exceeded quota"*) sleep 30 ;; *) die "the pod $pod was not made: $out" ;; esac
+done
+"${kube[@]}" get pod "$pod" >/dev/null 2>&1 || die "the namespace's quota had no room for the pod $pod in half an hour: $out"
 "${kube[@]}" wait --for=condition=Ready "pod/$pod" --timeout=300s >/dev/null || die "the pod $pod did not start: $("${kube[@]}" describe pod "$pod" | tail -5)"
 
 # The benchmark, and how it is started there: the arguments written as
