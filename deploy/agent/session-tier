@@ -736,6 +736,9 @@ for d, dirs, files in os.walk(whole):
         if "commondir" in files and common_dir(d):
             tame_dir(common_dir(d))
 transcripts, repos, loose, codex_homes = [], [], [], []
+# A session's mark in a Codex home: WORD-session-SESSION (a half-written
+# one ends .new and is not one).
+session_mark = re.compile(r"^[a-z]+-session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 for d, dirs, files in os.walk(whole):
     rel = os.path.relpath(d, whole)
     if rel == "projects" or rel.endswith("/.claude/projects"):
@@ -753,7 +756,7 @@ for d, dirs, files in os.walk(whole):
     # project's own .codex (its config, skills) is loose files.
     if rel == "codex" or (os.path.basename(rel) == ".codex" and (
             {"sessions", "archived_sessions"} & set(dirs) or "auth.json" in files
-            or any(f.startswith("carman-session-") for f in files))):
+            or any(session_mark.match(f) for f in files))):
         codex_homes.append(rel)
         dirs[:] = []
         continue
@@ -766,7 +769,7 @@ said, kept_tsv, ignored_tsv, pushed_tsv = [], [], [], []
 # A Codex home (ADR 0148, decision 5): a session's CODEX_HOME, codex/ at
 # the volume's top, or a home's .codex. Its conversations (sessions/, and
 # archived_sessions/ where Codex moved one) and the marks that name each
-# session's (carman-session-SESSION) are kept; not its sign-in (a
+# session's (PREFIX-session-SESSION, the seam's CodexMarkPrefix) are kept; not its sign-in (a
 # placeholder), the configuration a start lays out again, its state
 # databases (rebuilt from the conversations: a conversation is resumed
 # from its file alone), logs, caches or temporary files.
@@ -779,7 +782,7 @@ for h in codex_homes:
         if name in ("sessions", "archived_sessions") and os.path.isdir(p):
             copy(os.path.join(h, name))
             conversations += sum(1 for _, _, fs in os.walk(p) for f in fs if f.startswith("rollout-"))
-        elif name.startswith("carman-session-") and not name.endswith(".new") and os.path.isfile(p):
+        elif session_mark.match(name) and os.path.isfile(p):
             copy(os.path.join(h, name))
             marks += 1
     kept_tsv.append("%s\tCodex's conversations (%d) and session marks (%d); not its sign-in, configuration, state, logs or caches" % (h, conversations, marks))
