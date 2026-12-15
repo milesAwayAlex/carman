@@ -146,7 +146,12 @@ the meter's log: $("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=1
         [ "$(codex_readings | wc -l)" -gt "$n" ] && break
         sleep 2
     done
-    job="$("${kube[@]}" logs -l "app=${pre}agent-usage" --tail=40 2>&1 || true)"
+    # Recorded before the job says so: give it a moment to print.
+    for _ in $(seq 15); do
+        job="$("${kube[@]}" logs -l "app=agent-usage,trial=$name" --tail=40 2>&1 || true)"
+        grep -qF "read the plan's standing of Codex" <<<"$job" && break
+        sleep 2
+    done
     [ "$(codex_readings | wc -l)" -gt "$n" ] || die "the usage reading's job did not read the plan's standing; it said:
 $job"
     grep -qF "read the plan's standing of Codex" <<<"$job" || die "the job did not say it read the plan's standing: $job"
@@ -251,7 +256,7 @@ if [ -n "${TRIAL_AGENT_BASE:-}" ]; then
         [ "$(of first)" -ge 1 ] && [ "$(of second)" -ge 1 ] && break
         sleep 2
     done
-    job="$("${kube[@]}" logs -l "app=${pre}agent-usage" --tail=40 2>&1 || true)"
+    job="$("${kube[@]}" logs -l "app=agent-usage,trial=$name" --tail=40 2>&1 || true)"
     [ "$(of first)" -ge 1 ] && [ "$(of second)" -ge 1 ] || die "the job did not read both accounts (first: $(of first), second: $(of second) readings); it said:
 $job
 the meter's log:
