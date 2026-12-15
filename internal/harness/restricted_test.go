@@ -162,7 +162,7 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 		`find . -type f -maxdepth 2 -print`, `find sub -name 'b*' -o -name 'c*'`, `sort a.md | uniq -c`, `cut -d: -f1 a.md`, `stat a.md`,
 		`tr a-z A-Z < a.md`, `cd ` + read + ` && ls sub`, `pwd`, `echo done`, `printf '%s\n' a b`, `true && echo ok`, `basename a.md`,
 		`cmem recall x 2>&1 >&2`, `cmem recall x 3>&1 1>&2 2>&3-`, `cmem recall x >&-`, `cat a.md &>/dev/null`,
-				`cmem recall x | sort | uniq -c | sort -rn | head`, `cat a.md | wc -l`, `cat - < a.md`, `cmem note -- -x`,
+		`cmem recall x | sort | uniq -c | sort -rn | head`, `cat a.md | wc -l`, `cat - < a.md`, `cmem note -- -x`,
 	}
 	for _, line := range allowed {
 		if why := p.Decide("Bash", bash(line), read, home); why != "" {
