@@ -768,8 +768,12 @@ columns of `check-session-life.sh`, `check-session-runner.sh`,
 - **The release on record.** A session on Codex whose bypass came by its
   entry's release of its tier (`permissionModeFor`) says so:
   `released_tier` on its record and in its pod's event, beside the flag.
-- **Left:** a task moved across harnesses (C1, `check-session-life.sh`'s
-  part); the lead agent's parts of `check-lead-tasks.sh` on Codex; the
+- **Left:** in `check-session-life.sh`'s Codex column, every step up to
+  cold and restore passed in one trial, and the second compaction and
+  the hand-over to a next Codex session in another; the next session
+  finishing the task has not been seen yet (the sandbox's shared pod
+  quota stopped the runs that would have); a task moved across harnesses
+  (C1, the check's part); the lead agent's parts of `check-lead-tasks.sh` on Codex; the
   dreamer's part of `check-session-schedule.sh` (C7); the standing home's
   Codex conversations in the nightly backup (C2); a nested Codex's
   commands still speak as the parent (decision 7).
