@@ -93,8 +93,9 @@ type KindReport struct {
 	Tied          []string `json:"tied,omitempty"`
 	Verdict       string   `json:"verdict"`
 	Disagreements []string `json:"disagreements,omitempty"`
-	Open          []string `json:"open,omitempty"`  // runs a probe did not find closed
-	Notes         []string `json:"notes,omitempty"` // what the runner said of an arm's runs
+	Open          []string `json:"open,omitempty"`    // runs a probe did not find closed
+	Unknown       int      `json:"unknown,omitempty"` // runs whose score is not known (judges not given or split, no reading)
+	Notes         []string `json:"notes,omitempty"`   // what the runner said of an arm's runs
 	RankedBy      string   `json:"ranked_by,omitempty"`
 }
 
@@ -147,10 +148,18 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s (not part of the score)", s.Case, s.Arm, strings.Join(s.Disagreements, "; ")))
 			}
 		}
-		// A run that may have read the world decides nothing.
-		if len(kr.Open) > 0 {
+		// A run that may have read the world decides nothing; nor does a
+		// kind with runs whose score is not known.
+		unknown := 0
+		for _, s := range ks {
+			if s.Success == nil {
+				unknown++
+			}
+		}
+		if len(kr.Open) > 0 || unknown > 0 {
 			kr.Decided = false
 		}
+		kr.Unknown = unknown
 		if kr.Reference == "" {
 			kr.Verdict = "no reference arm for this kind: nothing is compared"
 			out = append(out, kr)
@@ -427,6 +436,8 @@ func markdown(krs []KindReport) string {
 		switch {
 		case len(kr.Open) > 0:
 			how = "Runs a probe did not find closed (below): reported with a recommendation, not decided."
+		case kr.Unknown > 0:
+			how = fmt.Sprintf("%d runs whose score is not known (below): reported with a recommendation, not decided.", kr.Unknown)
 		case !kr.Decided:
 			how = "Too few cases for the rule to decide: reported with a recommendation."
 		}

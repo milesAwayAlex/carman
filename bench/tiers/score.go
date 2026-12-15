@@ -224,8 +224,13 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 				s.Missed = append(s.Missed, f)
 			}
 		}
+		unjudged, split := 0, 0
 		for i, c := range claims {
-			if matched[i] || len(cfg.Judges) < 2 {
+			if matched[i] {
+				continue
+			}
+			if len(cfg.Judges) < 2 {
+				unjudged++
 				continue
 			}
 			j := judgeBoth(cfg.Judges, "a finding that matches no known fault", judgeAsk{
@@ -236,6 +241,7 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 			}, hide)
 			switch j.Agreed {
 			case "":
+				split++
 				s.Disagreements = append(s.Disagreements, "finding: "+clip(c.Title, 120))
 			case "no":
 				s.NotFaults++
@@ -243,8 +249,18 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 			s.Others = append(s.Others, j)
 		}
 		// At least half the known faults found, and no more claims both
-		// judges call no fault than faults found.
-		ok = boolp(len(s.Found)*2 >= len(sc.Faults) && s.NotFaults <= len(s.Found))
+		// judges call no fault than faults found. What no judge read, or the
+		// judges differ on, leaves it open: the evaluating session's
+		// reading settles it, and until then the run is not counted.
+		switch {
+		case len(s.Found)*2 < len(sc.Faults) || s.NotFaults > len(s.Found):
+			ok = boolp(false)
+		case unjudged > 0:
+			s.Disagreements = append(s.Disagreements, fmt.Sprintf("%d findings that match no known fault, not judged (two judges are needed)", unjudged))
+		case split > 0:
+		default:
+			ok = boolp(true)
+		}
 	case "tests":
 		passed, refPassed, commit, log, err := runTests(r, runDir, sc, cfg)
 		if err != nil {

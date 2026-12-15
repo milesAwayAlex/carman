@@ -157,6 +157,10 @@ func TestM8ReportListsDisagreements(t *testing.T) {
 	if rowOf(kr, "x").Runs != 1 {
 		t.Errorf("a run the judges differed on was counted: %+v", rowOf(kr, "x"))
 	}
+	// A run whose score is not known leaves the kind undecided (review S5).
+	if kr.Decided || kr.Unknown != 1 || !strings.Contains(kr.Verdict+markdown([]KindReport{kr}), "not known") {
+		t.Errorf("a kind with a run not known was decided: %+v", kr)
+	}
 }
 
 // Ranked by points where every eligible arm has its own factor; the
