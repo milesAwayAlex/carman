@@ -52,24 +52,39 @@ MANAGED = Path(os.environ.get("CARMAN_CODEX_MANAGED", "/etc/codex"))
 # The placeholder sign-in the agent image carries: it names no account,
 # and the proxy's meter puts the plan's sign-in on each request.
 PLACEHOLDERS = tuple(Path(p) for p in (os.environ.get("CARMAN_CODEX_PLACEHOLDER"), "/usr/local/lib/codex/auth.json") if p)
+# The plan's "fast and affordable model for easier tasks" in its model list
+# (asked of the plan's backend on 2026-12-15): the counterpart of the first
+# harness's cheapest, the benchmark's default there. The installation's meter
+# for trials must list it (egress.model.trials.models).
 DEFAULT_MODEL = "gpt-6-luna"
+# Set by bench/transfer/codex-trial.sh in the pod of the trial it made for
+# the run, and nowhere else: Codex runs in bypass only where it is said so.
+TRIAL_POD = "CARMAN_BENCH_TRIAL_POD"
 
-# What a session of the benchmark is not given from the environment it is
-# started in: the memory and the dispatcher of the pod it runs in, its
-# harness's home, anything of the first harness's credential, and the
-# cluster the pod is in (kubectl's in-cluster configuration is read from
-# KUBERNETES_SERVICE_*): the cases are about kubectl, and a session in
-# bypass must not reach a cluster where Claude Code's, in a container,
-# reached none.
-DROPPED_PREFIXES = ("CMEM_", "DISPATCHER_", "CODEX_", "CLAUDE_", "ANTHROPIC_", "AGENT_", "SESSION_", "TASK_", "KUBERNETES_", "KUBECONFIG")
+# What a session of the benchmark is given of the environment it is started
+# in, and nothing else: the way out through the proxy and the trust in its
+# authority, the locale and the path. Not the memory or the dispatcher of
+# the pod, a credential, or the cluster the pod is in (kubectl's in-cluster
+# configuration is read from KUBERNETES_SERVICE_*): the cases are about
+# kubectl, and a session in bypass must reach no cluster, as Claude Code's,
+# in a container, reached none. codex-trial.sh also makes the pod with none
+# of those in its own environment or volumes.
+KEPT = ("PATH", "LANG", "LANGUAGE", "TERM", "USER", "LOGNAME", "SHELL", "TMPDIR",
+        "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO")
 
 
 def unusable() -> str:
-    """Why Codex cannot run a session here, or "" where it can."""
+    """Why Codex cannot run a session here, or "" where it can: only in the
+    trial's pod made for the run (TRIAL_POD), a job with every tool, and
+    never where the image's requirements hold Codex (ADR 0148, decision 9).
+    Never on a person's machine or in another agent's pod."""
+    if os.environ.get(TRIAL_POD) != "1":
+        return "this is not the trial's pod made for the run (bench/transfer/codex-trial.sh)"
     if not shutil.which(BIN):
         return f"no {BIN} on the path"
     requirements = MANAGED / "requirements.toml"
-    if requirements.is_file():
+    if requirements.exists():
         try:
             held = tomllib.loads(requirements.read_text()).get("allow_local") is False
         except (OSError, tomllib.TOMLDecodeError):
@@ -77,6 +92,13 @@ def unusable() -> str:
         if held:
             return f"{requirements} holds Codex here (allow_local = false: this pod's entry may not run it in bypass)"
     return ""
+
+
+# The commands the image's managed hooks run, each switched off by its own
+# variable in an arm that has none (CMEM_HOOK, DISPATCHER_HOOK). A hook added
+# there needs its own switch here, or `cmem` is no longer `cmem` alone
+# (bench/transfer/test_codex.py holds deploy/agent/codex-hooks.json to it).
+MANAGED_COMMANDS = {"cmem hook codex": "CMEM_HOOK", "dispatcher hook codex": "DISPATCHER_HOOK"}
 
 
 def managed_hook() -> bool:
@@ -141,7 +163,7 @@ def prepare(ws, instruction: str, service_env: dict[str, str]) -> None:
 def environment(base: dict[str, str], ws) -> dict[str, str]:
     """A session's environment: the pod's (its proxy and certificates),
     less what is the pod's own, with the workspace's home and the arm's."""
-    env = {k: v for k, v in base.items() if not k.startswith(DROPPED_PREFIXES)}
+    env = {k: v for k, v in base.items() if k in KEPT or k.startswith("LC_")}
     env.update({"CODEX_HOME": str(ws.dir / ".codex"), "HOME": str(ws.dir / ".home"), "TZ": "UTC"})
     env.update(ws.env)
     return env
@@ -223,15 +245,16 @@ def plan_reading(path: Path | None) -> dict | None:
             continue
         payload = event.get("payload") or {} if isinstance(event, dict) else {}
         limits = payload.get("rate_limits") if payload.get("type") == "token_count" else None
-        if isinstance(limits, dict) and (limits.get("primary") or limits.get("secondary")):
+        if isinstance(limits, dict) and limits.get("limit_id", "codex") in ("codex", None):
             last = limits
     if not last:
         return None
+    # Each window by its length, not its place: a plan may have one.
+    names = {300: "five_hours", 10080: "week"}
     reading = {}
-    for name, window in (("five_hours", "primary"), ("week", "secondary")):
-        w = last.get(window) or {}
-        if w.get("used_percent") is not None:
-            reading[name] = {"used_percent": w.get("used_percent"), "window_minutes": w.get("window_minutes"), "resets_at": w.get("resets_at")}
+    for w in (last.get("primary"), last.get("secondary")):
+        if isinstance(w, dict) and w.get("used_percent") is not None and w.get("window_minutes") in names:
+            reading[names[w["window_minutes"]]] = {"used_percent": w["used_percent"], "window_minutes": w["window_minutes"], "resets_at": w.get("resets_at")}
     return reading or None
 
 
@@ -252,7 +275,9 @@ def prices() -> dict[str, tuple[float, ...]]:
 def dollars(model: str, use: dict) -> float | None:
     """What a session's use costs at the price given for its model, or
     None where none is given. Cached input at the cache-read price, as the
-    meter records the second provider's use (no cache write)."""
+    meter records the second provider's use (no cache write). The output
+    holds the reasoning: the pilot's real streams (2026-12-15) say
+    last_usage_includes_reasoning true, output 866 of which reasoning 351."""
     price = prices().get(model)
     if price is None:
         return None

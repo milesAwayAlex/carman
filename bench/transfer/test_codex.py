@@ -36,7 +36,7 @@ home = pathlib.Path(os.environ["CODEX_HOME"])
 cwd = pathlib.Path.cwd()
 resume = args[args.index("resume") + 1] if "resume" in args else None
 thread = resume or str(uuid.uuid4())
-with open(os.environ["BENCHTEST_LOG"], "a") as log:
+with open(pathlib.Path(__file__).resolve().parent.parent / "calls.jsonl", "a") as log:
     log.write(json.dumps({"args": args, "cwd": str(cwd), "env": {k: v for k, v in os.environ.items()
         if k.startswith(("CMEM_", "DISPATCHER_", "CODEX_", "HOME", "TZ", "AGENT_", "KUBE"))},
         "home_agents": (home / "AGENTS.md").read_text() if (home / "AGENTS.md").exists() else None,
@@ -104,7 +104,9 @@ def main() -> int:
         log = tmp / "calls.jsonl"
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CARMAN_BENCH_ROOT": str(tmp / "runs"),
                "CARMAN_CMEM_BIN": str(Path(cmem).resolve()), "CARMAN_CODEX_MANAGED": str(managed),
-               "CARMAN_CODEX_PLACEHOLDER": str(placeholder), "BENCHTEST_LOG": str(log),
+               "CARMAN_CODEX_PLACEHOLDER": str(placeholder),
+               # As codex-trial.sh says it in the pod it made for the run.
+               "CARMAN_BENCH_TRIAL_POD": "1",
                # The pod's own memory and dispatcher, which no session may be given.
                "CMEM_URL": "http://pod-memory.invalid", "CMEM_TOKEN": "pod-token",
                "DISPATCHER_URL": "http://pod-dispatcher.invalid", "DISPATCHER_HOOK_SESSION": "the-pod-session",
@@ -133,7 +135,7 @@ def main() -> int:
                   f"a resumed session's use is not its own: {[(c['step'], c['input'], c['cached']) for c in rows['cmem']['calls']]}")
             check(teach.get("teach-1-task", {}).get("session") == teach.get("teach-2-correction", {}).get("session"),
                   "the correction did not go on in the teaching conversation")
-            check(all(c.get("plan", {}).get("week", {}).get("used_percent") for r in rows.values() for c in r["calls"]),
+            check(all((c.get("plan") or {}).get("week", {}).get("used_percent") for r in rows.values() for c in r["calls"]),
                   "a session's plan reading is missing")
             check(all(not c["error"] and c["cost"] == 0 and not c["priced"] for r in rows.values() for c in r["calls"]),
                   "a session erred, or was priced with no price given")
@@ -168,7 +170,12 @@ def main() -> int:
               f"show did not read a Codex transcript: {shown.stdout[-400:] if shown else ''}")
         check(run_dir is not None and "plan's week" in run("report", str(run_dir)).stdout, "the report says nothing of the plan's week")
 
-        # Refused: an arm Codex does not run, and a pod that holds Codex.
+        # Refused: anywhere but the trial's pod made for the run, an arm
+        # Codex does not run, and a pod that holds Codex.
+        refused = run("run", "--harness", "codex", "--arms", "none", "--cases", "kubectl-context", extra={"CARMAN_BENCH_TRIAL_POD": ""})
+        check(refused.returncode != 0 and "not the trial's pod" in refused.stderr, f"Codex ran outside the trial's pod: {refused.stderr}")
+        counted = run("run", "--harness", "codex", "--count", "--arms", "none,oracle,cmem", "--kind", "cases", "--runs", "3")
+        check(counted.stdout.startswith("72 sessions of gpt-6-luna"), f"the count of a run is {counted.stdout!r}")
         refused = run("run", "--harness", "codex", "--arms", "builtin", "--cases", "kubectl-context")
         check(refused.returncode != 0 and "features.memories" in refused.stderr, f"the arm builtin was not refused on Codex: {refused.stderr}")
         refused = run("run", "--harness", "codex", "--arms", "shared_crowded", "--cases", "kubectl-context")
@@ -176,6 +183,15 @@ def main() -> int:
         (managed / "requirements.toml").write_text("allow_local = false\n")
         refused = run("run", "--harness", "codex", "--arms", "none", "--cases", "kubectl-context")
         check(refused.returncode != 0 and "allow_local" in refused.stderr, f"a pod that holds Codex was not refused: {refused.stderr}")
+
+    # Every command the image's managed hooks run has its switch in the arms,
+    # so that an arm with no hooks has none (codex_arm.MANAGED_COMMANDS).
+    sys.path.insert(0, str(HERE))
+    import codex_arm
+    image = json.loads((HERE.parent.parent / "deploy" / "agent" / "codex-hooks.json").read_text())
+    commands = {h["command"] for groups in image["hooks"].values() for g in groups for h in g["hooks"]}
+    check(commands <= set(codex_arm.MANAGED_COMMANDS),
+          f"the image's managed hooks run {sorted(commands - set(codex_arm.MANAGED_COMMANDS))}, which no arm switches off")
 
     for f in failures:
         print(f"M8 transfer benchmark on Codex: {f}", file=sys.stderr)

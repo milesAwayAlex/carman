@@ -39,6 +39,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -236,19 +237,30 @@ class Workspace:
     def codex(self, step: str, repo: str, prompt: str, resume: str | None = None) -> dict:
         """A `codex exec` turn in the checkout, here (codex_arm.py)."""
         started = time.time()
+        # In a group of its own, so that what the session left running (a
+        # server, a command that hangs) goes with it at the end.
+        process = subprocess.Popen(codex_arm.args(self.model, self.effort, resume), stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.dir / repo,
+                                   env=codex_arm.environment(dict(os.environ), self), start_new_session=True)
         try:
-            done = subprocess.run(codex_arm.args(self.model, self.effort, resume), input=prompt, capture_output=True,
-                                  text=True, timeout=600, cwd=self.dir / repo, env=codex_arm.environment(dict(os.environ), self))
-            stdout, stderr, code = done.stdout, done.stderr, done.returncode
-        except subprocess.TimeoutExpired as e:
-            stdout = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            stdout, stderr = process.communicate(prompt, timeout=600)
+            code = process.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            stdout, _ = process.communicate()
             stderr, code = "timed out after 600 s", 124
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         (self.out / f"{step}.jsonl").write_text(stdout)
         seen = codex_arm.read_stream(stdout)
         thread = seen["thread"] or resume
-        use = codex_arm.used(seen["total"], self.totals.get(thread) if resume else None)
-        if seen["total"] and thread:
-            self.totals[thread] = seen["total"]
+        # What the conversation had used before, by the id it was resumed by.
+        use = codex_arm.used(seen["total"], self.totals.get(resume) if resume else None)
+        for key in {thread, resume} - {None}:
+            if seen["total"]:
+                self.totals[key] = seen["total"]
         kept = codex_arm.rollout(self, thread)
         if kept:
             shutil.copy(kept, self.out / f"{step}.rollout.jsonl")
@@ -259,6 +271,8 @@ class Workspace:
             "commands": seen["commands"], "cost": price or 0, "priced": price is not None,
             "input": use["input_tokens"], "cached": use["cached_input_tokens"], "output": use["output_tokens"],
             "reasoning": use["reasoning_output_tokens"], "plan": codex_arm.plan_reading(kept),
+            # A session that said no use (cut short, timed out) spent some.
+            "use_unknown": seen["total"] is None,
             "reply": seen["reply"][:400],
         }
         if call["error"]:
@@ -331,6 +345,16 @@ class Workspace:
         if ok and self.case.get("fail") and re.search(self.case["fail"], text, re.M):
             ok = False
         return ok, answer.strip()[:300] or f"(no {self.case['answer_file']}; reply: {reply[:200]})"
+
+
+def sessions(arm: str, case: dict) -> int:
+    """How many sessions an arm and case take (run_steps, run_document)."""
+    if case.get("kind") == "document":
+        return 4
+    if case.get("kind") == "neutral":
+        return 1
+    taught = (2 + (2 if case.get("update") else 0)) if ARMS[arm][0] else 0
+    return taught + len(PROBE_ORDER)
 
 
 def run_case(arm: str, case: dict, out: Path, model: str, lessons: list[tuple[str, str]],
@@ -768,7 +792,8 @@ def plan_report(rows: list[dict]) -> None:
     print(f"\non Codex: {len(calls)} sessions, {sum(c.get('turns') or 0 for c in calls)} turns, {total('commands')} commands; "
           f"input {total('input') / 1000:.0f}k tokens ({total('cached') / 1000:.0f}k of them cached), "
           f"output {total('output') / 1000:.1f}k ({total('reasoning') / 1000:.1f}k reasoning); "
-          f"{sum(1 for c in calls if c.get('limit'))} refused at the plan's limit")
+          f"{sum(1 for c in calls if c.get('limit'))} refused at the plan's limit"
+          + (f"; {sum(1 for c in calls if c.get('use_unknown'))} said no use (cut short), not counted" if any(c.get("use_unknown") for c in calls) else ""))
     readings = [c["plan"] for c in calls if c.get("plan")]
     for window in ("five_hours", "week"):
         seen = [p[window] for p in readings if window in p]
@@ -820,6 +845,7 @@ def main() -> int:
     run.add_argument("--jobs", type=int, default=1, help="how many arm-and-case runs go on at once; each has its own workspace and service")
     run.add_argument("--probes", default="same,other", help="which of same, clone and other to probe after teaching")
     run.add_argument("--model", default="", help=f"claude-haiku-5-5 on claude, {codex_arm.DEFAULT_MODEL} on codex, unless said")
+    run.add_argument("--count", action="store_true", help="say how many sessions the run would start, and start none")
     run.add_argument("--effort", default="", help="on codex, the model's reasoning effort; its own where unset")
     run.add_argument("--runs", type=int, default=1)
     run.add_argument("--crowd", type=int, default=22, help="how many unrelated lessons a crowded arm's memory holds (up to 264)")
@@ -841,7 +867,10 @@ def main() -> int:
         return 0
 
     harness = getattr(args, "harness", "claude")
-    if harness == "codex":
+    counting = getattr(args, "count", False)
+    if counting:
+        pass
+    elif harness == "codex":
         why = codex_arm.unusable()
         if why:
             print(f"Codex cannot run a session here: {why}. Run it through scripts/bench-transfer.sh, "
@@ -888,6 +917,10 @@ def main() -> int:
             print(f"the arm {arm!r} is not run on Codex: {why}; on Codex: {', '.join(codex_arm.ARMS)}", file=sys.stderr)
             return 1
     model = args.model or (codex_arm.DEFAULT_MODEL if harness == "codex" else "claude-haiku-5-5")
+    if counting:
+        n = args.runs * sum(sessions(arm, case) for arm in arms for case in cases)
+        print(f"{n} sessions of {model} ({len(arms)} arm(s), {len(cases)} case(s), {args.runs} run(s))")
+        return 0
     run_dir = ROOT / time.strftime("%Y%m%dT%H%M%S")
     run_dir.mkdir(parents=True)
     print(f"run directory: {run_dir}", flush=True)

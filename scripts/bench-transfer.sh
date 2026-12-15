@@ -68,10 +68,6 @@ fi
 if [ "$HARNESS" = codex ] && [ "${1:-}" = run ]; then
     for arg in "$@"; do [ "$arg" != --then ] || die "--then is not taken on Codex: one run at a time"; done
     shift
-    if [ -n "${BENCH_TRANSFER_HERE:-}" ]; then
-        # In the trial's agent pod (codex-trial.sh starts it so).
-        exec python3 bench/transfer/run.py run --harness codex "$@"
-    fi
     [ -n "$context" ] || die "on Codex, say --context CONTEXT: where the trial runs (an agent's context sandbox)"
     if [ -z "${TRIAL_AGENT_BASE:-}" ] || [ -z "${TRIAL_MODEL:-}" ]; then
         harness_skip "on Codex the run needs TRIAL_AGENT_BASE (an image with the harness) and TRIAL_MODEL (the installation's listener for trials, which lists the Codex model)"

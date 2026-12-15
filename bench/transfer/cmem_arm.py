@@ -66,7 +66,9 @@ class Service:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
-        env = {**os.environ, "CMEM_TOKENS": f"laptop={self.token},dreamer={self.dreamer}"}
+        # Nothing of the memory or dispatcher of the machine it runs on.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CMEM_", "DISPATCHER_"))}
+        env["CMEM_TOKENS"] = f"laptop={self.token},dreamer={self.dreamer}"
         log = open(library.with_name(library.name + ".serve.log"), "ab")
         self.process = subprocess.Popen(
             [str(CMEM), "serve", "--library", str(library), "--listen", f"127.0.0.1:{self.port}"],
