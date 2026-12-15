@@ -2874,7 +2874,7 @@ for what the second has found):
   where an arm has none); Codex's own memories are held off by the image,
   so its built-in arm is not run. The sessions run in an agent's pod of a
   trial whose meter sends the plan's host to the installation's meter for
-  trials (`bench/transfer/codex-trial.sh`); a session's use is read from
+  trials (`bench/transfer/trial-run.sh`); a session's use is read from
   `exec --json`, the plan's windows from Codex's conversation file, and the
   pod's use from the meter's records.
 - **Task stream (its harness built and piloted, its tasks not yet; ADR

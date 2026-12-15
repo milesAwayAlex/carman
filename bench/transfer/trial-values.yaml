@@ -1,8 +1,9 @@
-# The transfer benchmark's trial on Codex (ADR 0148, slice E1), on top of
-# the trial's own values: scripts/bench-transfer.sh run --harness codex
-# --context CONTEXT (bench/transfer/codex-trial.sh). One agent, a job with
-# every tool, so in bypass, the one mode Codex runs in here; the benchmark
-# makes a pod of it and runs its sessions there. Its command only keeps the
+# The transfer benchmark's trial (ADR 0148, slice E1), on top of the
+# trial's own values: scripts/bench-transfer.sh run --context CONTEXT, on
+# either harness (bench/transfer/trial-run.sh). One agent, a job with every
+# tool, so in bypass, the one mode Codex runs in here and the one the first
+# harness's benchmark runs in; the benchmark makes a pod of it and runs its
+# sessions there. Its command only keeps the
 # pod up while it does.
 agents:
   - name: bench

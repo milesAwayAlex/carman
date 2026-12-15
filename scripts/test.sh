@@ -1995,9 +1995,11 @@ if command -v python3 >/dev/null; then
     e1="$(mktemp -d)"
     CGO_ENABLED=0 go build -o "$e1/cmem" ./cmd/cmem
     CARMAN_CMEM_BIN="$e1/cmem" python3 -B bench/transfer/test_codex.py || { rm -rf "$e1"; exit 1; }
+    # The first harness the same way, in a trial's pod with no container.
+    CARMAN_CMEM_BIN="$e1/cmem" python3 -B bench/transfer/test_trial_claude.py || { rm -rf "$e1"; exit 1; }
     rm -rf "$e1"
 else
-    skip "the transfer benchmark on Codex (bench/transfer/test_codex.py): no python3"
+    skip "the transfer benchmark on Codex and in a trial's pod (bench/transfer/test_codex.py, test_trial_claude.py): no python3"
 fi
 # M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
 # against a stand-in for the sign-in service.

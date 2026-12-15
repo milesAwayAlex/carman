@@ -845,6 +845,7 @@ Go and git come from the Nix flake; nothing needs installing.
   transcripts): `scripts/bench-transfer.sh run --arms none,oracle --cases kubectl-context`;
   on Codex (ADR 0148, E1; the plan's use, from a trial's agent pod):
   `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh run --harness codex --context CONTEXT --arms none,cmem --cases kubectl-context`
+  (the first harness the same way, from a trial's agent pod with no docker: leave out `--harness codex`)
 - The consolidation test (calls a model): `scripts/bench-transfer.sh consolidate`
 - Format: `nix develop -c gofmt -w .`
 - The Nix package: `nix build .#cmem`. When `go.sum` changes, its
