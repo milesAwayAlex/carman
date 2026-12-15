@@ -905,7 +905,7 @@ func (p *Permit) LimitsText() string {
 		fmt.Fprintf(&b, "- You may read the files under %s, in the shell with %s (sed only with scripts that print lines by number, sed -n 'A,Bp'), naming each path plainly: whole, or from the call's working directory.\n", strings.Join(h.read, " and "), heldProgramNames())
 	}
 	if len(h.write) > 0 {
-		fmt.Fprintf(&b, "- You may write the files under %s, with apply_patch.\n", strings.Join(h.write, " and "))
+		fmt.Fprintf(&b, "- You may write the files under %s, with apply_patch or a redirection in the shell.\n", strings.Join(h.write, " and "))
 	}
 	if len(h.given.MCP) > 0 {
 		fmt.Fprintf(&b, "- You may call these tools: %s.\n", strings.Join(h.given.MCP, ", "))
