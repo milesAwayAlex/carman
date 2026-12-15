@@ -106,6 +106,17 @@ type Would struct {
 	AskedBy string `json:"asked_by,omitempty"`
 	Reading bool   `json:"reading,omitempty"`
 	Bound   *int   `json:"bound,omitempty"`
+	// Of a rest, and of an account at its line: whether no account has
+	// room for a new session of Model then, by the bindings' rule (nil
+	// where a meter did not judge), the accounts that have (Room), and
+	// with none, which has room again first and when (RoomOn, RoomAt; 0
+	// where not known). NoRoomSince is when an earlier rest or line found
+	// none, none having had room since.
+	NoRoom      *bool      `json:"no_room,omitempty"`
+	Room        []string   `json:"room,omitempty"`
+	RoomOn      string     `json:"room_on,omitempty"`
+	RoomAt      int64      `json:"room_at,omitempty"`
+	NoRoomSince *time.Time `json:"no_room_since,omitempty"`
 	// Of a hold: when the proxy was told, which is before it was followed.
 	Said *time.Time `json:"said,omitempty"`
 	At   time.Time  `json:"at"`
@@ -232,7 +243,9 @@ type BindingTable struct {
 	// Lines are the limits told to be at their line, by account, each
 	// with the reset it was told for: told once.
 	Lines map[string]map[string]int64 `json:"lines,omitempty"`
-	Turn  string                      `json:"turn,omitempty"`
+	// NoRoom is, by model, since when no account has had room for it.
+	NoRoom map[string]NoRoom `json:"no_room,omitempty"`
+	Turn   string            `json:"turn,omitempty"`
 	// Held is when the proxy was told the latest word on which account to
 	// hold that these bindings followed: the meter that takes the table up
 	// follows a later one, and no other. Not the table's own time: a meter
@@ -364,6 +377,9 @@ type Bindings struct {
 	// lines is, by account and limit, the reset for which the limit was
 	// told to be at its line.
 	lines map[string]map[string]int64
+	// noRoom is, by model ("" for any), since when no account has had
+	// room for a new session of it.
+	noRoom map[string]NoRoom
 	// heldSeen is the latest word on which account to hold that the
 	// bindings have followed; pending one told before they were taken up.
 	heldSeen    time.Time
@@ -831,9 +847,11 @@ func (b *Bindings) leaveLines(account string, now time.Time) {
 				bound++
 			}
 		}
-		b.tell(Would{Kind: "full", From: account, Model: m, Limit: limit, Until: until, Line: true, Bound: &bound, At: now,
+		w := Would{Kind: "full", From: account, Model: m, Limit: limit, Until: until, Line: true, Bound: &bound, At: now,
 			Why: fmt.Sprintf("a reading shows account %s's %s: it takes no new session that the limit binds, and of the %d sessions bound to it that it binds, those not held there by name leave it for an account with room (a large one compacted first), until %s",
-				account, b.lineWords(account, limit, now), bound, untilWords(until))})
+				account, b.lineWords(account, limit, now), bound, untilWords(until))}
+		b.judgeRoom(&w, m, now)
+		b.tell(w)
 	}
 	if !atLine {
 		return
@@ -1958,6 +1976,7 @@ func (b *Bindings) Sweep() {
 			delete(b.lines, n)
 		}
 	}
+	b.sweepNoRoom(now)
 }
 
 // lined notes a limit of an account told to be at its line, for a reset.
@@ -2086,8 +2105,10 @@ func (b *Bindings) Answered(a Answered) {
 					bound++
 				}
 			}
-			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Extra: extra, Why: why, At: now,
-				AskedBy: a.Session, Reading: a.Reading, Bound: &bound})
+			w := Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Extra: extra, Why: why, At: now,
+				AskedBy: a.Session, Reading: a.Reading, Bound: &bound}
+			b.judgeRoom(&w, a.Model, now)
+			b.tell(w)
 		case r.Named && r.Until > st.Rests[k]:
 			// Refused again while it rests, naming a later reset: the rest
 			// is the longer; not a new one.
@@ -2245,6 +2266,9 @@ func (b *Bindings) Table() (BindingTable, bool) {
 			t.Lines[n][k] = u
 		}
 	}
+	if len(b.noRoom) > 0 {
+		t.NoRoom = maps.Clone(b.noRoom)
+	}
 	changed := b.changed || (b.touched && now.Sub(b.keptAt) >= b.lapse()/4)
 	if changed {
 		b.changed, b.touched, b.keptAt = false, false, now
@@ -2360,6 +2384,14 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 				b.lined(n, k, u)
 			}
 		}
+		for m, nr := range t.NoRoom {
+			if (nr.Until == 0 || nr.Until > now.Unix()) && len(b.noRoom) <= mostModels {
+				if b.noRoom == nil {
+					b.noRoom = map[string]NoRoom{}
+				}
+				b.noRoom[m] = nr
+			}
+		}
 	}
 	for _, w := range since {
 		switch w.Kind {
@@ -2387,8 +2419,10 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 			delete(b.byID, w.Session)
 		case "rested":
 			rest(w.From, w.Limit, w.Until, w.At, w.Over)
+			b.restoreNoRoom(w, now)
 		case "full":
 			b.lined(w.From, w.Limit, w.Until)
+			b.restoreNoRoom(w, now)
 		case "woke":
 			if st := b.stand[w.From]; st != nil {
 				delete(st.Rests, w.Limit)
