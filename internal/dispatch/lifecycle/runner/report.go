@@ -52,6 +52,11 @@ type Report struct {
 	// Of pod: the plugins (or their marketplaces) its set-up could not
 	// install, which the session goes on without (ADR 0118).
 	Missing []string `json:"missing,omitempty"`
+	// Of pod: the tier whose release by the entry (permissionModeFor,
+	// AGENT_MODE_RELEASED) gave the session's harness its bypass, where it
+	// did (Codex, an entry in auto; ADR 0148, decisions 8 and 9): beside
+	// the flag, why the session runs in bypass.
+	ReleasedTier string `json:"released_tier,omitempty"`
 	// Of command.registered and command.exited.
 	Command *Command `json:"command,omitempty"`
 	// Of gate.refused and gate.ended: what ran, in words.
@@ -137,6 +142,10 @@ type PodReply struct {
 	// conversation, as kept (Session.Conversation; Codex: ADR 0148,
 	// decision 8): a turn resumes it where it is given.
 	HarnessConversation string `json:"harness_conversation,omitempty"`
+	// FirstPod is when the session's first pod started
+	// (Session.FirstPod): a pod that recovers its conversation takes none
+	// begun before.
+	FirstPod time.Time `json:"first_pod,omitzero"`
 }
 
 // MaxCmd is how much of a command line goes on record, in its events and
@@ -468,6 +477,13 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	if len(missing) > 0 {
 		detail["missing"] = missing
 	}
+	// A release is of the session's own tier, the only one its pod runs:
+	// another is no word of its, and not kept.
+	released := ""
+	if rep.ReleasedTier != "" && rep.ReleasedTier == s.Profile.TierAsked {
+		released = rep.ReleasedTier
+		detail["released_tier"] = released
+	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod, detail,
 		func(x *Session) error {
 			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
@@ -477,6 +493,11 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 			x.Missing = nil
 			if len(missing) > 0 {
 				x.Missing = missing
+			}
+			// Each pod's word on why it runs in bypass.
+			x.ReleasedTier = released
+			if first && x.FirstPod.IsZero() {
+				x.FirstPod = now
 			}
 			if wake == Attach {
 				// The wake a person asked for has come.
@@ -506,7 +527,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	if err != nil {
 		return nil, err
 	}
-	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first, HarnessConversation: ss.Conversation}
+	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first, HarnessConversation: ss.Conversation, FirstPod: ss.FirstPod}
 	if t, ok, err := r.Records.Task(ctx, ss.Task); err == nil && ok {
 		reply.Task = t
 		reply.Conversation = r.conversationOf(ctx, t)

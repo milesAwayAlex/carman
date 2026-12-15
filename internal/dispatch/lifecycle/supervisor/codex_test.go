@@ -153,6 +153,44 @@ func TestM8CodexSessionNewPodResumesByTheIDKeptOrFoundAgain(t *testing.T) {
 	}
 }
 
+// M8 (hard review M2): a conversation on the volume that this session's
+// pods did not begin is not taken as its own: none is looked for in a
+// session's first pod (a volume passed at a hand-over holds the session
+// before's, and its commands' unmarked ones, begun after the hand-over),
+// whose first turn is a first turn; a later pod takes none begun before
+// the session's first pod started. (The made-up Codex names its own
+// conversation as each first turn begins it.)
+func TestM8CodexSessionRecoversNoConversationItDidNotBegin(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "harness", "testdata", "codex-session-rollout-two-turns.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lay := func(s *Supervisor) {
+		p := filepath.Join(s.Dir, "codex", "sessions", "2026", "12", "14", "rollout-2026-12-14T23-06-29-"+conv+".jsonl")
+		os.MkdirAll(filepath.Dir(p), 0o750)
+		os.WriteFile(p, b, 0o640)
+	}
+	t.Setenv("CODEX_HOME", "")
+
+	s, d, h := newCodexSupervisor(t, runner.Start)
+	d.reply.First = true
+	lay(s)
+	wait(t, run(t, s), 5*time.Second)
+	turns := h.all()
+	if len(turns) != 1 || turns[0].Resume || turns[0].Conversation != "" || !strings.Contains(turns[0].Prompt, "Change the thing.") {
+		t.Fatalf("the first pod's turns = %+v", turns)
+	}
+
+	s, d, h = newCodexSupervisor(t, runner.Woken)
+	d.reply.FirstPod = time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC) // after the conversation began
+	lay(s)
+	d.send(message.Message{ID: "m1", From: "owner", Body: "are you there?"})
+	wait(t, run(t, s), 5*time.Second)
+	if turns := h.all(); len(turns) != 1 || turns[0].Resume {
+		t.Fatalf("a later pod resumed a conversation begun before the session's first pod: %+v", turns)
+	}
+}
+
 // M8: a turn on Codex that failed says how on record: cut by an error of
 // the model's API, or refused for the plan's limit with its reset, each as
 // a failed turn the dispatcher wakes again (or holds until the reset).
@@ -212,19 +250,10 @@ func TestM8CodexSessionRefusedWhereItsModeIsNotBypass(t *testing.T) {
 }
 
 // M8: what a session on Codex has not got yet ends the pod saying why: a
-// pod only to compact (no headless way here before B3b), a person's
-// terminal (C3).
-func TestM8CodexSessionNotYetCompactOrAttach(t *testing.T) {
-	s, d, h := newCodexSupervisor(t, runner.Compact)
-	wait(t, run(t, s), 5*time.Second)
-	if len(h.all()) != 0 {
-		t.Fatalf("a compaction's turn ran: %+v", h.all())
-	}
-	hot := d.reportsOf(runner.KindHot)
-	if len(hot) != 1 || !strings.Contains(hot[0].Reason, "compacts by itself") {
-		t.Fatalf("hot: %+v", hot)
-	}
-	s, _, _ = newCodexSupervisor(t, runner.Start)
+// person's terminal (C3). (A pod only to compact compacts since B3b:
+// codexcompact_test.go.)
+func TestM8CodexSessionNotYetAttach(t *testing.T) {
+	s, _, _ := newCodexSupervisor(t, runner.Start)
 	s.Harness = &Exec{}
 	s.reply.Profile.HarnessName = "codex"
 	if r := s.attachAsked(""); !strings.Contains(r.Error, "harness codex: sessions at the owner's terminal") {
@@ -395,7 +424,7 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 	s, _, _ := newCodexSupervisor(t, runner.Start)
 	t.Setenv("CODEX_HOME", "")
 	wait(t, run(t, s), 5*time.Second)
-	if got := marks(filepath.Join(s.Dir, "codex"))[sid]; got != conv {
+	if got := harness.CodexMarks(filepath.Join(s.Dir, "codex"))[sid]; got != conv {
 		t.Fatalf("the mark: %q", got)
 	}
 
@@ -435,7 +464,82 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 	if len(turns) != 1 || turns[0].Conversation != "" || turns[0].Resume {
 		t.Fatalf("the next session took the conversation of the one before: %+v", turns)
 	}
-	if got := marks(filepath.Join(dir, "codex")); got[s.Session] != h.name || got[sid] != conv {
+	if got := harness.CodexMarks(filepath.Join(dir, "codex")); got[s.Session] != h.name || got[sid] != conv {
 		t.Fatalf("marks %v", got)
+	}
+}
+
+// R6, M8 (ADR 0148, decision 8): a session that took a task over, or is
+// resumed for a follow-up, on a volume that passed from Codex sessions is
+// told where each earlier session's conversation is: the file of the
+// conversation its mark names, in Codex's conversations or the ones Codex
+// moved aside, beside a first harness's transcript; and the search names
+// Codex's conversations too. A mark whose file is not there, or that names
+// no id of Codex's, gives nothing.
+func TestR6_TheHistoryNamesCodexsConversationsByTheirMarks(t *testing.T) {
+	dir := t.TempDir()
+	const (
+		claude = "0123abcd-0000-4000-8000-0000000000a0"
+		one    = "0123abcd-0000-4000-8000-0000000000a1"
+		two    = "0123abcd-0000-4000-8000-0000000000a2"
+		three  = "0123abcd-0000-4000-8000-0000000000a3"
+		odd    = "0123abcd-0000-4000-8000-0000000000a4"
+		c1     = "01a279cc-9907-7952-ab81-da037e40864b"
+		c2     = "01a279cd-0a71-7e91-87fc-1f5e1ed70b85"
+		c3     = "01a279cd-9525-7ed2-b784-5e0570c55640"
+	)
+	write := func(rel, body string) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("projects/-session-work/"+claude+".jsonl", "{}\n")
+	write("codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-"+c1+".jsonl", "{}\n")
+	write("codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-"+c2+".jsonl", "{}\n")
+	write("codex/carman-session-"+one, c1+"\n")
+	write("codex/carman-session-"+two, c2+"\n")
+	write("codex/carman-session-"+three, c3+"\n") // marked, its file not written
+	write("codex/carman-session-"+odd, "../../projects\n")
+	task := runner.Task{ID: "t1", Sessions: []string{claude, one, two, odd, three}}
+	got := historyWords(dir, task, three)
+	for _, w := range []string{
+		"session 1 (" + claude + "): conversation /session/projects/-session-work/" + claude + ".jsonl",
+		"session 2 (" + one + "): conversation /session/codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-" + c1 + ".jsonl",
+		"session 3 (" + two + "): conversation /session/codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-" + c2 + ".jsonl",
+		"session 4 (" + odd + "): nothing of it on this volume",
+		"session 5 (" + three + ", this one): nothing of it on this volume",
+		"`grep -l 'WORDS' /session/projects/*/*.jsonl /session/codex/sessions/*/*/*/*.jsonl /session/codex/archived_sessions/*/*/*/*.jsonl`",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the history does not say %q:\n%s", w, got)
+		}
+	}
+	// A volume with no Codex conversations is searched as before.
+	if got := historyWords(t.TempDir(), runner.Task{ID: "t2", Sessions: []string{claude}}, claude); strings.Contains(got, "codex") {
+		t.Errorf("a volume with no Codex home is told of Codex's conversations:\n%s", got)
+	}
+}
+
+// M8 (ADR 0148, decisions 8 and 9): a pod of a Codex session whose bypass
+// came by its entry's release of the session's tier says so at its start,
+// beside the flag; one whose entry is in bypass says none.
+func TestM8CodexSessionSaysItsTiersRelease(t *testing.T) {
+	for _, c := range []struct{ mode, released, want string }{
+		{harness.AutoMode, "work-codex", "work-codex"},
+		{harness.Bypass, "work-codex", ""},
+	} {
+		s, d, _ := newCodexSupervisor(t, runner.Start)
+		t.Setenv("AGENT_EFFECTIVE_MODE", c.mode)
+		t.Setenv("AGENT_MODE_RELEASED", c.released)
+		s.Profile = d.reply.Profile
+		wait(t, run(t, s), 5*time.Second)
+		pods := d.reportsOf(runner.KindPod)
+		if len(pods) != 1 || pods[0].ReleasedTier != c.want {
+			t.Errorf("%s: the pod's report %+v", c.mode, pods)
+		}
 	}
 }

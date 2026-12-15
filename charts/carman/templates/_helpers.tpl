@@ -255,6 +255,15 @@ holds false) tries any. */}}
 {{- if ne (toString $mode) "bypassPermissions" }}{{ fail (printf "%s: permissionModeFor.%s is %q; its only value is bypassPermissions (ADR 0148, decision 9)" $who $tier (toString $mode)) }}{{ end }}
 {{- end }}
 {{- $names := concat (compact (list (toString ($a.model | default "")))) ($a.models | default list) }}
+{{- /* An entry whose work is sessions runs each routine as a session's
+first turn, whose conversation is on the session's harness alone, and a
+rung on another is refused at every run (cmem routine): its ladder is
+on one harness, said once here (ADR 0148, decision 8). */}}
+{{- if eq (toString ($a.lifecycle | default "")) "sessions" }}
+{{- $onClaude := list }}{{ $onCodex := list }}
+{{- range $name := $names }}{{ if has (toString $name) $codex }}{{ $onCodex = append $onCodex (toString $name) }}{{ else }}{{ $onClaude = append $onClaude (toString $name) }}{{ end }}{{ end }}
+{{- if and $onClaude $onCodex }}{{ fail (printf "%s: lifecycle: sessions, and its ladder is on two harnesses (claude: %s; codex: %s): each routine runs as the first turn of a session, whose conversation is on one harness, so every rung is on that one harness (ADR 0148, decision 8)" $who (join ", " ($onClaude | uniq)) (join ", " ($onCodex | uniq))) }}{{ end }}
+{{- end }}
 {{- range $name := $names }}
 {{- if has (toString $name) $codex }}
 {{- $life := toString ($a.lifecycle | default "") }}

@@ -657,6 +657,127 @@ What it found and settled on the way:
   a turn that goes on after a `Stop` that said idle (decision 7) misses
   nothing.
 
+Slice B3b built the rest of a task's session on Codex across its life
+and took `task-session` off decision 1's list: an installation now starts
+a task's session, a queue item's task and a decision child on a Codex
+tier. It tried them on Codex 0.177.4 against the stand-in (recorded in
+`internal/harness/testdata/codex-gate` and `codex-compact`; the Codex
+columns of `check-session-life.sh`, `check-session-runner.sh`,
+`check-session-schedule.sh`, `check-session-tier.sh` and
+`check-session-tier-trial.sh`). What it found and settled on the way:
+
+- **Compaction counted.** The image's managed hooks run `dispatcher hook
+  codex` at `PostCompact`, which Codex calls after a compaction that
+  succeeded, automatic or asked (`trigger`); the hook says it for the
+  session its start named, whose record counts it, and the hand-over
+  comes at the second as on the first harness. The `SessionStart` Codex
+  runs after a compaction where the turn goes on is not counted.
+- **A headless compaction.** `codex exec` cannot compact on demand;
+  `codex app-server` can (`initialize`, `thread/resume`,
+  `thread/compact/start`, done at the `contextCompaction` item and its
+  turn's end, `PostCompact` between them). Under the plan's provider the
+  compaction is one responses request whose input ends with a
+  `compaction_trigger`, answered with a `compaction` item, which the
+  stand-in answers (its summary carries the script's progress, since
+  Codex keeps the user's messages across a compaction). A pod only to
+  compact a Codex session runs it in the session's `CODEX_HOME`,
+  directory and environment, bounded in time; a compaction that fails
+  fails the pod, and the tiers' watch tries again (reversible).
+- **The meter's main conversation.** Codex names two ids on each
+  request: `Session-Id`, the session tree's (the root thread's id, which
+  its subagents' requests name too), and `Thread-Id`, each thread's own
+  (from the source; not yet seen in a recorded request). A meter record
+  says, for the pod's session, each thread's last answer and prompt
+  (`conversations`, at most eight a session a record, the rest counted
+  over), and the session's record takes as main the one that is its
+  `conversation`; a subagent's, a nested Codex's or a helper's never is.
+  Use is the session's whatever the thread, and a follow-up's use is told
+  by when any of its answers came. A record that arrives before the
+  conversation is on record moves no `last_request`: the next does (a
+  compaction is late by one record at most; the lapse reads the pod's
+  wake too). So a compaction pod is due on Codex as on the first harness.
+- **The gate.** A command Codex leaves running at a turn's end (an
+  `exec_command` that yielded) is a child of the codex process whose
+  environment has `CODEX_TOOL_CALL_ID`; its hooks and code-mode host are
+  not. Its subagents (multi_agent v1) run inside the process; the
+  conversation's file says one began (spawn_agent's
+  `CollabAgentToolCall`) and ended (`<subagent_notification>`); only
+  those of the last turn a `codex exec` began (its `task_started`,
+  trigger `exec`) are read, since one in flight when an earlier process
+  ended is told ended nowhere. The image pins `multi_agent_v2` off. The Stop
+  hook asks the session's supervisor as on the first harness, bounded by
+  the hook's own time: refused once (a blocked `Stop`), ended at the
+  second; the subagents end with `codex exec`, which kills every
+  process group it started as it exits. Not seen: multi_agent v2's
+  subagents (off by default); a command that left its group is a stray,
+  as on the first harness.
+- **Through the storage tiers.** The cold copy keeps the volume whole,
+  Codex's home with it, and `sessions.coldExclude` refuses the names that
+  hold a harness's conversations (`projects`, `.claude`, `codex`,
+  `.codex`, `sessions`, `archived_sessions`). The archive keeps, of a
+  Codex home (`codex/` at the volume's top, a home's `.codex`), its
+  conversations (`sessions/`, `archived_sessions/`) and the sessions'
+  marks, and not its placeholder sign-in, the configuration a start lays
+  out again, its state databases, logs or caches; before, it kept the
+  home whole as files in no repository. Codex resumes a conversation from
+  that alone (seen: the same thread and request, its databases made
+  again; it finds a thread by its file when its database has none, and
+  its database holds absolute paths, which a home moved elsewhere would
+  follow). A session given a new volume after its archive was forgotten
+  has its `conversation` (and its last request and prompt) cleared in the
+  change that gives it the volume (`conversation_cleared` in
+  `lifecycle.session.fresh`), whether its follow-up came after the forget
+  or while it was in flight; its first turn begins and keeps another.
+  From any other tier the conversation comes back with the volume. An
+  archive made before B3b kept the home whole, so nothing is cleared for
+  one. A restored archive's Codex home is put back as it was (no
+  repository), and the session told so; a project's own `.codex` (no
+  conversations, marks or sign-in) is kept as files.
+- **A conversation found again** (B3a's recovery) is only one a pod of
+  the session began: a session's first pod looks for none, so a volume
+  passed at a hand-over, which holds the session before's conversations
+  and those its commands began after the hand-over, gives it none; a
+  later pod takes none begun before the session's first pod started
+  (`first_pod` on its record). Found in the hard review.
+- **The policies' paths.** An attended agent's session with `workFrom`
+  reads the standing agent's Codex conversations at
+  `/var/lib/agent/standing/codex-sessions` (`.codex/sessions`,
+  read-only); the Job policy admits nothing else of `.codex`. Nothing
+  else in the chart's policies names a harness's paths on a session's
+  volume. `check-dispatcher-admission.sh` has the Codex paths in its
+  parts and waits for a run with cluster-scoped rights.
+- **The history.** A session told its task's history finds an earlier
+  Codex session's conversation by its mark, and the search names Codex's
+  conversations.
+- **A routine as a session's first turn** is the session's one
+  conversation, as on the first harness (not one per attempt;
+  reversible): `cmem routine` marks the conversation its first attempt
+  begins as the session's (`harness.WriteCodexMark`) as soon as Codex has
+  written it, a later attempt goes on in it on its own model, the
+  routine's Codex names the session to the hook, and the supervisor
+  learns the conversation after the run, as a pod's recovery does; the
+  supervisor says the session's harness to the run
+  (`CMEM_ROUTINE_SESSION_HARNESS`), and a rung on another is refused; an
+  entry with `lifecycle: sessions` whose ladder is on two harnesses
+  fails the render, named.
+- **A take-over on another harness.** Until C1, a session that would take
+  a task over on another harness than the one before's (its tier changed
+  harness while the task was open) is refused at its making by the
+  list's `across` row, in either direction; a hand-over's next session
+  keeps the one before's harness.
+- **The release on record.** A session on Codex whose bypass came by its
+  entry's release of its tier (`permissionModeFor`) says so:
+  `released_tier` on its record and in its pod's event, beside the flag.
+- **Left:** in `check-session-life.sh`'s Codex column, every step up to
+  cold and restore passed in one trial, and the second compaction and
+  the hand-over to a next Codex session in another; the next session
+  finishing the task has not been seen yet (the sandbox's shared pod
+  quota stopped the runs that would have); a task moved across harnesses
+  (C1, the check's part); the lead agent's parts of `check-lead-tasks.sh` on Codex; the
+  dreamer's part of `check-session-schedule.sh` (C7); the standing home's
+  Codex conversations in the nightly backup (C2); a nested Codex's
+  commands still speak as the parent (decision 7).
+
 ### 9. What an agent may do
 
 Codex's sandbox does not start in an unprivileged pod (ADR 0147), so a
@@ -1102,8 +1223,8 @@ reversible:
   day's date, in the process's zone. So Codex starts in UTC, and the
   limit and its reset are read from those words, by `cmem routine` and
   by the dispatcher's reading of a limit (ADR 0067).
-- **A queue item** on a Codex tier is refused only for an agent whose
-  runs are tasks (B3a and B3b); a job's item runs.
+- **A queue item** on a Codex tier runs, for an agent whose runs are
+  jobs (B4) or tasks (B3b).
 
 ### 12. Across harnesses: the hand-over, and a move the platform makes
 

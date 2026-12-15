@@ -255,6 +255,11 @@ type Session struct {
 	// archive (RestoredCopy is the archive) or forgotten (a new volume).
 	RestoredFrom string
 	RestoredCopy *Copy
+	// HarnessConversation is its harness's id for its conversation (the
+	// record's conversation), empty where none is on record. The tiers
+	// change it only to clear it, with LastRequest and PromptTokens, when
+	// a forgotten session is given a new volume (fresh).
+	HarnessConversation string
 	// Record is the session's record and its task's, as the archive keeps it.
 	Record any
 }
@@ -2131,13 +2136,28 @@ func (r *Reconciler) fresh(ctx context.Context, s Session) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("a new volume: %w", err)
 	}
-	_, err = r.Store.Change(ctx, s.ID, KindFresh, map[string]any{"volume": vol, "why": "its archive was forgotten; nothing of it is kept"},
+	// Nothing of the volume was kept: the conversation its harness chose
+	// (Codex's, under the volume's home) is not on the new one, and the
+	// session's next first turn begins another, the one case where a
+	// session has a second conversation (ADR 0148, decision 8). It is
+	// cleared here, where that is so, whichever came first, the
+	// follow-up that wakes it or the forget (a follow-up recorded while
+	// the forget was in flight found the archive). The last request and
+	// prompt were the lost conversation's: cleared with it, so that no
+	// compaction is asked for a conversation that has not begun.
+	detail := map[string]any{"volume": vol, "why": "its archive was forgotten; nothing of it is kept"}
+	_, err = r.Store.Change(ctx, s.ID, KindFresh, detail,
 		func(c *Session) error {
 			if c.Tier != TierForgotten {
 				return errStale
 			}
 			c.Tier, c.Volume, c.Tiering = TierHot, vol, nil
 			c.RestoredFrom, c.RestoredCopy = TierForgotten, c.Archive
+			delete(detail, "conversation_cleared")
+			if c.HarnessConversation != "" {
+				detail["conversation_cleared"] = c.HarnessConversation
+				c.HarnessConversation, c.LastRequest, c.PromptTokens = "", time.Time{}, 0
+			}
 			return nil
 		})
 	if err != nil {

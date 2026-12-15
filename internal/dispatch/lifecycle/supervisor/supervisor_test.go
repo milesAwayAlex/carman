@@ -415,7 +415,7 @@ func TestR6_WhatRuns(t *testing.T) {
 		`{"type":"user","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a2","description":"Search the logs"}}`,
 		`{"type":"user","message":{"content":"<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>"}}`,
 	}, "\n")+"\n"), 0o640)
-	r := whatRuns(procs, 1, 10, map[int]bool{30: true}, transcript)
+	r := whatRuns(procs, 1, 10, map[int]bool{30: true}, transcript, "")
 	if len(r.Shells) != 1 || r.Shells[0].PID != 12 {
 		t.Errorf("shells %+v; want the background shell 12", r.Shells)
 	}

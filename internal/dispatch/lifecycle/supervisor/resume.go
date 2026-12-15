@@ -79,7 +79,7 @@ func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) strin
 // (pushed.tsv), to be cloned again. Done again, a repository put back is
 // left as it is.
 func putBack(ctx context.Context, dir string, logf func(string, ...any)) string {
-	var back, failed, whole []string
+	var back, failed, whole, codex []string
 	for _, line := range readTSV(filepath.Join(dir, "kept.tsv")) {
 		if len(line) < 2 {
 			continue
@@ -90,6 +90,12 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 		}
 		if strings.HasPrefix(why, "whole") {
 			whole = append(whole, rel)
+			continue
+		}
+		if strings.HasPrefix(why, "Codex's conversations") {
+			// A Codex home (ADR 0148, slice B3b): its files are back as
+			// they were; no repository.
+			codex = append(codex, rel)
 			continue
 		}
 		if err := putBackRepo(ctx, dir, rel); err != nil {
@@ -106,6 +112,9 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 	}
 	if len(whole) > 0 {
 		fmt.Fprintf(&b, "Kept whole, as git could not read them: %s.\n", strings.Join(whole, ", "))
+	}
+	if len(codex) > 0 {
+		fmt.Fprintf(&b, "Of Codex's home, its conversations and the sessions' marks were kept, as they were: %s; its configuration and sign-in are laid out again at each start.\n", strings.Join(codex, ", "))
 	}
 	if len(failed) > 0 {
 		fmt.Fprintf(&b, "Not put back: %s.\n", strings.Join(failed, "; "))

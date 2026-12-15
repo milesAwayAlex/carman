@@ -175,3 +175,64 @@ func TestM8CodexSessionEndByItsCode(t *testing.T) {
 		t.Fatalf("a code with data: %q", got)
 	}
 }
+
+// TestM8CodexMarksOfSessions (ADR 0148, decision 8): a session's mark under
+// a CODEX_HOME names its conversation, written whole; a mark half written
+// is not read; a session's id that is no file's name, or an id that is no
+// conversation's of Codex's, is not marked.
+func TestM8CodexMarksOfSessions(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "codex")
+	const sess, id = "0123abcd-0000-4000-8000-0000000000aa", "01a2784c-1e6a-7dc0-8351-3607ab0fadef"
+	if err := WriteCodexMark(home, sess, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteCodexMark(home, "other", "01a2784c-1e6a-7dc0-8351-3607ab0fadee"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(home, CodexMarkPrefix+"half.new"), []byte(id), 0o640)
+	got := CodexMarks(home)
+	if len(got) != 2 || got[sess] != id || got["other"] != "01a2784c-1e6a-7dc0-8351-3607ab0fadee" {
+		t.Fatalf("marks %v", got)
+	}
+	for _, bad := range [][2]string{{"../x", id}, {"", id}, {".x", id}, {sess, "not-an-id"}} {
+		if err := WriteCodexMark(home, bad[0], bad[1]); err == nil {
+			t.Errorf("%q %q marked", bad[0], bad[1])
+		}
+	}
+}
+
+// TestM8ReleasedTierSaysWhyCodexRunsInBypass (ADR 0148, decisions 8 and
+// 9): a Codex session's bypass came by its entry's release of its tier
+// only where the entry's effective mode is auto and the release names
+// the session's tier; an entry in bypass, a release of another tier, the
+// first harness and a start refused say none.
+func TestM8ReleasedTierSaysWhyCodexRunsInBypass(t *testing.T) {
+	t.Setenv(TryingEnv, "")
+	auto := Pod{Effective: AutoMode, Released: []string{"work-codex"}}
+	// Under a deny rule (slice B5): released where the managed hook holds
+	// the session, root's file of the pod's rules read; none where it is
+	// not there.
+	held := filepath.Join(t.TempDir(), "permit.json")
+	if err := os.WriteFile(held, []byte(`{"deny":["Bash(git push *)"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "none.json")
+	for _, c := range []struct {
+		k    Kind
+		tier string
+		p    Pod
+		want string
+	}{
+		{Codex, "work-codex", auto, "work-codex"},
+		{Codex, "hard-codex", auto, ""},
+		{Codex, "", auto, ""},
+		{Codex, "work-codex", Pod{Effective: Bypass, Released: []string{"work-codex"}}, ""},
+		{Claude, "work-codex", auto, ""},
+		{Codex, "work-codex", Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true, Rules: held}, "work-codex"},
+		{Codex, "work-codex", Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true, Rules: missing}, ""},
+	} {
+		if got := ReleasedTier(c.k, c.tier, c.p); got != c.want {
+			t.Errorf("%s %q %+v: %q, want %q", c.k, c.tier, c.p, got, c.want)
+		}
+	}
+}

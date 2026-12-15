@@ -88,6 +88,9 @@ spec:
                 {{- if or (not (regexMatch "^[A-Za-z0-9._@+-]+$" .)) (eq . ".") (eq . "..") }}
                 {{- fail (printf "sessions.coldExclude takes directory names (letters, digits and ._@+-), not %q" .) }}
                 {{- end }}
+                {{- if has . (list "projects" ".claude" "codex" ".codex" "sessions" "archived_sessions") }}
+                {{- fail (printf "sessions.coldExclude names %q, which holds a harness's conversations: a cold copy keeps them (ADR 0148)" .) }}
+                {{- end }}
                 {{- end }}
                 - name: SESSION_COLD_EXCLUDE
                   value: {{ join " " (.Values.sessions.coldExclude | default list) | quote }}

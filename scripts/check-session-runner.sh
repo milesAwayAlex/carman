@@ -22,9 +22,8 @@
 # the right (sandbox.yaml): the trial says its volumes are made elsewhere,
 # and this check makes each session's, as the one running it may.
 #
-# With HARNESS=codex (ADR 0148, slice B3a), in parts: the session on a
-# Codex tier of the trial (harness.trying lets the trial start a task's
-# session on Codex before slice B3b has finished it), its Codex asking the
+# With HARNESS=codex (ADR 0148, slices B3a and B3b), in parts: the
+# session on a Codex tier of the trial, its Codex asking the
 # stand-in through the trial's proxy and meter (slice A5). Its first turn
 # begins a conversation whose id Codex chooses, kept on the session's
 # record as Codex names it; a registered command holds the pod and its exit
@@ -32,8 +31,10 @@
 # message after the pod ended starts another, which resumes it, by the id
 # kept, and answers; a second task's first turn, whose every answer the
 # stand-in cuts, is recorded failed and cut, and the dispatcher wakes the
-# session again, whose next turn goes on. Not yet: a background process
-# refused at the end of a turn (the gate, slice B3b).
+# session again, whose next turn goes on. A command Codex leaves running at
+# the turn's end (an exec_command that yields, `sleep 600`) is refused at
+# the turn's Stop and ended at the second, on record, as on the first
+# harness (the gate, slice B3b).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude codex
@@ -47,13 +48,10 @@ step() { echo "ok: $*"; }
 
 values="$(mktemp)"
 if [ "$HARNESS" = codex ]; then
-    # The trial's Codex tier, of the stand-in's model; a task's session on
-    # it is tried here before the list lets one start (harness.trying).
+    # The trial's Codex tier, of the stand-in's model.
     cat > "$values" <<'YAML'
 tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
-harness:
-  trying: [task-session]
 agents:
   - name: worker
     lifecycle: sessions
@@ -105,10 +103,16 @@ count() { events "$1" | grep -F -- "$2" | grep -cF -- "${3:-}" || true; }
 # left in the background at the turn's end.
 brief='Build it.
 stand-in: use Bash {"command":"echo begun > /session/work/mark && dispatcher run --detach --timeout 2m -- sh -c \"sleep 25; echo built; exit 3\""}'
-# The shell left behind at the turn's end: the gate's part, not yet on
-# Codex (B3b).
-[ "$HARNESS" = codex ] || brief="$brief"'
+# The shell left behind at the turn's end, in the form each harness has
+# one: the first's in the background; Codex's an exec_command that yields
+# (Codex leaves it running past the turn's end; slice B3b).
+if [ "$HARNESS" = codex ]; then
+    brief="$brief"'
+stand-in: use exec_command {"cmd":"sleep 600","yield_time_ms":500}'
+else
+    brief="$brief"'
 stand-in: use Bash {"command":"sleep 600","run_in_background":true}'
+fi
 before="$(events lifecycle.session.started | awk '{print $4}' | sort -u)"
 owner send worker "$brief" >/dev/null
 # The session the message made: one not there before (a trial up again
@@ -158,6 +162,14 @@ if [ "$HARNESS" = codex ]; then
     [ -n "$conversation" ] && [ "$conversation" != "$session" ] || fail_part "no conversation of Codex's own kept on the session's record: $learned"
     await lifecycle.session.command.registered "$session" >/dev/null
     step "Codex began the conversation $conversation, kept on the session's record, and registered a command (dispatcher run)"
+    gate='a background process at the end of a turn refused (B3b)'
+    await lifecycle.session.gate.refused "$session" 'sleep 600' >/dev/null
+    await lifecycle.session.gate.ended "$session" 'sleep 600' >/dev/null
+    sleep 5
+    [ "$(count lifecycle.session.gate.refused "$session")" = 1 ] ||
+        { harness_part "$gate" fail "refused more than once"; die "the gate refused more than once: what it ended left something behind"; }
+    step "a command Codex left running at the turn's end was refused at its Stop, and ended at the second"
+    harness_part "$gate" pass
     await lifecycle.session.held "$session" >/dev/null
     exited="$(await lifecycle.session.command.exited "$session")"
     grep -qF '"code":3' <<<"$exited" || fail_part "the command's exit is not on record with its code: $exited"
@@ -203,7 +215,6 @@ stand-in: cut 6' >/dev/null
     events lifecycle.session.idle | grep -F "$cut" | tail -1 | grep -vqF '"failed":true' || fail_part "the turn after the wake did not end well"
     step "the dispatcher woke it again, and its next turn went on"
     harness_part "$part" pass
-    harness_part 'a background process at the end of a turn refused (B3b)' 'not yet'
     echo "a lifecycle session on Codex lived apart from its pods, in the trial $name. Take it down with: scripts/trial.sh $context down"
     harness_end
     exit 0

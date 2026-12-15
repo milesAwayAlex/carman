@@ -291,6 +291,10 @@ type command struct {
 	// on in, else the harness begins it under that id.
 	conversation string
 	resume       bool
+	// codexThread is, on Codex, the session's conversation an attempt
+	// goes on in where resume says so: the one an attempt before began,
+	// marked the session's under its CODEX_HOME (ADR 0148).
+	codexThread string
 	// resultFile is where a routine's run keeps the result its harness
 	// states (cmem routine-result), named to it as CMEM_ROUTINE_RESULT.
 	resultFile string

@@ -452,7 +452,7 @@ for _ in $(seq 60); do "${kube[@]}" get pod "$pod" >/dev/null 2>&1 && break; sle
 "${kube[@]}" wait --for=condition=ready "pod/$pod" --timeout=300s >/dev/null || die "the standing pod did not start again"
 for _ in $(seq 90); do in_pod 'test -e /tmp/agent-session-ready' 2>/dev/null && break; sleep 2; done
 # What the conversation's pod mounts of the standing home: two subpaths.
-mounts_ok() {  # JSON-FILE (a pod, or a Job): its mounts of the standing home are the two
+mounts_ok() {  # JSON-FILE (a pod, or a Job): its mounts of the standing home are the three
     python3 - "$claim" "$1" <<'PY'
 import json, sys
 claim, o = sys.argv[1], json.load(open(sys.argv[2]))
@@ -461,7 +461,8 @@ names = [v["name"] for v in spec["volumes"] if (v.get("persistentVolumeClaim") o
 got = sorted((m["mountPath"], m.get("subPath", ""), bool(m.get("readOnly")))
              for c in spec["containers"] + spec.get("initContainers", []) for m in c.get("volumeMounts", []) if m["name"] in names)
 print(got)
-assert got == [("/home/agent/work", "work", False), ("/var/lib/agent/standing/projects", ".claude/projects", True)], got
+assert got == [("/home/agent/work", "work", False), ("/var/lib/agent/standing/codex-sessions", ".codex/sessions", True),
+               ("/var/lib/agent/standing/projects", ".claude/projects", True)], got
 PY
 }
 "${kube[@]}" get pod "$cpod" -o json > "$work/conversation-pod.json"

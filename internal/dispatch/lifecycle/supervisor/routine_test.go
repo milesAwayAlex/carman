@@ -14,6 +14,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 )
 
 // routineHarness runs a routine as run-routine would: the session's
@@ -302,5 +303,112 @@ func TestR6_ExecSetupWithNoLog(t *testing.T) {
 	set, err := e.Setup(context.Background())
 	if err != nil || !slices.Equal(set.Missing, []string{"tracker@example"}) {
 		t.Errorf("set-up with no log: %+v, %v", set, err)
+	}
+}
+
+// codexRoutine runs a routine as cmem routine does on Codex in a session:
+// each attempt a conversation of its own, marked the session's under its
+// CODEX_HOME (the last attempt's standing), its file there.
+type codexRoutine struct {
+	*fakeCodex
+	home     string
+	attempts []string // the conversations its attempts begin
+	routines []Turn
+}
+
+func (h *codexRoutine) Routine(_ context.Context, t Turn, name string) (TurnResult, error) {
+	h.mu.Lock()
+	h.routines = append(h.routines, t)
+	h.mu.Unlock()
+	b, _ := os.ReadFile(filepath.Join("..", "..", "..", "harness", "testdata", "codex-session-rollout-two-turns.jsonl"))
+	for _, id := range h.attempts {
+		p := filepath.Join(h.home, "sessions", "2026", "12", "15", "rollout-2026-12-15T00-00-00-"+id+".jsonl")
+		os.MkdirAll(filepath.Dir(p), 0o750)
+		os.WriteFile(p, b, 0o640)
+		if err := harness.WriteCodexMark(h.home, t.Session, id); err != nil {
+			return TurnResult{}, err
+		}
+	}
+	return TurnResult{Result: "## Report\n\nDone."}, nil
+}
+
+// M8, R2 (ADR 0148, decision 8; ADR 0103): a routine run as the first turn
+// of a session on Codex is told the session's harness; the conversation
+// cmem routine marked the session's (its last attempt's) is learned after
+// the run and on record before the run's end finishes the task, so that a
+// later wake (a follow-up) goes on in it and does not begin another.
+func TestM8CodexRoutineConversationIsTheSessions(t *testing.T) {
+	s, d, fc := newCodexSupervisor(t, runner.Start)
+	t.Setenv("CODEX_HOME", "")
+	home := filepath.Join(s.Dir, "codex")
+	second := "01a27900-0000-7000-8000-0000000000b2"
+	h := &codexRoutine{fakeCodex: fc, home: home, attempts: []string{conv, second}}
+	s.Harness = h
+	d.reply.Task.Routine, d.reply.Task.Scheduled = "consolidate", "dreamer@2026-12-15T10:17:00Z"
+	wait(t, run(t, s), 5*time.Second)
+	if len(h.routines) != 1 || h.routines[0].Harness != harness.Codex || len(fc.all()) != 0 {
+		t.Fatalf("routines %+v, turns %+v", h.routines, fc.all())
+	}
+	kinds, learned := d.kinds(), ""
+	for _, r := range d.reportsOf(runner.KindConversation) {
+		learned = r.Conversation
+	}
+	if learned != second || slices.Index(kinds, runner.KindConversation) > slices.Index(kinds, runner.KindIdle) {
+		t.Fatalf("the conversation on record %q, reports %v", learned, kinds)
+	}
+
+	// The follow-up's pod: the record keeps it, and the turn goes on in it.
+	s2, d2, fc2 := newCodexSupervisor(t, runner.Woken)
+	s2.Dir = s.Dir
+	d2.reply.Task.Routine, d2.reply.HarnessConversation = "consolidate", learned
+	d2.send(message.Message{ID: "m1", From: "owner", Body: "why that entry?"})
+	wait(t, run(t, s2), 5*time.Second)
+	if turns := fc2.all(); len(turns) != 1 || turns[0].Conversation != second {
+		t.Fatalf("the follow-up's turns: %+v", turns)
+	}
+
+	// A pod after one cut before the record kept it finds it by the mark.
+	s3, d3, fc3 := newCodexSupervisor(t, runner.Woken)
+	s3.Dir = s.Dir
+	d3.reply.Task.Routine = "consolidate"
+	d3.send(message.Message{ID: "m1", From: "owner", Body: "there?"})
+	wait(t, run(t, s3), 5*time.Second)
+	if turns := fc3.all(); len(turns) != 1 || turns[0].Conversation != second {
+		t.Fatalf("found again: %+v", turns)
+	}
+}
+
+// M8: a routine on Codex that began no conversation (refused before any
+// attempt) puts none on record: the session's next turn begins one.
+func TestM8CodexRoutineThatBeganNoConversation(t *testing.T) {
+	s, d, fc := newCodexSupervisor(t, runner.Start)
+	t.Setenv("CODEX_HOME", "")
+	h := &codexRoutine{fakeCodex: fc, home: filepath.Join(s.Dir, "codex")}
+	s.Harness = h
+	d.reply.Task.Routine = "consolidate"
+	wait(t, run(t, s), 5*time.Second)
+	if got := d.reportsOf(runner.KindConversation); len(got) != 0 || len(h.routines) != 1 {
+		t.Fatalf("conversations reported %+v", got)
+	}
+}
+
+// M8: on Codex the pod's harness runs the routine told the session's
+// harness and its CODEX_HOME, where cmem routine marks the conversation.
+func TestM8ExecRunsTheRoutineOnCodexInTheSessionsHome(t *testing.T) {
+	dir, bin := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(bin, "run-routine"), []byte(`#!/bin/sh
+env | grep -E '^(CMEM_ROUTINE_SESSION_HARNESS|CODEX_HOME)=' | sort > "$CMEM_ROUTINE_REPORT.env"
+echo done > "$CMEM_ROUTINE_REPORT"
+`), 0o755)
+	agentEnv := filepath.Join(bin, "agent-env")
+	os.WriteFile(agentEnv, []byte("PATH="+bin+":$PATH\n"), 0o644)
+	t.Setenv("CODEX_HOME", "")
+	e := &Exec{AgentEnv: agentEnv, Dir: dir}
+	if _, err := e.Routine(context.Background(), Turn{Session: sid, Name: "x", Cwd: dir, Harness: harness.Codex}, "consolidate"); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := os.ReadFile(filepath.Join(dir, "routine-report.md.env"))
+	if want := "CMEM_ROUTINE_SESSION_HARNESS=codex\nCODEX_HOME=" + filepath.Join(dir, "codex") + "\n"; string(env) != want {
+		t.Errorf("the routine's environment:\n%s\nwant:\n%s", env, want)
 	}
 }

@@ -180,6 +180,14 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	write(filepath.Join(fresh, "a.txt"), "staged\n")
 	git(fresh, "add", "a.txt")
 	write(filepath.Join(whole, "work", "report.md"), "my report\n")
+	// A Codex home (slice B3b): its conversation and mark kept, its
+	// sign-in not, and no repository made of it; a project's own .codex
+	// (no conversations, no mark, no sign-in) is files in no repository.
+	const codexConv = "01a2784f-413c-7e72-8d58-2623d407f099"
+	write(filepath.Join(whole, "codex", "sessions", "2026", "12", "15", "rollout-2026-12-15T06-06-29-"+codexConv+".jsonl"), "{}\n")
+	write(filepath.Join(whole, "codex", "carman-session-"+sid), codexConv+"\n")
+	write(filepath.Join(whole, "codex", "auth.json"), "{}\n")
+	write(filepath.Join(whole, "work", "proj", ".codex", "config.toml"), "model = \"x\"\n")
 
 	// The archive's reduce, as its pod runs it.
 	_, here, _, _ := runtime.Caller(0)
@@ -226,6 +234,21 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "work", "report.md")); string(b) != "my report\n" {
 		t.Errorf("a file in no repository: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "codex", "carman-session-"+sid)); err != nil {
+		t.Errorf("Codex's session mark: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "codex", "auth.json")); err == nil {
+		t.Error("Codex's sign-in was kept")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "codex", ".git")); err == nil {
+		t.Error("Codex's home was made a repository")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "work", "proj", ".codex", "config.toml")); string(b) != "model = \"x\"\n" {
+		t.Errorf("a project's own .codex: %q", b)
+	}
+	if !strings.Contains(words, "Of Codex's home, its conversations and the sessions' marks were kept, as they were: codex;") || strings.Contains(words, "codex (Codex's") {
+		t.Errorf("the session is told of Codex's home: %s", words)
 	}
 	if got := git(filepath.Join(dir, "work", "outer"), "log", "-1", "--format=%s"); got != "ignore inner" {
 		t.Errorf("outer's last commit %q", got)

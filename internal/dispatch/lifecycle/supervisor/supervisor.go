@@ -386,8 +386,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	// What set-up could not install is on the session's record and told
 	// to whoever goes to it here (ADR 0118).
 	s.keepMissing(set.Missing)
+	// On Codex, whether its bypass came by its entry's release of its
+	// tier (ADR 0148, decision 9), said beside the flag.
+	released := ""
+	if s.kind() == harness.Codex {
+		released = harness.ReleasedTier(harness.Codex, s.Profile.TierAsked, harness.PodFromEnv(os.Getenv))
+	}
 	reply, err := s.D.Report(ctx, runner.Report{Session: s.Session, Kind: runner.KindPod, Lifecycle: s.Lifecycle,
-		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key})
+		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key, ReleasedTier: released})
 	if err != nil {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}
@@ -419,19 +425,19 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.mu.Lock()
 		s.conversation = reply.HarnessConversation
 		s.mu.Unlock()
-		if reply.HarnessConversation == "" {
+		// A session's first pod has none to find: what is on the volume
+		// is the sessions' before it, or their commands' (review M2).
+		if reply.HarnessConversation == "" && !reply.First {
 			s.recoverConversation(ctx)
-		}
-		if s.Lifecycle == runner.Compact {
-			// Codex has no headless compaction here yet (B3b): it compacts
-			// by itself, and the hand-over at the second compaction stands.
-			s.end(ctx, "nothing to compact: a session on Codex compacts by itself (no headless way here yet, ADR 0148, slice B3b)")
-			return nil
 		}
 	}
 	if s.Lifecycle == runner.Compact && reply.Skip != "" {
 		s.end(ctx, "nothing to compact: "+reply.Skip)
 		return nil
+	}
+	if s.Lifecycle == runner.Compact && s.kind() == harness.Codex {
+		// No turn on Codex compacts: its app-server does (slice B3b).
+		return s.compactCodex(ctx)
 	}
 
 	if s.Lifecycle == runner.Compact {
@@ -770,12 +776,6 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("this pod's harness runs no routine")
 	}
-	if s.kind() == harness.Codex {
-		// A routine's run goes through cmem routine, on Codex from B4.
-		if err := harness.Refused(harness.Codex, harness.Job); err != nil {
-			return err
-		}
-	}
 	s.gate.reset()
 	// A session that takes the task over goes on from the hand-over
 	// (ADR 0102), and is told how long its start waited, if it did.
@@ -794,10 +794,16 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	s.logf("the routine %s runs, as the session's first turn", name)
 	s.turnRuns(true)
 	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
-		Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
+		Cwd: s.cwd(), Name: s.reply.Task.SessionName(), Harness: s.kind(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)
 	s.turnRuns(false)
 	actx := context.WithoutCancel(ctx)
+	if s.kind() == harness.Codex {
+		// On Codex, cmem routine marked the conversation its last attempt
+		// began as the session's (ADR 0148, decision 8): learned here, as a
+		// pod's recovery learns it, so that a later turn goes on in it.
+		s.learnRoutineConversation(actx)
+	}
 	idle := runner.Report{Kind: runner.KindIdle}
 	said := strings.TrimSpace(res.Result)
 	switch {
@@ -1039,9 +1045,9 @@ func handoverWords(t runner.Task, h records.Handover) string {
 	fmt.Fprintf(&b, "You take this task over from session %s, which handed it over (%s); you are session %d of it. Its hand-over, written by %s at %s:\n\n%s\n\n",
 		h.From, h.Why, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
 	if h.Volume != "" {
-		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
+		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is on it (where, below).\n")
 	} else if h.FromCopy != "" {
-		b.WriteString("Its volume had gone to the store; yours is restored from that copy: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
+		b.WriteString("Its volume had gone to the store; yours is restored from that copy: /session/work is as it left it, and its conversation is on it (where, below).\n")
 	} else {
 		b.WriteString("Its volume did not pass to you (it was in the store, or being copied there, when you started): what it left in its working directory is in its own storage; ask the owner if you need it.\n")
 	}

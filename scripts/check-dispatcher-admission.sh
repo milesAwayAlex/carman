@@ -18,8 +18,11 @@
 # is removed at the end, failed or not.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'the policies'\'' paths for Codex'\''s home on a session'\''s volume (B3b)'
+# Codex's paths (ADR 0148, decision 5) are tried in both columns: a
+# session's volume is mounted whole, so the policies name Codex's paths
+# only in a standing agent's home, where its conversations
+# (.codex/sessions) are admitted read-only and nothing else of .codex.
+harness_side claude codex
 
 die() { echo "check-dispatcher-admission: $*" >&2; exit 1; }
 context="${1:-}"
@@ -237,13 +240,14 @@ try refused "the dispatcher starts a session's Job on an agent's home" "${as[@]}
 
 # A standing agent's home in a session's Job (workFrom, ADR
 # 0119): only the agent whose workFrom names it, only as
-# its work tree read-write and its transcripts read-only; in another
+# its work tree read-write and its transcripts and Codex's conversations
+# (ADR 0148) read-only; in another
 # Job, only the backup's, and read-only, as its template mounts them.
 home='volumes: [{name: h, persistentVolumeClaim: {claimName: home-agent-platform-0}}]'
 mnt() { echo "containers: [{name: c, image: busybox, volumeMounts: [$1]}]"; }
-good='{name: h, mountPath: /home/agent/work, subPath: work}, {name: h, mountPath: /p, subPath: .claude/projects, readOnly: true}'
+good='{name: h, mountPath: /home/agent/work, subPath: work}, {name: h, mountPath: /p, subPath: .claude/projects, readOnly: true}, {name: h, mountPath: /c, subPath: .codex/sessions, readOnly: true}'
 director='{agent: director}'
-try allowed "a session's Job of the workFrom agent mounts the work tree and the transcripts" "${as[@]}" create "${d[@]}" \
+try allowed "a session's Job of the workFrom agent mounts the work tree, the transcripts and Codex's conversations" "${as[@]}" create "${d[@]}" \
     -f <(job w1 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt "$good")" "$director")
 try refused="mounts a claim its kind does not" "a session's Job of another attended agent mounts them" "${as[@]}" create "${d[@]}" \
     -f <(job w2 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt "$good")" '{agent: studio}')
@@ -256,6 +260,12 @@ try refused="other than as its work tree" "it mounts .claude" "${as[@]}" create 
     -f <(job w5 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /x, subPath: .claude}')" "$director")
 try refused="other than as its work tree" "it mounts the transcripts read-write" "${as[@]}" create "${d[@]}" \
     -f <(job w6 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /p, subPath: .claude/projects}')" "$director")
+try refused="other than as its work tree" "it mounts Codex's conversations read-write" "${as[@]}" create "${d[@]}" \
+    -f <(job w17 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /c, subPath: .codex/sessions}')" "$director")
+try refused="other than as its work tree" "it mounts .codex, the standing agent's Codex home, read-only" "${as[@]}" create "${d[@]}" \
+    -f <(job w18 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /c, subPath: .codex, readOnly: true}')" "$director")
+try refused="other than as its work tree" "it mounts Codex's sign-in read-only" "${as[@]}" create "${d[@]}" \
+    -f <(job w19 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /c/auth.json, subPath: .codex/auth.json, readOnly: true}')" "$director")
 try refused="other than as its work tree" "it mounts by subPathExpr" "${as[@]}" create "${d[@]}" \
     -f <(job w7 '{lifecycle: session}' "serviceAccountName: agent, $home, containers: [{name: c, image: busybox, env: [{name: W, value: work}], volumeMounts: [{name: h, mountPath: /w, subPathExpr: \"\$(W)\"}]}]" "$director")
 try refused="other than as its work tree" "it mounts the home whole under a second name" "${as[@]}" create "${d[@]}" \

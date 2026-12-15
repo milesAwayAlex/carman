@@ -15,6 +15,16 @@
 # the same volume, which finishes it with its child settled; carman queue
 # shows it. The lifecycle's times are shortened for the trial.
 #
+# With HARNESS=codex (ADR 0148, slice B3b): the same, the agent on a Codex
+# tier of the trial, its Codex asking the stand-in through the trial's
+# proxy and meter. Its first turn begins a conversation of Codex's own,
+# kept on the session's record; each later turn, in a new pod, from cold
+# onto a new volume, resumes it; the child runs on Codex too; the
+# compaction is a pod's `codex app-server` (the meter telling the
+# session's prompt by that conversation), counted by Codex's PostCompact;
+# the next session, on Codex, begins a conversation of its own on the
+# volume handed over. Not yet: a task moved across harnesses (C1).
+#
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-session-life.sh CONTEXT [--keep]
 #
 # IMAGE is an agent image with the harness, restic, python3 and git. The
@@ -26,9 +36,7 @@
 # (scripts/restic-store-stand-in.py), in the trial.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'suspend, timed wake, a child, compaction counted, cold and restore, a hand-over (B3b)' \
-    'a task moved across harnesses, both ways (C1)'
+harness_side claude codex
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-life: $*" >&2; exit 1; }
@@ -44,7 +52,10 @@ work=".local/trial/$name/life"
 mkdir -p "$work"
 lbl="trial=$name"
 
-# The lifecycle's times, shortened: a pod ends 20 s after a turn; a hot
+# The lifecycle's times, shortened (on Codex, whose child takes some five
+# minutes against the stand-in, the compaction's and the lapse's are
+# longer, so that the first compaction comes after the child, as here): a
+# pod ends 20 s after a turn; a hot
 # session with a prompt of 1000 tokens or more is compacted 3 minutes after
 # its last request (longer than its child takes), its cache taken as lapsed
 # at 4; it goes cold once lapsed and not woken for a minute; the hand-over
@@ -57,21 +68,27 @@ agents:
   - name: worker
     lifecycle: sessions
     tools: all
-    models: [claude-haiku-5-5]
+    models: [$([ "$HARNESS" = codex ] && echo work-codex || echo claude-haiku-5-5)]
 sessions:
   grace: 20s
   volume: {size: 1Gi, madeElsewhere: true}
   resources:
     requests: {memory: 256Mi, cpu: 50m}
     limits: {memory: 1Gi}
-  compactAfter: 3m
+  compactAfter: $([ "$HARNESS" = codex ] && echo 7m || echo 3m)
   compactAt: 1000
-  bindingLapse: 4m
+  bindingLapse: $([ "$HARNESS" = codex ] && echo 8m || echo 4m)
   coldAfter: 1m
   archiveAfter: 72h
   handover: {compactions: 2, wait: 10m}
   maxRunning: 4  # the parent, its child and a compaction at once
 EOF
+if [ "$HARNESS" = codex ]; then
+    cat >> "$work/values.yaml" <<'EOF'
+tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+EOF
+fi
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward=""
 finish() {
@@ -151,6 +168,16 @@ $(owner log --last 60 | cut -c1-320)"
 }
 count() { events "$1" | grep -F -- "$2" | grep -cF -- "${3:-}" || true; }
 volume_of() { grep -o '"volume":"session-[0-9a-f-]*"' <<<"$1" | head -1 | cut -d'"' -f4; }
+# On Codex: the conversation kept on a session's record (Codex's own id,
+# not the session's), kept once.
+conversation_of() {  # SESSION
+    local learned conv
+    learned="$(await 180 lifecycle.session.conversation "$1")"
+    conv="$(sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' <<<"$learned")"
+    [ -n "$conv" ] && [ "$conv" != "$1" ] || die "no conversation of Codex's own kept on the record of $1: $learned"
+    [ "$(count lifecycle.session.conversation "$1")" = 1 ] || die "the conversation of $1 was kept more than once: $(events lifecycle.session.conversation | grep -F "$1")"
+    echo "$conv"
+}
 
 # The volumes the dispatcher names, made here, labelled as it labels its own
 # (it deletes no volume that is not a session's); those it leaves, deleted here.
@@ -243,6 +270,10 @@ step "the owner's message made task $task, and its session $session"
 await 300 lifecycle.session.pod "$session" >/dev/null
 await 180 lifecycle.task.progress "$task" 'a timer asked for' >/dev/null
 step "its pod ran the first turn, which asked for a timed message"
+if [ "$HARNESS" = codex ]; then
+    conversation="$(conversation_of "$session")"
+    step "Codex began the conversation $conversation, kept on the session's record"
+fi
 await 120 lifecycle.session.hot "$session" 'within the grace' >/dev/null
 gone=""  # hot is recorded as the pod is told to end; it shows Running a while, then Completed
 for _ in $(seq 30); do
@@ -267,16 +298,25 @@ step "carman queue shows the task and its child"
 await 300 lifecycle.task.finished "$child" 'CHILD-FINISHED' >/dev/null
 await 240 lifecycle.task.settled "$child" '"collected"' >/dev/null
 step "the child's own session finished it; its end woke the parent, which collected it"
+if [ "$HARNESS" = codex ]; then
+    # The child names no tier: its harness is its agent's own, which its
+    # session's start says (the task's record names none).
+    owner task show "$child" --json | python3 -c 'import json, sys
+t = json.load(sys.stdin)
+p = t["sessions"][0].get("profile") or {}
+assert p.get("harness_name") == "codex", "the child session says harness %r" % p.get("harness_name")' || die "the child did not run on Codex"
+    step "the child ran on Codex too"
+fi
 
 # 3. Compaction before the lapse, on the hot session.
 await 120 lifecycle.session.hot "$session" >/dev/null
-await 360 lifecycle.session.compact.due "$session" >/dev/null
+await 600 lifecycle.session.compact.due "$session" >/dev/null
 await 240 lifecycle.session.harness.compacted "$session" >/dev/null
 await 240 lifecycle.session.compacted "$session" >/dev/null
 step "compacted before the lapse in a pod woken only for it (its PostCompact hook counted)"
 
 # 4. Cold: copied to the store and its volume left; a message restores it.
-cold="$(await 420 lifecycle.session.cold "$session")"
+cold="$(await 600 lifecycle.session.cold "$session")"
 grep -qF '"snapshot"' <<<"$cold" || die "the cold copy names no snapshot: $cold"
 await 120 lifecycle.session.volume.deleted "$session" >/dev/null
 step "cold: its volume copied to the store and read back, the volume gone"
@@ -286,9 +326,15 @@ newvol="$(volume_of "$restoring")"
 await 300 lifecycle.session.restored "$session" >/dev/null
 await 240 lifecycle.task.progress "$task" 'woken from cold' >/dev/null
 step "a message restored it onto a new volume ($newvol) and woke it there, its work on it"
+if [ "$HARNESS" = codex ]; then
+    events lifecycle.session.turn | grep -F "$session" | tail -1 | grep -qF '"resume":true' ||
+        die "the turn on the restored volume did not resume the conversation"
+    [ "$(conversation_of "$session")" = "$conversation" ] || die "the conversation on record changed"
+    step "on the restored volume Codex resumed the conversation $conversation, the one on record"
+fi
 
 # 5. The second compaction; the hand-over; the next session takes the volume.
-await 420 lifecycle.session.handover.asked "$session" '"compactions"' >/dev/null
+await 720 lifecycle.session.handover.asked "$session" '"compactions"' >/dev/null
 step "at its second compaction it was asked for a hand-over"
 await 300 lifecycle.task.handover "$task" "\"from\":\"$session\"" >/dev/null
 shown="$(owner task show "$task" --json)"
@@ -305,6 +351,11 @@ assert old.get("ended") and old.get("passed_to") == h["to"] and new.get("volume"
 step "it handed over; the next session $next took the volume $newvol"
 await 180 lifecycle.session.hot "$session" 'handed its task over' >/dev/null
 await 300 lifecycle.session.pod "$next" >/dev/null
+if [ "$HARNESS" = codex ]; then
+    nextconv="$(conversation_of "$next")"
+    [ "$nextconv" != "$conversation" ] || die "the next session took over the conversation $conversation"
+    step "the next session, on Codex, began a conversation of its own ($nextconv) on the volume"
+fi
 
 # 6. The next session finishes the task, its child settled.
 await 300 lifecycle.task.finished "$task" 'LIFE-TRIAL-DONE' >/dev/null
@@ -319,3 +370,8 @@ grep -F "$task" "$work/queue-done.txt" | grep -F DONE >/dev/null || die "carman 
 step "carman queue shows it done:"
 sed 's/^/    /' "$work/queue-done.txt"
 echo "check-session-life: the session lifecycle, whole, in the trial $name"
+if [ "$HARNESS" = codex ]; then
+    harness_part 'suspend, timed wake, a child, compaction counted, cold and restore, a hand-over (B3b)' pass
+    harness_part 'a task moved across harnesses, both ways (C1)' 'not yet'
+    harness_end
+fi

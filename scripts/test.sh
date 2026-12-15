@@ -82,6 +82,13 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# A job's Codex conversations are linked into its kept store before a
+# home's own sessions directory is made, which would stop the link (ADR
+# 0148, slice B3b's re-check).
+link_at="$(grep -nF 'ln -s "$conversations/codex/sessions" "$CODEX_HOME/sessions"' deploy/agent/agent-env | cut -d: -f1)"
+made_at="$(grep -nF 'mkdir -p "$CODEX_HOME/sessions"' deploy/agent/agent-env | cut -d: -f1)"
+[ -n "$link_at" ] && [ -n "$made_at" ] && [ "$(wc -l <<<"$made_at")" = 1 ] && [ "$made_at" -gt "$link_at" ] ||
+    { echo "agent-env makes CODEX_HOME/sessions before it links a job's Codex conversations into the kept store" >&2; exit 1; }
 # An ADR is headed with its own number; one waiting for it
 # (docs/adr/new-SLUG.md) with "new-SLUG", which scripts/adr-number.sh
 # rewrites at the merge, not a placeholder it leaves as it is.
@@ -1537,23 +1544,32 @@ if command -v helm >/dev/null; then
     if "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agent.deniedTools=["WebFetch","Artifact","mcp__a__b"]' --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","model":"work-codex","permissions":{"deny":["Bash(git push *)","Edit(/x/**)","mcp__c__*"]}}]' 2>&1 >/dev/null | grepq 'deny rule'; then
         echo "the chart refuses an entry on a Codex tier for deny rules the managed hook holds" >&2; exit 1
     fi
-    refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]'
-    refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
+    # A task's session on a Codex tier is built (B3b): an agent of
+    # sessions renders; an attended one is still refused (C3).
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]' >/dev/null ||
+        { echo "an agent of sessions on a Codex tier is refused" >&2; exit 1; }
+    # M8: an agent of sessions runs each routine as a session's first turn,
+    # whose conversation is on the session's harness: a ladder (its model
+    # and models) on two harnesses is refused at the render, either way
+    # round (a job's ladder crosses freely, B4 below).
+    refused "lifecycle: sessions, and its ladder is on two harnesses (claude: claude-haiku-5-5; codex: work-codex)" "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex","claude-haiku-5-5"]}]'
+    refused "lifecycle: sessions, and its ladder is on two harnesses (claude: work; codex: work-codex)" "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","model":"work","models":["work-codex"]}]'
+    refused "sessions at the owner's terminal and attended conversations are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
     # A trial of a slice tries a kind of start the list refuses
     # (harness.trying): passed at the render, the dispatcher told; every
     # other kind still refused; a word that is no kind of the list refused;
     # and only a trial's release tries (trial, which scripts/trial.sh sets):
     # an installation's values with it, rendered as scripts/deploy.sh
     # renders them (trial=false over its values), are refused.
-    tried=("${cx[@]}" --set tiers.work-codex.effort=high --set trial=true --set-json 'harness.trying=["task-session"]')
-    trying="$("${all[@]}" --set dispatcher.enabled=true "${tried[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]')" ||
+    tried=("${cx[@]}" --set tiers.work-codex.effort=high --set trial=true --set-json 'harness.trying=["plugins"]')
+    trying="$("${all[@]}" --set dispatcher.enabled=true "${tried[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","plugins":["p@m"],"models":["work-codex"]}]')" ||
         { echo "harness.trying does not pass the kind it names at a trial's render" >&2; exit 1; }
-    grep -A1 'name: DISPATCHER_HARNESS_TRYING$' <<<"$trying" | grepq 'value: "task-session"' || { echo "the dispatcher is not told what harness.trying names" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_HARNESS_TRYING$' <<<"$trying" | grepq 'value: "plugins"' || { echo "the dispatcher is not told what harness.trying names" >&2; exit 1; }
     ! grep -q 'name: DISPATCHER_HARNESS_TRYING$' <<<"$plain" || { echo "an installation that tries nothing tells the dispatcher it does" >&2; exit 1; }
     refused "standing sessions are not built yet" "${tried[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
-    refused 'harness.trying: "everything" is no kind of start' --set trial=true --set-json 'harness.trying=["everything"]'
-    refused "harness.trying (task-session) is for a trial's release only" "${cx[@]}" --set-json 'harness.trying=["task-session"]'
-    refused "harness.trying (task-session) is for a trial's release only" -f deploy/values/local.yaml --set-json 'harness.trying=["task-session"]' --set trial=true --set trial=false
+    refused 'harness.trying: "task-session" is no kind of start' --set trial=true --set-json 'harness.trying=["task-session"]'
+    refused "harness.trying (plugins) is for a trial's release only" "${cx[@]}" --set-json 'harness.trying=["plugins"]'
+    refused "harness.trying (plugins) is for a trial's release only" -f deploy/values/local.yaml --set-json 'harness.trying=["plugins"]' --set trial=true --set trial=false
     grep -qxF 'chart_values+=(--set trial=false)' scripts/deploy.sh && grep -qF -- '--set trial=true' scripts/trial.sh ||
         { echo "scripts/deploy.sh does not hold an installation's release to no trial, or scripts/trial.sh does not mark a trial's" >&2; exit 1; }
     # A job's rung on a Codex tier runs there (slice B4): the ladder as
@@ -1574,9 +1590,12 @@ if command -v helm >/dev/null; then
         { echo "a job under a deny rule whose ladder has a Codex tier does not render with its rules for the hook and Codex's requirements of its own" >&2; exit 1; }
     refused 'effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","effort":"ultra","models":["work","work-codex"]}]'
     refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
-    refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex
-    refused "the strongest (dispatcher.queue.strongest, else the tier hard): hard is a tier of harness codex" "${cx[@]}" --set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra
-    refused "the model of work-codex" "${cx[@]}" --set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra
+    # The queue's model and the strongest on a Codex tier: its tasks'
+    # sessions and jobs are built (B3b, B4).
+    for q in "--set dispatcher.queue.model=work-codex" "--set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra" "--set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra"; do
+        # shellcheck disable=SC2086 # the words of each, on purpose
+        "${all[@]}" "${cx[@]}" $q >/dev/null || { echo "the queue on a Codex tier does not render ($q)" >&2; exit 1; }
+    done
     refused "standing sessions are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
     "${all[@]}" "${cx[@]}" --set-json 'egress.model.trials.models=["work-codex"]' >/dev/null || { echo "the trials' models do not take a Codex tier" >&2; exit 1; }
     refused 'permissionModeFor names "nope", which is no tier' --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"nope":"bypassPermissions"}}]'
@@ -1817,6 +1836,11 @@ if command -v helm >/dev/null; then
         { echo "session-tier is not told sessions.coldExclude, or an empty one" >&2; exit 1; }
     ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=["a/b"]' >/dev/null 2>&1 ||
         { echo "a sessions.coldExclude that is a path, not a name, was taken" >&2; exit 1; }
+    # Nor a name that holds a harness's conversations (ADR 0148).
+    for n in projects .claude codex .codex sessions archived_sessions; do
+        ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json "sessions.coldExclude=[\"node_modules\",\"$n\"]" >/dev/null 2>&1 ||
+            { echo "a sessions.coldExclude that names $n, which holds a harness's conversations, was taken" >&2; exit 1; }
+    done
     # Copies one at a time, each restic with few connections to the store;
     # the nightly backup's restic too.
     grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grepq 'value: "1"' &&

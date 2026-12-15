@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/harness"
 )
 
 // Where a task's history is kept on its sessions' volume (ADR
@@ -58,10 +61,21 @@ func writeHandovers(dir string, t runner.Task) error {
 	return nil
 }
 
+// codexDir is the Codex home on a session's volume (the runner's Job gives
+// CODEX_HOME there, ADR 0148, decision 5).
+const codexDir = "codex"
+
 // transcriptOf is a session's conversation on the volume, relative to dir,
-// or "" when it is not there.
+// or "" when it is not there: the first harness's transcript under
+// projects/, named by the session's id; else, for a session on Codex, the
+// file of the conversation its mark on the volume names (a volume that
+// passed from a Codex session holds it), in Codex's conversations or the
+// ones it moved aside.
 func transcriptOf(dir, session string) string {
 	found, _ := filepath.Glob(filepath.Join(dir, "projects", "*", session+".jsonl"))
+	if len(found) == 0 {
+		found = codexTranscript(filepath.Join(dir, codexDir), session)
+	}
 	if len(found) == 0 {
 		return ""
 	}
@@ -71,6 +85,32 @@ func transcriptOf(dir, session string) string {
 	}
 	return rel
 }
+
+// codexTranscript is the file of the conversation a session's mark under
+// home names, if the mark and the file are there: the newest of its files,
+// plain or compressed, as Codex itself takes the newest.
+func codexTranscript(home, session string) []string {
+	id := harness.CodexMarks(home)[session]
+	if !codexID.MatchString(id) {
+		return nil
+	}
+	var found []string
+	for _, sub := range []string{"sessions", "archived_sessions"} {
+		for _, ext := range []string{".jsonl", ".jsonl.zst"} {
+			f, _ := filepath.Glob(filepath.Join(home, sub, "*", "*", "*", "rollout-*-"+id+ext))
+			found = append(found, f...)
+		}
+		if len(found) > 0 {
+			sort.Strings(found)
+			return []string{found[len(found)-1]}
+		}
+	}
+	return nil
+}
+
+// codexID is a conversation's id as Codex makes it (a UUID): nothing a
+// glob would read otherwise.
+var codexID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // historyWords says where the task's sessions' transcripts, last turns
 // and hand-overs are on this volume, and how to search them: a session
@@ -106,8 +146,17 @@ func historyWords(dir string, t runner.Task, self string) string {
 	if len(lines) == 0 {
 		return ""
 	}
+	// Codex's conversations, beside the first harness's, where the volume
+	// holds them.
+	where := []string{"/session/projects/*/*.jsonl"}
+	for _, sub := range []string{"sessions", "archived_sessions"} {
+		if exists(filepath.Join(dir, codexDir, sub)) {
+			where = append(where, "/session/"+codexDir+"/"+sub+"/*/*/*/*.jsonl")
+		}
+	}
+	search := "`grep -l 'WORDS' " + strings.Join(where, " ") + "`"
 	return fmt.Sprintf("The history of task %s on this volume:\n%s\n"+
-		"Search it before you answer from memory: `grep -l 'WORDS' /session/projects/*/*.jsonl` finds the conversations that mention something, "+
+		"Search it before you answer from memory: %s finds the conversations that mention something, "+
 		"and `grep -n 'WORDS' FILE | cut -c1-400` shows where (each line is one JSON record of the conversation); the hand-overs are plain text. "+
-		"`dispatcher task show %s` gives the task's record, with every hand-over and follow-up.\n", t.ID, strings.Join(lines, "\n"), t.ID)
+		"`dispatcher task show %s` gives the task's record, with every hand-over and follow-up.\n", t.ID, strings.Join(lines, "\n"), search, t.ID)
 }

@@ -475,6 +475,22 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	if err := seam.Refused(seam.Kind(p.HarnessName), seam.TaskSession); err != nil {
 		return p, err
 	}
+	// One that takes the task over from a session before (whose volume it
+	// may have) on another harness is a move across harnesses, refused
+	// while the list has that row on either (C1): its tier may have
+	// changed harness since the one before started.
+	if n := len(t.Sessions); n > 0 {
+		before, ok, err := r.Records.Session(ctx, t.Sessions[n-1])
+		if err != nil {
+			return p, err
+		}
+		was := seam.Kind(cmp.Or(before.Profile.HarnessName, string(seam.Claude)))
+		if now := seam.Kind(cmp.Or(p.HarnessName, string(seam.Claude))); ok && was != now {
+			if err := cmp.Or(seam.Refused(now, seam.Across), seam.Refused(was, seam.Across)); err != nil {
+				return p, fmt.Errorf("task %s's session %s ran on %s, and the next would on %s: %w", t.ID, before.ID, was, now, err)
+			}
+		}
+	}
 	// The mode its entry's pods would run Codex in (decision 9), refused at
 	// its making with the reason, rather than in each pod it would start
 	// (the pod holds it too). A template that does not say its entry's
