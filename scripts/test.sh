@@ -3123,8 +3123,13 @@ seen="$(ch AGENT_EFFECTIVE_MODE=bypassPermissions CMEM_ROUTINE_TOOLS=all BASH_EN
 sets="$(grep -rnE 'BASH_ENV|LD_PRELOAD|LD_AUDIT' deploy/agent charts/carman cmd internal --include='*' 2>/dev/null | grep -v -e '_test\.go:' -e '^deploy/agent/child-harness:[0-9]*:    unset BASH_ENV ENV LD_PRELOAD LD_AUDIT$' -e '^internal/harness/codexexec.go:[0-9]*:var codexNotPassed = \[\]string{"BASH_ENV", "ENV", "LD_PRELOAD", "LD_AUDIT"}$' || true)"
 # A job's own start of a Codex (cmem routine, cmem turn) and a session's
 # (the supervisor) take their environment through the one function that
-# leaves them out.
-[ "$(grep -c 'harness.CodexEnviron(os.Environ())' internal/cli/routine.go internal/cli/turn.go internal/dispatch/lifecycle/supervisor/codex.go | tr '\n' ' ')" = "internal/cli/routine.go:1 internal/cli/turn.go:1 internal/dispatch/lifecycle/supervisor/codex.go:1 " ] && ! grep -rn 'harness.CodexEnv\.\.\.' cmd internal >/dev/null ||
+# leaves them out; the start at a person's terminal (slice C3), a script a
+# tmux window runs, which cannot be given an environment whole, unsets what
+# that function leaves out (harness.CodexNotPassed) before it exports the
+# rest (TestM8TheCodexTerminalsScript tries its script).
+[ "$(grep -c 'harness.CodexEnviron(os.Environ())' internal/cli/routine.go internal/cli/turn.go internal/dispatch/lifecycle/supervisor/codex.go | tr '\n' ' ')" = "internal/cli/routine.go:1 internal/cli/turn.go:1 internal/dispatch/lifecycle/supervisor/codex.go:1 " ] &&
+    [ "$(grep -rln 'harness.CodexEnv\.\.\.' cmd internal | tr '\n' ' ')" = "internal/dispatch/lifecycle/supervisor/interactive.go " ] &&
+    grep -qF 'range harness.CodexNotPassed()' internal/dispatch/lifecycle/supervisor/interactive.go ||
     { echo "a start of a Codex of the platform's own does not take its environment through harness.CodexEnviron, which leaves out what the hooks' shell reads first" >&2; rm -rf "$child"; exit 1; }
 [ -z "$sets" ] || { echo "something of the platform's names what a hook's shell reads first, which would silence Codex's managed hook where it is set for a Codex (ADR 0148, decision 9): $sets" >&2; rm -rf "$child"; exit 1; }
 grep -q '^project_doc_fallback_filenames = \["CLAUDE.md"\]' "$child/home/.codex/config.toml" || { echo "child-harness on a Codex tier: Codex's home not laid out: $(cat "$child/home/.codex/config.toml")" >&2; rm -rf "$child"; exit 1; }
