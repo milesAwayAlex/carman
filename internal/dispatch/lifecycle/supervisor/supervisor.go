@@ -540,7 +540,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return nil
 		}
 		_ = s.D.Present(ctx, message.Idle)
-		if _, err := s.turn(ctx, s.prompt(false, late), answerable(late, s.Session)); err != nil {
+		if _, err := s.turn(ctx, s.prompt(!s.begun(), late), answerable(late, s.Session)); err != nil {
 			if why := s.endedWhy(); why != "" {
 				s.end(ctx, "the session has ended: "+why)
 				return nil
@@ -635,7 +635,7 @@ func (s *Supervisor) idle(ctx context.Context) error {
 			continue
 		}
 		held = false
-		if _, err := s.turn(ctx, s.prompt(false, msgs), answerable(msgs, s.Session)); err != nil {
+		if _, err := s.turn(ctx, s.prompt(!s.begun(), msgs), answerable(msgs, s.Session)); err != nil {
 			return err
 		}
 		deadline = s.now().Add(s.grace())

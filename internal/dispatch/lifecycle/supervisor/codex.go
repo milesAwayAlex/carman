@@ -26,6 +26,9 @@ import (
 // the plan's usage limit (held until the reset the standing names), or
 // cut by an error of the model's API (woken again as any failed turn).
 
+// CodexBypassFlag is the flag of the mode a session's Codex runs in.
+const CodexBypassFlag = "--dangerously-bypass-approvals-and-sandbox"
+
 // codexHome is the session's CODEX_HOME: on its volume (the runner's Job
 // says it), else the volume's codex directory.
 func (e *Exec) codexHome() string {
@@ -51,8 +54,12 @@ func (e *Exec) codexVersion(ctx context.Context) (string, error) {
 
 // codexTurn runs one turn of Codex (harness.CodexExec, the seam's
 // headless turn), in a process group of its own, its stream kept as the
-// first harness's is and read as it comes, so that the conversation's id
-// is told (t.Learned) as soon as Codex names it.
+// first harness's is and read as it comes. A first turn's conversation is
+// told (t.Learned) as soon as Codex names it and its file is there: Codex
+// names it before it writes the file (at the turn's first record), and an
+// id with no file is no conversation a later turn can go on in, so a pod
+// or a Codex that ends between the two leaves the next turn a first one. A
+// resumed turn that Codex begins in another conversation is stopped.
 func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	if t.Mode != harness.Bypass {
 		return TurnResult{}, fmt.Errorf("harness codex: a session's turn in %q is not built; it runs in bypass only", t.Mode)
@@ -98,24 +105,49 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	c.Stdin = strings.NewReader(t.Prompt)
 	pr, pw := io.Pipe()
 	c.Stdout, c.Stderr = io.MultiWriter(out, pw), errs
+	run, stop := context.WithCancel(ctx)
+	defer stop()
 	read := make(chan struct{})
+	var named, other string // the id the stream named; another than the one resumed
+	told := false
+	tell := func() {
+		if told || named == "" || t.Conversation != "" {
+			return
+		}
+		if f, err := harness.FindCodexConversation(home, named); err == nil && f.File != "" {
+			told = true
+			if t.Learned != nil {
+				t.Learned(named)
+			}
+		}
+	}
 	go func() {
 		defer close(read)
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 1<<20), 64<<20)
 		for sc.Scan() {
-			if id := harness.CodexThreadStarted(sc.Bytes()); id != "" {
-				if t.Learned != nil && id != t.Conversation {
-					t.Learned(id)
+			if named == "" {
+				named = harness.CodexThreadStarted(sc.Bytes())
+				if named != "" && t.Conversation != "" && named != t.Conversation {
+					other = named
+					stop()
+					break
 				}
+			}
+			tell()
+			if told {
 				break
 			}
 		}
 		_, _ = io.Copy(io.Discard, pr)
 	}()
-	err = runGroup(ctx, c, t.Started)
+	err = runGroup(run, c, t.Started)
 	_ = pw.Close()
 	<-read
+	tell()
+	if other != "" {
+		return TurnResult{Failed: true, Result: fmt.Sprintf("(The turn failed: Codex went on in conversation %s, not the session's %s, and was stopped; ADR 0148, decision 8)", other, t.Conversation)}, nil
+	}
 	if err != nil && c.Process == nil {
 		return TurnResult{}, err
 	}
@@ -140,10 +172,12 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		if f, err := harness.FindCodexConversation(home, id); err == nil && f.File != "" {
 			end, ferr = harness.CodexLastEnd(f.File)
 		}
+		// The reset Codex's words give (said in UTC) is the backend's for
+		// this refusal; the standing's is taken where they give none.
 		limited, resets := said.Limit, said.Reset
 		if ferr == nil && end.Code != "" {
 			limited = end.Limited()
-			if !end.Resets.IsZero() {
+			if resets.IsZero() {
 				resets = end.Resets
 			}
 		}
@@ -158,7 +192,7 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		if ferr == nil && end.Code != "" {
 			why += " (" + end.Code + ")"
 		}
-		res.Result = strings.TrimSpace(res.Result + "\n\n(The turn failed: " + why + ")")
+		res.Result = strings.TrimSpace("(The turn failed: " + why + ")\n\n" + res.Result)
 	case err != nil:
 		res.Failed = true
 		if res.Result == "" {
@@ -166,7 +200,7 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		}
 	case said.Completed == 0:
 		res.Failed = true
-		res.Result = strings.TrimSpace(res.Result + "\n\n(The turn ended without Codex saying it completed: " + strings.TrimSpace(tail(errs.Name(), 3)) + ")")
+		res.Result = strings.TrimSpace("(The turn ended without Codex saying it completed: " + strings.TrimSpace(tail(errs.Name(), 3)) + ")\n\n" + res.Result)
 	}
 	return res, nil
 }
@@ -264,8 +298,12 @@ func (s *Supervisor) recoverConversation(ctx context.Context) {
 	home := s.codexHome()
 	ms := marks(home)
 	if id := ms[s.Session]; id != "" {
-		s.learnConversation(ctx, id, "found again by its mark under "+home)
-		return
+		if f, err := harness.FindCodexConversation(home, id); err == nil && f.File != "" {
+			s.learnConversation(ctx, id, "found again by its mark under "+home)
+			return
+		}
+		// A mark with no conversation file: no conversation began.
+		s.logf("the session's mark under %s names %s, which has no conversation file: not taken", home, id)
 	}
 	others := map[string]bool{}
 	for sess, id := range ms {

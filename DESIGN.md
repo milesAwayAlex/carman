@@ -873,7 +873,8 @@ or auto with the session's tier released; under a deny rule, restricted,
 in auto not released or a mode that asks a person, the pod runs no turn
 and says why). Codex chooses its conversation's id and names it in the
 stream's first event: the supervisor reads the stream as it comes and
-reports the id at once, and the session's record keeps it
+reports the id as soon as its file is there (Codex names it a moment
+before it writes it), and the session's record keeps it
 (`conversation`, `lifecycle.session.conversation`), once and never
 another; each later pod is given it and resumes it. Whether a turn
 resumes is whether the record has that id, not whether a file exists. A

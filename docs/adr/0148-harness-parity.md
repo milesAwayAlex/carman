@@ -582,24 +582,34 @@ What it found and settled on the way:
   through an archive and a hand-over). A Codex the session's commands
   start keeps its conversations there too, and a volume that passed to
   the session that took a task over holds the conversation of the
-  session before it. So the id, as Codex names it, is first marked on
-  the volume (`CODEX_HOME/carman-session-SESSION`, written at once) and
+  session before it. Codex names the id (`thread.started`) before it
+  writes the file, which it does at the turn's first record, after the
+  hooks: an id with no file is no conversation a turn can go on in. So
+  the id, once Codex has named it and its file is there, is first marked
+  on the volume (`CODEX_HOME/carman-session-SESSION`, written at once) and
   then reported, queued ahead of the turn's end; a pod whose record keeps
-  none reads its session's mark, and failing that takes the conversation
+  none reads its session's mark (where its file is there), and failing
+  that takes the conversation
   that began first, by its first line, of those `codex exec` began (not a
   subagent's), that no other session's mark names and that began after
   the hand-over this session took its task with. A conversation kept on
   record and gone from the volume (a volume lost) is not gone on in: the
   turn fails at once and says so, and the task escalates after its tries
-  (a session has one conversation; a person decides).
+  (a session has one conversation; a person decides). A resumed turn
+  whose stream names another conversation is stopped and fails, saying
+  so. A session's turn is given the task's brief while its conversation
+  has not begun, in any pod.
 - **How a turn failed is not in the stream.** `turn.failed` carries the
   error's words only; Codex's code is in the conversation's file, in the
   turn's `task_complete` (`codex_error_info`): `usage_limit_exceeded` for
   the plan's `usage_limit_reached`, `other` for a stream cut, and so on,
   beside the standing Codex read last (`token_count`'s `rate_limits`),
-  whose window at 100% gives the reset. The supervisor reads both there;
+  whose window at 100% gives a reset. The supervisor reads both there;
   where the file says no code it reads Codex's words (B4's
-  `CodexLimit`), and the words' reset where the standing named none.
+  `CodexLimit`). The reset is the words' (the backend's for this
+  refusal, said in UTC since Codex is started so), else the standing's;
+  no wake is held more than eight days (`LimitHeldAtMost`). A failed
+  turn's reason on record is Codex's words and code, before any answer.
   Codex's `usage_limit_exceeded` also stands for a quota spent and a plan
   with no usage, which name no window: a turn refused by that code with
   no reset said waits an hour before each wake (`LimitUnsaid`), not the
@@ -612,13 +622,29 @@ What it found and settled on the way:
   (C2). The cut is on record (`"cut": true` on the turn's
   `lifecycle.session.idle`); a refusal for the plan's limit is on the
   session's record (`turn_limited`, `turn_resets`), which every other
-  failure clears, and holds the wake until the reset. An answer such a turn
+  failure clears, and holds the wake until the reset. A session's mode
+  (decision 9) is reckoned at its making too, from its entry's job
+  template, so that one its entry's pods may not run is refused with
+  the reason before any pod (the pod holds it again); the flag Codex is
+  started with is on the pod's report. That bypass came by the release
+  of the session's tier is not on record yet. An answer such a turn
   gives a message is its words, which the message layer reads as a limit
   with no reset it can parse (ADR 0067's hour).
 - **The list.** A task's session stays on decision 1's list until B3b,
   which gives what a session needs across a suspension. B3a's check tries
   it before then with `harness.trying: [task-session]` in its
   `TRIAL_VALUES`, a trial's release only (after the list's table).
+- **Left to B3b** (found in B3a's review): a follow-up to a session whose
+  archive was forgotten resumes it on an empty volume, and the
+  conversation on record is not there; the dispatcher, which knows when
+  it resumes a session from `forgotten`, should clear `conversation` in
+  that change of the record (the one case where a second conversation is
+  designed). Until then such a follow-up fails at once, saying so. And
+  the meter of slice A5 tells a session's main conversation by Codex's
+  `Session-Id` equal to the dispatcher's session, which on Codex it never
+  is, so a Codex session's `last_request` and prompt size do not move:
+  the conversation on the session's record is what the meter should
+  compare (whichever of A5 and B3b comes last).
 - **Not built here:** a nested Codex's commands still speak as the
   parent (decision 7): the learned id is now on the session's record,
   which is where they could be told apart, and nothing tells them apart

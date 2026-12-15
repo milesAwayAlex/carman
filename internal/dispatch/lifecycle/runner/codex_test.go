@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/kube"
+	seam "carman/internal/harness"
 )
 
 // M8: the id Codex chose for a session's conversation (ADR 0148,
@@ -135,7 +136,8 @@ func TestM8ACodexSessionsHomeIsOnItsVolume(t *testing.T) {
 
 // M8: a turn on Codex refused for the plan's limit by its code with no
 // reset said waits an hour (LimitUnsaid) before each wake, not the
-// retries' minutes; and a later failure of another kind (its pod failed)
+// retries' minutes, and one said too far off no longer than
+// LimitHeldAtMost; and a later failure of another kind (its pod failed)
 // takes the limit's mark off, so that it is woken as any failed turn.
 func TestM8ALimitWithNoResetSaidWaitsAndAnotherFailureIsNoLimit(t *testing.T) {
 	h := newReviving(t)
@@ -155,6 +157,24 @@ func TestM8ALimitWithNoResetSaidWaitsAndAnotherFailureIsNoLimit(t *testing.T) {
 		t.Fatalf("not woken an hour after: %v", h.told)
 	}
 
+	// A reset said further off than any window holds no longer than
+	// LimitHeldAtMost.
+	h = newReviving(t)
+	sid = h.task("far").Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Limited: true, Resets: h.now.Add(30 * 24 * time.Hour), Reason: "limited"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	h.revive(t, LimitHeldAtMost-time.Hour)
+	if len(h.told) != 0 {
+		t.Fatalf("woken before the most a limit is held: %v", h.told)
+	}
+	h.revive(t, 2*time.Hour)
+	if len(h.told) != 1 {
+		t.Fatalf("held past the most a limit is held: %v %v", h.told, h.escalated)
+	}
+
 	h = newReviving(t)
 	sid = h.task("another").Sessions[0]
 	h.pod("p1", sid)
@@ -164,5 +184,39 @@ func TestM8ALimitWithNoResetSaidWaitsAndAnotherFailureIsNoLimit(t *testing.T) {
 	h.report(t, "p1", Report{Session: sid, Kind: KindFailed, Reason: "the harness did not start"})
 	if s, _, _ := h.records.Session(ctx, sid); s.TurnLimited || !s.TurnResets.IsZero() || !strings.Contains(s.TurnError, "its pod failed") {
 		t.Fatalf("another failure kept the limit's mark: %v %v %q", s.TurnLimited, s.TurnResets, s.TurnError)
+	}
+}
+
+// M8: a task's session on a Codex tier whose entry's pods may not run
+// Codex (decision 9: auto not releasing the tier, a deny rule) is refused
+// at its making with the reason, before any pod; one in bypass is made (a
+// trial trying the kind of start the list still refuses, B3b).
+func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
+	t.Setenv(seam.TryingEnv, string(seam.TaskSession))
+	ctx := context.Background()
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, ""},
+		{map[string]string{"AGENT_EFFECTIVE_MODE": "auto", "AGENT_MODE_RELEASED": "work-codex"}, ""},
+		{map[string]string{"AGENT_EFFECTIVE_MODE": "auto"}, "auto mode"},
+		{map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions", "AGENT_DENIED_TOOLS": "WebFetch"}, "deny rule"},
+		{map[string]string{}, ""}, // not said: left to the pod
+	} {
+		h := newHarness(t)
+		ct := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+		env := append(asList(ct["env"]), map[string]any{"name": "AGENT_TIERS", "value": `{"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`})
+		for k, v := range c.env {
+			env = append(env, map[string]any{"name": k, "value": v})
+		}
+		ct["env"] = env
+		p, err := h.runner.freeze(ctx, "agent-builder", Task{TierAsked: "work-codex", Model: "gpt-6.3-astra"})
+		switch {
+		case c.want == "" && (err != nil || p.HarnessName != "codex"):
+			t.Errorf("%v: %+v %v", c.env, p, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%v: %v, want refused for %s", c.env, err, c.want)
+		}
 	}
 }

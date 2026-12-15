@@ -265,11 +265,21 @@ exit "${FAKE_EXIT:-0}"
 	t.Setenv("CODEX_HOME", home)
 	e := &Exec{AgentEnv: env, Dir: dir, Kind: harness.Codex}
 
+	// Codex names the conversation and ends before it writes its file:
+	// nothing is told, and the next turn is a first one again.
 	t.Setenv("FAKE_STREAM", data("codex-session-exec-start.jsonl"))
+	t.Setenv("FAKE_EXIT", "1")
+	var told []string
+	res, err := e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Prompt: "Build it.", Cwd: work,
+		Learned: func(id string) { told = append(told, id) }})
+	if err != nil || !res.Failed || len(told) != 0 {
+		t.Fatalf("a first turn that ended before its file: %+v %v, told %q", res, err, told)
+	}
+	t.Setenv("FAKE_EXIT", "0")
+
 	t.Setenv("FAKE_ROLLOUT", data("codex-session-rollout-two-turns.jsonl"))
 	t.Setenv("FAKE_ID", conv)
-	var told []string
-	res, err := e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Model: "gpt-5.6-luna", Effort: "low",
+	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Model: "gpt-5.6-luna", Effort: "low",
 		Prompt: "Build it.", Cwd: work, Name: "t1", Learned: func(id string) { told = append(told, id) }})
 	if err != nil || res.Failed || !strings.HasPrefix(res.Result, "result 1: ") {
 		t.Fatalf("a first turn: %+v %v", res, err)
@@ -312,15 +322,38 @@ exit "${FAKE_EXIT:-0}"
 		t.Fatalf("a conversation gone: %+v %v (Codex started: %v)", res, err, serr == nil)
 	}
 
+	// Refused for the plan's limit, by its code in the file: the reset
+	// Codex's words give (in UTC, as it is started), else the standing's.
 	limitID := "01a2784b-e82c-77b2-b61c-19251893c950"
 	t.Setenv("FAKE_STREAM", data("codex-session-exec-limit.jsonl"))
 	t.Setenv("FAKE_ROLLOUT", data("codex-session-rollout-limit.jsonl"))
 	t.Setenv("FAKE_ID", limitID)
 	t.Setenv("FAKE_EXIT", "1")
 	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Prompt: "Go.", Cwd: work, Learned: func(string) {}})
-	if err != nil || !res.Failed || !res.Limited || res.Cut || !res.Resets.Equal(time.Unix(1797318170, 0)) || !strings.Contains(res.Result, harness.CodexLimitCode) {
+	if err != nil || !res.Failed || !res.Limited || res.Cut || !res.Resets.Equal(time.Date(2026, 12, 15, 0, 2, 0, 0, time.UTC)) ||
+		!strings.HasPrefix(res.Result, "(The turn failed: ") || !strings.Contains(res.Result, harness.CodexLimitCode) {
 		t.Fatalf("refused for the plan's limit: %+v %v", res, err)
 	}
+	b, _ := os.ReadFile(data("codex-session-exec-limit.jsonl"))
+	timeless := filepath.Join(dir, "limit-timeless.jsonl")
+	os.WriteFile(timeless, []byte(strings.ReplaceAll(string(b), " or try again at Dec 15th, 2026 12:02 AM", "")), 0o640)
+	t.Setenv("FAKE_STREAM", timeless)
+	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Prompt: "Go.", Cwd: work, Learned: func(string) {}})
+	if err != nil || !res.Limited || !res.Resets.Equal(time.Unix(1797318170, 0)) {
+		t.Fatalf("refused for the plan's limit, its words naming no time: %+v %v", res, err)
+	}
+	t.Setenv("FAKE_STREAM", data("codex-session-exec-limit.jsonl"))
+
+	// A resumed turn that Codex begins in another conversation is stopped
+	// and fails, saying so; nothing is told.
+	t.Setenv("FAKE_STREAM", data("codex-session-exec-start.jsonl"))
+	told = nil
+	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Conversation: limitID, Prompt: "And?", Cwd: work,
+		Learned: func(id string) { told = append(told, id) }})
+	if err != nil || !res.Failed || res.Cut || len(told) != 0 || !strings.Contains(res.Result, "went on in conversation "+conv+", not the session's "+limitID) {
+		t.Fatalf("another conversation: %+v %v, told %q", res, err, told)
+	}
+	t.Setenv("FAKE_STREAM", data("codex-session-exec-limit.jsonl"))
 
 	// Refused for the limit with no conversation file to say its code: by
 	// Codex's words (B4's reading), its reset as they say it.
@@ -358,9 +391,24 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 		t.Fatalf("the mark: %q", got)
 	}
 
-	// A new pod, the record keeping nothing: its mark.
+	// A new pod, the record keeping nothing, its mark naming a
+	// conversation with no file (Codex ended before it wrote it): not
+	// taken; the turn is a first one, with the task's brief.
 	dir := s.Dir
 	s, d, h := newCodexSupervisor(t, runner.Woken)
+	s.Dir = dir
+	d.send(message.Message{ID: "m1", From: "owner", Body: "there?"})
+	wait(t, run(t, s), 5*time.Second)
+	if turns := h.all(); len(turns) != 1 || turns[0].Conversation != "" || turns[0].Resume || !strings.Contains(turns[0].Prompt, "Change the thing.") {
+		t.Fatalf("a mark with no file: %+v", turns)
+	}
+
+	// With its file: by its mark.
+	b, _ := os.ReadFile(filepath.Join("..", "..", "..", "harness", "testdata", "codex-session-rollout-two-turns.jsonl"))
+	p := filepath.Join(dir, "codex", "sessions", "2026", "12", "14", "rollout-2026-12-14T23-06-29-"+conv+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o750)
+	os.WriteFile(p, b, 0o640)
+	s, d, h = newCodexSupervisor(t, runner.Woken)
 	s.Dir = dir
 	d.send(message.Message{ID: "m1", From: "owner", Body: "there?"})
 	wait(t, run(t, s), 5*time.Second)
@@ -373,10 +421,6 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 	s.Session = "0123abcd-0000-4000-8000-000000000002"
 	d.reply.Session = s.Session
 	s.Dir = dir
-	b, _ := os.ReadFile(filepath.Join("..", "..", "..", "harness", "testdata", "codex-session-rollout-two-turns.jsonl"))
-	p := filepath.Join(dir, "codex", "sessions", "2026", "12", "14", "rollout-2026-12-14T23-06-29-"+conv+".jsonl")
-	os.MkdirAll(filepath.Dir(p), 0o750)
-	os.WriteFile(p, b, 0o640)
 	h.name = "01a27900-0000-7000-8000-000000000002"
 	wait(t, run(t, s), 5*time.Second)
 	turns := h.all()

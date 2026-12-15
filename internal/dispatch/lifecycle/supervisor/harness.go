@@ -61,14 +61,15 @@ func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 	}
 	missing := notInstalled(said.String())
 	if e.Kind == harness.Codex {
-		// A session on Codex (ADR 0148, decision 8): its version; the first
-		// harness's flags are not its, and its mode is the supervisor's
-		// (harness.SessionMode).
+		// A session on Codex (ADR 0148, decision 8): its version, and the
+		// flag of the one mode it is started in (decision 9: the mode it
+		// ran in is on its record; a pod whose entry's mode refuses it runs
+		// no turn, harness.SessionMode).
 		version, err := e.codexVersion(ctx)
 		if err != nil {
 			return SetUp{}, err
 		}
-		return SetUp{Version: version, MCP: mcpServers(os.Getenv("CMEM_ROUTINE_MCP_CONFIG")), Missing: missing}, nil
+		return SetUp{Version: version, Flags: []string{CodexBypassFlag}, MCP: mcpServers(os.Getenv("CMEM_ROUTINE_MCP_CONFIG")), Missing: missing}, nil
 	}
 	out, err := e.shell(ctx, "claude --version").Output()
 	if err != nil {
