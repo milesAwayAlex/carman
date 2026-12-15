@@ -604,7 +604,7 @@ if [ "$HARNESS" = codex ]; then
     [ -n "$conversation" ] && [ "$conversation" != "$session" ] || die "no conversation of Codex's own kept on the record of $session: $learned"
     step "Codex began the conversation $conversation at the line he typed, kept on the session's record"
 fi
-closed="$(now)"
+closed="$(now)" turns="$(count lifecycle.session.turn "$session")"
 leave a
 left="$(await 180 lifecycle.session.left "$session")"
 hot="$(await 180 lifecycle.session.hot "$session")"
@@ -615,14 +615,16 @@ gone "$session" || die "the session is hot and its pod still runs"
 step "he left at $closed; the pod recorded it at $(at "$left"), and ended ${waited}s after he left (the attended grace)"
 
 # 3. The timed message wakes it headless; a child of its own.
-await 180 lifecycle.session.turn "$session" '"resume":true' >/dev/null
-made="$(await 180 lifecycle.task.created "\"parent\":\"$task\"")"
+# Its turn after he left (a wake pod sets up for two minutes or more on
+# Codex): resumed.
+after 300 lifecycle.session.turn "$session" "$turns" | grepq -F '"resume":true' || die "the timed wake's turn did not resume the conversation"
+made="$(await 300 lifecycle.task.created "\"parent\":\"$task\"")"
 self="$(awk '{print $4}' <<<"$made")"
 shown="$(owner task show "$self" --json)"
 budget="$(json 'j.get("budget", 0)' <<<"$shown")" agent="$(json 'j["agent"]' <<<"$shown")"
 [ "$budget" = 20000000 ] && [ "$agent" = aide ] || die "the child of its own: agent $agent, budget $budget (the message budget is 20000000)"
 step "the timed message woke it headless; the turn made the child $self as itself, given the message budget ($budget)"
-cs="$(await 180 lifecycle.session.started "$self")"
+cs="$(await 300 lifecycle.session.started "$self")"
 csession="$(awk '{print $4}' <<<"$cs")"
 await 120 task.submitted "$csession" '"pool":"sessions"' >/dev/null
 await 300 lifecycle.task.finished "$self" 'SELF-CHILD-DONE' >/dev/null
