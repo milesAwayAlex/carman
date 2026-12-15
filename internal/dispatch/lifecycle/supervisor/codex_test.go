@@ -324,3 +324,46 @@ exit "${FAKE_EXIT:-0}"
 		t.Fatal("a turn in auto ran")
 	}
 }
+
+// M8: the id learned is marked on the volume beside Codex's home at once,
+// and a later pod whose record keeps none reads its own mark first; a
+// volume that passed from the session before (a hand-over) holds that
+// session's conversation under its mark, which the new session does not
+// take for its own: it begins its own.
+func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
+	s, _, _ := newCodexSupervisor(t, runner.Start)
+	t.Setenv("CODEX_HOME", "")
+	wait(t, run(t, s), 5*time.Second)
+	if got := marks(filepath.Join(s.Dir, "codex"))[sid]; got != conv {
+		t.Fatalf("the mark: %q", got)
+	}
+
+	// A new pod, the record keeping nothing: its mark.
+	dir := s.Dir
+	s, d, h := newCodexSupervisor(t, runner.Woken)
+	s.Dir = dir
+	d.send(message.Message{ID: "m1", From: "owner", Body: "there?"})
+	wait(t, run(t, s), 5*time.Second)
+	if turns := h.all(); len(turns) != 1 || turns[0].Conversation != conv {
+		t.Fatalf("by its mark: %+v", turns)
+	}
+
+	// The session that took the task over, on the passed volume.
+	s, d, h = newCodexSupervisor(t, runner.Start)
+	s.Session = "0123abcd-0000-4000-8000-000000000002"
+	d.reply.Session = s.Session
+	s.Dir = dir
+	b, _ := os.ReadFile(filepath.Join("..", "..", "..", "harness", "testdata", "codex-session-rollout-two-turns.jsonl"))
+	p := filepath.Join(dir, "codex", "sessions", "2026", "12", "14", "rollout-2026-12-14T23-06-29-"+conv+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o750)
+	os.WriteFile(p, b, 0o640)
+	h.name = "01a27900-0000-7000-8000-000000000002"
+	wait(t, run(t, s), 5*time.Second)
+	turns := h.all()
+	if len(turns) != 1 || turns[0].Conversation != "" || turns[0].Resume {
+		t.Fatalf("the next session took the conversation of the one before: %+v", turns)
+	}
+	if got := marks(filepath.Join(dir, "codex")); got[s.Session] != h.name || got[sid] != conv {
+		t.Fatalf("marks %v", got)
+	}
+}

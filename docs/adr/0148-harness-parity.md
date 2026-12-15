@@ -578,10 +578,15 @@ What it found and settled on the way:
   `session_meta` naming the id. `CODEX_HOME` of a task's session is on
   its volume (`/session/codex`, given by the runner's Job; B3b carries it
   through an archive and a hand-over). A Codex the session's commands
-  start keeps its conversations there too, so the id is found again as
-  the conversation that began first, by its first line; the window it
-  covers is a first turn's start to the report of the id, which is queued
-  as Codex names it, ahead of the turn's end.
+  start keeps its conversations there too, and a volume that passed to
+  the session that took a task over holds the conversation of the
+  session before it. So the id, as Codex names it, is first marked on
+  the volume (`CODEX_HOME/carman-session-SESSION`, written at once) and
+  then reported, queued ahead of the turn's end; a pod whose record keeps
+  none reads its session's mark, and failing that takes the conversation
+  that began first, by its first line, of those no other session's mark
+  names and that began after the hand-over this session took its task
+  with.
 - **How a turn failed is not in the stream.** `turn.failed` carries the
   error's words only; Codex's code is in the conversation's file, in the
   turn's `task_complete` (`codex_error_info`): `usage_limit_exceeded` for

@@ -144,7 +144,7 @@ func lay(t *testing.T, home, day, name, from string) string {
 // began later; none where there is none.
 func TestM8CodexSessionIDRecovered(t *testing.T) {
 	home := t.TempDir()
-	if id, err := CodexRecover(home); err != nil || id != "" {
+	if id, err := CodexRecover(home, nil); err != nil || id != "" {
 		t.Fatalf("no conversation: %q %v", id, err)
 	}
 	session := lay(t, home, "2026/12/14", "rollout-2026-12-14T23-06-29-01a2784f-413c-7e72-8d58-2623d407f099.jsonl", "codex-session-rollout-two-turns.jsonl")
@@ -156,9 +156,14 @@ func TestM8CodexSessionIDRecovered(t *testing.T) {
 	os.WriteFile(filepath.Join(home, "sessions", "2026/12/14", "rollout-2026-12-14T23-02-43-01a2784b-ce02-7d92-8692-973430601d3f.jsonl"), []byte(later), 0o600)
 	// And a file that does not read.
 	os.WriteFile(filepath.Join(home, "sessions", "2026/12/14", "rollout-broken.jsonl"), []byte("{"), 0o600)
-	id, err := CodexRecover(home)
+	id, err := CodexRecover(home, nil)
 	if err != nil || id != "01a2784f-413c-7e72-8d58-2623d407f099" {
 		t.Fatalf("recovered %q %v", id, err)
+	}
+	// One that take refuses (another session's) is passed over.
+	other, err := CodexRecover(home, func(id string, _ time.Time) bool { return id != "01a2784f-413c-7e72-8d58-2623d407f099" })
+	if err != nil || other != "01a2784b-ce02-7d92-8692-973430601d3f" {
+		t.Fatalf("with the first refused: %q %v", other, err)
 	}
 	if got := CodexConversation(home, id); got != session {
 		t.Fatalf("its file: %q", got)
