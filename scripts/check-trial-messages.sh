@@ -76,7 +76,8 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": s
     session="$(sed -n 's/^codex-hook: session //p' <<<"$out" | head -1)"
     [ -n "$session" ] || fail_part "the pod did not say its session"
     # The dispatcher's records of it.
-    records="$(owner log --last 400 2>/dev/null | grep -F "$session" || true)"
+    log="$(owner log --last 400 2>&1)" || fail_part "the trial's dispatcher log could not be read: $(tail -3 <<<"$log")"
+    records="$(grep -F "$session" <<<"$log" || true)"
     for want in '"how":"tool"' '"how":"stop"'; do
         grep -F message.delivered <<<"$records" | grep -qF "$want" ||
             fail_part "the dispatcher has no delivery to session/$session with $want: $(grep -F message.delivered <<<"$records" | cut -c1-300)"
