@@ -555,7 +555,14 @@ sid_of() {  # NAME: the session's whole id, once it is idle and listening (on Co
     done
     short="$(grep -oE 'session/[0-9a-f-]+' <<<"$line" | head -1 | cut -d/ -f2)"
     [ -n "$short" ] || die "peers names no session desk/$1: $line"
-    in_pod "ls /tmp/agent-harness | grep -xE -- '$short[0-9a-f-]*' | head -1"
+    if [ "$HARNESS" = codex ]; then
+        # Codex's ids begin with their time, so two made in the same
+        # moments share the start peers gives: the pod's record of which
+        # conversation the name is in, which the session's hook writes.
+        in_pod 'cat "$HOME/.config/agent/codex-sessions/'"$1"'"'
+    else
+        in_pod "ls /tmp/agent-harness | grep -xE -- '$short[0-9a-f-]*' | head -1"
+    fi
 }
 in_pod 'agent-open told "$HOME/work" && agent-open closed "$HOME/work"' >/dev/null
 told="$(sid_of told)" closed="$(sid_of closed)"

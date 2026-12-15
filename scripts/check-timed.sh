@@ -94,7 +94,15 @@ await_peer "idle" "$quiet" 90 >/dev/null
 # harness the rest. Its commands, as it runs them.
 short="$(owner peers 2>/dev/null | grep -E '^desk/timer ' | grep -oE 'session/[0-9a-f-]+' | head -1 | cut -d/ -f2)"
 [ -n "$short" ] || die "peers names no session desk/timer: $(peer)"
-sid="$(in_pod "ls /tmp/agent-harness | grep -xE -- '$short[0-9a-f-]*' | head -1")"
+if [ "$HARNESS" = codex ]; then
+    # Codex's ids begin with their time, so two made in the same moments
+    # share the start peers gives: the pod's record of which conversation
+    # the name is in, which the session's hook writes.
+    sid="$(in_pod 'cat "$HOME/.config/agent/codex-sessions/timer"')"
+    [ "${sid#"$short"}" != "$sid" ] || die "the pod's record names session $sid for desk/timer, and peers $short"
+else
+    sid="$(in_pod "ls /tmp/agent-harness | grep -xE -- '$short[0-9a-f-]*' | head -1")"
+fi
 [ -n "$sid" ] || die "no id for the session desk/timer: $(peer)"
 as_session() { in_pod "DISPATCHER_SESSION=$sid dispatcher $1"; }
 

@@ -137,7 +137,15 @@ the watcher's log: $(in_pod 'tail -15 /tmp/agent-attend.log' 2>&1)"
 }
 # The session's id, and the ids of its listeners: the processes of the idle
 # waiter that have the session's harness above them.
-session() { in_pod 'ls /tmp/agent-harness | grep -v -e "^attend" -e "\." | head -1'; }
+session() {
+    if [ "$HARNESS" = codex ]; then
+        # The pod's record of which conversation the name is in, which the
+        # session's hook writes (the pod may run another session too).
+        in_pod 'cat "$HOME/.config/agent/codex-sessions/notes"'
+    else
+        in_pod 'ls /tmp/agent-harness | grep -v -e "^attend" -e "\." | head -1'
+    fi
+}
 listeners() {
     in_pod 'h="$(cut -d" " -f1 "/tmp/agent-harness/'"$1"'")"
 for p in $(pgrep -f "dispatcher hook claude-code --wait"); do
