@@ -235,6 +235,12 @@ type Runner struct {
 	Records Records
 	// Tiers gives the volume a wake mounts; nil: the session's record's.
 	Tiers Tiers
+	// ModelTiers are the installation's tiers of model and effort, as the
+	// dispatcher has them, and Refuses whether every account of a tier's
+	// provider refuses its model now: the fallback by rule (ADR 0148,
+	// decision 12, slice C8; fallback.go), off where Refuses is nil.
+	ModelTiers modeltier.Set
+	Refuses    func(ctx context.Context, tier string) (Refusal, bool)
 	// Kube is the dispatcher's client, Starter its starter (for an agent's
 	// job template).
 	Kube    *kube.Client
@@ -366,6 +372,9 @@ func (r *Runner) prepare(ctx context.Context, taskID string) (Session, Task, err
 		if err != nil {
 			return Session{}, t, err
 		}
+		// A first session of a tier whose provider refuses starts on its
+		// else (ADR 0148, decision 12).
+		t = r.startOnElse(ctx, class, t)
 		p, err := r.freeze(ctx, class, t)
 		if err != nil {
 			return Session{}, t, err

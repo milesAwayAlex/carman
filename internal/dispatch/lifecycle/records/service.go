@@ -332,7 +332,15 @@ type actor struct {
 	onBehalf   string
 	// budgetDefault: the dispatcher gave the task the default budget.
 	budgetDefault bool
+	// rule: the dispatcher acts by a tier's else (ADR 0148, decision 12,
+	// slice C8), the owner's word for that tier written in the
+	// installation's definition: it moves as he may, and its moves count
+	// toward the hand-overs' cap as a session's do.
+	rule bool
 }
+
+// ByRule is who a move or a start by a tier's else is recorded as made by.
+const ByRule = "dispatcher"
 
 func who(c message.Caller) string {
 	switch {

@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/meter"
+	"carman/internal/modeltier"
+)
+
+// rd is a reading of a model, refused until a time where until is not zero.
+func rd(model, limit string, until time.Time, source string) dispatch.Record {
+	data := fmt.Sprintf(`{"model":%q,"rate_limit_info":{"status":"allowed"}}`, model)
+	if !until.IsZero() {
+		data = fmt.Sprintf(`{"model":%q,"rate_limit_info":{"status":"rejected","rateLimitType":%q,"resetsAt":%d}}`, model, limit, until.Unix())
+	}
+	return dispatch.Record{Event: dispatch.Event{Source: source, Data: []byte(data)}}
+}
+
+// M8 (ADR 0148, decision 12, slice C8): an account refuses a model by its
+// latest reading of it, or by a refusal of a window every model shares that
+// no answer came after; a refusal past its time, or answered on extra
+// usage, refuses nothing.
+func TestM8AAnAccountRefusesAModelByItsReadings(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	later := now.Add(3 * time.Hour)
+	for _, c := range []struct {
+		name string
+		rs   []dispatch.Record
+		want bool
+	}{
+		{"nothing read", nil, false},
+		{"its own week", []dispatch.Record{rd("opus", "", time.Time{}, "usage"), rd("opus", "seven_day_opus", later, "usage")}, true},
+		{"its own week, then an answer of it", []dispatch.Record{rd("opus", "seven_day_opus", later, "usage"), rd("opus", "", time.Time{}, "usage")}, false},
+		{"another model's own week", []dispatch.Record{rd("haiku", "seven_day_haiku", later, "usage")}, false},
+		{"a shared window refused on another model", []dispatch.Record{rd("opus", "", time.Time{}, "usage"), rd("haiku", "five_hour", later, "usage")}, true},
+		{"a shared window refused, then another model answered", []dispatch.Record{rd("haiku", "five_hour", later, "usage"), rd("sonnet", "", time.Time{}, "usage")}, false},
+		{"a refusal past its time", []dispatch.Record{rd("opus", "seven_day_opus", now.Add(-time.Minute), "usage")}, false},
+		{"a dated name of the model", []dispatch.Record{rd("opus-20261201", "seven_day_opus", later, "usage")}, true},
+	} {
+		if until, _, got := refusedIn(c.rs, "opus", now); got != c.want || (got && !until.Equal(later)) {
+			t.Errorf("%s: refused %v until %v, want %v", c.name, got, until, c.want)
+		}
+	}
+}
+
+// M8 (slice C8): a tier of the first provider is refused while every
+// account the log knows refuses its model, until the earliest reset; one
+// account that answers, or has no reading, refuses nothing. A Codex tier
+// is refused by its plan's latest reading.
+func TestM8ATiersProviderRefusesOnEveryAccount(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	set := modeltier.Set{"work": {Model: "opus", Harness: "claude", Else: "work-codex"}, "work-codex": {Model: "gpt", Harness: "codex"}}
+	byAccount := map[string][]dispatch.Record{}
+	accounts := func(context.Context) (meter.Logged, error) {
+		l := meter.Logged{Accounts: map[string]meter.LoggedAccount{}}
+		for n := range byAccount {
+			if n != "" {
+				l.Accounts[n] = meter.LoggedAccount{}
+			}
+		}
+		return l, nil
+	}
+	readingsOn := func(_ context.Context, n string) ([]dispatch.Record, error) { return byAccount[n], nil }
+	var second []dispatch.Record
+	refuses := tierRefusal(set, firstRefusal(accounts, readingsOn, func() time.Time { return now }),
+		secondRefusal(func(context.Context) ([]dispatch.Record, error) { return second, nil }, func() time.Time { return now }))
+	ctx := context.Background()
+
+	byAccount[""] = []dispatch.Record{rd("opus", "seven_day_opus", now.Add(time.Hour), "usage")}
+	if x, ok := refuses(ctx, "work"); !ok || !x.Until.Equal(now.Add(time.Hour)) || !strings.Contains(x.Why, "refuses opus on every account (seven_day_opus until 2026-12-15 13:00 UTC)") {
+		t.Fatalf("one account refusing: %v %+v", ok, x)
+	}
+	byAccount = map[string][]dispatch.Record{
+		"first":  {rd("opus", "seven_day_opus", now.Add(2*time.Hour), "usage")},
+		"second": {rd("opus", "", time.Time{}, "usage")},
+	}
+	if _, ok := refuses(ctx, "work"); ok {
+		t.Fatal("refused while one account answers")
+	}
+	byAccount["second"] = nil
+	if _, ok := refuses(ctx, "work"); ok {
+		t.Fatal("refused while one account has no reading")
+	}
+	byAccount["second"] = []dispatch.Record{rd("haiku", "seven_day", now.Add(time.Hour), "usage")}
+	if x, ok := refuses(ctx, "work"); !ok || !x.Until.Equal(now.Add(time.Hour)) || !strings.Contains(x.Why, "account first: seven_day_opus until") || !strings.Contains(x.Why, "account second: seven_day until") {
+		t.Fatalf("every account refusing: %v %+v", ok, x)
+	}
+	if _, ok := refuses(ctx, "work-codex"); ok {
+		t.Fatal("Codex refused with no reading")
+	}
+	second = []dispatch.Record{{Event: dispatch.Event{Data: []byte(fmt.Sprintf(`{"provider":"codex","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":%d}}`, now.Add(time.Hour).Unix()))}}}
+	if x, ok := refuses(ctx, "work-codex"); !ok || !strings.Contains(x.Why, "Codex's plan refuses (five_hour)") {
+		t.Fatalf("Codex's plan refusing: %v %+v", ok, x)
+	}
+	if _, ok := refuses(ctx, "nope"); ok {
+		t.Fatal("no tier refused")
+	}
+}

@@ -1,0 +1,228 @@
+package runner
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
+)
+
+// The fallback by rule (ADR 0148, decision 12, slice C8). A tier may name
+// the tier that takes its work when its provider refuses (its else, in
+// the installation's definition: the owner's word for that tier, and
+// nothing else makes the rule send work anywhere). The runner moves a task
+// of such a tier whose session's last turn failed while every account of
+// its provider refuses its model past that session's next wake, or whose
+// turns were cut by errors of the model's API as often as Revive wakes a
+// failed turn again; and it starts a new task of that tier on the else
+// while the refusal lasts. Nothing moves where the else's provider refuses
+// too, or while one account of the provider answers. Each act is recorded
+// and the owner told in a line.
+
+// Refusal is what the rule reads of a tier's provider: every account its
+// work may go out on refuses the tier's model, until Until (the earliest
+// reset among them; zero where none said one), Why in words.
+type Refusal struct {
+	Until time.Time
+	Why   string
+}
+
+// fallbackRecords is what the rule asks of the records beyond Records:
+// the move it makes, and the first start on the else.
+type fallbackRecords interface {
+	MoveByRule(ctx context.Context, id, tier, why string) (Task, error)
+	StartOnElse(ctx context.Context, id, tier, why string) (Task, error)
+}
+
+// refusals reads each tier's provider once in a pass.
+type refusals struct {
+	r    *Runner
+	seen map[string]*Refusal
+}
+
+func (r *Runner) refusals() *refusals { return &refusals{r: r, seen: map[string]*Refusal{}} }
+
+// of is the refusal of a tier's provider, nil where one account answers or
+// nothing is known.
+func (f *refusals) of(ctx context.Context, tier string) *Refusal {
+	if x, ok := f.seen[tier]; ok {
+		return x
+	}
+	var out *Refusal
+	if ref, refused := f.r.Refuses(ctx, tier); refused {
+		out = &ref
+	}
+	f.seen[tier] = out
+	return out
+}
+
+// elseNow is where work asked on tier goes by the rule now: its else and
+// the refusal of its provider, or "" where it stays (the rule is off, the
+// tier names no else, its provider answers, or the else's refuses too).
+func (f *refusals) elseNow(ctx context.Context, tier string) (string, *Refusal) {
+	if f.r.Refuses == nil || tier == "" || tier == modeltier.None {
+		return "", nil
+	}
+	other := f.r.ModelTiers.Else(tier)
+	if other == "" {
+		return "", nil
+	}
+	ref := f.of(ctx, tier)
+	if ref == nil || f.of(ctx, other) != nil {
+		return "", nil
+	}
+	return other, ref
+}
+
+// until says a refusal's end as a reason does.
+func (x Refusal) until() string {
+	if x.Until.IsZero() {
+		return "with no reset said"
+	}
+	return "until " + x.Until.UTC().Format("2006-01-02 15:04 UTC")
+}
+
+// startOnElse puts a task whose first session is to be made on its tier's
+// else where the rule says so, recorded and told, and gives the task as it
+// is then. Its tier is the one it asked, else its agent's entry's (where
+// it names no model). Where the records refuse it (an agent whose pods do
+// not run the else's harness), the task starts on its own tier, as without
+// the rule, and the refusal is recorded once (fallback.held).
+func (r *Runner) startOnElse(ctx context.Context, class string, t Task) Task {
+	fr, ok := r.Records.(fallbackRecords)
+	if r.Refuses == nil || !ok || t.Routine != "" || t.Conversation() || len(t.Sessions) > 0 {
+		return t
+	}
+	tier := t.TierAsked
+	if tier == "" && t.Model == "" && r.Starter != nil {
+		if env, err := r.templateEnv(ctx, class); err == nil {
+			tier = env["AGENT_TIER"]
+		}
+	}
+	other, ref := r.refusals().elseNow(ctx, tier)
+	if other == "" {
+		return t
+	}
+	why := fmt.Sprintf("tier %s's provider refuses: %s", tier, ref.Why)
+	u, err := fr.StartOnElse(ctx, t.ID, other, why)
+	if err != nil {
+		r.fallbackHeld(ctx, t.ID, tier, other, err)
+		return t
+	}
+	r.tellOwner(ctx, fmt.Sprintf("The dispatcher started task %s (%s) on tier %s, its tier %s's else (ADR 0148): %s, %s.",
+		t.ID, clip(t.Title, 80), other, tier, ref.Why, ref.until()))
+	return u
+}
+
+// FallBack moves, once a minute before Revive, each open task the rule
+// says to: its session live and started, not in a turn, its last turn
+// failed, its tier naming an else whose provider does not refuse, and
+// either every account of its provider refusing its model past the
+// session's next wake (the one Revive would make for its failed turn,
+// were no limit holding it), or its turns cut by errors of the model's API
+// as many times as Revive tries (Retries), so that it is moved where Revive
+// would escalate it. It gives how many it moved.
+func (r *Runner) FallBack(ctx context.Context) (int, error) {
+	fr, ok := r.Records.(fallbackRecords)
+	if r.Refuses == nil || !ok {
+		return 0, nil
+	}
+	tasks, err := r.Records.Tasks(ctx, records.TaskFilter{})
+	if err != nil {
+		return 0, err
+	}
+	pass := r.refusals()
+	n := 0
+	var errs []error
+	for _, t := range tasks {
+		if !r.Runs(t.Agent) || t.State != records.Open || t.Routine != "" || t.Conversation() || len(t.Sessions) == 0 {
+			continue
+		}
+		s, ok, err := r.Records.Session(ctx, t.Sessions[len(t.Sessions)-1])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !ok || !s.Ended.IsZero() || s.Profile.Harness == "" || s.TurnFailed.IsZero() || s.Cut != "" ||
+			s.Activity == records.Turn || s.FollowUp != nil || s.Attached != nil {
+			continue
+		}
+		tier := cmp.Or(s.Profile.TierAsked, t.TierAsked)
+		other, ref := pass.elseNow(ctx, tier)
+		why := ""
+		switch {
+		case other != "" && (ref.Until.IsZero() || ref.Until.After(nextWake(s))):
+			why = fmt.Sprintf("its last turn failed and tier %s's provider refuses past its next wake: %s, %s", tier, ref.Why, ref.until())
+		case cutOut(s):
+			// Cut, not refused: the provider does not answer, and the
+			// else's must not refuse.
+			if other = r.ModelTiers.Else(tier); other == "" || tier == modeltier.None || pass.of(ctx, other) != nil {
+				continue
+			}
+			why = fmt.Sprintf("its turns on tier %s were cut by errors of the model's API %d times in a row: %s", tier, s.Retries+1, clip(s.TurnError, 200))
+		default:
+			continue
+		}
+		moved, err := fr.MoveByRule(ctx, t.ID, other, why)
+		if err != nil {
+			r.fallbackHeld(ctx, t.ID, tier, other, err)
+			continue
+		}
+		n++
+		next := ""
+		if k := len(moved.Sessions); k > 0 && moved.Sessions[k-1] != s.ID {
+			next = ", session " + short(moved.Sessions[k-1])
+		}
+		r.tellOwner(ctx, fmt.Sprintf("The dispatcher moved task %s (%s) from tier %s to %s%s, its else (ADR 0148): %s.",
+			t.ID, clip(t.Title, 80), tier, other, next, why))
+	}
+	return n, errors.Join(errs...)
+}
+
+// nextWake is when Revive would next wake a session whose turn failed,
+// were no limit holding it: its wait after the last try.
+func nextWake(s Session) time.Time {
+	return latest(s.TurnFailed, s.RetriedAt).Add(RetryWait(min(s.Retries, Retries-1)))
+}
+
+// cutOut says a session's turns were cut by errors of the model's API (not
+// a limit) as many times as Revive tries, the last since its last try.
+func cutOut(s Session) bool {
+	if s.TurnLimited || s.Retries < Retries || s.TurnFailed.Before(s.RetriedAt) {
+		return false
+	}
+	if _, limited := message.LimitReset(s.TurnError, s.TurnFailed); limited {
+		return false
+	}
+	return s.TurnCut
+}
+
+// fallbackHeld records, once for a task and its else, that the rule could
+// not send it there, and why: the records refused (the agent's pods do not
+// run the else's harness, a kind of start not built on it, the hand-overs'
+// cap).
+func (r *Runner) fallbackHeld(ctx context.Context, task, tier, other string, err error) {
+	if r.Emit == nil {
+		return
+	}
+	data, _ := json.Marshal(map[string]any{"task": task, "tier": tier, "else": other, "error": clip(err.Error(), 300)})
+	_ = r.Emit(ctx, dispatch.Event{ID: TypeFallbackHeld + "/" + task + "/" + other, Type: TypeFallbackHeld, Source: "dispatcher", Subject: task, Data: data})
+}
+
+// TypeFallbackHeld is the rule's record of work it could not send to a
+// tier's else.
+const TypeFallbackHeld = "fallback.held"
+
+// tellOwner tells the owner a line from the dispatcher.
+func (r *Runner) tellOwner(ctx context.Context, line string) {
+	if r.Tell != nil {
+		_ = r.Tell(ctx, message.Owner, line)
+	}
+}

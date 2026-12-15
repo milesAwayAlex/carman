@@ -31,6 +31,10 @@ type sessionRunning struct {
 	// none: wire found no records or no cluster, and the runner will not
 	// come in this process; what waits for it is refused, not kept.
 	none atomic.Bool
+	// refuses is the fallback by rule's reading of a tier's provider (ADR
+	// 0148, decision 12, slice C8), given to the runner: nil where no tier
+	// names an else.
+	refuses func(context.Context, string) (runner.Refusal, bool)
 }
 
 // sessionRunningOf is the runner's configuration from the environment the
@@ -160,6 +164,7 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 			return "", fmt.Errorf("agent %s has no CronJob here to make its sessions' Jobs from", agent)
 		}
 	}
+	r.ModelTiers, r.Refuses = rec.Tiers, w.refuses
 	rec.Starter = r
 	w.records.Store(rec)
 	w.run.Store(r)
@@ -196,6 +201,13 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 				logger.Error("sessions' pods ended by their deadline were not put on record", "error", err, "recorded", n)
 			} else if n > 0 {
 				logger.Info("sessions' pods ended by their deadline, on record", "pods", n)
+			}
+			// The fallback by rule first: a task it moves is not woken
+			// again, nor escalated, on the tier its provider refuses.
+			if n, err := r.FallBack(work); err != nil && work.Err() == nil {
+				logger.Error("the fallback by rule did not look at every open task", "error", err, "moved", n)
+			} else if n > 0 {
+				logger.Info("tasks moved to their tier's else, its provider refusing (ADR 0148)", "tasks", n)
 			}
 			if n, err := r.Revive(work); err != nil && work.Err() == nil {
 				logger.Error("open tasks were not kept going", "error", err, "acted", n)

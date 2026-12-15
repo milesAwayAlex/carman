@@ -509,6 +509,15 @@ dispatcher:
 # render refuses a Codex tier wherever it would start one (an agent's
 # model or ladder, the dreamer's, the queue's), and the dispatcher a task
 # or an item on one, each with its reason (files/harness.json).
+# A tier may name the tier that takes its work when its provider refuses
+# (`else`, ADR 0148, decision 12): another tier, on the other harness.
+# The dispatcher then moves a task of it whose turn failed while every
+# account of its provider refuses its model (or whose turns were cut,
+# woken again as often as the dispatcher wakes a failed turn), and starts
+# new work of it on the else while that lasts; each act is recorded and
+# the owner told in a line. An else is the owner's word for that tier:
+# nothing else makes the rule send work anywhere.
+#   work: {model: claude-opus-5-5, effort: high, else: work-codex}
 # The strongest is queue.strongest, else the tier hard: a tier, or a
 # tier's model; an item or a child is hard when it names its model.
 #   check   probes, plumbing checks, yes-or-no lookups

@@ -86,7 +86,7 @@ func (s *Service) onward(ctx context.Context, a actor, t Task, cur Profile, tier
 	if err := s.refusedOn(o.harness, t.Agent); err != nil {
 		return nil, err
 	}
-	if !a.owns && s.strong(model) && !s.strong(cmp.Or(cur.Model, t.Model)) {
+	if !a.owns && !a.rule && s.strong(model) && !s.strong(cmp.Or(cur.Model, t.Model)) {
 		return nil, fmt.Errorf("%w: tier %s is the strongest model's, which only the owner moves a task to; a session hands over on a tier below it, or makes a decision child (dispatcher task create --decide)", ErrForbidden, tier)
 	}
 	if ad, ok := s.Starter.(Admitter); ok {
@@ -106,6 +106,19 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 	if err != nil {
 		return Task{}, err
 	}
+	return s.move(ctx, a, id, tier, why)
+}
+
+// MoveByRule is Move made by the dispatcher by the task's tier's else
+// (ADR 0148, decision 12, slice C8): the owner's word for that tier, so it
+// moves as he may (the strongest model's tier, a decision child), and its
+// moves count toward the hand-overs' cap as a session's do, so that work
+// moved back and forth is held as a session's is.
+func (s *Service) MoveByRule(ctx context.Context, id, tier, why string) (Task, error) {
+	return s.move(ctx, actor{who: ByRule, rule: true}, id, tier, why)
+}
+
+func (s *Service) move(ctx context.Context, a actor, id, tier, why string) (Task, error) {
 	why = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
@@ -128,7 +141,7 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 	if err := a.mayMove(t); err != nil {
 		return Task{}, err
 	}
-	if t.Decision && !a.owns {
+	if t.Decision && !a.owns && !a.rule {
 		// Put on the strongest model to decide what its parent could not:
 		// only the owner moves it to a model that may not.
 		return Task{}, fmt.Errorf("%w: task %s is a decision child; only the owner moves it", ErrForbidden, t.ID)
@@ -170,6 +183,9 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		pod = ss.Tier == TierPod || ss.Tier == TierHeld
 		h := Handover{From: ss.ID, At: now, Why: ByMove, By: a.who, Text: madeText(*t, ss, a.who, why, on)}
 		data := map[string]any{"from": ss.ID, "why": ByMove, "by": a.who, "bytes": len(h.Text), "words": why, "made": true}
+		if a.rule {
+			data["rule"] = true
+		}
 		on.put(&h, ss.Profile, data)
 		ss.Ended, ss.Changed = now, now
 		ss.EndReason = fmt.Sprintf("its task was moved to tier %s by %s: %s", on.tier, a.who, why)
@@ -279,7 +295,7 @@ func (s *Service) noRoom(tx Tx, t *Task, waiting []Task, now time.Time) (bool, e
 // session) move a task; its own session hands it over instead.
 func (a actor) mayMove(t Task) error {
 	switch {
-	case a.owns:
+	case a.owns, a.rule:
 		return nil
 	case a.task != "" && a.task == t.ID:
 		return fmt.Errorf("%w: a task's own session hands it over, naming the tier (dispatcher task handover %s --tier T --file FILE); a move is for a session that cannot", ErrForbidden, t.ID)

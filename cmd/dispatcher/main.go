@@ -1493,6 +1493,12 @@ func serve(ctx context.Context) error {
 			go w.Run(work)
 		}
 	}
+	// The fallback by rule (ADR 0148, decision 12, slice C8), where a tier
+	// names an else: what refuses is read as the queue's holds read it.
+	if sessions != nil && slices.ContainsFunc(tiers.Names(), func(n string) bool { return tiers.Else(n) != "" }) {
+		sessions.refuses = tierRefusal(tiers, firstRefusal(modelAccounts, readingsOn, time.Now), secondRefusal(secondReadings, time.Now))
+		logger.Info("moving work to a tier's else while its provider refuses (ADR 0148, decision 12)")
+	}
 	// Its sessions, each in a pod of its own on a volume of its own.
 	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)
 	// Messages are routed once the session runner is there: a message for

@@ -1,0 +1,133 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/meter"
+	"carman/internal/modeltier"
+)
+
+// The fallback by rule's reading of a provider (ADR 0148, decision 12,
+// slice C8): whether every account a tier's work may go out on refuses the
+// tier's model now. The first provider's accounts are those the log knows
+// where it knows several (the meter's switch and bindings send work to any
+// of them), else the one held; the second's is its one account, whose
+// refusals are its plan's, of every model. An account with no reading of
+// the model, or one answered past a limit on extra usage, answers: nothing
+// moves while one account may.
+
+// tierRefusal is runner.Runner's Refuses: first and second read the
+// providers' refusals of a model now.
+func tierRefusal(set modeltier.Set, first func(ctx context.Context, model string) (runner.Refusal, bool),
+	second func(ctx context.Context) (runner.Refusal, bool)) func(context.Context, string) (runner.Refusal, bool) {
+	return func(ctx context.Context, tier string) (runner.Refusal, bool) {
+		t, ok := set[tier]
+		if !ok {
+			return runner.Refusal{}, false
+		}
+		if providerOfTier(set, tier) == meter.ProviderCodex {
+			return second(ctx)
+		}
+		return first(ctx, t.Model)
+	}
+}
+
+// firstRefusal is the first provider's: every account the log knows, where
+// it knows two or more, each by its own readings; otherwise the readings of
+// the one held.
+func firstRefusal(accounts func(context.Context) (meter.Logged, error), readingsOn func(context.Context, string) ([]dispatch.Record, error),
+	now func() time.Time) func(context.Context, string) (runner.Refusal, bool) {
+	return func(ctx context.Context, model string) (runner.Refusal, bool) {
+		l, err := accounts(ctx)
+		if err != nil {
+			return runner.Refusal{}, false
+		}
+		names := make([]string, 0, len(l.Accounts))
+		for n := range l.Accounts {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		if len(names) < 2 {
+			names = []string{""}
+		}
+		at := now()
+		var out runner.Refusal
+		whys := make([]string, 0, len(names))
+		for _, n := range names {
+			rs, err := readingsOn(ctx, n)
+			if err != nil {
+				return runner.Refusal{}, false
+			}
+			until, limit, refused := refusedIn(rs, model, at)
+			if !refused {
+				return runner.Refusal{}, false
+			}
+			if out.Until.IsZero() || until.Before(out.Until) {
+				out.Until = until
+			}
+			on := ""
+			if n != "" {
+				on = "account " + n + ": "
+			}
+			whys = append(whys, fmt.Sprintf("%s%s until %s", on, limit, until.UTC().Format("2006-01-02 15:04 UTC")))
+		}
+		out.Why = fmt.Sprintf("the model's API refuses %s on every account (%s)", model, strings.Join(whys, "; "))
+		return out, true
+	}
+}
+
+// secondRefusal is the second provider's: its one account's latest reading,
+// of any model or none, refused until a time to come (the plan's refusal).
+func secondRefusal(readings func(context.Context) ([]dispatch.Record, error), now func() time.Time) func(context.Context) (runner.Refusal, bool) {
+	return func(ctx context.Context) (runner.Refusal, bool) {
+		rs, err := readings(ctx)
+		if err != nil || len(rs) == 0 {
+			return runner.Refusal{}, false
+		}
+		var rd reading
+		_ = json.Unmarshal(rs[len(rs)-1].Data, &rd)
+		until, refused := rd.refusedUntil()
+		if !refused || !until.After(now()) {
+			return runner.Refusal{}, false
+		}
+		return runner.Refusal{Until: until, Why: fmt.Sprintf("Codex's plan refuses (%s)", rd.refusedLimit())}, true
+	}
+}
+
+// refusedIn says whether one account's readings, oldest first, refuse
+// model now: its latest reading that speaks of it, a reading of the model
+// itself or a refusal of a window every model shares (five-hour, seven-day)
+// with no answer of the account after it. A refusal stands until the time
+// it gave, and one with none, or one answered on extra usage, refuses
+// nothing, as the admission rule has it.
+func refusedIn(rs []dispatch.Record, model string, at time.Time) (time.Time, string, bool) {
+	answered := false // an answer of another model came after: the shared windows have room
+	for i := len(rs) - 1; i >= 0; i-- {
+		var rd reading
+		if json.Unmarshal(rs[i].Data, &rd) != nil {
+			continue
+		}
+		until, refused := rd.refusedUntil()
+		refused = refused && until.After(at) && !rd.answeredOver(rs[i].Source)
+		shared := sharedWindows[rd.refusedLimit()]
+		switch {
+		case modeltier.SameModel(rd.Model, model):
+			if refused && !(shared && answered) {
+				return until, rd.refusedLimit(), true
+			}
+			return time.Time{}, "", false
+		case refused && shared && !answered:
+			return until, rd.refusedLimit(), true
+		case !refused:
+			answered = true
+		}
+	}
+	return time.Time{}, "", false
+}

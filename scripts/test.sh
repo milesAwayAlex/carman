@@ -1536,6 +1536,12 @@ if command -v helm >/dev/null; then
     refused 'harness "openai" is not one of claude, codex' --set tiers.work.harness=openai
     refused 'effort "ultra" is not one the claude harness takes' --set tiers.work.effort=ultra
     refused 'effort "minimal" is not one the codex harness takes' "${cx[@]}" --set tiers.work-codex.effort=minimal
+    # A tier's else (decision 12, slice C8): another tier, on the other
+    # harness, given to the dispatcher and the pods with the tier.
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work.else=work-codex | grep -A1 'name: DISPATCHER_TIERS$' | grepq -F '\"else\":\"work-codex\"' ||
+        { echo "a tier's else does not reach the dispatcher" >&2; exit 1; }
+    refused 'else "gone" is no tier' --set tiers.work.else=gone
+    refused 'else check is on the claude harness too' --set tiers.work.else=check
     # A standing agent on a Codex tier (slice C2): held by its mode alone,
     # auto (a standing agent's default) refused until the sandbox or the
     # entry's release of the tier, bypass rendered.

@@ -193,7 +193,9 @@ are none. A tier names its harness (ADR 0148, decision 1): claude where
 it names none, or codex, which needs the installation's Codex account
 (egress.codex.enabled, decision 2); its effort is one its harness takes,
 and its name starts with no vendor's model prefix (files/harness.json,
-which internal/harness embeds too). The definition's other places that
+which internal/harness embeds too). Its else, where it names one, is
+another tier of the installation's on the other harness (ADR 0148,
+decision 12, slice C8). The definition's other places that
 name a tier are checked for its harness first (harness.check). */ -}}
 {{- define "tiers.json" -}}
 {{- $seam := .Files.Get "files/harness.json" | fromJson }}
@@ -201,8 +203,8 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- range $name, $t := (.Values.tiers | default dict) }}
 {{- $prefixed := false }}{{ range $seam.modelPrefixes }}{{ if hasPrefix . $name }}{{ $prefixed = true }}{{ end }}{{ end }}
 {{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,31}$" $name)) $prefixed }}{{ fail (printf "tiers: %q is not a tier's name (a short lowercase word, not a model's: none of %s first)" $name (join ", " $seam.modelPrefixes)) }}{{ end }}
-{{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL, harness: claude|codex}" $name) }}{{ end }}
-{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort and a harness" $name $k) }}{{ end }}{{ end }}
+{{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL, harness: claude|codex, else: TIER}" $name) }}{{ end }}
+{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness" "else")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort, a harness and the tier that takes its work when its provider refuses (else)" $name $k) }}{{ end }}{{ end }}
 {{- if not (regexMatch "^[A-Za-z0-9][][A-Za-z0-9._:-]*$" (toString ($t.model | default ""))) }}{{ fail (printf "tiers.%s: model %q is not a model's name" $name (toString ($t.model | default ""))) }}{{ end }}
 {{- if hasKey $.Values.tiers (toString $t.model) }}{{ fail (printf "tiers.%s: model %q is a tier's name; a tier names a model" $name (toString $t.model)) }}{{ end }}
 {{- $h := toString ($t.harness | default "claude") }}
@@ -211,6 +213,12 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- if and (eq $h "codex") (not (dig "codex" "enabled" false ($.Values.egress | default dict))) }}{{ fail (printf "tiers.%s: harness codex, and the installation has no Codex account (egress.codex.enabled; ADR 0148, decision 2)" $name) }}{{ end }}
 {{- $entry := dict "model" (toString $t.model) "effort" ($t.effort | default "") }}
 {{- if $t.harness }}{{ $_ := set $entry "harness" $h }}{{ end }}
+{{- with $t.else }}
+{{- $e := index $.Values.tiers (toString .) }}
+{{- if not (kindIs "map" $e) }}{{ fail (printf "tiers.%s: else %q is no tier of the installation's" $name (toString .)) }}{{ end }}
+{{- if eq (toString ($e.harness | default "claude")) $h }}{{ fail (printf "tiers.%s: else %s is on the %s harness too; the tier that takes its work when its provider refuses is on the other (ADR 0148, decision 12)" $name (toString .) $h) }}{{ end }}
+{{- $_ := set $entry "else" (toString .) }}
+{{- end }}
 {{- $_ := set $out $name $entry }}
 {{- end }}
 {{- include "harness.check" . }}
