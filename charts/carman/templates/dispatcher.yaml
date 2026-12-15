@@ -394,6 +394,13 @@ spec:
             - name: DISPATCHER_TIERS
               value: {{ . | quote }}
             {{- end }}
+            {{- with (include "tier.strongest" .) }}
+            # The strongest (ADR 0148, decision 1): queue.strongest, else
+            # the tier hard; an item or a child that names its model is
+            # hard, whether or not the queue runs.
+            - name: DISPATCHER_STRONGEST
+              value: {{ . | quote }}
+            {{- end }}
             - name: DISPATCHER_NOTICE_WITHHOLD
               value: {{ join "\n" (.Values.dispatcher.notices.withhold | default list) | quote }}
             {{- with .Values.dispatcher.queue }}

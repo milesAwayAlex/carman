@@ -25,6 +25,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	seam "carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -463,8 +464,19 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 			p.Effort = e
 		}
 	}
+	// The harness (ADR 0148, decision 1): its task's, else its tier's;
+	// a kind of start not built on it is not started.
+	tiers, _ := modeltier.Parse(env["AGENT_TIERS"])
+	asked := t.TierAsked
+	if asked == "" && t.Model == "" {
+		asked = env["AGENT_TIER"]
+	}
+	p.HarnessName = cmp.Or(t.HarnessName, string(tiers.Harness(asked)))
+	if err := seam.Refused(seam.Kind(p.HarnessName), seam.TaskSession); err != nil {
+		return p, err
+	}
 	// The tier asked and the tier that answered (ADR 0106).
-	if tiers, err := modeltier.Parse(env["AGENT_TIERS"]); err == nil && len(tiers) > 0 {
+	if len(tiers) > 0 {
 		if p.TierAsked = t.TierAsked; p.TierAsked == "" && t.Model == "" {
 			p.TierAsked = env["AGENT_TIER"]
 			// A routine with a ladder of its own asks for that ladder's tier.

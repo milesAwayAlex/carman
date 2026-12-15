@@ -1316,8 +1316,10 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// An agent's item that names the strongest model is a hard one.
-	priorities.Strongest = qc.Strongest
+	// An agent's item that names the strongest model is a hard one: the
+	// model of the tier the chart names strongest (queue.strongest, else
+	// the tier hard; ADR 0148, decision 1), whether or not the queue runs.
+	priorities.Strongest = strongestOf(os.Getenv("DISPATCHER_STRONGEST"), tiers, qc)
 	if on && messages == nil {
 		logger.Warn("the queue is not run: this dispatcher is not in a cluster, so no message starts a run")
 	} else if on {
