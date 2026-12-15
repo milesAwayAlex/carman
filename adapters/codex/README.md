@@ -60,6 +60,70 @@ The optional settings of the Claude Code hook (`CMEM_INDEX_BUDGET`,
 `CMEM_INDEX_PARTS` makes the one text as long as that many parts of the Claude
 Code hook would be together.
 
+# Messages to and from your own sessions
+
+The same way, a Codex session on your own machine can be written to by the
+installation's agents and sessions, and write to them (ADR 0049, ADR 0148):
+`dispatcher hook codex` registers it, says how messages reach it, and hands it
+what waits: after each tool call, and at the end of a turn as a blocked
+`Stop`, which Codex makes the next prompt. It is the hook an agent's pod runs,
+in `dispatcher.hooks.json` here. What it is to everyone else is the same as
+for Claude Code (`adapters/claude-code/README.md`, "Messages to and from your
+own sessions"): a session of the place your machine is called, named for the
+directory it runs in (`host/billing`), that works for you and is not you.
+
+What differs on Codex:
+
+- **No listener wakes an idle session.** Codex has no hook that waits and
+  rewakes, as Claude Code's `asyncRewake` does. A message for a session at an
+  idle prompt waits for your next prompt (handed then) or, if the session is
+  busy, for its next tool call or the end of its turn. `dispatcher attend`
+  (step 5 of the Claude Code README) still says when a session's harness has
+  gone and runs your notice command for a message that waits for a session
+  that is not running.
+- **Whether it is at a terminal is told, not found.** Start Codex with
+  `DISPATCHER_SESSION_KIND=interactive` in its environment (an alias or a
+  wrapper for `codex`) and the session is registered idle, with what waits
+  left for its first prompt. Without it the hook takes the session for a
+  headless one (`codex exec`): busy from its start, handed what waits at once.
+  Leave it unset for `codex exec`.
+- **Its own name is Codex's.** There is no `DISPATCHER_HOOK_SESSION`: the
+  session is Codex's conversation id, which `dispatcher` commands in it find
+  in `CODEX_THREAD_ID`. `DISPATCHER_SESSION_NAME` names it otherwise.
+- **No allow list.** Codex's own approvals decide whether the model may run
+  `dispatcher send` and the rest; and its sandbox shuts the network off for
+  the model's commands unless told otherwise, as for `cmem` above.
+- **Not built, for either harness:** opening a session again there.
+
+## Install the dispatcher's hook
+
+1. Put `dispatcher` on your PATH, and have it reachable from your machine, as
+   steps 1 and 2 of the Claude Code README's messages section say
+   (`scripts/deploy.sh CONTEXT env` writes `.local/dispatcher.env`).
+2. Merge the `hooks` of `dispatcher.hooks.json` into `~/.codex/hooks.json`
+   (or `$CODEX_HOME/hooks.json`), beside the memory's. With Nix,
+   `packages.<system>.dispatcher-codex-hooks` is the same file with the hook
+   called by its store path:
+   `nix build .#dispatcher-codex-hooks` and merge or copy `result`.
+3. Codex has no settings for a hook's environment: export `DISPATCHER_URL`,
+   `DISPATCHER_TOKEN` and `DISPATCHER_PLACE` (what `.local/dispatcher.env`
+   says) in the shell you start Codex from, your profile sourcing that file
+   for one. Check it from there: `dispatcher whoami` says `role host`.
+4. Start Codex and trust the new hooks when it asks (`/hooks` lists them; it
+   asks again when a hook's command changes, as a store path does after an
+   update). The first thing in the conversation should say "You can be
+   written to" and name the session `host/DIRECTORY`.
+
+`CMEM_HOOK=off` or `DISPATCHER_HOOK=off` in a session's environment switches
+the dispatcher's hook off for that session. Each hook gives up in four seconds
+(two at the end of a session), and does nothing when the dispatcher does not
+answer.
+
+## Taking it out
+
+Remove the `dispatcher hook codex` entries from `hooks.json`. Sessions that
+were registered show as not running until the message retention forgets them.
+
 ## On the platform
 
 An agent's pod lays these hooks out as managed hooks, which Codex runs with

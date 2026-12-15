@@ -381,8 +381,10 @@ Built so far:
   sessions `PLACE/NAME` named for their directory. They write as the owner
   may but are not the owner; a message for one that is not running waits
   for the next session of its name there. The same hooks, installed from
-  `adapters/claude-code` with `.local/dispatcher.env`
-  (`scripts/deploy.sh CONTEXT env`); the dispatcher a LoadBalancer on the
+  `adapters/claude-code` (or on Codex, `adapters/codex`'s
+  `dispatcher.hooks.json`, with `DISPATCHER_SESSION_KIND=interactive` for
+  one at a terminal; an idle Codex is not woken, ADR 0148) with
+  `.local/dispatcher.env` (`scripts/deploy.sh CONTEXT env`); the dispatcher a LoadBalancer on the
   local cluster's port 8379. `dispatcher attend` run there says
   when a session's harness has gone and runs the machine's notice command
   for a message that waits; it opens nothing (ADR

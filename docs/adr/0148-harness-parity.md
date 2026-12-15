@@ -443,8 +443,14 @@ the end of `codex exec`. What it settled on the way:
   table at a terminal (C2). The hook takes a session for headless unless
   its start says otherwise (`DISPATCHER_SESSION_KIND`): it does not infer
   a terminal or a person's machine as the first harness's does, so a Codex
-  at a terminal (C2) or on a person's machine (C9) registers busy and is
-  handed messages at an idle prompt until those slices say so.
+  at a terminal (C2) registers busy and is handed messages at an idle
+  prompt until that slice says so. On a person's machine (C9,
+  `adapters/codex/dispatcher.hooks.json`, and the Nix package that lays it)
+  the same hook runs as a session of the place, and the person says that
+  Codex is at a terminal by `DISPATCHER_SESSION_KIND=interactive`: it
+  registers idle. Nothing wakes it there, as no Codex hook waits and
+  rewakes: what waits is handed at the next prompt, tool call or Stop.
+  Reversible: C2 may make the hook infer it.
 
 The gate's knowledge of what still runs (the harness's shells by a path
 of its home, its subagents by records of its conversation) is the
