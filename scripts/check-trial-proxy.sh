@@ -225,7 +225,7 @@ $(events model.usage | tail -5)"
     # the refusal is a reading.
     cxstanding '{"status":"rejected","windows":{"5h":{"utilization":1,"reset_in":1800,"status":"rejected"}}}' >/dev/null
     out="$(cxask caller stream session="$session" model="$model")"; has "$out" "status 429"; has "$out" "usage_limit_reached"
-    await usage.observed 'rejected' 60 | grep -qF '"provider":"codex"' || die "the plan's refusal is not a reading of the second provider's: $(events usage.observed | tail -3)"
+    await usage.observed 'rejected' 60 | grepq -F '"provider":"codex"' || die "the plan's refusal is not a reading of the second provider's: $(events usage.observed | tail -3)"
     cxstanding '{"status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":1800,"status":"allowed"}}}' >/dev/null
     step "a turn refused for the plan's limit came back as 429, and is in the log as a reading of the second provider's"
 
@@ -257,7 +257,7 @@ $(events model.usage | tail -5)"
     changed=""
     for _ in $(seq 100); do
         out="$(cxask caller turn session="$session" model="$model")"
-        if grep -q "status 200" <<<"$out" && "${kube[@]}" logs -l "app=egress,trial=$name" -c meter --tail=400 2>/dev/null | grep -q "the plan's sign-in changed"; then changed=1; break; fi
+        if grep -q "status 200" <<<"$out" && "${kube[@]}" logs -l "app=egress,trial=$name" -c meter --tail=400 2>/dev/null | grepq "the plan's sign-in changed"; then changed=1; break; fi
         sleep 3
     done
     [ -n "$changed" ] || die "the meter did not take the changed sign-in up in five minutes; the last answer: $out"
@@ -322,7 +322,7 @@ restarts="$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.item
 "${kube[@]}" patch secret "${pre}model-credential" --type merge -p "{\"stringData\":{\"token\":\"stand-in-changed-$(date +%s)\"}}" >/dev/null
 changed=""
 for _ in $(seq 100); do
-    if "${kube[@]}" logs -l "app=egress,trial=$name" -c meter --tail=200 2>/dev/null | grep -q "the model's credential changed"; then changed=1; break; fi
+    if "${kube[@]}" logs -l "app=egress,trial=$name" -c meter --tail=200 2>/dev/null | grepq "the model's credential changed"; then changed=1; break; fi
     sleep 3
 done
 [ -n "$changed" ] || die "the meter did not take the changed credential up in five minutes"

@@ -144,7 +144,7 @@ await lifecycle.session.pod "$session" >/dev/null
 pod="$("${kube[@]}" get pods -l "session=$session,trial=$name" -o 'jsonpath={.items[0].metadata.name}')"
 cmd="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.containers[0].command}')"
 grep -qF 'supervise' <<<"$cmd" || die "the session's pod does not run the supervisor first: $cmd"
-"${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.volumes[*].persistentVolumeClaim.claimName}' | grep -qF "session-$session" ||
+"${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.volumes[*].persistentVolumeClaim.claimName}' | grepq -F "session-$session" ||
     die "the session's pod does not mount its volume"
 step "its pod $pod runs the supervisor on the volume session-$session"
 
@@ -164,7 +164,7 @@ if [ "$HARNESS" = codex ]; then
     for _ in $(seq 30); do [ "$(count lifecycle.session.turn "$session")" -ge 2 ] && break; sleep 2; done
     [ "$(count lifecycle.session.turn "$session")" -ge 2 ] || fail_part "the command's exit did not wake the session"
     [ "$(count lifecycle.session.pod "$session")" = 1 ] || fail_part "the command's exit started another pod"
-    events lifecycle.session.turn | grep -F "$session" | tail -1 | grep -qF '"resume":true' || fail_part "the turn the command's exit woke did not resume the conversation"
+    events lifecycle.session.turn | grep -F "$session" | tail -1 | grepq -F '"resume":true' || fail_part "the turn the command's exit woke did not resume the conversation"
     step "the command's exit (code 3) woke the session in the same pod, which resumed the conversation"
     await lifecycle.session.hot "$session" 'within the grace' >/dev/null
     for _ in $(seq 30); do
@@ -197,8 +197,8 @@ stand-in: cut 6' >/dev/null
     grep -qF '"cut":true' <<<"$failed" || fail_part "the turn the stand-in cut is not recorded as cut: $failed"
     grep -qF '"limited":true' <<<"$failed" && fail_part "the turn the stand-in cut is recorded as refused for the plan's limit: $failed"
     step "the first turn of session $cut, every answer of which the stand-in cut, is recorded failed and cut"
-    for _ in $(seq 150); do events lifecycle.session.revived | grep -qF "$cut" && break; sleep 2; done
-    events lifecycle.session.revived | grep -qF "$cut" || fail_part "the dispatcher did not wake the session whose turn was cut"
+    for _ in $(seq 150); do events lifecycle.session.revived | grepq -F "$cut" && break; sleep 2; done
+    events lifecycle.session.revived | grepq -F "$cut" || fail_part "the dispatcher did not wake the session whose turn was cut"
     for _ in $(seq 90); do events lifecycle.session.idle | grep -F "$cut" | tail -1 | grep -vqF '"failed":true' && break; sleep 2; done
     events lifecycle.session.idle | grep -F "$cut" | tail -1 | grep -vqF '"failed":true' || fail_part "the turn after the wake did not end well"
     step "the dispatcher woke it again, and its next turn went on"
@@ -243,8 +243,8 @@ step "the pod ended after the grace and the session is hot"
 sent="$(owner send "session/$session" 'Are you there?')"
 for _ in $(seq 60); do [ "$(count lifecycle.session.pod "$session")" -ge 2 ] && break; sleep 2; done
 [ "$(count lifecycle.session.pod "$session")" -ge 2 ] || die "the message did not start a pod for the session"
-for _ in $(seq 60); do events lifecycle.session.turn | grep -F "$session" | grep -qF '"resume":true' && break; sleep 2; done
-events lifecycle.session.turn | grep -F "$session" | grep -qF '"resume":true' || die "the new pod did not resume the conversation"
+for _ in $(seq 60); do events lifecycle.session.turn | grep -F "$session" | grepq -F '"resume":true' && break; sleep 2; done
+events lifecycle.session.turn | grep -F "$session" | grepq -F '"resume":true' || die "the new pod did not resume the conversation"
 step "a message woke it in a new pod, which resumed the conversation"
 id="$(sed -n 's/^\([0-9]\{4\}-[0-9]\{4\}-[0-9a-f]*\).*/\1/p' <<<"$sent" | head -1)"
 if [ -n "$id" ]; then

@@ -112,10 +112,10 @@ step "an agent the installation does not name is refused, and can still ask whic
 
 # 3. A session in the middle of a turn: told, and nothing without --now.
 in_pod other 'agent-open work "$HOME/work"' >/dev/null
-for _ in $(seq 45); do owner peers 2>/dev/null | grep -E '^other/work ' | grep -q "idle" && break; sleep 2; done
+for _ in $(seq 45); do owner peers 2>/dev/null | grep -E '^other/work ' | grepq "idle" && break; sleep 2; done
 owner send other/work 'Say ok slowly.
 stand-in: slow 45' >/dev/null
-for _ in $(seq 20); do owner peers 2>/dev/null | grep -E '^other/work ' | grep -q "busy" && break; sleep 1; done
+for _ in $(seq 20); do owner peers 2>/dev/null | grep -E '^other/work ' | grepq "busy" && break; sleep 1; done
 out="$(in_pod named "dispatcher account hold second 'its week ends first'" 2>&1 || true)"
 has "$out" "loses the prompt cache of every live conversation"
 has "$out" "other/work"
@@ -136,7 +136,7 @@ out="$(ask)"; has "$out" "status 200"
 step "with a session in a turn the named agent was told which and that the prompt cache is lost, and nothing changed; with --now the change was recorded with who and why, the meter followed, and the next call went out on the second account"
 
 # 4. The meter started again holds what the log names.
-for _ in $(seq 45); do owner peers 2>/dev/null | grep -E '^other/work ' | grep -q "idle" && break; sleep 2; done
+for _ in $(seq 45); do owner peers 2>/dev/null | grep -E '^other/work ' | grepq "idle" && break; sleep 2; done
 "${kube[@]}" delete pod -l "app=egress,trial=$name" --wait=false >/dev/null
 sleep 3
 "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
@@ -184,8 +184,8 @@ out="$(ask)"; has "$out" "status 200"
 has "$(owner account)" "for agent other the proxy is to hold account second"
 has "$(owner account)" "the meter holds account first"
 [ -z "$(owner log --type model.account --last 20 | grep -F '"rule":"told"' | tail -1 | grep -F '"to":"second"' || true)" ] || die "the account held for everybody was changed"
-for _ in $(seq 30); do owner log --type usage.observed --last 30 2>/dev/null | grep -F '"account":"second"' | grep -qF '"agent":"other"' && break; sleep 2; done
-owner log --type usage.observed --last 30 | grep -F '"account":"second"' | grep -qF '"agent":"other"' || die "no reading says it is of the second account, from the named agent's call: $(owner log --type usage.observed --last 6)"
+for _ in $(seq 30); do owner log --type usage.observed --last 30 2>/dev/null | grep -F '"account":"second"' | grepq -F '"agent":"other"' && break; sleep 2; done
+owner log --type usage.observed --last 30 | grep -F '"account":"second"' | grepq -F '"agent":"other"' || die "no reading says it is of the second account, from the named agent's call: $(owner log --type usage.observed --last 6)"
 has "$(owner status)" "account second, not the one held for everybody"
 # That account refuses: the call is refused, and none goes out on the other.
 standing '{"account":"second","status":"rejected","windows":{"7d":{"utilization":1,"reset_in":3600,"status":"rejected"}}}'

@@ -48,10 +48,10 @@ TRIAL_HARNESS=codex TRIAL_CODEX_SIGNIN=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROX
 "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=240s >/dev/null
 "${kube[@]}" rollout status "statefulset/${pre}cmem" --timeout=240s >/dev/null
 for _ in $(seq 60); do
-    "${kube[@]}" logs "deployment/${pre}egress" -c renew-codex --tail=50 2>/dev/null | grep -q "renewed at" && break
+    "${kube[@]}" logs "deployment/${pre}egress" -c renew-codex --tail=50 2>/dev/null | grepq "renewed at" && break
     sleep 3
 done
-"${kube[@]}" logs "deployment/${pre}egress" -c renew-codex --tail=50 | grep -q "renewed at" ||
+"${kube[@]}" logs "deployment/${pre}egress" -c renew-codex --tail=50 | grepq "renewed at" ||
     die "the renewal beside the trial's proxy has no sign-in to hand it: $("${kube[@]}" logs "deployment/${pre}egress" -c renew-codex --tail=5 2>&1)"
 
 # The turn, in a pod of the trial's agent as an agent's run is, with the

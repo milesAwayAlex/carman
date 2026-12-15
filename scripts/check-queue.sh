@@ -206,11 +206,11 @@ fi
 standing '{"status":"rejected","windows":{"7d":{"utilization":1,"reset_in":86400,"status":"rejected"}}}'
 "${kube[@]}" exec "${pre}caller" -- dispatcher ready -- dispatcher stand-in ask --model claude-opus-5-5 >/dev/null 2>&1 || true
 standing '{"status":"allowed","windows":{"7d":{"utilization":0.2,"reset_in":86400,"status":"allowed"}}}'
-for _ in $(seq 30); do owner log --type usage.observed --last 20 | grep -q '"model":"claude-opus-5-5".*rejected' && break; sleep 2; done
+for _ in $(seq 30); do owner log --type usage.observed --last 20 | grepq '"model":"claude-opus-5-5".*rejected' && break; sleep 2; done
 # And the plan's shared windows are read again from an answer that was
 # not refused: it is the one model's limit that is spent, not the week.
 "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --model claude-haiku-5-5 >/dev/null
-for _ in $(seq 30); do owner log --type usage.observed --last 20 | grep -q '"model":"claude-haiku-5-5"' && break; sleep 2; done
+for _ in $(seq 30); do owner log --type usage.observed --last 20 | grepq '"model":"claude-haiku-5-5"' && break; sleep 2; done
 
 owner priority set work --share 1 --default >/dev/null
 owner priority add work 'Say what one and one make.' >/dev/null
@@ -230,9 +230,9 @@ step "the hard item waits and did not hold the third: $(grep -A1 -E 'work-2 +wai
 
 # The strongest model answers again: a reading of it that is not a refusal.
 "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --model claude-opus-5-5 >/dev/null
-for _ in $(seq 40); do owner status | grep -q 'claude-opus-5-5' && ! list | grep -q 'held: claude-opus-5-5 is refused' && break; sleep 3; done
+for _ in $(seq 40); do owner status | grepq 'claude-opus-5-5' && ! list | grepq 'held: claude-opus-5-5 is refused' && break; sleep 3; done
 await 'work-2 +done .*by the queue: ok' 80
-owner log --type queue.started --last 10 | grep -q '"item":"work-2".*"model":"claude-opus-5-5"' || die "the hard item did not run on the strongest model: $(owner log --type queue.started --last 3)"
+owner log --type queue.started --last 10 | grepq '"item":"work-2".*"model":"claude-opus-5-5"' || die "the hard item did not run on the strongest model: $(owner log --type queue.started --last 3)"
 used="$(owner log --type model.usage --last 60 | grep -c '"model":"claude-opus-5-5"' || true)"
 step "the strongest model answered again and the hard item ran on it (the trial's meter has $used record(s) of that model)"
 
