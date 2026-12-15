@@ -179,6 +179,7 @@ for id in "${idlist[@]}"; do
     say "$id ($kind): mirror at $(field "$c" commit | cut -c1-12), $(cat "$g/library.txt")"
 done
 
+seconds() { python3 -c 'import re, sys; s = sys.argv[1]; m = re.fullmatch(r"(\d+)([smh]?)", s); print(int(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]])' "$1"; }
 name="$(printf 'bt-%s' "$arm" | cut -c1-24)"
 pre="$name-"
 mirror_url="http://${pre}mirror:8000/repo"
@@ -226,11 +227,20 @@ sessions:
   resources:
     requests: {memory: 512Mi, cpu: 200m}
     limits: {memory: 3Gi}
-  maxRunning: 3
+  maxRunning: 2
 YAML
 export TRIAL_NAME="$name"
-TRIAL_PROXY=1 TRIAL_CLOSED=1 TRIAL_PROXY_CLOSED='["0.0.0.0/0","::/0"]' TRIAL_HARNESS="$harness" TRIAL_NO_SEARCH=1 \
-    TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+# The namespace's quota is shared: where it has no room for the trial yet,
+# wait for it (up to the deadline) rather than fail.
+up_log="$work/up-$name.log" waited_room=0
+until TRIAL_PROXY=1 TRIAL_CLOSED=1 TRIAL_PROXY_CLOSED='["0.0.0.0/0","::/0"]' TRIAL_HARNESS="$harness" TRIAL_NO_SEARCH=1 \
+    TRIAL_VALUES="$values" scripts/trial.sh "$context" up > "$up_log" 2>&1; do
+    grep -q 'quota has no room' "$up_log" || { tail -20 "$up_log" >&2; die "the trial did not come up"; }
+    [ "$waited_room" -lt "$(seconds "$deadline")" ] || die "the namespace had no room for the trial within $deadline"
+    [ "$waited_room" -gt 0 ] || say "the namespace's quota has no room for the trial yet; waiting for it"
+    sleep 120; waited_room=$((waited_room + 120))
+done
+tail -1 "$up_log"
 namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
 kube=(kubectl --context "$context" --namespace "$namespace")
 lbl="trial=$name"
@@ -353,7 +363,6 @@ give() {  # ID
     die "the memory service did not come back with $1's library"
 }
 
-seconds() { python3 -c 'import re, sys; s = sys.argv[1]; m = re.fullmatch(r"(\d+)([smh]?)", s); print(int(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]])' "$1"; }
 for id in "${idlist[@]}"; do
     c="$cases/cases/$id.json"
     d="$out/$arm/$id"
