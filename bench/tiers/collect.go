@@ -77,16 +77,36 @@ func readEvents(path string) ([]event, error) {
 	return out, sc.Err()
 }
 
+// sessionRef is a task's session as `task show --json` gives it: an
+// object with its id (or, from older records, the id alone).
+type sessionRef string
+
+func (s *sessionRef) UnmarshalJSON(b []byte) error {
+	var id string
+	if json.Unmarshal(b, &id) == nil {
+		*s = sessionRef(id)
+		return nil
+	}
+	var o struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return err
+	}
+	*s = sessionRef(o.ID)
+	return nil
+}
+
 // trialTask is the run's task in the trial, as `task show --json` prints it.
 type trialTask struct {
-	ID        string    `json:"id"`
-	Agent     string    `json:"agent"`
-	State     string    `json:"state"`
-	Usage     int64     `json:"usage"`
-	TreeUsage int64     `json:"tree_usage"`
-	Created   time.Time `json:"created"`
-	Finished  time.Time `json:"finished"`
-	Sessions  []string  `json:"sessions"`
+	ID        string       `json:"id"`
+	Agent     string       `json:"agent"`
+	State     string       `json:"state"`
+	Usage     int64        `json:"usage"`
+	TreeUsage int64        `json:"tree_usage"`
+	Created   time.Time    `json:"created"`
+	Finished  time.Time    `json:"finished"`
+	Sessions  []sessionRef `json:"sessions"`
 	Result    *struct {
 		First  string `json:"first"`
 		Report string `json:"report"`
@@ -124,7 +144,7 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 	for _, x := range t.all() {
 		tasks[x.ID] = true
 		for _, s := range x.Sessions {
-			sessions[s] = true
+			sessions[string(s)] = true
 		}
 	}
 	end := t.Finished

@@ -16,7 +16,7 @@ import (
 func TestM8CollectRun(t *testing.T) {
 	dir := t.TempDir()
 	task := `{"id": "t-run", "agent": "bench", "state": "done", "usage": 900, "tree_usage": 1200,
-	 "created": "2030-01-01T10:00:00Z", "finished": "2030-01-01T10:30:00Z", "sessions": ["s-1"],
+	 "created": "2030-01-01T10:00:00Z", "finished": "2030-01-01T10:30:00Z", "sessions": [{"id": "s-1", "agent": "bench", "tier": "hot"}],
 	 "result": {"first": "done", "report": "it is so"},
 	 "children": [{"id": "t-child", "agent": "bench", "sessions": ["s-2"]}]}`
 	lines := []string{
