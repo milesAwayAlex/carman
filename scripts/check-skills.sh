@@ -67,6 +67,8 @@ values="$work/values.yaml" def="$work/definition"
 if [ "$HARNESS" = codex ]; then
     cat > "$values" <<'YAML'
 backup: {enabled: false}
+egress:
+  codex: {enabled: true}
 tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
 agents:

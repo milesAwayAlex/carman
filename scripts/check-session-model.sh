@@ -106,7 +106,7 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 done
 if [ "$HARNESS" = codex ]; then
-    [ "$(in_pod desk 'echo "$AGENT_SESSION_MODEL"')" = work-codex ] || die "desk's pod does not have the tier its entry says"
+    [ "$(in_pod desk 'echo "$AGENT_TIER $AGENT_SESSION_MODEL"')" = "work-codex $said" ] || die "desk's pod does not have the tier its entry says, and its model"
 else
     [ "$(in_pod desk 'echo "$AGENT_SESSION_MODEL"')" = "$said" ] || die "desk's pod does not have the model its entry says"
     [ -z "$(in_pod plain 'echo "${AGENT_SESSION_MODEL:-}"')" ] || die "plain's pod has a model its entry does not say"
