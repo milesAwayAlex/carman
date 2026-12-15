@@ -54,7 +54,9 @@ gives `notice.failed`: the notice as its `notice.sent` kept it (its words,
 who raised it and why), how many attempts, how the last one ended, whether
 it may have gone (killed while it ran) or its words were refused.
 `dispatcher notices` lists it as `failed`; its words are withheld from a
-reader as a `notice.sent`'s are (ADR 0096, 0134).
+reader as a `notice.sent`'s are (ADR 0096, 0134). A task whose Job failed
+at its deadline as its command ended well (exit 0) went, and is not
+recorded so.
 
 **And told, once, by the next notice that goes.** The next notice the
 dispatcher hands on names the notices that did not go out at the end of

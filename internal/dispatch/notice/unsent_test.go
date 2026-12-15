@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
 )
 
 // endTask records the end of a notice task's last attempt as the
@@ -242,5 +243,37 @@ func TestR10_TheLineThatNamesLostNoticesFits(t *testing.T) {
 		!strings.Contains(no.Text, "“b” (2026-12-10 06:40 UTC; it may have reached you)") || !strings.Contains(no.Text, "and 2 more") ||
 		!strings.Contains(no.Text, "Cut to fit") {
 		t.Errorf("carried %v in %d characters: %q", tasks, utf8.RuneCountInString(no.Text), no.Text)
+	}
+}
+
+// TestR10_ANoticeWhoseCommandEndedWellWent: a notice task whose Job
+// failed at its deadline as its command ended well (exit 0) went: it is
+// neither recorded as failed nor named later.
+func TestR10_ANoticeWhoseCommandEndedWellWent(t *testing.T) {
+	l, n, _, now := windowed(t)
+	// A notice whose command ended well as its Job's deadline passed
+	// went: it is not recorded as failed.
+	failed(l, "agent-went", "", *now)
+	pass(t, n)
+	went := l.submitted[len(l.submitted)-1].ID
+	zero := 0
+	ended := l.add(kube.TypeJobEnded, "notify", *now, kube.JobEnded{Job: "notice-went-1", Template: "notify", Task: went, Outcome: "failed",
+		Reason: "DeadlineExceeded", ExitCode: &zero})
+	uid := strings.TrimPrefix(ended.ID, kube.TypeJobEnded+"/")
+	l.add(dispatch.TypeFinished, went, *now, dispatch.Finished{Attempt: went + "#1", Outcome: dispatch.OutcomeFailed, MayHaveWorked: true})
+	// The watcher keys both by the Job's UID.
+	l.recs[len(l.recs)-1].ID = dispatch.TypeFinished + "/" + uid
+	l.add(dispatch.TypeFailed, went, *now, dispatch.Transition{Attempt: went + "#1", Event: dispatch.TypeFinished + "/" + uid})
+	pass(t, n)
+	for _, f := range l.failedNotices() {
+		if f.Task == went {
+			t.Errorf("a notice whose command ended well is recorded as failed: %+v", f)
+		}
+	}
+
+	*now = now.Add(time.Hour)
+	pass(t, n)
+	if len(l.submitted) != 1 {
+		t.Errorf("a notice of its own for a notice that went: %v", titles(l.sent(1)))
 	}
 }
