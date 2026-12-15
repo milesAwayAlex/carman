@@ -767,6 +767,14 @@ Built so far:
   `check-timed.sh`, `check-cut.sh`, `check-session-model.sh` and the
   standing parts of `check-skills.sh` and `check-lead-tasks.sh`, with
   `HARNESS=codex`).
+  A person at a task's session and the owner's conversations on a Codex
+  tier (slice C3): the session's supervisor opens Codex's TUI on the
+  conversation on record in bypass (`harness.CodexTUI`; an attended
+  entry needs its tier released), the hook tells it busy, idle and the
+  conversation Codex chose, and the supervisor reads a cut turn from the
+  conversation and types (or tells a person at the window) for a message
+  that waits (`check-session-attach.sh`, `check-attended.sh`,
+  `check-attended-director.sh` with `HARNESS=codex`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again

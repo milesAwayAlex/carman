@@ -810,7 +810,7 @@ What it found and settled on the way:
   routine` (B4's), and its Codex conversation is not the session's: not
   tried here (B3b, with the list's row); a pod only
   to compact, for a Codex session, ends with nothing done (B3b); a
-  person's terminal at the session is C3's. The supervisor wakes a
+  person's terminal at the session is C3's (built: below). The supervisor wakes a
   session by its own listening between turns, not by the hook's idle, so
   a turn that goes on after a `Stop` that said idle (decision 7) misses
   nothing.
@@ -939,6 +939,51 @@ columns of `check-session-life.sh`, `check-session-runner.sh`,
   dreamer's part of `check-session-schedule.sh` (C7); the standing home's
   Codex conversations in the nightly backup (C2); a nested Codex's
   commands still speak as the parent (decision 7).
+
+Slice C3 built a person's terminal at a task's session on Codex and the
+owner's conversations (ADR 0104, 0118) on a Codex tier, and took
+`attended` off decision 1's list. What it settled on the way:
+
+- **The start.** Going to the session opens Codex's TUI in the pod's tmux
+  (`harness.CodexTUI`): bypass, the session's mode (decision 9; an
+  attended agent's entry is `auto` unless it says otherwise, so its tier
+  needs the owner's release); `-C` and the directory trusted by `-c
+  projects=...`, as C2's starts; the session's model and effort; `resume
+  ID` on the conversation on record, refused with the reason where its
+  file is not under the session's `CODEX_HOME` (decision 8: a person
+  decides). The session is named to the hook (`DISPATCHER_HOOK_SESSION`,
+  `DISPATCHER_SESSION_KIND=interactive`) as B3a's turns name it, and what
+  the hooks' shell reads first is taken out (decision 9). No line is
+  typed for him, unlike C2's starts: Codex registers the session at the
+  first line he types, and the record of who opened it (ADR 0091) is
+  written then. Reversible.
+- **A conversation begun at the terminal** (an attended conversation's
+  first line; a forgotten session's follow-up): Codex chooses its id
+  then. The hook says it to the pod's supervisor with each turn's busy
+  and idle (`Request.Conversation`), and the supervisor keeps it as a
+  headless turn's (the mark on the volume, then on record) once its file
+  is under `CODEX_HOME`; one no hook said (a turn cut before its end) is
+  found again as a pod's start finds it, after the harness is closed. A
+  `/new` or `/resume` typed in the TUI is not followed: the session keeps
+  its one conversation, and the supervisor's log says so.
+- **Whether a person is at it** (decision 7's question for C3): as on the
+  first harness. The hook says Codex's TUI is attended, as the first
+  harness's `cli` entrypoint is; who typed a line is the lifecycle's to
+  know in a session's pod (his attach, ADR 0127's typist), and the
+  watcher's look at the window in a standing pod (C2).
+- **The supervisor is the watcher** in a session's pod: a turn whose end
+  in the conversation carries an error (`CodexCut`) makes the session idle
+  and is told once (`session.cut`, ADR 0080), a cut already at the end
+  when it was opened not being this terminal's; an idle Codex that
+  messages wait for (`/v1/attend`, which lists it once its hook has
+  registered it at a terminal) is given a turn by `agent-wake`'s line
+  where nobody is at its window, and a person who is there is told on its
+  status line, at most once a minute. A message that comes before his
+  first line waits for it or for his leaving, after which the supervisor
+  takes it headless, as any. Reversible.
+- **Not here:** the plugins at his terminal (C5); a restricted routine's
+  session he goes to (the dreamer's, C7); auto mode (A7). The modes that
+  ask a person: decision 9, "What slice C3 found".
 
 ### 9. What an agent may do
 
@@ -1771,7 +1816,7 @@ What decision 1's list refuses, and the slice that takes each off it:
 | A restricted routine on a ladder's rung; the dreamer | C7 |
 | A hand-over or a move that names another harness | C1 |
 | A standing agent's session | C2 |
-| A task's session at the owner's terminal; an attended conversation | C3 |
+| A task's session at the owner's terminal; an attended conversation | C3 (done: held by its mode, as a task's session) |
 | An entry with plugins (started without them, said, from B1; with their parts from C5) | C5 |
 | An entry whose effective mode is `auto` | A7, or the entry's release |
 | A mode that asks a person | A later record, after C3's answer |
