@@ -160,6 +160,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 IFS=, read -r -a idlist <<<"$ids"
 if [ ${#idlist[@]} -gt 1 ]; then
+    [ -z "$keep" ] || die "--keep keeps one case's trial: name one case"
     # Each case in a trial of its own, one after another: a trial's
     # dispatcher holds every task made in it, and a run may list them.
     rest=() failed=0
@@ -264,7 +265,11 @@ export TRIAL_NAME="$name"
 # The namespace's quota is shared: where it has no room for the trial yet,
 # wait for it (up to the deadline) rather than fail.
 up_log="$work/up-$name.log" waited_room=0
-others() { scripts/trial.sh "$context" list 2>/dev/null | awk -v me="$name" 'NR > 1 && $1 ~ /^bt-/ && $1 != me {print $1}'; }
+others() {  # the other bench trials up in the namespace; "unknown" where the list cannot be had
+    local l
+    l="$(scripts/trial.sh "$context" list 2>/dev/null)" || { echo unknown; return; }
+    awk -v me="$name" 'NR > 1 && $1 ~ /^bt-/ && $1 != me {print $1}' <<<"$l"
+}
 until [ -z "$(others)" ] && TRIAL_PROXY=1 TRIAL_CLOSED=1 TRIAL_PROXY_CLOSED='["0.0.0.0/0","::/0"]' TRIAL_HARNESS="$harness" TRIAL_NO_SEARCH=1 \
     TRIAL_VALUES="$values" scripts/trial.sh "$context" up > "$up_log" 2>&1; do
     [ -n "$(others)" ] || grep -q 'quota has no room' "$up_log" || { tail -20 "$up_log" >&2; die "the trial did not come up"; }
@@ -371,9 +376,12 @@ for addr in (host, "1.1.1.1"):
         socket.create_connection((addr, 443), 6).close(); direct = "direct egress open"
     except OSError:
         pass
+import urllib.error
 try:
     p = urllib.request.ProxyHandler({"https": sys.argv[2]})
     urllib.request.build_opener(p).open("https://" + host + "/", timeout=10); proxy = "proxy open"
+except urllib.error.HTTPError:
+    proxy = "proxy open"  # the host answered: the proxy let the call through
 except Exception:
     proxy = "proxy closed"
 print(proxy + ", " + direct)' "$host" "http://${pre}egress:3128" 2>/dev/null || echo "not probed")"
@@ -430,6 +438,7 @@ for id in "${idlist[@]}"; do
         if [ -n "$refused" ]; then
             owner task cancel "$task" "the trial's meter refuses the model" >/dev/null || true
             state="refused: ${refused#the egress proxy refuses this call to the model: }"
+            break
         elif [ -z "$limited" ]; then
             case "$state" in done | failed | cancelled) ;; *)
                 owner task cancel "$task" "the bench's wait ran out" >/dev/null || true
@@ -440,7 +449,7 @@ for id in "${idlist[@]}"; do
         # Stopped by the plan's limit: neither a success nor a failure.
         # Made again from the start after the reset; its wait is in no time.
         owner task cancel "$task" "stopped by the plan's limit: made again after the reset" >/dev/null || true
-        reset="$(grep -o '"resets":"[^"]*"' <<<"$limited" | cut -d'"' -f4)"
+        reset="$(grep -o '"resets":"[^"]*"' <<<"$limited" | cut -d'"' -f4 || true)"
         pause="$(python3 -c 'import datetime as d, sys
 try:
     r = d.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
@@ -469,7 +478,8 @@ except Exception:
     mkdir -p "$d/transcripts"
     for s in $(python3 -c 'import json, sys
 def walk(t):
-    yield from t.get("sessions") or []
+    for s in t.get("sessions") or []:
+        yield s["id"] if isinstance(s, dict) else s
     for c in t.get("children") or []:
         yield from walk(c)
 print(" ".join(walk(json.load(open(sys.argv[1])))))' "$d/task.json"); do
