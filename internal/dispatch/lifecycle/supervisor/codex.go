@@ -1,12 +1,15 @@
 package supervisor
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,13 +49,26 @@ func (e *Exec) codexVersion(ctx context.Context) (string, error) {
 	return f[len(f)-1], nil
 }
 
-// codexTurn runs one turn of Codex, in a process group of its own, its
-// stream kept as the first harness's is and read as it comes, so that the
-// conversation's id is told (t.Learned) as soon as Codex names it.
+// codexTurn runs one turn of Codex (harness.CodexExec, the seam's
+// headless turn), in a process group of its own, its stream kept as the
+// first harness's is and read as it comes, so that the conversation's id
+// is told (t.Learned) as soon as Codex names it.
 func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
-	args, err := harness.CodexTurn{Conversation: t.Conversation, Model: t.Model, Effort: t.Effort, Mode: t.Mode}.Args()
+	if t.Mode != harness.Bypass {
+		return TurnResult{}, fmt.Errorf("harness codex: a session's turn in %q is not built; it runs in bypass only", t.Mode)
+	}
+	args, err := harness.CodexExec{Model: t.Model, Effort: t.Effort, Resume: t.Conversation}.Args()
 	if err != nil {
 		return TurnResult{}, err
+	}
+	home := e.codexHome()
+	if t.Conversation != "" {
+		// The conversation it goes on in is under its CODEX_HOME, or the
+		// session cannot go on: said so, rather than as Codex's "not found".
+		// A session has one conversation; a person decides.
+		if c, err := harness.FindCodexConversation(home, t.Conversation); err == nil && c.File == "" {
+			return TurnResult{Failed: true, Result: fmt.Sprintf("(The turn did not start: the session's conversation %s is not under its CODEX_HOME %s, so it cannot go on in it; ADR 0148, decision 8)", t.Conversation, home)}, nil
+		}
 	}
 	stream := turnStream(e.Dir, t.Session)
 	if err := os.MkdirAll(filepath.Dir(stream), 0o750); err != nil {
@@ -69,55 +85,76 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	}
 	defer errs.Close()
 	fmt.Fprintf(errs, "--- %s, codex\n", time.Now().UTC().Format(time.RFC3339))
-	home := e.codexHome()
 	c := exec.Command("/bin/sh", append([]string{"-c", ". " + e.AgentEnv + "\nexec codex \"$@\"", "codex"}, args...)...)
 	c.Dir = t.Cwd
 	// The session is named to the dispatcher's hook (DISPATCHER_HOOK_SESSION)
 	// and to the commands Codex runs (DISPATCHER_SESSION), in Codex's
 	// process only: the image's managed settings keep the hook's name out of
 	// its commands, so that a Codex one of them starts is a session of its
-	// own (ADR 0148, decision 7).
-	c.Env = append(os.Environ(), "DISPATCHER_SESSION_NAME="+t.Name, "CODEX_HOME="+home,
+	// own (ADR 0148, decision 7). Codex says a limit's reset in its zone:
+	// UTC (harness.CodexEnv).
+	c.Env = append(append(os.Environ(), harness.CodexEnv...), "DISPATCHER_SESSION_NAME="+t.Name, "CODEX_HOME="+home,
 		"DISPATCHER_HOOK_SESSION="+t.Session, "DISPATCHER_SESSION="+t.Session)
 	c.Stdin = strings.NewReader(t.Prompt)
 	pr, pw := io.Pipe()
 	c.Stdout, c.Stderr = io.MultiWriter(out, pw), errs
-	read := make(chan harness.CodexStream, 1)
+	read := make(chan struct{})
 	go func() {
-		s, _ := harness.ReadCodexStream(pr, func(id string) {
-			if t.Learned != nil && id != t.Conversation {
-				t.Learned(id)
+		defer close(read)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 1<<20), 64<<20)
+		for sc.Scan() {
+			if id := harness.CodexThreadStarted(sc.Bytes()); id != "" {
+				if t.Learned != nil && id != t.Conversation {
+					t.Learned(id)
+				}
+				break
 			}
-		})
+		}
 		_, _ = io.Copy(io.Discard, pr)
-		read <- s
 	}()
 	err = runGroup(ctx, c, t.Started)
 	_ = pw.Close()
-	said := <-read
+	<-read
 	if err != nil && c.Process == nil {
 		return TurnResult{}, err
 	}
-	res := TurnResult{Result: said.Last}
+	b, rerr := os.ReadFile(stream)
+	if rerr != nil {
+		return TurnResult{}, rerr
+	}
+	said := harness.ReadCodexExec(b, time.Now())
+	res := TurnResult{Result: said.Result}
 	switch {
-	case said.Failed != "":
+	case said.Failed && slices.Contains(said.Kinds, "turn.failed"):
 		res.Failed = true
 		id := said.Thread
 		if id == "" {
 			id = t.Conversation
 		}
-		// How it failed, by Codex's code in the conversation's file, not by
-		// its words.
-		end, ferr := harness.CodexLastEnd(harness.CodexConversation(home, id))
-		switch {
-		case ferr == nil && end.Limited():
-			res.Limited, res.Resets = true, end.Resets
-		default:
-			// turn.failed is an error of the model's API (a stream cut,
-			// refused, overloaded): a cut turn (ADR 0080's).
+		// How it failed, by Codex's code in the conversation's file, else
+		// by its words (B4's reading of them), the reset by the standing
+		// Codex read, else by its words.
+		var end harness.CodexEnd
+		ferr := errors.New("no conversation file")
+		if f, err := harness.FindCodexConversation(home, id); err == nil && f.File != "" {
+			end, ferr = harness.CodexLastEnd(f.File)
+		}
+		limited, resets := said.Limit, said.Reset
+		if ferr == nil && end.Code != "" {
+			limited = end.Limited()
+			if !end.Resets.IsZero() {
+				resets = end.Resets
+			}
+		}
+		if limited {
+			res.Limited, res.Resets = true, resets
+		} else {
+			// Another error of the model's API (a stream cut, refused,
+			// overloaded): a cut turn.
 			res.Cut = true
 		}
-		why := said.Failed
+		why := said.Error
 		if ferr == nil && end.Code != "" {
 			why += " (" + end.Code + ")"
 		}
@@ -127,7 +164,7 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		if res.Result == "" {
 			res.Result = "(The turn ended without an answer: " + strings.TrimSpace(tail(errs.Name(), 3)) + ")"
 		}
-	case !said.Completed:
+	case said.Completed == 0:
 		res.Failed = true
 		res.Result = strings.TrimSpace(res.Result + "\n\n(The turn ended without Codex saying it completed: " + strings.TrimSpace(tail(errs.Name(), 3)) + ")")
 	}

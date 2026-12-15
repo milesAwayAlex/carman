@@ -266,6 +266,8 @@ exit "${FAKE_EXIT:-0}"
 	e := &Exec{AgentEnv: env, Dir: dir, Kind: harness.Codex}
 
 	t.Setenv("FAKE_STREAM", data("codex-session-exec-start.jsonl"))
+	t.Setenv("FAKE_ROLLOUT", data("codex-session-rollout-two-turns.jsonl"))
+	t.Setenv("FAKE_ID", conv)
 	var told []string
 	res, err := e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Model: "gpt-5.6-luna", Effort: "low",
 		Prompt: "Build it.", Cwd: work, Name: "t1", Learned: func(id string) { told = append(told, id) }})
@@ -273,14 +275,14 @@ exit "${FAKE_EXIT:-0}"
 		t.Fatalf("a first turn: %+v %v", res, err)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
-	if got := strings.Fields(string(args)); !slices.Equal(got, []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-5.6-luna", "-c", "model_reasoning_effort=low", "-"}) {
+	if got := strings.Fields(string(args)); !slices.Equal(got, []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-5.6-luna", "-c", `model_reasoning_effort="low"`, "-"}) {
 		t.Fatalf("arguments %q", got)
 	}
 	if p, _ := os.ReadFile(filepath.Join(dir, "prompt")); string(p) != "Build it." {
 		t.Fatalf("the prompt on its input: %q", p)
 	}
 	envs, _ := os.ReadFile(filepath.Join(dir, "env"))
-	for _, w := range []string{"DISPATCHER_HOOK_SESSION=" + sid, "DISPATCHER_SESSION=" + sid, "DISPATCHER_SESSION_NAME=t1", "CODEX_HOME=" + home} {
+	for _, w := range []string{"DISPATCHER_HOOK_SESSION=" + sid, "DISPATCHER_SESSION=" + sid, "DISPATCHER_SESSION_NAME=t1", "CODEX_HOME=" + home, "TZ=UTC"} {
 		if !strings.Contains(string(envs), w+"\n") {
 			t.Fatalf("its environment has no %s", w)
 		}
@@ -297,8 +299,17 @@ exit "${FAKE_EXIT:-0}"
 	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Conversation: conv, Prompt: "And?", Cwd: work,
 		Learned: func(id string) { told = append(told, id) }})
 	args, _ = os.ReadFile(filepath.Join(dir, "args"))
-	if err != nil || res.Failed || len(told) != 0 || !slices.Equal(strings.Fields(string(args)), []string{"exec", "resume", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", conv, "-"}) {
+	if err != nil || res.Failed || len(told) != 0 || !slices.Equal(strings.Fields(string(args)), []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "resume", conv, "-"}) {
 		t.Fatalf("a resumed turn: %+v %v, told %q, args %q", res, err, told, args)
+	}
+
+	// A conversation that is not under its CODEX_HOME (a volume lost) is
+	// not gone on in, and the turn says why; Codex is not started.
+	os.Remove(filepath.Join(dir, "args"))
+	gone := "01a2784f-0000-7000-8000-00000000dead"
+	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Conversation: gone, Prompt: "And?", Cwd: work})
+	if _, serr := os.Stat(filepath.Join(dir, "args")); err != nil || !res.Failed || res.Cut || !strings.Contains(res.Result, gone+" is not under its CODEX_HOME") || serr == nil {
+		t.Fatalf("a conversation gone: %+v %v (Codex started: %v)", res, err, serr == nil)
 	}
 
 	limitID := "01a2784b-e82c-77b2-b61c-19251893c950"
@@ -309,6 +320,15 @@ exit "${FAKE_EXIT:-0}"
 	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Prompt: "Go.", Cwd: work, Learned: func(string) {}})
 	if err != nil || !res.Failed || !res.Limited || res.Cut || !res.Resets.Equal(time.Unix(1797318170, 0)) || !strings.Contains(res.Result, harness.CodexLimitCode) {
 		t.Fatalf("refused for the plan's limit: %+v %v", res, err)
+	}
+
+	// Refused for the limit with no conversation file to say its code: by
+	// Codex's words (B4's reading), its reset as they say it.
+	t.Setenv("FAKE_ROLLOUT", "")
+	os.RemoveAll(filepath.Join(home, "sessions"))
+	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Prompt: "Go.", Cwd: work, Learned: func(string) {}})
+	if err != nil || !res.Failed || !res.Limited || res.Cut || !res.Resets.Equal(time.Date(2026, 12, 15, 0, 2, 0, 0, time.UTC)) {
+		t.Fatalf("refused for the plan's limit, by its words: %+v %v", res, err)
 	}
 
 	cutID := "01a2784b-ce02-7d92-8692-973430601d3f"

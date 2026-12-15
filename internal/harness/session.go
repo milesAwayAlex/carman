@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,55 +13,19 @@ import (
 	"time"
 )
 
-// A task's session on Codex, headless (ADR 0148, decision 8; slice B3a):
-// the start of a turn, its stream, the conversation's id Codex chooses and
-// where its file is, and how a turn that failed failed. Tried on the pinned
-// release (deploy/agent/codex-release) against the stand-in; the recorded
-// streams and conversation files are under testdata/.
+// A task's session on Codex, headless (ADR 0148, decision 8; slice B3a),
+// beside the headless turn of codexexec.go (B4's, which starts and reads
+// each turn): the mode the session runs in, the conversation's id as the
+// stream names it, the id found again from its CODEX_HOME, and how a turn
+// that failed failed, by its code. Tried on the pinned release
+// (deploy/agent/codex-release) against the stand-in; the recorded streams
+// and conversation files are under testdata/codex-session-*.
 //
-// A first turn is `codex exec --json ... -` and a later one `codex exec
-// resume --json ... ID -`, the prompt on standard input. Codex names the
-// conversation in the stream's first event (thread.started), says each
-// message as an item (item.completed, agent_message), and ends the turn with
-// turn.completed (its use) or turn.failed (its error's words only). The
-// conversation is kept under CODEX_HOME/sessions/YYYY/MM/DD/ as
-// rollout-TIME-ID.jsonl, whose first line (session_meta) names it again and
-// whose task_complete says a failed turn's code (codex_error_info), beside
-// the standing Codex last read (token_count's rate_limits).
-
-// CodexTurn is what a start of a Codex turn is given.
-type CodexTurn struct {
-	// Conversation is the id of the conversation the turn goes on in;
-	// empty for a first turn, which begins one.
-	Conversation string
-	Model        string
-	Effort       string
-	// Mode is the permission mode the turn runs in (SessionMode): only
-	// bypass is a mode Codex is started in here.
-	Mode string
-}
-
-// Args are codex's arguments for the turn, the prompt on standard input.
-func (t CodexTurn) Args() ([]string, error) {
-	if t.Mode != Bypass {
-		return nil, fmt.Errorf("harness codex: a session's turn in %q is not built; it runs in bypass only", t.Mode)
-	}
-	args := []string{"exec"}
-	if t.Conversation != "" {
-		args = append(args, "resume")
-	}
-	args = append(args, "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox")
-	if t.Model != "" {
-		args = append(args, "-m", t.Model)
-	}
-	if t.Effort != "" {
-		args = append(args, "-c", "model_reasoning_effort="+t.Effort)
-	}
-	if t.Conversation != "" {
-		args = append(args, t.Conversation)
-	}
-	return append(args, "-"), nil
-}
+// Codex keeps a conversation under CODEX_HOME/sessions/YYYY/MM/DD/ as
+// rollout-TIME-ID.jsonl, whose first line (session_meta) names it and
+// says what started it, and whose task_complete says a failed turn's code
+// (codex_error_info), beside the standing Codex last read (token_count's
+// rate_limits).
 
 // SessionMode is the mode a task's session of an entry runs in on harness
 // k, on the tier its task asked for, from its pod's word on the entry
@@ -74,104 +37,22 @@ func SessionMode(k Kind, tier string, p Pod) (string, error) {
 	if k == Claude {
 		return p.Effective, nil
 	}
-	if p.Effective == "" {
-		return "", fmt.Errorf("harness %s: this pod does not say its entry's effective mode (AGENT_EFFECTIVE_MODE; ADR 0148, decision 9), so no session on Codex starts in it", k)
-	}
-	if p.DenyRules {
-		if err := Refused(k, DenyRule); err != nil {
-			return "", err
-		}
-	}
-	released := false
-	for _, t := range p.Released {
-		released = released || (t == tier && tier != "")
-	}
-	mode, err := Mode(k, p.Effective, p.Restricted, released)
-	if err != nil {
-		return "", err
-	}
-	if mode != Bypass {
-		return "", fmt.Errorf("harness %s: a session in %s is not built yet; a session on Codex runs in bypass only", k, mode)
-	}
-	return mode, nil
+	return startMode(k, tier, p, "session")
 }
 
-// CodexStream is what a turn's stream said.
-type CodexStream struct {
-	// Thread is the conversation's id (thread.started).
-	Thread string
-	// Last is the turn's last message.
-	Last string
-	// Completed: the turn ended with turn.completed; Failed is the error
-	// turn.failed said, if it did.
-	Completed bool
-	Failed    string
-	// Errors are the error events said on the way (a reconnection, the
-	// last error), their words.
-	Errors []string
-	// Use is turn.completed's.
-	Use CodexUse
-}
-
-// CodexUse is a turn's use as Codex counts it.
-type CodexUse struct {
-	Input       int64 `json:"input_tokens"`
-	CachedInput int64 `json:"cached_input_tokens"`
-	Output      int64 `json:"output_tokens"`
-	Reasoning   int64 `json:"reasoning_output_tokens"`
-}
-
-// ReadCodexStream reads a turn's stream as it comes, telling thread of the
-// conversation's id as soon as the first event names it, so that it can be
-// kept before the turn goes on. A line it cannot read is passed over.
-func ReadCodexStream(r io.Reader, thread func(id string)) (CodexStream, error) {
-	var out CodexStream
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		var ev struct {
-			Type    string `json:"type"`
-			Thread  string `json:"thread_id"`
-			Message string `json:"message"`
-			Item    struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"item"`
-			Usage *CodexUse `json:"usage"`
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(sc.Bytes(), &ev) != nil {
-			continue
-		}
-		switch ev.Type {
-		case "thread.started":
-			if out.Thread == "" && ev.Thread != "" {
-				out.Thread = ev.Thread
-				if thread != nil {
-					thread(ev.Thread)
-				}
-			}
-		case "item.completed":
-			if ev.Item.Type == "agent_message" {
-				out.Last = ev.Item.Text
-			}
-		case "turn.completed":
-			out.Completed = true
-			if ev.Usage != nil {
-				out.Use = *ev.Usage
-			}
-		case "turn.failed":
-			out.Failed = ev.Error.Message
-			if out.Failed == "" {
-				out.Failed = "the turn failed, and Codex did not say why"
-			}
-		case "error":
-			out.Errors = append(out.Errors, ev.Message)
-		}
+// CodexThreadStarted is the conversation's id a line of a turn's stream
+// names, if it is the stream's thread.started; "" otherwise. A turn's
+// start reads it as the line comes, so that the id is kept before the turn
+// goes on (ReadCodexExec reads the whole stream at its end).
+func CodexThreadStarted(line []byte) string {
+	var ev struct {
+		Type   string `json:"type"`
+		Thread string `json:"thread_id"`
 	}
-	return out, sc.Err()
+	if json.Unmarshal(line, &ev) != nil || ev.Type != "thread.started" {
+		return ""
+	}
+	return ev.Thread
 }
 
 // CodexConversations are the conversation files under a CODEX_HOME.
@@ -187,26 +68,14 @@ func CodexConversations(home string) []string {
 	return out
 }
 
-// CodexConversation is the file of the conversation id under a CODEX_HOME,
-// or "" where there is none.
-func CodexConversation(home, id string) string {
-	if id == "" {
-		return ""
-	}
-	for _, p := range CodexConversations(home) {
-		if strings.HasSuffix(filepath.Base(p), "-"+id+".jsonl") {
-			return p
-		}
-	}
-	return ""
-}
-
 // codexMeta is a conversation file's first line.
 type codexMeta struct {
 	ID        string    `json:"id"`
 	Timestamp time.Time `json:"timestamp"`
 	Cwd       string    `json:"cwd"`
-	Source    string    `json:"source"`
+	// Source is what started it: "exec" for `codex exec`; an object for a
+	// subagent's conversation, which is no session's.
+	Source json.RawMessage `json:"source"`
 }
 
 func readCodexMeta(path string) (codexMeta, error) {
@@ -236,9 +105,10 @@ func readCodexMeta(path string) (codexMeta, error) {
 // CodexRecover finds a session's conversation id again from the files under
 // its CODEX_HOME, for a pod that ended between a first turn's start and the
 // keeping of the id it learned (decision 8). Codex started by the session's
-// own commands may have begun conversations there too, each after the
-// session's own began: of those take accepts (by the id and when it began;
-// nil takes all), the one that began first is the session's. The id is the
+// own commands, and its subagents, may have begun conversations there too,
+// each after the session's own began: of those `codex exec` began (its
+// source) that take accepts (by the id and when it began; nil takes all),
+// the one that began first is the session's. The id is the
 // one its first line names; "" where there is none.
 func CodexRecover(home string, take func(id string, began time.Time) bool) (string, error) {
 	var best codexMeta
@@ -247,6 +117,10 @@ func CodexRecover(home string, take func(id string, began time.Time) bool) (stri
 		m, err := readCodexMeta(p)
 		if err != nil {
 			bad = append(bad, filepath.Base(p)+": "+err.Error())
+			continue
+		}
+		if string(m.Source) != `"exec"` {
+			// A subagent's, or an interactive Codex's: no task's session.
 			continue
 		}
 		if take != nil && !take(m.ID, m.Timestamp) {
