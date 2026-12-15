@@ -21,65 +21,63 @@ whatever egress.closedTo names. */}}
 {{- $ranges | toJson }}
 {{- end -}}
 
-{{/* Codex under a ChatGPT plan (ADR 0148, decision 2): what egress.codex
-adds to the proxy's credentials, renewals and watched hosts, as JSON
-{"credentials": [...], "renewals": [...], "watched": [...]}, each empty
-while it is off. The plan's host is the meter's in a later slice (ADR 0148,
-A5); until then the proxy holds and bounds it as egress.watched does. */}}
+{{/* Codex under a ChatGPT plan (ADR 0148, decisions 2 and 3): the plan's
+host is the meter's, as the model's is. What egress.codex gives, as JSON
+{"enabled": BOOL, "upstream": URL, "renewals": [...]}: the meter's second
+provider on, the address it sends the plan's requests to, and the renewal
+of the sign-in (none where the upstream is not the plan's own host). The
+proxy holds no Codex token: the meter reads the renewal's files. */}}
 {{- define "egress.codex" -}}
 {{- $c := .Values.egress.codex | default dict }}
-{{- $out := dict "credentials" list "renewals" list "watched" list }}
+{{- $out := dict "enabled" false "upstream" "" "renewals" list }}
+{{- /* What egress.watched was the plan's host's bucket: gone with it. */}}
+{{- range (list "atMost" "atMostEvery") }}{{- if hasKey $c . }}{{ fail (printf "egress.codex.%s is gone: the bucket was egress.watched's, which is gone (ADR 0148, decision 3); the plan's host is the meter's now, which holds each agent to its proxyLimit (dispatcher limit). Take it out of the values" .) }}{{ end }}{{- end }}
 {{- if and (hasKey $c "enabled") (not (kindIs "bool" $c.enabled)) }}{{ fail (printf "egress.codex.enabled is true or false, not %q" (toString $c.enabled)) }}{{ end }}
 {{- if $c.enabled }}
-{{- range $word, $_ := $c }}{{- if not (has $word (list "enabled" "secret" "account" "every" "atMost" "atMostEvery")) }}{{ fail (printf "egress.codex: %q is not one of enabled, secret, account, every, atMost, atMostEvery" $word) }}{{ end }}{{- end }}
-{{- if not .Values.egress.enabled }}{{ fail "egress.codex needs egress.enabled: the proxy holds the sign-in" }}{{ end }}
+{{- range $word, $_ := $c }}{{- if not (has $word (list "enabled" "secret" "account" "every" "upstream")) }}{{ fail (printf "egress.codex: %q is not one of enabled, secret, account, every, upstream" $word) }}{{ end }}{{- end }}
+{{- if not .Values.egress.enabled }}{{ fail "egress.codex needs egress.enabled: the plan's host is the egress proxy's meter's" }}{{ end }}
+{{- if not (include "egress.model" .) }}{{ fail "egress.codex needs the meter beside the proxy (agent.modelCredential: proxy or both): the plan's host is the meter's, which holds the sign-in and counts what is used (ADR 0148, decision 3)" }}{{ end }}
+{{- $upstream := toString ($c.upstream | default "https://chatgpt.com") }}
+{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$" $upstream) }}{{ fail (printf "egress.codex.upstream: %q is an address, https://HOST[:PORT] (or http:// to one inside the cluster: a trial's stand-in or meter for trials)" $upstream) }}{{ end }}
+{{- $upstream = trimSuffix "/" $upstream }}
+{{- $_ := set $out "enabled" true }}
+{{- $_ := set $out "upstream" $upstream }}
+{{- if not (regexMatch "^([a-z0-9][a-z0-9-]{0,62})?$" (toString ($c.account | default ""))) }}{{ fail (printf "egress.codex.account: %q is a label: lowercase letters, digits and dashes" $c.account) }}{{ end }}
+{{- if and (hasKey $c "every") (lt (int $c.every) 1) }}{{ fail "egress.codex.every is a number of 1 or more" }}{{ end }}
+{{- range .Values.egress.credentials }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex gives the meter; take the entry out" .key) }}{{ end }}{{- end }}
+{{- range .Values.egress.renewals }}{{- if or (has .key (list "codex" "codex-account")) (has "codex" (.also | default list)) (has "codex-account" (.also | default list)) }}{{ fail (printf "egress.renewals: %s: the keys codex and codex-account are egress.codex's" .key) }}{{ end }}{{- end }}
+{{- if eq $upstream "https://chatgpt.com" }}
 {{- $secret := $c.secret | default "codex-sign-in" }}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $secret)) }}{{ fail (printf "egress.codex.secret: %q is not a secret's name" $secret) }}{{ end }}
 {{- /* Mounted whole in the renewal's container: never a secret of the
 chart's own, whose other keys it would be given. */}}
 {{- if has $secret (list .Values.egress.credentialsSecret .Values.agent.modelSecret "egress-tls") }}{{ fail (printf "egress.codex.secret: %s is the chart's own secret; the sign-in has one of its own" $secret) }}{{ end }}
 {{- range .Values.egress.renewals }}{{- if eq (toString .seed) $secret }}{{ fail (printf "egress.codex.secret: %s is the renewal %s's seed too; the sign-in has a secret of its own" $secret (toString .key)) }}{{ end }}{{- end }}
-{{- if not (regexMatch "^([a-z0-9][a-z0-9-]{0,62})?$" (toString ($c.account | default ""))) }}{{ fail (printf "egress.codex.account: %q is a label: lowercase letters, digits and dashes" $c.account) }}{{ end }}
-{{- range (list "every" "atMost" "atMostEvery") }}{{- if and (hasKey $c .) (lt (int (index $c .)) 1) }}{{ fail (printf "egress.codex.%s is a number of 1 or more" .) }}{{ end }}{{- end }}
-{{- range .Values.egress.credentials }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex holds; take the entry out" .key) }}{{ end }}{{- end }}
-{{- range .Values.egress.renewals }}{{- if or (has .key (list "codex" "codex-account")) (has "codex" (.also | default list)) (has "codex-account" (.also | default list)) }}{{ fail (printf "egress.renewals: %s: the keys codex and codex-account are egress.codex's" .key) }}{{ end }}{{- end }}
-{{- range .Values.egress.watched }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail "egress.watched: chatgpt.com is egress.codex's; take the entry out" }}{{ end }}{{- end }}
-{{- $_ := set $out "credentials" (list (dict "host" "chatgpt.com" "key" "codex") (dict "host" "chatgpt.com" "key" "codex-account" "header" "ChatGPT-Account-ID")) }}
 {{- /* The one refresher (ADR 0147): the sign-in taken once from the secret,
-kept and renewed on the renewals' volume; it hands the proxy the account's
-id itself. */}}
+kept and renewed on the renewals' volume; it writes the account's id
+beside the token, and the meter reads both from there. */}}
 {{- $env := dict "CODEX_ACCOUNT_KEY" "codex-account" }}
 {{- with $c.account }}{{- $_ := set $env "CODEX_ACCOUNT_NAME" . }}{{- end }}
 {{- $_ := set $out "renewals" (list (dict "key" "codex" "every" (int ($c.every | default 60)) "also" (list "codex-account") "command" (list "codex-credential" "token") "env" $env "seed" $secret)) }}
-{{- /* What a pod may ask of the plan's host (ADR 0148, decision 2, as
-slice A3 found it): the model, counted; the model list, which names no
-account; the account's settings, which name the person, answered here with
-what Codex takes in their place; and nothing else, the plan's own usage
-(the person, the account and the plan) among what is refused. The plan's
-kind is taken off every answer; the log names the header, which shows it
-taken off ("-") before the line is written. */}}
-{{- $_ := set $out "watched" (list (dict "host" "chatgpt.com" "path" "/backend-api/codex/responses" "open" (list "/backend-api/codex/models") "answered" (dict "/backend-api/wham/settings/user" "{}") "strip" (list "x-codex-plan-type") "atMost" (int ($c.atMost | default 300)) "every" (int ($c.atMostEvery | default 86400)) "headers" (list "x-codex-primary-used-percent" "x-codex-primary-window-minutes" "x-codex-primary-reset-at" "x-codex-secondary-used-percent" "x-codex-secondary-window-minutes" "x-codex-secondary-reset-at" "x-codex-plan-type") "usage" (list "input_tokens" "cached_tokens" "output_tokens" "reasoning_tokens"))) }}
+{{- end }}
 {{- end }}
 {{- toJson $out }}
 {{- end -}}
 
-{{/* The proxy's credentials, renewals and watched hosts: the values' and
+{{/* The proxy's credentials and renewals: the values' and, for renewals,
 what egress.codex adds, each as a JSON list. */}}
 {{- define "egress.credentials" -}}
-{{- concat (.Values.egress.credentials | default list) (get (include "egress.codex" . | fromJson) "credentials") | toJson }}
+{{- .Values.egress.credentials | default list | toJson }}
 {{- end -}}
 {{- define "egress.renewals" -}}
 {{- concat (.Values.egress.renewals | default list) (get (include "egress.codex" . | fromJson) "renewals") | toJson }}
-{{- end -}}
-{{- define "egress.watched" -}}
-{{- concat (.Values.egress.watched | default list) (get (include "egress.codex" . | fromJson) "watched") | toJson }}
 {{- end -}}
 
 {{/* What the egress proxy runs on: see egress.yaml and ADR 0031. */}}
 {{- define "egress.envoy" -}}
 {{- $creds := include "egress.credentials" . | fromJsonArray }}
 {{- $renewals := include "egress.renewals" . | fromJsonArray }}
-{{- $watched := include "egress.watched" . | fromJsonArray }}
+{{- $codex := include "egress.codex" . | fromJson }}
 {{- $model := include "egress.model" . }}
 {{- $modelHost := .Values.egress.model.host }}
 {{- $renewed := list }}{{- range $renewals }}{{- $renewed = append $renewed .key }}{{- range (.also | default list) }}{{- $renewed = append $renewed . }}{{- end }}{{- end }}
@@ -115,25 +113,8 @@ to be kept one that every agent has. */}}
 {{- if not (regexMatch "^[A-Za-z][A-Za-z0-9-]*$" (.header | default "Authorization")) }}{{ fail (printf "egress.credentials: %s: header %q is not a header's name" .key .header) }}{{ end }}
 {{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- $firsts = append $firsts . }}{{- end }}
 {{- end }}
-{{- /* A host the proxy itself holds and records (ADR 0147). */}}
-{{- $watchedHosts := list }}
-{{- range $watched }}
-{{- range $word, $_ := . }}{{- if not (has $word (list "host" "path" "open" "answered" "strip" "atMost" "every" "headers" "usage")) }}{{ fail (printf "egress.watched: an entry says %q, which is not one of host, path, open, answered, strip, atMost, every, headers, usage" $word) }}{{ end }}{{- end }}
-{{- if not (has .host $hosts) }}{{ fail (printf "egress.watched: %v has no credential here (egress.credentials); the proxy sees only the hosts it answers for" .host) }}{{ end }}
-{{- if has .host $watchedHosts }}{{ fail (printf "egress.watched: two entries for %s" .host) }}{{ end }}
-{{- $watchedHosts = append $watchedHosts .host }}
-{{- range (prepend (.open | default list) .path) }}{{- if or (not (kindIs "string" .)) (not (regexMatch "^(/[A-Za-z0-9._~-]+)+$" (toString .))) }}{{ fail (printf "egress.watched: %v is not a path's first segments (from the first /, not ending in one; letters, digits and . _ ~ -)" .) }}{{ end }}{{- end }}
-{{- $path := .path }}{{- range (.open | default list) }}{{- if hasPrefix $path . }}{{ fail (printf "egress.watched: the open path %s starts with the counted one (%s), and would be counted" . $path) }}{{ end }}{{- end }}
-{{- if lt (int (.atMost | default 0)) 1 }}{{ fail (printf "egress.watched: %s: atMost is the bucket of counted requests, 1 or more" .host) }}{{ end }}
-{{- if and (hasKey . "every") (lt (int .every) 1) }}{{ fail (printf "egress.watched: %s: every is the seconds the bucket is filled again over, 1 or more" .host) }}{{ end }}
-{{- range (.headers | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString .)) }}{{ fail (printf "egress.watched: %q is not a header's name in lower case" .) }}{{ end }}{{- end }}
-{{- range (.usage | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9_]*$" (toString .)) }}{{ fail (printf "egress.watched: %q is not a field's name (lower case, digits, _)" .) }}{{ end }}{{- end }}
-{{- range $p, $body := (.answered | default dict) }}{{- if not (regexMatch "^/[A-Za-z0-9/._~-]*$" $p) }}{{ fail (printf "egress.watched: answered: %v is not a path (from the first /; letters, digits and / . _ ~ -)" $p) }}{{ end }}{{- if not (kindIs "string" $body) }}{{ fail (printf "egress.watched: answered: %s: the answer is a string, the body the proxy gives" $p) }}{{ end }}{{- end }}
-{{- range $p, $_ := (.answered | default dict) }}{{- if hasPrefix $path $p }}{{ fail (printf "egress.watched: the answered path %s starts with the counted one (%s)" $p $path) }}{{ end }}{{- end }}
-{{- range (.strip | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString .)) }}{{ fail (printf "egress.watched: strip: %q is not a header's name in lower case" .) }}{{ end }}{{- end }}
-{{- $host := .host }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{ fail (printf "egress.watched: %s has a credential kept for named agents (%s); a watched host has none" $host .key) }}{{ end }}{{- end }}
-{{- end }}
-{{- if $renewed }}
+{{- $ownRenewed := false }}{{- range $creds }}{{- if has .key $renewed }}{{- $ownRenewed = true }}{{- end }}{{- end }}
+{{- if $ownRenewed }}
 # A credential that is read again when its file changes is fetched as a
 # discovered secret, and the proxy has to have a name to ask for one.
 node: {id: egress, cluster: egress}
@@ -215,6 +196,22 @@ static_resources:
                               - upgrade_type: CONNECT
                                 connect_config: {}
                         {{- end }}
+                        {{- if $codex.enabled }}
+                        # A tunnel to the plan's host Codex asks ends at the
+                        # listener that hands each request to the meter's
+                        # second provider (ADR 0148, decision 3).
+                        - match:
+                            connect_matcher: {}
+                            headers:
+                              - name: ":authority"
+                                string_match: {exact: "chatgpt.com:443"}
+                          route:
+                            cluster: answer-codex
+                            timeout: 0s
+                            upgrade_configs:
+                              - upgrade_type: CONNECT
+                                connect_config: {}
+                        {{- end }}
                         # HTTPS: the client asks for a tunnel to a host.
                         - match: {connect_matcher: {}}
                           route:
@@ -284,7 +281,6 @@ static_resources:
     {{- $host := .host }}
     {{- /* The credentials of this host that are kept for named agents. */}}
     {{- $kept := list }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{- $kept = append $kept . }}{{- end }}{{- end }}
-    {{- $watch := dict }}{{- range $watched }}{{- if eq .host $host }}{{- $watch = . }}{{- end }}{{- end }}
     - name: answer-{{ .key }}
       internal_listener: {}
       {{- if $model }}
@@ -313,16 +309,6 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: answer_{{ .key }}
-                {{- if $watch }}
-                # A watched host's paths are matched as they will be read:
-                # dot segments and doubled slashes taken out, and a path
-                # with an escaped slash refused.
-                normalize_path: true
-                merge_slashes: true
-                path_with_escaped_slashes_action: REJECT_REQUEST
-                # An answer may pause while the model thinks.
-                stream_idle_timeout: 900s
-                {{- end }}
                 {{- if $model }}
                 # The caller is where the tunnel came from, as the listener
                 # in front said; a header that claims otherwise is not
@@ -348,16 +334,12 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
                       log_format:
                         text_format_source:
-                          inline_string: "%START_TIME% egress credential={{ .key }} {{ if $model }}from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% {{ end }}%REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%{{ if $kept }} asked=%ROUTE_NAME%{{ end }}{{ if $watch }} counted=%ROUTE_NAME%{{ range $watch.headers }} {{ . }}=%RESP({{ . }})%{{ end }}{{ range $watch.usage }} {{ . }}=%DYNAMIC_METADATA(envoy.filters.http.lua:{{ . }})%{{ end }}{{ end }}\n"
+                          inline_string: "%START_TIME% egress credential={{ .key }} {{ if $model }}from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% {{ end }}%REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%{{ if $kept }} asked=%ROUTE_NAME%{{ end }}\n"
                 route_config:
                   name: real-{{ .key }}
                   virtual_hosts:
                     - name: host
                       domains: ["{{ .host }}", "{{ .host }}:443"]
-                      {{- with $watch.strip }}
-                      # Taken off every answer before the pod has it.
-                      response_headers_to_remove: {{ toJson . }}
-                      {{- end }}
                       routes:
                         {{- $key := .key }}
                         {{- range $kept }}
@@ -406,86 +388,7 @@ static_resources:
                             {{- end }}
                         {{- end }}
                         {{- end }}
-                        {{- if $watch }}
-                        # What is counted at {{ $host }}: a bucket of {{ int $watch.atMost }},
-                        # filled again over {{ int ($watch.every | default 86400) }} s; with it
-                        # empty a request is refused here (429). Answers
-                        # are asked for uncompressed, so that their use
-                        # can be read.
-                        # An upgrade of the connection (a WebSocket) at the
-                        # counted path is refused before it is counted: what
-                        # would pass inside one is neither counted nor read.
-                        # Envoy refuses it by itself while this listener has
-                        # no upgrade_configs; the route makes the log say
-                        # so, and holds if one is ever added.
-                        - name: "refused"
-                          match:
-                            prefix: "{{ $watch.path }}"
-                            headers: [{name: upgrade, present_match: true}]
-                          direct_response:
-                            status: 403
-                            body: {inline_string: "the egress proxy takes no upgrade of a connection at a counted path (egress.watched)\n"}
-                          {{- if $watch.usage }}
-                          typed_per_filter_config:
-                            envoy.filters.http.lua:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
-                              disabled: true
-                          {{- end }}
-                        {{- range $path, $body := ($watch.answered | default dict) }}
-                        # Answered here, and not asked of the host: what the
-                        # host would say names more than a pod is to learn.
-                        - name: "answered"
-                          match: {path: "{{ $path }}", headers: [{name: ":method", string_match: {exact: GET}}]}
-                          direct_response:
-                            status: 200
-                            body: {inline_string: {{ $body | quote }}}
-                          response_headers_to_add:
-                            - header: {key: content-type, value: application/json}
-                          {{- if $watch.usage }}
-                          typed_per_filter_config:
-                            envoy.filters.http.lua:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
-                              disabled: true
-                          {{- end }}
-                        {{- end }}
-                        - name: "yes"
-                          match: {path_separated_prefix: "{{ $watch.path }}", headers: [{name: ":method", string_match: {exact: POST}}]}
-                          route: {cluster: real-{{ .key }}, timeout: 0s}
-                          request_headers_to_remove: ["accept-encoding"]
-                          typed_per_filter_config:
-                            envoy.filters.http.local_ratelimit:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
-                              stat_prefix: watched_{{ .key | replace "-" "_" }}
-                              token_bucket: {max_tokens: {{ int $watch.atMost }}, tokens_per_fill: {{ int $watch.atMost }}, fill_interval: {{ int ($watch.every | default 86400) }}s}
-                              filter_enabled: {default_value: {numerator: 100, denominator: HUNDRED}}
-                              filter_enforced: {default_value: {numerator: 100, denominator: HUNDRED}}
-                              response_headers_to_add:
-                                - header: {key: x-egress-held, value: "the proxy's bucket of {{ int $watch.atMost }} for these is empty"}
-                        {{- range ($watch.open | default list) }}
-                        # Passes with the credential, not counted.
-                        - name: "no"
-                          match: {path_separated_prefix: "{{ . }}", headers: [{name: ":method", string_match: {exact: GET}}]}
-                          route: {cluster: real-{{ $key }}, timeout: 0s}
-                          {{- if $watch.usage }}
-                          typed_per_filter_config:
-                            envoy.filters.http.lua:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
-                              disabled: true
-                          {{- end }}
-                        {{- end }}
-                        # Nothing else at the host is asked with the credential.
-                        - name: "refused"
-                          match: {prefix: "/"}
-                          direct_response:
-                            status: 403
-                            body: {inline_string: "the egress proxy passes only the paths named for this host (egress.watched)\n"}
-                          {{- if $watch.usage }}
-                          typed_per_filter_config:
-                            envoy.filters.http.lua:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
-                              disabled: true
-                          {{- end }}
-                        {{- else if not $kept }}
+                        {{- if not $kept }}
                         - match: {prefix: "/"}
                           route: {cluster: real-{{ .key }}, timeout: 0s}
                         {{- else }}
@@ -563,62 +466,6 @@ static_resources:
                           header: {{ .header | default "Authorization" }}
                   {{- end }}
                   {{- end }}
-                  {{- if $watch }}
-                  # Holds nothing itself: the counted route above has the bucket.
-                  - name: envoy.filters.http.local_ratelimit
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
-                      stat_prefix: watched_{{ .key | replace "-" "_" }}
-                  {{- if $watch.usage }}
-                  # Reads the named numbers from a counted answer as it
-                  # streams by (those of its last "usage" object), for its
-                  # line in the log. Nothing is kept back and nothing else
-                  # is read. The numbers are the stream's word: an answer
-                  # that carried a second such object would be read by it.
-                  # The bucket counts the request whatever they say.
-                  - name: envoy.filters.http.lua
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
-                      default_source_code:
-                        inline_string: |
-                          local fields = { {{- range $i, $f := $watch.usage }}{{ if $i }}, {{ end }}"{{ $f }}"{{- end }} }
-                          -- The numbers are those of the answer's "usage"
-                          -- object, the last one its stream carries: the
-                          -- same names stand elsewhere in an answer (the
-                          -- use of a tool, all zero) and are not it. One
-                          -- that comes in pieces is read if it is under
-                          -- 4096 bytes, which is all that is held.
-                          function envoy_on_response(handle)
-                            local tail = ""
-                            for chunk in handle:bodyChunks() do
-                              local text = tail .. chunk:getBytes(0, chunk:length())
-                              local keep, from = #text - 15, 1
-                              while true do
-                                local s, e = text:find('"usage":%s*{', from)
-                                if not s then break end
-                                local depth, close = 0, nil
-                                for i = e, #text do
-                                  local c = text:byte(i)
-                                  if c == 123 then depth = depth + 1 elseif c == 125 then depth = depth - 1 end
-                                  if depth == 0 then close = i; break end
-                                end
-                                -- Not whole yet: kept until the next piece.
-                                if not close then keep = math.min(keep, s); break end
-                                local object = text:sub(e, close)
-                                for _, field in ipairs(fields) do
-                                  local n = object:match('"' .. field .. '":%s*(%d+)')
-                                  -- Asked for anew each time: what Envoy hands a
-                                  -- script is dead once the script has waited
-                                  -- for the next piece of the answer.
-                                  if n then handle:streamInfo():dynamicMetadata():set("envoy.filters.http.lua", field, n) end
-                                end
-                                from = close + 1
-                              end
-                              tail = text:sub(math.max(keep, #text - 4095, 1))
-                            end
-                          end
-                  {{- end }}
-                  {{- end }}
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
@@ -677,6 +524,86 @@ static_resources:
                       routes:
                         - match: {prefix: "/"}
                           route: {cluster: meter, timeout: 0s}
+                          # Whatever the agent put in this header is
+                          # replaced: the address is the proxy's word.
+                          request_headers_to_add:
+                            - header: {key: x-egress-caller, value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"}
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    {{- end }}
+    {{- if $codex.enabled }}
+    # In the name of the plan's host Codex asks (chatgpt.com): as for the
+    # model's API, the agent's TLS ends here and every request goes to the
+    # meter with the address it came from (ADR 0148, decision 3). The meter
+    # puts the plan's sign-in on what it passes, counts the turns, answers
+    # the account's settings itself and refuses the rest; the proxy holds
+    # no Codex token.
+    - name: answer-codex
+      internal_listener: {}
+      listener_filters:
+        - name: envoy.filters.listener.original_dst
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.original_dst.v3.OriginalDst
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                alpn_protocols: ["http/1.1"]
+                tls_params:
+                  ecdh_curves: [X25519MLKEM768, X25519, P-256]
+                tls_certificates:
+                  - certificate_chain: {filename: /etc/envoy/tls/tls.crt}
+                    private_key: {filename: /etc/envoy/tls/tls.key}
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: answer_codex
+                # The caller is where the tunnel came from, as the listener
+                # in front said: a header that claims otherwise
+                # (X-Forwarded-For) is not believed, and none is added.
+                use_remote_address: true
+                skip_xff_append: true
+                # An answer may pause while the model thinks.
+                stream_idle_timeout: 900s
+                # A WebSocket is let as far as the route below, which
+                # answers it itself: without this, the proxy would refuse
+                # it in a shape Codex does not take for "ask over HTTP".
+                upgrade_configs:
+                  - upgrade_type: websocket
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        text_format_source:
+                          inline_string: "%START_TIME% egress codex from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% %REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%\n"
+                route_config:
+                  name: codex
+                  virtual_hosts:
+                    - name: host
+                      domains: ["chatgpt.com", "chatgpt.com:443"]
+                      routes:
+                        # An upgrade of the connection (a WebSocket) is
+                        # refused here, uncounted, with the answer on which
+                        # Codex asks over HTTP at once: what passed inside
+                        # one would be neither counted nor read.
+                        - name: websocket
+                          match:
+                            prefix: "/"
+                            headers: [{name: upgrade, present_match: true}]
+                          direct_response:
+                            status: 426
+                            body: {inline_string: "{\"error\":{\"type\":\"websocket_refused\",\"code\":\"websocket_refused\",\"message\":\"the egress proxy takes no WebSocket at the plan's host: ask over HTTP\"}}\n"}
+                          response_headers_to_add:
+                            - header: {key: content-type, value: application/json}
+                        - match: {prefix: "/"}
+                          route: {cluster: meter-codex, timeout: 0s}
                           # Whatever the agent put in this header is
                           # replaced: the address is the proxy's word.
                           request_headers_to_add:
@@ -760,6 +687,29 @@ static_resources:
               - endpoint:
                   address:
                     pipe: {path: /run/meter/model.sock}
+    {{- if $codex.enabled }}
+    - name: answer-codex
+      load_assignment:
+        cluster_name: answer-codex
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    envoy_internal_address:
+                      server_listener_name: answer-codex
+      {{- include "egress.internalUpstream" . | nindent 6 }}
+    # The meter's second provider, at a socket of its own beside the model's.
+    - name: meter-codex
+      type: STATIC
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: meter-codex
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    pipe: {path: /run/meter/codex.sock}
+    {{- end }}
     {{- $anyKept := false }}{{- range $creds }}{{- if hasKey . "for" }}{{- $anyKept = true }}{{- end }}{{- end }}
     {{- if $anyKept }}
     # Where the meter answers for credentials kept for named agents: a

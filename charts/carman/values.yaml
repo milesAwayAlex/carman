@@ -1498,62 +1498,37 @@ egress:
   # the renewals run has changed.
   renewalImage: ""
   renewalStorage: 100Mi
-  # A host above that the proxy itself holds and records, for a service
-  # the meter does not know (a trial of another harness's plan, ADR
-  # 0147). The host is closed but for the paths named: requests
-  # whose path starts with `path` are counted, those that start with one of
-  # `open` pass uncounted, and the rest are refused (403); paths are made
-  # plain first (dot segments, doubled slashes; an escaped slash is
-  # refused), and an upgrade of the connection (a WebSocket) at the counted
-  # path is refused uncounted. The counted ones draw on a bucket of `atMost`, filled again
-  # over `every` seconds (a day unless said): with it empty they are
-  # refused (429). That is up to twice `atMost` in such a period at worst,
-  # and the bucket is full again when the proxy restarts. Each counted
-  # request's line in the proxy's log says the answer's `headers` and the
-  # numbers named in `usage`, from the last `usage` object the answer's
-  # stream carried. The counted path passes by POST and the open ones by GET,
-  # each as the path itself or under it at a segment's end; `answered`
-  # (PATH: BODY) are paths the proxy answers itself (200, the body as JSON)
-  # and never asks the host; `strip` names headers taken off every answer
-  # of the host before the pod has it (the log shows them taken off).
-  # Not for a host with a credential kept for named agents.
-  #   watched:
-  #     - host: api.example.com
-  #       path: /v1/answers
-  #       open: [/v1/models]
-  #       atMost: 40
-  #       headers: [x-example-used-percent]
-  #       usage: [input_tokens, output_tokens]
-  watched: []
-  # Codex under a ChatGPT plan (ADR 0147, ADR 0148): the proxy holds a
-  # person's sign-in and puts its token and the account's id on what agents
-  # send to the plan's host, and a pod holds only the image's placeholder
-  # (/usr/local/lib/codex/auth.json), which names no account. With it on:
-  #   - the renewal `codex` beside the proxy (codex-credential, the only
-  #     refresher), which takes the sign-in once from `secret` (its
-  #     auth.json, made by a person with `codex login` under a CODEX_HOME of
-  #     its own and put there by a pipe), mounted in that container alone,
-  #     and keeps and renews it on the renewals' volume;
-  #   - the plan's host, chatgpt.com, watched as egress.watched says, until
-  #     the meter knows the provider: requests to the model counted against a
-  #     bucket of `atMost` filled again over `atMostEvery` seconds, the model
-  #     list open, the account's settings answered by the proxy itself with
-  #     none of the person's, the plan's own usage and everything else
-  #     refused, and the header that says the plan's kind taken off every
-  #     answer (the plan's standing still reaches a pod on a model answer's
-  #     headers, until the meter answers the host itself).
+  # Codex under a ChatGPT plan (ADR 0147, ADR 0148): the plan's host Codex
+  # asks, chatgpt.com, is the meter's, as the model's API is (ADR 0148,
+  # decision 3; it needs agent.modelCredential proxy or both). The proxy
+  # answers in the host's name and hands every request to the meter, which
+  # puts on the person's sign-in and the account's id, counts each turn
+  # (model.usage, provider codex) and holds each agent to its proxyLimit,
+  # reads the plan's standing from the answers' headers (usage.observed),
+  # passes the model list, answers the account's settings itself with none
+  # of the person's, gives the plan's own usage only to the usage reading's
+  # pods, takes the plan's kind off every answer and refuses the rest; the
+  # proxy refuses a WebSocket (426), on which Codex asks over HTTP. A pod
+  # holds only the image's placeholder (/usr/local/lib/codex/auth.json),
+  # which names no account. The sign-in is kept by the renewal `codex`
+  # beside the proxy (codex-credential, the only refresher), which takes it
+  # once from `secret` (its auth.json, made by a person with `codex login`
+  # under a CODEX_HOME of its own and put there by a pipe), mounted in that
+  # container alone, keeps and renews it on the renewals' volume, and writes
+  # the token and the account's id where the meter reads them.
   # `account` is the account's name for the records, a label of the
-  # installation's, never read from the sign-in. scripts/check-codex.sh
-  # CONTEXT checks it against the installation; `codex-check` in the agent
-  # image is its scheduled part (an agent entry with `command:
-  # [codex-check]` and a schedule).
+  # installation's, never read from the sign-in. `upstream` is where the
+  # meter sends the plan's requests: the plan's own host unless said; a
+  # trial's stand-in or meter for trials (http:// inside the cluster), which
+  # takes the model's credential, and then no renewal is made.
+  # scripts/check-codex.sh CONTEXT checks it against the installation;
+  # `codex-check` in the agent image is its scheduled part (an agent entry
+  # with `command: [codex-check]` and a schedule).
   codex:
     enabled: false
     secret: codex-sign-in
     account: ""
     every: 60
-    atMost: 300
-    atMostEvery: 86400
   # Addresses agent pods may ask for names, beside the name service's own
   # pods. A cluster whose nodes answer for the name service themselves (a
   # node-local cache) needs them listed: the service's address and the
