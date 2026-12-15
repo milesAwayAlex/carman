@@ -81,7 +81,8 @@ COPY codex-placeholder.json /usr/local/lib/codex/auth.json
 # so an image that is published carries it too, whatever HARNESS says.
 # The archives are kept between builds in a cache of the builder's
 # (CODEX_FETCH_CACHE), not in the image, so a build that failed does not
-# fetch again what it had; codex-fetch checks their digests each time.
+# fetch again what it had; codex-fetch checks their digests each time. The
+# architectures built side by side share it: an archive's name has its digest.
 # The settings that are the image's and the platform's hooks, as managed
 # configuration, which Codex runs with no trust asked and puts above a
 # home's and a command line's; root's, read-only to the agent. The hooks

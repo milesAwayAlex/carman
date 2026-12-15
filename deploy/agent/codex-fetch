@@ -58,16 +58,17 @@ trap 'rm -rf "$work"' EXIT
 for what in codex codex-code-mode-host bwrap; do
     read -r target digest < <(awk -v what="$what" -v arch="$arch" '$1 == what && $2 == arch {print $3, $4}' "$release") || true
     [ -n "${digest:-}" ] || die "$release names no $what for $arch"
-    # The cache keeps the archive, whose digest is checked each time it is used.
+    # The cache keeps the archive, whose digest is checked on the copy used,
+    # each time; one that differs is fetched again.
     kept="${CODEX_FETCH_CACHE:+$CODEX_FETCH_CACHE/$what-$digest.tar.gz}"
-    if [ -n "$kept" ] && [ -s "$kept" ] && [ "$(sha "$kept")" = "$digest" ]; then
-        cp "$kept" "$work/$what.tar.gz"
+    if [ -n "$kept" ] && [ -s "$kept" ] && cp "$kept" "$work/$what.tar.gz" && [ "$(sha "$work/$what.tar.gz")" = "$digest" ]; then
+        :
     else
         fetch "https://github.com/openai/codex/releases/download/$tag/$what-$target.tar.gz" "$work/$what.tar.gz" ||
             die "the release's $what-$target.tar.gz did not come"
         [ "$(sha "$work/$what.tar.gz")" = "$digest" ] ||
             die "$what-$target.tar.gz of $tag is not the archive $release names (its digest differs)"
-        [ -z "$kept" ] || { mkdir -p "$CODEX_FETCH_CACHE" && cp "$work/$what.tar.gz" "$kept.$$" && mv "$kept.$$" "$kept"; }
+        [ -z "$kept" ] || { mkdir -p "$CODEX_FETCH_CACHE" && new="$(mktemp "$kept.XXXXXX")" && cp "$work/$what.tar.gz" "$new" && mv "$new" "$kept"; }
     fi
     tar -xzf "$work/$what.tar.gz" -C "$work" "$what-$target" && mv "$work/$what-$target" "$work/$what"
     chmod 0755 "$work/$what"

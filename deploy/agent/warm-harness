@@ -158,7 +158,7 @@ mkdir -p "$work/home"
 # The installer is kept in a file first: a try again of a download into a
 # pipe would add to what bash had already been given.
 if ! curl -fsSL --max-time 120 "${retry[@]}" -o "$work/install.sh" https://claude.ai/install.sh 2>"$work/install.log" ||
-    ! HOME="$work/home" bash "$work/install.sh" "$channel" >>"$work/install.log" 2>&1; then
+    ! HOME="$work/home" bash "$work/install.sh" "$channel" </dev/null >>"$work/install.log" 2>&1; then
     fail "the harness's installer did not finish: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
 fi
 bin="$(readlink -f "$work/home/.local/bin/claude" 2>/dev/null)"

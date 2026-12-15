@@ -598,8 +598,8 @@ CRANE
         tar -czf "$home/up/$what-x86_64-unknown-linux-musl.tar.gz" -C "$home/up" "$what-x86_64-unknown-linux-musl"
         printf '%s amd64 x86_64-unknown-linux-musl %s\n' "$what" "$(sum "$home/up/$what-x86_64-unknown-linux-musl.tar.gz")" >> "$home/release"
     done
-    # The stand-in for curl: its first two tries fail as a resolver that
-    # does not answer makes them fail, the rest give the archive asked for.
+    # The stand-in for curl: the first two downloads it is asked for fail
+    # with curl's exit for a name that did not resolve; the rest come.
     cat > "$home/bin/curl" <<CURL
 #!/bin/sh
 while [ \$# -gt 1 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
@@ -616,6 +616,15 @@ CURL
         { echo "codex-fetch does not get through two failures of the resolver, or keep the archives: $said; $(cat "$home/tries" "$home/err")" >&2; rm -rf "$home"; exit 1; }
     said="$(fetch 99 "$home/b")" && [ "$("$home/b/codex-code-mode-host")" = codex-code-mode-host ] && [ ! -s "$home/tries" ] ||
         { echo "codex-fetch does not take the archives it kept: $said; $(cat "$home/tries" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    # A kept archive that is not the release's is fetched again, and one
+    # that comes with another digest is refused.
+    echo other > "$(ls "$home"/cache/bwrap-*)"
+    said="$(fetch 0 "$home/d")" && [ "$("$home/d/codex-resources/bwrap")" = bwrap ] && grep -q bwrap "$home/tries" && [ "$(grep -c '' "$home/tries")" = 1 ] ||
+        { echo "codex-fetch takes a kept archive whose digest is not the release's: $said; $(cat "$home/tries" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    echo other > "$home/up/bwrap-x86_64-unknown-linux-musl.tar.gz" && echo other > "$(ls "$home"/cache/bwrap-*)"
+    fetch 0 "$home/e" >/dev/null && { echo "codex-fetch takes an archive whose digest is not the release's" >&2; rm -rf "$home"; exit 1; }
+    grep -q "is not the archive $home/release names" "$home/err" && [ ! -e "$home/e/codex" ] ||
+        { echo "codex-fetch does not say a fetched archive's digest differs, or lays something: $(cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
     rm -rf "$home/cache"
     fetch 99 "$home/c" >/dev/null && { echo "codex-fetch succeeds where no download comes" >&2; rm -rf "$home"; exit 1; }
     [ "$(grep -c '' "$home/tries")" = 6 ] && [ ! -e "$home/c/codex" ] ||
