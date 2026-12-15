@@ -395,7 +395,7 @@ value says (ADR 0059); the dreamer only while it is switched on. */ -}}
 {{- end }}
 {{- /* A watch asks its source on its own schedule (ADR 0063). */ -}}
 {{- range .Values.dispatcher.watches }}
-{{- $out = append $out (dict "name" (printf "watch-%s" .name) "class" (printf "watch-%s" .name) "cron" (required "a watch needs a cron" .cron) "timeZone" (.timeZone | default "UTC") "startWithin" "10m" "timeout" "15m" "priority" (int (.priority | default 60))) }}
+{{- $out = append $out (dict "name" (printf "watch-%s" .name) "class" (printf "watch-%s" .name) "cron" (required "a watch needs a cron" .cron) "timeZone" (.timeZone | default "UTC") "startWithin" "10m" "timeout" (printf "%ds" (max 900 (add (int (include "watch.seconds" .)) 300))) "priority" (int (.priority | default 60))) }}
 {{- end }}
 {{- if .Values.usage.enabled }}
 {{- with .Values.usage }}
@@ -517,6 +517,22 @@ the agents of the list are agents of the installation. */ -}}
 
 {{- /* The names of the watches (ADR 0063), with commas. An agent may not be
 named as a watch's job is: the dispatcher knows a watch's job by that name. */ -}}
+{{- /* A watch's timeout in seconds: its look's bound (2m unless said),
+in whole hours, minutes and seconds (8m, 1m30s), at most 20m. Its Job
+and its task are given that and room to start and tell the dispatcher, so
+a large page on a slow way out is held by the timeout the watch names. */ -}}
+{{- define "watch.seconds" -}}
+{{- $t := toString (.timeout | default "2m") }}
+{{- if not (regexMatch "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$" $t) }}{{ fail (printf "dispatcher.watches: %s: timeout %q is whole hours, minutes and seconds, as 8m or 1m30s" .name $t) }}{{ end }}
+{{- $s := 0 }}
+{{- range (regexFindAll "[0-9]+[hms]" $t -1) }}
+{{- $n := int (regexFind "[0-9]+" .) }}
+{{- if hasSuffix "h" . }}{{ $s = add $s (mul $n 3600) }}{{ else if hasSuffix "m" . }}{{ $s = add $s (mul $n 60) }}{{ else }}{{ $s = add $s $n }}{{ end }}
+{{- end }}
+{{- if or (lt (int $s) 1) (gt (int $s) 1200) }}{{ fail (printf "dispatcher.watches: %s: timeout %q is above 0 and at most 20m" .name $t) }}{{ end }}
+{{- $s }}
+{{- end -}}
+
 {{- define "dispatcher.watches" -}}
 {{- range .Values.agents }}
 {{- if hasPrefix "watch-" .name }}{{ fail (printf "agents: %s: a name that starts with watch- is a watch's job's (dispatcher.watches)" .name) }}{{ end }}

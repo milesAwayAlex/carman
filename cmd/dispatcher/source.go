@@ -63,21 +63,26 @@ func look(ctx context.Context, w watchSpec) (trigger.Observation, error) {
 		for k, v := range w.Headers {
 			req.Header.Set(k, v)
 		}
+		start := time.Now()
 		resp, err := sourceClient().Do(req)
 		if err != nil {
-			return ob, err
+			return ob, lookCut(ctx, err, timeout, -1, time.Since(start))
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
 			return ob, fmt.Errorf("the source answered %s", resp.Status)
 		}
-		if body, err = io.ReadAll(io.LimitReader(resp.Body, 64<<20)); err != nil {
-			return ob, err
+		read := &counted{r: io.LimitReader(resp.Body, 64<<20)}
+		if body, err = io.ReadAll(read); err != nil {
+			return ob, lookCut(ctx, err, timeout, read.n, time.Since(start))
 		}
 	default:
 		cmd := exec.CommandContext(ctx, w.Command[0], w.Command[1:]...)
 		cmd.Stderr = os.Stderr
 		if body, err = cmd.Output(); err != nil {
+			if ctx.Err() == context.DeadlineExceeded {
+				return ob, fmt.Errorf("the watch's timeout (%s) ended the command: %w", timeout, err)
+			}
 			return ob, fmt.Errorf("the command: %w", err)
 		}
 	}
@@ -101,6 +106,48 @@ func look(ctx context.Context, w watchSpec) (trigger.Observation, error) {
 	}
 	ob.Digest = hex.EncodeToString(h.Sum(nil))[:32]
 	return ob, nil
+}
+
+// counted counts what is read of a source's answer.
+type counted struct {
+	r io.Reader
+	n int64
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// lookCut says, of a look its timeout ended, how far it got: before the
+// source answered (read < 0), or how much of the answer came and how
+// fast, so that a large page on a slow way out is told from a source
+// that does not answer. Any other error is returned as it is.
+func lookCut(ctx context.Context, err error, timeout time.Duration, read int64, took time.Duration) error {
+	if ctx.Err() != context.DeadlineExceeded {
+		return err
+	}
+	if read < 0 {
+		return fmt.Errorf("the watch's timeout (%s) ended its look before the source answered: %w", timeout, err)
+	}
+	rate := int64(0)
+	if s := took.Seconds(); s > 0 {
+		rate = int64(float64(read) / s)
+	}
+	return fmt.Errorf("the watch's timeout (%s) ended its look after %s of the answer, at %s a second: "+
+		"a large page or a slow way out; the watch wants a longer timeout or a smaller source: %w", timeout, bytesSaid(read), bytesSaid(rate), err)
+}
+
+// bytesSaid is a count of bytes as a reader says it: 980 B, 46 KB, 9.3 MB.
+func bytesSaid(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d B", n)
+	case n < 1000*1000:
+		return fmt.Sprintf("%d KB", n/1000)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/1e6)
 }
 
 // sourceCmd is `dispatcher source [--print]`: one look at the watch WATCH

@@ -1235,6 +1235,17 @@ if command -v helm >/dev/null; then
     grep -q 'command: \["dispatcher", "ready", "--", "dispatcher", "source"\]' <<<"$job" && ! grep -qE 'CLAUDE_CODE_OAUTH_TOKEN|CMEM_TOKEN|secretKeyRef' <<<"$job" ||
         { echo "a watch's job is not the watch alone: it has a credential, or does not run the watch" >&2; exit 1; }
     "${watched[@]}" --show-only templates/dispatcher.yaml | grep -F '\"class\":\"watch-page\"' >/dev/null || { echo "the chart does not schedule a watch" >&2; exit 1; }
+    # A watch's timeout sizes its Job and its task (a large page on a slow
+    # way out): its look, and room to start and to tell the dispatcher.
+    slow=("${watched[@]/\"url\"/\"timeout\":\"15m\",\"url\"}")
+    slowjob="$("${slow[@]}" --show-only templates/dispatched.yaml | awk '/name: watch-page$/,0')"
+    slowtask="$("${slow[@]}" --show-only templates/dispatcher.yaml | grep -F '\"class\":\"watch-page\"')"
+    grep -q 'activeDeadlineSeconds: 1080$' <<<"$slowjob" && grep -qF '\"timeout\":\"1200s\"' <<<"$slowtask" &&
+        grep -q 'activeDeadlineSeconds: 600$' <<<"$job" ||
+        { echo "a watch's timeout does not size its Job and its task" >&2; exit 1; }
+    for bad in 25m 5ms; do
+        ! "${watched[@]/\"url\"/\"timeout\":\"$bad\",\"url\"}" >/dev/null 2>&1 || { echo "the chart renders a watch with timeout $bad" >&2; exit 1; }
+    done
     if "${watched[@]}" --set-json 'agents=[{"name":"watch-page","routines":["x"]}]' >/dev/null 2>&1; then
         echo "the chart renders an agent named as a watch's job is" >&2
         exit 1
