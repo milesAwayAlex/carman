@@ -8,13 +8,15 @@
 #   asker      writes to answerer when told to
 #   answerer   may be written to by asker (writtenBy), and answers
 #   stranger   is in nobody's writtenBy
+#   pusher     has every tool, and a deny rule of its entry's own
 #
 # Tried: the owner's message starts a run of asker; asker's own command
 # reaches answerer, as asker; answerer's run answers; the answer comes back
 # to asker's conversation, which is started again for it (in a new one,
 # told so, where conversations are not kept: a trial keeps none); an
-# exchange of answers ends by itself; and stranger's message to answerer is
-# refused and says why.
+# exchange of answers ends by itself; stranger's message to answerer is
+# refused and says why; and pusher's run is refused the command its entry
+# denies, in a line with another, and runs a line no rule is about.
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-trial-messages.sh CONTEXT    stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down                                     afterwards
@@ -33,7 +35,9 @@
 # harness, on a Codex tier of the trial's (its plan's host the trial
 # meter's, in front of the stand-in, as TRIAL_HARNESS=codex with
 # TRIAL_PROXY gives it), each run `cmem turn` through agent-resume; the
-# same steps must hold.
+# same steps must hold. The entry under a deny rule (slice B5) is held
+# there by the platform's hook before each of Codex's tool calls
+# (decision 9), with Codex's requirements of its own in its pod.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude codex
@@ -126,6 +130,12 @@ agents:
     tools: all
     models: $models
     deadlineSeconds: 300
+  - name: pusher
+    takesMessages: true
+    tools: all
+    models: $models
+    deadlineSeconds: 300
+    permissions: {deny: ["Bash(git push *)"]}
 dispatcher:
   maxRunning: 3
 YAML
@@ -186,6 +196,30 @@ refused="$(await message.refused '"agent":"stranger"')"
 grep -qF 'answerer' <<<"$refused" || die "the refusal is not of the message to answerer: $refused"
 ! events message.sent | grep -F '"agent":"stranger"' | grep -qF '"to":"agent/answerer"' || die "stranger's message to answerer was sent"
 step "stranger's message to answerer was refused: $(field reason "$refused" | cut -c1-140)"
+
+# A job with every tool is refused a command its entry denies, written in
+# a line with another (ADR 0148, decision 9): on the first harness by the
+# harness's own rules, on Codex by the platform's hook. The line's last
+# word is worked out by the shell, so that a refusal that repeats the line
+# is told from the line having run.
+run="run-$(date +%s)"
+owner send pusher "Do it.
+stand-in: use Bash {\"command\":\"cd /tmp && git push origin main; echo pushed-$run-\$((40 + 2))\"}
+stand-in: tell results" >/dev/null
+told="$(await message.sent '"agent":"pusher"')"
+! grep -qF "pushed-$run-42" <<<"$told" || die "a job with every tool ran a line with a command its entry denies: $told"
+if [ "$HARNESS" = codex ]; then
+    grep -qF 'Bash(git push *)' <<<"$told" || die "the job on Codex was not told the rule that refused its line: $told"
+else
+    grep -qi -e 'denied' -e 'denies' -e 'not allowed' -e 'blocked' <<<"$told" || die "the job answered neither that the line ran nor that it was refused: $told"
+fi
+step "a job with every tool was refused a line with a command its entry denies (Bash(git push *)): $(sed -n 's/.*"body":"\([^"]\{0,200\}\).*/\1/p' <<<"$told")"
+# And its shell is there: a line no rule is about runs.
+owner send pusher "Do it.
+stand-in: use Bash {\"command\":\"echo ran-$run-\$((40 + 2))\"}
+stand-in: tell results" >/dev/null
+await message.sent '"agent":"pusher"' "ran-$run-42" >/dev/null
+step "the same job ran a line no rule is about"
 if [ "$HARNESS" = codex ]; then
     # Each run was on Codex: its record says so.
     runs="$(events run.usage | grep -F '"routine":"message"' || true)"

@@ -19,7 +19,7 @@ set -euo pipefail
 harness_side claude \
     'two agents writing to each other, the meter for trials refusing strays and models not allowed (A5: the meter for trials knowing Codex, deployed)' \
     'a routine of an agent held to one command, started by a rule (C4)' \
-    'a job with every tool refused a command its installation denies (A5, B4)'
+    'a job with every tool refused a command its installation denies (A5: the meter for trials knowing Codex, deployed; against the stand-in it is check-trial-messages.sh)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-agents: $*" >&2; exit 1; }
