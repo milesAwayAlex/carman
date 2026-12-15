@@ -23,7 +23,8 @@ Built so far:
 - `bench/transfer`: a small benchmark of whether a lesson learned in one
   session is used in another, in the same repository and in a different one.
   Its `consolidate` command tests the consolidation routine on a messy
-  library. Results are in `bench/transfer/RESULTS.md`.
+  library; `--harness codex` runs its sessions on Codex in a trial's agent
+  pod (ADR 0148, slice E1). Results are in `bench/transfer/RESULTS.md`.
 - `bench/stream` and `scripts/stream.sh`: the task-stream benchmark (M7;
   ADR 0069, proposed): a world service with no model
   that keeps the score, and a runner that works one arm (none, builtin, notes,
@@ -852,7 +853,9 @@ Go and git come from the Nix flake; nothing needs installing.
 - One requirement's checks: `nix develop -c scripts/test.sh -run M2 -v`
 - The retrieval benchmark: `nix develop -c scripts/bench-retrieval.sh`
 - The transfer benchmark (calls a model; start with one case and read the
-  transcripts): `scripts/bench-transfer.sh run --arms none,oracle --cases kubectl-context`
+  transcripts): `scripts/bench-transfer.sh run --arms none,oracle --cases kubectl-context`;
+  on Codex (ADR 0148, E1; the plan's use, from a trial's agent pod):
+  `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh run --harness codex --context CONTEXT --arms none,cmem --cases kubectl-context`
 - The consolidation test (calls a model): `scripts/bench-transfer.sh consolidate`
 - Format: `nix develop -c gofmt -w .`
 - The Nix package: `nix build .#cmem`. When `go.sum` changes, its

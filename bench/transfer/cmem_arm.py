@@ -66,7 +66,9 @@ class Service:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
-        env = {**os.environ, "CMEM_TOKENS": f"laptop={self.token},dreamer={self.dreamer}"}
+        # Nothing of the memory or dispatcher of the machine it runs on.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CMEM_", "DISPATCHER_"))}
+        env["CMEM_TOKENS"] = f"laptop={self.token},dreamer={self.dreamer}"
         log = open(library.with_name(library.name + ".serve.log"), "ab")
         self.process = subprocess.Popen(
             [str(CMEM), "serve", "--library", str(library), "--listen", f"127.0.0.1:{self.port}"],
@@ -93,9 +95,11 @@ class Service:
             except (ProcessLookupError, subprocess.TimeoutExpired):
                 pass
 
-    def env(self) -> dict[str, str]:
+    def env(self, host: str = CONTAINER_HOST) -> dict[str, str]:
+        """What a session is given to reach the service: from a container
+        by default, or from the same machine (host 127.0.0.1)."""
         return {
-            "CMEM_URL": f"http://{CONTAINER_HOST}:{self.port}",
+            "CMEM_URL": f"http://{host}:{self.port}",
             "CMEM_TOKEN": self.token,
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             # As the adapter's settings do: a new note must say who it is for.

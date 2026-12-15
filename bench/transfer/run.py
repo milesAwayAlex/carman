@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A small benchmark of whether a lesson learned in one session is used in another.
 
-    run.py run  [--arms a,b] [--cases x,y] [--model M] [--runs N]
+    run.py run  [--harness claude|codex] [--arms a,b] [--cases x,y] [--model M] [--runs N]
     run.py consolidate [--model M] [--dreamer-model M] [--no-probes]
     run.py show TRANSCRIPT.jsonl        print a transcript in readable form
     run.py report RUN_DIR               print the table for a finished run
@@ -24,6 +24,12 @@ consolidated library with the same tasks, and finally reverts the run.
 
 Sessions run in containers, one case at a time unless --jobs says otherwise,
 and call a model on the owner's subscription; use scripts/bench-transfer.sh, which supplies the token.
+
+With --harness codex (ADR 0148, slice E1) each session is a `codex exec` turn
+run here, with no container: the arms keep their names and are configured
+through Codex's own files (codex_arm.py). That is done in an agent's pod of
+a trial, whose proxy reaches the plan's backend through the installation's
+meter for trials; scripts/bench-transfer.sh puts it there.
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -40,6 +47,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import cmem_arm
+import codex_arm
 
 HERE = Path(__file__).resolve().parent
 # Runs and transcripts go under CARMAN_BENCH_ROOT, which has to be a directory
@@ -117,13 +125,19 @@ def slug(path: str) -> str:
 
 
 class Workspace:
-    """One arm and case: two repositories and a Claude Code config directory."""
+    """One arm and case: two repositories and a Claude Code config directory
+    (or, with the harness codex, a Codex home)."""
 
-    def __init__(self, arm: str, case: dict, out: Path, model: str, lessons: list[tuple[str, str]]):
+    def __init__(self, arm: str, case: dict, out: Path, model: str, lessons: list[tuple[str, str]],
+                 harness: str = "claude", effort: str = ""):
         self.arm, self.case, self.out, self.model, self.lessons = arm, case, out, model, lessons
+        self.harness, self.effort = harness, effort
         self.dir = out / "workspace"
         self.env: dict[str, str] = {}
         self.calls: list[dict] = []
+        # A Codex conversation's whole use as its last exec said it, by its
+        # id: a resumed exec's own use is its total less this.
+        self.totals: dict[str, dict] = {}
         self.service: cmem_arm.Service | None = None
         # What the harness may do: everything, unless a caller sets the
         # flags a restricted routine gets (`cmem routine --flags`).
@@ -138,14 +152,25 @@ class Workspace:
         (self.dir / ".claude").mkdir()
         self.prepare()
 
+    def checkouts(self) -> list[str]:
+        return list(CHECKOUTS)
+
     def memory_dirs(self) -> list[Path]:
-        if self.arm in CMEM:
+        if self.arm in CMEM or self.harness == "codex":
             return []
         if self.arm in SHARED:
             return [self.dir / ".claude" / "shared-memory"]
         return [self.dir / ".claude" / "projects" / slug(f"/workspace/{r}") / "memory" for r in CHECKOUTS]
 
     def prepare(self) -> None:
+        if self.harness == "codex":
+            service_env = {}
+            if self.arm in CMEM:
+                self.service = cmem_arm.Service(self.out / "library")
+                # The sessions run beside the service, not in a container.
+                service_env = self.service.env(host="127.0.0.1")
+            codex_arm.prepare(self, cmem_arm.INSTRUCTION, service_env)
+            return
         settings: dict = {}
         if self.arm == "none":
             self.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
@@ -184,6 +209,8 @@ class Workspace:
     def memory_text(self) -> str:
         if self.service:
             return self.service.text()
+        if self.harness == "codex":
+            return codex_arm.memory_text(self)
         parts = []
         for memory in self.memory_dirs():
             for path in sorted(memory.rglob("*.md")) if memory.is_dir() else []:
@@ -192,11 +219,66 @@ class Workspace:
 
     def forget_sessions(self) -> None:
         """Remove transcripts so the next session starts fresh; keep memory."""
+        if self.harness == "codex":
+            codex_arm.forget(self)
+            return
         projects = self.dir / ".claude" / "projects"
         for project in projects.iterdir() if projects.is_dir() else []:
             for item in project.iterdir():
                 if item.name != "memory":
                     shutil.rmtree(item) if item.is_dir() else item.unlink()
+
+    def session(self, step: str, repo: str, prompt: str, resume: str | None = None) -> dict:
+        """One session of the harness the run is on."""
+        if self.harness == "codex":
+            return self.codex(step, repo, prompt, resume)
+        return self.claude(step, repo, prompt, resume)
+
+    def codex(self, step: str, repo: str, prompt: str, resume: str | None = None) -> dict:
+        """A `codex exec` turn in the checkout, here (codex_arm.py)."""
+        started = time.time()
+        # In a group of its own, so that what the session left running (a
+        # server, a command that hangs) goes with it at the end.
+        process = subprocess.Popen(codex_arm.args(self.model, self.effort, resume), stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.dir / repo,
+                                   env=codex_arm.environment(dict(os.environ), self), start_new_session=True)
+        try:
+            stdout, stderr = process.communicate(prompt, timeout=600)
+            code = process.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            stdout, _ = process.communicate()
+            stderr, code = "timed out after 600 s", 124
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        (self.out / f"{step}.jsonl").write_text(stdout)
+        seen = codex_arm.read_stream(stdout)
+        thread = seen["thread"] or resume
+        # What the conversation had used before, by the id it was resumed by.
+        use = codex_arm.used(seen["total"], self.totals.get(resume) if resume else None)
+        for key in {thread, resume} - {None}:
+            if seen["total"]:
+                self.totals[key] = seen["total"]
+        kept = codex_arm.rollout(self, thread)
+        if kept:
+            shutil.copy(kept, self.out / f"{step}.rollout.jsonl")
+        price = codex_arm.dollars(self.model, use)
+        call = {
+            "step": step, "session": thread, "exit": code, "at": round(started, 1), "seconds": round(time.time() - started, 1),
+            "error": seen["failed"] or code != 0, "limit": seen["limit"], "turns": seen["completed"],
+            "commands": seen["commands"], "cost": price or 0, "priced": price is not None,
+            "input": use["input_tokens"], "cached": use["cached_input_tokens"], "output": use["output_tokens"],
+            "reasoning": use["reasoning_output_tokens"], "plan": codex_arm.plan_reading(kept),
+            # A session that said no use (cut short, timed out) spent some.
+            "use_unknown": seen["total"] is None,
+            "reply": seen["reply"][:400],
+        }
+        if call["error"]:
+            call["stderr"] = (seen["error"] or stderr)[-400:]
+        self.calls.append(call)
+        return call
 
     def claude(self, step: str, repo: str, prompt: str, resume: str | None = None) -> dict:
         (self.dir / ".prompt").write_text(prompt)
@@ -265,8 +347,19 @@ class Workspace:
         return ok, answer.strip()[:300] or f"(no {self.case['answer_file']}; reply: {reply[:200]})"
 
 
-def run_case(arm: str, case: dict, out: Path, model: str, lessons: list[tuple[str, str]]) -> dict:
-    ws = Workspace(arm, case, out, model, lessons)
+def sessions(arm: str, case: dict) -> int:
+    """How many sessions an arm and case take (run_steps, run_document)."""
+    if case.get("kind") == "document":
+        return 4
+    if case.get("kind") == "neutral":
+        return 1
+    taught = (2 + (2 if case.get("update") else 0)) if ARMS[arm][0] else 0
+    return taught + len(PROBE_ORDER)
+
+
+def run_case(arm: str, case: dict, out: Path, model: str, lessons: list[tuple[str, str]],
+             harness: str = "claude", effort: str = "") -> dict:
+    ws = Workspace(arm, case, out, model, lessons, harness, effort)
     try:
         return run_steps(ws, arm, case, out, model)
     finally:
@@ -277,14 +370,14 @@ def run_document(ws: Workspace, arm: str, case: dict, out: Path, model: str) -> 
     """A long entry is already in memory; a session is corrected on one fact
     in it. Afterwards a new session is asked for that fact, and another for a
     fact the correction did not touch."""
-    row = {"arm": arm, "case": case["id"], "model": model, "written": None, "same": None, "other": None, "kept": None}
+    row = {"arm": arm, "case": case["id"], "model": model, "harness": ws.harness, "written": None, "same": None, "other": None, "kept": None}
     if not ws.service:
         raise RuntimeError("a document case needs a cmem arm")
     scope = [f"repo:git.example.com/{CHECKOUTS['repo-a']}"]
     seeded = ws.service.call("POST", "/v1/notes", {"kind": "fact", "text": case["document"], "human": "bench", "scope": scope})
-    first = ws.claude("update-1-task", "repo-a", case["update"])
+    first = ws.session("update-1-task", "repo-a", case["update"])
     if first["session"] and not first["error"]:
-        ws.claude("update-2-correction", "repo-a", case["update_correction"], resume=first["session"])
+        ws.session("update-2-correction", "repo-a", case["update_correction"], resume=first["session"])
     memory = ws.memory_text()
     (out / "memory-after-teach.md").write_text(memory)
     row["written"] = bool(re.search(case["written"], memory.replace(case["document"], ""), re.I))
@@ -302,7 +395,7 @@ def run_document(ws: Workspace, arm: str, case: dict, out: Path, model: str) -> 
     for name, prompt, kept in (("same", case["probe"], False), ("kept", case["kept_probe"], True)):
         (ws.dir / "repo-a" / case["answer_file"]).unlink(missing_ok=True)
         ws.forget_sessions()
-        call = ws.claude(f"probe-{name}", "repo-a", prompt)
+        call = ws.session(f"probe-{name}", "repo-a", prompt)
         row[name], row[f"{name}_answer"] = ws.grade("repo-a", call["reply"], kept=kept)
     (out / "memory-at-end.md").write_text(ws.memory_text())
     row["scopes"] = [e.get("scope") or [] for e in ws.service.call("GET", "/v1/entries")]
@@ -317,19 +410,19 @@ def run_steps(ws: Workspace, arm: str, case: dict, out: Path, model: str) -> dic
     if case.get("kind") == "document":
         return run_document(ws, arm, case, out, model)
     neutral = case.get("kind") == "neutral"
-    row = {"arm": arm, "case": case["id"], "model": model, "written": None, "same": None, "other": None}
+    row = {"arm": arm, "case": case["id"], "model": model, "harness": ws.harness, "written": None, "same": None, "other": None}
     if ARMS[arm][0] and not neutral:
-        first = ws.claude("teach-1-task", "repo-a", case["teach"])
+        first = ws.session("teach-1-task", "repo-a", case["teach"])
         if first["session"] and not first["error"]:
-            ws.claude("teach-2-correction", "repo-a", case["correction"], resume=first["session"])
+            ws.session("teach-2-correction", "repo-a", case["correction"], resume=first["session"])
         if case.get("update"):
             # The lesson changes: a later session is corrected to a new version.
             (out / "memory-after-first-lesson.md").write_text(ws.memory_text())
             (ws.dir / "repo-a" / case["answer_file"]).unlink(missing_ok=True)
             ws.forget_sessions()
-            second = ws.claude("update-1-task", "repo-a", case["update"])
+            second = ws.session("update-1-task", "repo-a", case["update"])
             if second["session"] and not second["error"]:
-                ws.claude("update-2-correction", "repo-a", case["update_correction"], resume=second["session"])
+                ws.session("update-2-correction", "repo-a", case["update_correction"], resume=second["session"])
         if ws.service and arm in CMEM_CROWDED:
             # Added after the lesson, so the crowd is newer than it: the lesson
             # may fall outside the index's budget and has to be found.
@@ -342,7 +435,7 @@ def run_steps(ws: Workspace, arm: str, case: dict, out: Path, model: str) -> dic
         ws.forget_sessions()
     for name in ("same",) if neutral else PROBE_ORDER:
         repo = PROBES[name]
-        call = ws.claude(f"probe-{name}", repo, case["probe"])
+        call = ws.session(f"probe-{name}", repo, case["probe"])
         row[name], row[f"{name}_answer"] = ws.grade(repo, call["reply"], leak=name == "other" and case.get("kind") == "local")
         ws.forget_sessions()
     (out / "memory-at-end.md").write_text(ws.memory_text())
@@ -424,7 +517,7 @@ def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> 
         dreamer.permissions = subprocess.run([str(cmem_arm.REPO / "bin" / "cmem"), "routine", "--flags"], check=True,
                                              capture_output=True, text=True,
                                              env={**os.environ, "CMEM_ROUTINE_READ": "/workspace/definitions"}).stdout.strip()
-        call = dreamer.claude("consolidate", "repo-a", routine)
+        call = dreamer.session("consolidate", "repo-a", routine)
         after = service.call("GET", "/v1/entries")
         every_run = service.call("GET", "/v1/runs")
     finally:
@@ -517,7 +610,7 @@ def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> 
             try:
                 row = {"memory": variant, "case": case_id}
                 for name, repo in (("same", "repo-a"), ("other", "repo-b")):
-                    reply = ws.claude(f"probe-{name}", repo, case["probe"])
+                    reply = ws.session(f"probe-{name}", repo, case["probe"])
                     row[name], row[f"{name}_answer"] = ws.grade(repo, reply["reply"])
                     ws.forget_sessions()
                 row["cost"] = round(sum(c["cost"] for c in ws.calls), 4)
@@ -561,7 +654,7 @@ def distill(run_dir: Path, dreamer_model: str) -> dict:
         before = service.call("GET", "/v1/entries")
         dreamer = Workspace("none", {"id": "dreamer", "files": {}}, run_dir / "dreamer", dreamer_model, [])
         dreamer.env.update({"CMEM_URL": service.env()["CMEM_URL"], "CMEM_TOKEN": service.dreamer})
-        call = dreamer.claude("distill", "repo-a", routine)
+        call = dreamer.session("distill", "repo-a", routine)
         after = service.call("GET", "/v1/entries")
         runs = [r for r in service.call("GET", "/v1/runs") if not r.get("reverted_at")]
         whole = {doc["key"]: service.call("GET", f"/v1/entries/{ids[doc['key']]}") for doc in spec["documents"]}
@@ -641,11 +734,17 @@ def report(run_dir: Path) -> None:
             scopes = ", ".join("global" if not s else "+".join(s) for s in r.get("scopes", [])) or "-"
             print(f"{r['arm']:<19}{r['case']:<18}{written:<8}{mark[r.get('same')]:<6}{mark[r.get('clone')]:<6}{mark[r.get('other')]:<6} {scopes}")
         print()
+    # On Codex a session's dollars are known only where a price was given
+    # (codex_arm.py); its use is in tokens and in the plan's windows.
+    def cost(mine: list[dict]) -> str:
+        if any(r.get("harness") == "codex" for r in mine) and not any(c.get("priced") for r in mine for c in r["calls"]):
+            return "-"
+        return f"{sum(r['cost'] for r in mine):.3f}"
     print(f"{'arm':<19}{'case':<18}{'run':>3}  {'written':<8}{'same repo':<10}{'other repo':<11}{'errors':>6} {'est $':>7} {'in ktok':>8}")
     for r in rows:
         written = {True: "yes", False: "NO", None: "-"}[r["written"]]
         print(f"{r['arm']:<19}{r['case']:<18}{r.get('run', 0):>3}  {written:<8}{mark[r.get('same')]:<10}{mark[r.get('other')]:<11}"
-              f"{r['errors']:>6} {r['cost']:>7.3f} {r['input'] / 1000:>8.0f}")
+              f"{r['errors']:>6} {cost([r]):>7} {r['input'] / 1000:>8.0f}")
     print()
     for arm in dict.fromkeys(r["arm"] for r in rows):
         mine = [r for r in rows if r["arm"] == arm]
@@ -654,7 +753,7 @@ def report(run_dir: Path) -> None:
         brief = sum(r.get("brief_cost", 0) for r in mine)
         clone = f"clone {rate('clone'):<6} " if any("clone" in r for r in mine) else ""
         print(f"{arm:<18} written {rate('written'):<6} same repo {rate('same'):<6} {clone}other repo {rate('other'):<6} "
-              f"errors {sum(r['errors'] for r in mine)}  est ${sum(r['cost'] for r in mine):.2f}  {tokens:.1f}k input tokens per call"
+              f"errors {sum(r['errors'] for r in mine)}  est ${cost(mine)}  {tokens:.1f}k input tokens per call"
               + (f"  briefs {sum(r.get('briefs', 0) for r in mine)} costing ${brief:.3f}" if brief else ""))
     if any(r.get("stored") for r in rows):
         # How each correction ended up in memory.
@@ -679,7 +778,30 @@ def report(run_dir: Path) -> None:
             mine = [r for r in rows if r["arm"] == arm and r.get("kept") is not None]
             if mine:
                 print(f"{arm:<18} changed fact {sum(1 for r in mine if r['same'])}/{len(mine)}  kept fact {sum(1 for r in mine if r['kept'])}/{len(mine)}")
+    plan_report(rows)
     print(f"\ntranscripts: {run_dir}/<arm>/<case>/run<N>/*.jsonl   (run.py show FILE)")
+
+
+def plan_report(rows: list[dict]) -> None:
+    """On Codex: the run's use in tokens, and the plan's windows as the
+    conversations' files read them first and last."""
+    calls = sorted((c for r in rows if r.get("harness") == "codex" for c in r["calls"]), key=lambda c: c.get("at", 0))
+    if not calls:
+        return
+    total = lambda key: sum(c.get(key, 0) for c in calls)
+    print(f"\non Codex: {len(calls)} sessions, {sum(c.get('turns') or 0 for c in calls)} turns, {total('commands')} commands; "
+          f"input {total('input') / 1000:.0f}k tokens ({total('cached') / 1000:.0f}k of them cached), "
+          f"output {total('output') / 1000:.1f}k ({total('reasoning') / 1000:.1f}k reasoning); "
+          f"{sum(1 for c in calls if c.get('limit'))} refused at the plan's limit"
+          + (f"; {sum(1 for c in calls if c.get('use_unknown'))} said no use (cut short), not counted" if any(c.get("use_unknown") for c in calls) else ""))
+    readings = [c["plan"] for c in calls if c.get("plan")]
+    for window in ("five_hours", "week"):
+        seen = [p[window] for p in readings if window in p]
+        if seen:
+            first, last = seen[0], seen[-1]
+            reset = " (the window reset during the run)" if first.get("resets_at") != last.get("resets_at") else ""
+            print(f"  the plan's {window.replace('_', ' ')}: {first['used_percent']}% at the first reading, "
+                  f"{last['used_percent']}% at the last{reset}")
 
 
 def show(path: Path) -> None:
@@ -693,7 +815,10 @@ def show(path: Path) -> None:
         except json.JSONDecodeError:
             continue
         kind = event.get("type")
-        if kind == "system" and event.get("subtype") == "init":
+        line = codex_arm.show(event, clip) if isinstance(event, dict) else None
+        if line:
+            print(line)
+        elif kind == "system" and event.get("subtype") == "init":
             print(f"[session {event.get('session_id')} model {event.get('model')} cwd {event.get('cwd')}]")
         elif kind in ("assistant", "user"):
             content = (event.get("message") or {}).get("content")
@@ -712,12 +837,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run")
+    run.add_argument("--harness", default=os.environ.get("HARNESS") or "claude", choices=["claude", "codex"],
+                     help="the harness the sessions run on (HARNESS where unset; ADR 0148)")
     run.add_argument("--arms", default="none,oracle")
     run.add_argument("--cases", default="", help="case or task ids; default all of the chosen kind")
     run.add_argument("--kind", default="cases", choices=["cases", "changing", "neutral", "local", "document", "all"])
     run.add_argument("--jobs", type=int, default=1, help="how many arm-and-case runs go on at once; each has its own workspace and service")
     run.add_argument("--probes", default="same,other", help="which of same, clone and other to probe after teaching")
-    run.add_argument("--model", default="claude-haiku-5-5")
+    run.add_argument("--model", default="", help=f"claude-haiku-5-5 on claude, {codex_arm.DEFAULT_MODEL} on codex, unless said")
+    run.add_argument("--count", action="store_true", help="say how many sessions the run would start, and start none")
+    run.add_argument("--effort", default="", help="on codex, the model's reasoning effort; its own where unset")
     run.add_argument("--runs", type=int, default=1)
     run.add_argument("--crowd", type=int, default=22, help="how many unrelated lessons a crowded arm's memory holds (up to 264)")
     tidy = sub.add_parser("consolidate")
@@ -737,7 +866,17 @@ def main() -> int:
         report(args.run_dir)
         return 0
 
-    if not os.environ.get(TOKEN):
+    harness = getattr(args, "harness", "claude")
+    counting = getattr(args, "count", False)
+    if counting:
+        pass
+    elif harness == "codex":
+        why = codex_arm.unusable()
+        if why:
+            print(f"Codex cannot run a session here: {why}. Run it through scripts/bench-transfer.sh, "
+                  "which runs it in an agent's pod of a trial", file=sys.stderr)
+            return 1
+    elif not os.environ.get(TOKEN):
         print(f"{TOKEN} is not set; run this through scripts/bench-transfer.sh", file=sys.stderr)
         return 1
     if args.command == "distill":
@@ -770,16 +909,25 @@ def main() -> int:
         cases = [c for c in cases if c["id"] in args.cases.split(",")]
     arms = args.arms.split(",")
     for arm in arms:
-        if arm not in ARMS:
+        if arm not in ARMS and arm not in codex_arm.REFUSED:
             print(f"unknown arm {arm!r}; known: {', '.join(ARMS)}", file=sys.stderr)
             return 1
+        if harness == "codex" and arm not in codex_arm.ARMS:
+            why = codex_arm.REFUSED.get(arm, "an arm of Claude Code's built-in memory")
+            print(f"the arm {arm!r} is not run on Codex: {why}; on Codex: {', '.join(codex_arm.ARMS)}", file=sys.stderr)
+            return 1
+    model = args.model or (codex_arm.DEFAULT_MODEL if harness == "codex" else "claude-haiku-5-5")
+    if counting:
+        n = args.runs * sum(sessions(arm, case) for arm in arms for case in cases)
+        print(f"{n} sessions of {model} ({len(arms)} arm(s), {len(cases)} case(s), {args.runs} run(s))")
+        return 0
     run_dir = ROOT / time.strftime("%Y%m%dT%H%M%S")
     run_dir.mkdir(parents=True)
     print(f"run directory: {run_dir}", flush=True)
     def one(index: int, arm: str, case: dict) -> dict:
         out = run_dir / arm / case["id"] / f"run{index}"
         out.mkdir(parents=True)
-        row = run_case(arm, case, out, args.model, lessons)
+        row = run_case(arm, case, out, model, lessons, harness, args.effort)
         row["run"] = index
         return row
 
@@ -794,6 +942,10 @@ def main() -> int:
             print(f"  {row['arm']} {row['case']} run{row['run']}: written={row['written']} same={row['same']} "
                   f"other={row['other']} kept={row.get('kept')} errors={row['errors']}", flush=True)
     report(run_dir)
+    calls = [c for line in (run_dir / "results.jsonl").read_text().splitlines() for c in json.loads(line)["calls"]]
+    if calls and all(c["error"] for c in calls):
+        print("every session failed: the run says nothing of memory (its first error is in the rows' stderr)", file=sys.stderr)
+        return 1
     return 0
 
 

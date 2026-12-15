@@ -117,7 +117,7 @@ both  | check-backup-copy.sh                      |                             
 both  | check-session-tier.sh                     |                              |
 both  | check-session-tier-trial.sh CONTEXT       | TRIAL_AGENT_BASE             |
 both  | check-dispatcher-admission.sh OWNER       | PARITY_OWNER_CONTEXT         |
-both bench | bench-transfer.sh run --arms none,oracle --cases kubectl-context | |
+both bench | bench-transfer.sh run --context CONTEXT --arms none,cmem --cases kubectl-context | |
 both bench | bench-transfer.sh consolidate        |                              |
 both bench | stream.sh CONTEXT run none           | TRIAL_AGENT_BASE TRIAL_MODEL |
 both bench | consolidate.sh                       | PARITY_CMEM_URL PARITY_CMEM_DREAMER_TOKEN |

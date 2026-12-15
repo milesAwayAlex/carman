@@ -12,3 +12,4 @@ CLAUDE.local.md
 /cmem
 /dispatcher
 /carman
+__pycache__/
