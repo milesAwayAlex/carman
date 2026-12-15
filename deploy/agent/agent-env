@@ -328,7 +328,9 @@ for name in os.listdir(tree):
         shutil.rmtree(os.path.join(tree, name), ignore_errors=True)
 # The links in each home: ours are the ones that point into the tree.
 ours = lambda p: os.path.islink(p) and os.path.dirname(os.path.join(os.path.dirname(p), os.readlink(p))) == tree
-linked = []
+# Said: the skills linked into every harness's home (one a home has a
+# skill of its own by that name is said apart).
+linked = {}
 for home in homes:
     if os.path.isdir(home):
         for name in os.listdir(home):
@@ -342,15 +344,15 @@ for home in homes:
         if os.path.lexists(p) and not ours(p):
             print("agent: the installation's skill %s is not given here: the home has a skill of its own by that name (%s)" % (skill, p), file=sys.stderr)
             continue
-        if skill not in linked:
-            linked.append(skill)
+        linked[skill] = linked.get(skill, 0) + 1
         if os.path.lexists(p):
             if os.readlink(p) == os.path.join(tree, skill):
                 continue
             os.unlink(p)
         os.symlink(os.path.join(tree, skill), p)
-if linked:
-    print("agent: skills of the installation: " + " ".join(linked))
+everywhere = [skill for skill in sorted(linked) if linked[skill] == len(homes)]
+if everywhere:
+    print("agent: skills of the installation: " + " ".join(everywhere))
 PY
 }
 

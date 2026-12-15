@@ -267,7 +267,16 @@ func (h CodexHome) linkInstructions() (bool, error) {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return false, err
 	}
-	ours := err == nil
+	// Ours is a link to the home's instructions; a link of the home's own
+	// to anything else is left as a file of its own is.
+	ours := false
+	if err == nil {
+		target, _ := os.Readlink(at)
+		if target != h.Instructions || h.Instructions == "" {
+			return false, nil
+		}
+		ours = true
+	}
 	has := false
 	if h.Instructions != "" {
 		if st, err := os.Stat(h.Instructions); err == nil && st.Mode().IsRegular() {
@@ -276,16 +285,12 @@ func (h CodexHome) linkInstructions() (bool, error) {
 	}
 	if !has {
 		if ours {
-			if target, _ := os.Readlink(at); target == h.Instructions || h.Instructions == "" {
-				return false, os.Remove(at)
-			}
+			return false, os.Remove(at)
 		}
 		return false, nil
 	}
 	if ours {
-		if target, _ := os.Readlink(at); target == h.Instructions {
-			return true, nil
-		}
+		return true, nil
 	}
 	tmp := at + ".agent." + strconv.Itoa(os.Getpid())
 	_ = os.Remove(tmp)

@@ -1,12 +1,20 @@
 # The trial of Codex configured as the platform configures it (ADR 0148,
 # slice B1), on top of the trial's own values: scripts/check-codex-config.sh
-# CONTEXT. One agent, a job with every tool (its effective mode bypass),
-# whose pod runs codex-config-try: a start on Codex against the stand-in in
-# that pod, no model asked and no sign-in held.
+# CONTEXT. Two agents, jobs with every tool: one in bypass, whose pod runs
+# codex-config-try, a start on Codex against the stand-in in that pod; one
+# in auto, whose pod refuses Codex (codex-config-try --refused). No model
+# is asked and no sign-in is held.
 agents:
   - name: codex-config
     command: [codex-config-try]
     tools: all
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+  - name: codex-config-auto
+    command: [codex-config-try, --refused]
+    tools: all
+    permissionMode: auto
     resources:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {memory: 1Gi}

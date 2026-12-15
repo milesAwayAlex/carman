@@ -378,6 +378,14 @@ containers:
         mountPath: /etc/claude-code
         readOnly: true
       {{- end }}
+      {{- if include "agent.codexRefused" . }}
+      # Nor Codex, which runs only in bypass in a pod (ADR 0148, decision
+      # 9): it starts no session here.
+      - name: codex-requirements
+        mountPath: /etc/codex/requirements.toml
+        subPath: requirements.toml
+        readOnly: true
+      {{- end }}
       {{- if not .interactive }}
       - name: work
         mountPath: /work
@@ -479,6 +487,11 @@ volumes:
   - name: managed-settings
     configMap:
       name: agent-managed-settings
+  {{- end }}
+  {{- if include "agent.codexRefused" . }}
+  - name: codex-requirements
+    configMap:
+      name: agent-codex-requirements
   {{- end }}
   {{- if not .interactive }}
   {{- $limits := $root.Values.agent.emptyDirLimits | default dict }}
@@ -681,6 +694,23 @@ metadata:
 data:
   managed-settings.json: |
     {"permissions": {"disableBypassPermissionsMode": "disable"}}
+{{- end }}
+{{- $codexRefused := false }}
+{{- range .Values.agents }}{{ if include "agent.codexRefused" . }}{{ $codexRefused = true }}{{ end }}{{ end }}
+{{- if $codexRefused }}
+---
+# Codex's requirements for the pods of an entry whose effective mode is not
+# bypass, that has a free shell and releases no tier (ADR 0148, decision 9):
+# Codex, which runs only in bypass in a pod, starts no session there.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-codex-requirements
+  namespace: {{ .Release.Namespace }}
+data:
+  requirements.toml: |
+    # Laid by the chart (ADR 0148, decision 9): no session of Codex's here.
+    allow_local = false
 {{- end }}
 ---
 # What agent pods are to the cluster: nothing. The account exists so that a

@@ -198,6 +198,15 @@ func TestM8CodexHomeIsLaidOut(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(home, "AGENTS.md")); string(b) != "own" {
 		t.Fatalf("the home's own AGENTS.md replaced: %q", b)
 	}
+	// A link of the home's own to anything else is left too.
+	os.Remove(filepath.Join(home, "AGENTS.md"))
+	os.Symlink(filepath.Join(dir, "notes.md"), filepath.Join(home, "AGENTS.md"))
+	if w, err := h.Write(); err != nil || w.Instructions {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if target, _ := os.Readlink(filepath.Join(home, "AGENTS.md")); target != filepath.Join(dir, "notes.md") {
+		t.Fatalf("the home's own link replaced: %q", target)
+	}
 	if _, err := (CodexHome{}).Write(); err == nil {
 		t.Fatal("no CODEX_HOME taken")
 	}

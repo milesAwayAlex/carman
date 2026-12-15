@@ -16,7 +16,10 @@
 # the MCP server's tool was among the turn's tools, the home's instructions
 # and a repository's CLAUDE.md were in what the model was sent, the sign-in
 # stayed the placeholder, and child-harness refused Codex from a pod in
-# auto, under a deny rule and restricted.
+# auto, under a deny rule and restricted; and when, in the pod of a job in
+# auto, Codex asked directly for a session in bypass is refused by the
+# chart's root-owned requirements (allow_local = false), and child-harness
+# refuses it by the pod's own word.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -35,10 +38,11 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 TRIAL_CODEX=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_CODEX_AUTH="${pre}no-sign-in" TRIAL_VALUES=deploy/codex-trial/config-values.yaml \
     scripts/trial.sh "$context" up | tail -1
 
-# The job's pod, as the platform makes it, run once.
-pod="${pre}codex-config-try"
-"${kube[@]}" delete "pod/$pod" --ignore-not-found --wait=true --timeout=120s >/dev/null
-"${kube[@]}" get "cronjob/${pre}agent-codex-config" -o json | python3 -I -c '
+# Each job's pod, as the platform makes it, run once.
+run_pod() {  # AGENT: its codex-config lines; dies unless the last says ok
+    local pod="${pre}$1-try" phase out
+    "${kube[@]}" delete "pod/$pod" --ignore-not-found --wait=true --timeout=120s >/dev/null
+    "${kube[@]}" get "cronjob/${pre}agent-$1" -o json | python3 -I -c '
 import json, sys
 job, name = json.load(sys.stdin), sys.argv[1]
 t = job["spec"]["jobTemplate"]["spec"]["template"]
@@ -48,15 +52,18 @@ spec = t["spec"]
 spec["restartPolicy"] = "Never"
 print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}))
 ' "$pod" | "${kube[@]}" apply -f - >/dev/null
-phase=""
-for _ in $(seq 200); do
-    phase="$("${kube[@]}" get "pod/$pod" -o 'jsonpath={.status.phase}')"
-    case "$phase" in Succeeded | Failed) break ;; esac
-    sleep 3
-done
-out="$("${kube[@]}" logs "pod/$pod" --tail=-1 2>&1 || true)"
-grep '^codex-config: ' <<<"$out" || true
-case "$phase" in Succeeded | Failed) ;; *) die "the pod did not end ($phase)" ;; esac
-[ "$(grep '^codex-config: ' <<<"$out" | tail -1)" = "codex-config: ok" ] ||
-    die "the start on Codex is not as the platform configures it (the pod's last lines: $(tail -5 <<<"$out" | tr '\n' ' '))"
-echo "ok: a start on Codex from an agent's pod in the trial $name is configured as decision 5 says. Take the trial down with: scripts/trial.sh $context down"
+    phase=""
+    for _ in $(seq 200); do
+        phase="$("${kube[@]}" get "pod/$pod" -o 'jsonpath={.status.phase}')"
+        case "$phase" in Succeeded | Failed) break ;; esac
+        sleep 3
+    done
+    out="$("${kube[@]}" logs "pod/$pod" --tail=-1 2>&1 || true)"
+    grep '^codex-config: ' <<<"$out" || true
+    case "$phase" in Succeeded | Failed) ;; *) die "$1: the pod did not end ($phase)" ;; esac
+    [ "$(grep '^codex-config: ' <<<"$out" | tail -1)" = "codex-config: ok" ] ||
+        die "$1: not as the platform should make it (the pod's last lines: $(tail -5 <<<"$out" | tr '\n' ' '))"
+}
+run_pod codex-config
+run_pod codex-config-auto
+echo "ok: a start on Codex from an agent's pod in the trial $name is configured as decision 5 says, and refused where decision 9 says. Take the trial down with: scripts/trial.sh $context down"

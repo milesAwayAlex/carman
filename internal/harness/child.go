@@ -7,8 +7,14 @@ import (
 )
 
 // Pod is what a pod says of the entry it runs, for a harness it starts of
-// its own (child-harness, ADR 0148, decision 9): read from the chart's
-// variables, never from what a session may set.
+// its own (child-harness, ADR 0148, decision 9): read from the variables
+// the chart sets (an entry's env may not set them). A session can set them
+// in its own shell, as it can the first harness's: this refuses the
+// honest path with the reason. The hold is the chart's: where an entry's
+// effective mode is not bypass and it releases no tier, its pods have
+// /etc/codex/requirements.toml, root's, under which Codex starts no
+// session at all (agent.codexRefused); a deny rule is held on Codex only
+// from slice B5.
 type Pod struct {
 	// Effective is the entry's effective mode (AGENT_EFFECTIVE_MODE, the
 	// chart's reckoning of decision 9: its own, else auto for a standing
