@@ -1,0 +1,13 @@
+# The trial of the dispatcher's hook on Codex (ADR 0148, decision 7, slice
+# B2), on top of the trial's own values: scripts/check-trial-messages.sh
+# CONTEXT with HARNESS=codex. One agent, a job with every tool (bypass),
+# whose pod runs codex-hook-try: a turn of Codex against the stand-in in
+# that pod, as a session of the trial's dispatcher. No model is asked and
+# no sign-in is held.
+agents:
+  - name: codex-hook
+    command: [codex-hook-try]
+    tools: all
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}

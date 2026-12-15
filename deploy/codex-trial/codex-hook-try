@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# The dispatcher's hook on Codex in a real turn, in a trial's agent pod (ADR
+# 0148, decision 7, slice B2): scripts/check-trial-messages.sh runs it, with
+# HARNESS=codex. No model is asked and no sign-in is held: the turn is
+# answered by the stand-in (dispatcher stand-in, in this pod), through a door
+# here that keeps what Codex sent it.
+#
+# Codex runs as a start of the platform's runs it: `codex exec` in bypass
+# (this pod's entry is a job with every tool), its home laid out by
+# agent_codex_home, the image's managed hooks (/etc/codex/hooks.json) and
+# settings, and the session named by its start (DISPATCHER_HOOK_SESSION and
+# DISPATCHER_SESSION, a session id made here). The memory's hook is a
+# made-up `cmem` first on PATH that records each call and says nothing, so
+# that the dispatcher's hook is what is tried.
+#
+# The turn: the stand-in has Codex run a command that sends the session a
+# message (sent during the turn, by the session itself); then, while Codex
+# waits for the turn's last answer, after its last tool call, the door sends
+# the session a second message as this agent (one waiting at the turn's
+# end). The first must be handed after the tool call, as added context, and
+# the second at the turn's end, as a blocked Stop that goes on with it; both
+# must be in the conversation Codex kept, and in what it sent the model. The
+# commands Codex runs must not have the start's DISPATCHER_HOOK_SESSION.
+#
+# What it says, in lines that start "codex-hook: ", the session's id among
+# them ("codex-hook: session ID"), for the check to look the dispatcher's
+# records up by. The last line is "codex-hook: ok" or "codex-hook: failed: ...".
+set -uo pipefail
+. /usr/local/lib/agent-env >/dev/null 2>&1
+say() { echo "codex-hook: $*"; }
+fail() { say "failed: $*"; exit 1; }
+command -v codex >/dev/null || fail "no codex on PATH"
+grep -q '"command": "dispatcher hook codex"' /etc/codex/hooks.json 2>/dev/null || fail "the image's managed hooks do not run dispatcher hook codex"
+
+base="${CODEX_HOOK_DIR:-$HOME/codex-hook}"
+rm -rf "$base" && mkdir -p "$base/work" "$base/bin" || fail "no directory $base"
+word="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+session="$(cat /proc/sys/kernel/random/uuid)"
+mid="MID-TURN-$word" end="AT-THE-END-$word"
+say "session $session"
+
+cat > "$base/bin/cmem" <<EOF
+#!/bin/sh
+cat >> "$base/cmem-calls"
+echo >> "$base/cmem-calls"
+exit 0
+EOF
+chmod 0755 "$base/bin/cmem"
+export CODEX_HOME="$base/codex-home" PATH="$base/bin:$PATH"
+agent_codex_home >/dev/null || fail "agent_codex_home did not finish"
+
+# The stand-in, and the door in front of it: before it passes on the
+# second request for a turn (the one after the tool call), it sends the
+# session the message that waits at the turn's end.
+port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+stand="$(port)" door="$(port)"
+STAND_IN_LISTEN="127.0.0.1:$stand" dispatcher stand-in 2>"$base/stand-in.log" &
+stand_pid=$!
+python3 -I - "$door" "$stand" "$base/requests.jsonl" "$session" "$end" <<'PY' 2>"$base/door.log" &
+import http.client, http.server, json, subprocess, sys, threading
+port, up, keep, session, end = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+turns, lock = [0], threading.Lock()
+class Door(http.server.BaseHTTPRequestHandler):
+    def _go(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.command == "POST" and self.path.rstrip("/").endswith("/responses"):
+            with lock:
+                turns[0] += 1
+                if turns[0] == 2:
+                    sent = subprocess.run(["dispatcher", "send", "session/" + session, end],
+                                          capture_output=True, text=True, timeout=30,
+                                          env={k: v for k, v in __import__("os").environ.items()
+                                               if k not in ("DISPATCHER_SESSION", "DISPATCHER_HOOK_SESSION")})
+                    print("door: sent at the turn's end: exit %d %s %s" % (sent.returncode, sent.stdout.strip(), sent.stderr.strip()),
+                          file=sys.stderr, flush=True)
+        with open(keep, "a") as f:
+            f.write(json.dumps({"method": self.command, "path": self.path, "body": body.decode("utf-8", "replace")}) + "\n")
+        c = http.client.HTTPConnection("127.0.0.1", up, timeout=60)
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "accept-encoding")}
+        c.request(self.command, self.path, body=body or None, headers=headers)
+        r = c.getresponse()
+        data = r.read()
+        self.send_response(r.status)
+        for k, v in r.getheaders():
+            if k.lower() not in ("transfer-encoding", "content-length", "connection"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    do_GET = do_POST = _go
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Door).serve_forever()
+PY
+door_pid=$!
+trap 'kill $stand_pid $door_pid 2>/dev/null' EXIT
+for _ in $(seq 50); do
+    python3 -I -c 'import socket,sys; socket.create_connection(("127.0.0.1",int(sys.argv[1])),1); socket.create_connection(("127.0.0.1",int(sys.argv[2])),1)' "$stand" "$door" 2>/dev/null && break
+    sleep 0.2
+done
+
+url="http://127.0.0.1:$door"
+# The message's word is in the prompt in two parts, so that it is in what
+# Codex sends the model only once the hook has handed the message.
+prompt="Do what the stand-in asks.
+stand-in: use Bash {\"command\": \"dispatcher send session/$session \$(printf %s%s MID-TURN- $word) >/dev/null && echo sent; echo hook-session=\${DISPATCHER_HOOK_SESSION:-none} session=\${DISPATCHER_SESSION:-none}\"}
+stand-in: tell results"
+(cd "$base/work" && DISPATCHER_HOOK_SESSION="$session" DISPATCHER_SESSION="$session" DISPATCHER_SESSION_NAME=codex-hook-try \
+    NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token \
+    timeout 300 codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna \
+    -c "openai_base_url=\"$url/backend-api/codex\"" -c "chatgpt_base_url=\"$url/backend-api\"" "$prompt" \
+    >"$base/events.jsonl" 2>"$base/stderr.txt" </dev/null)
+code=$?
+[ "$code" = 0 ] || fail "codex exec ended $code: $(tail -c 600 "$base/stderr.txt" | tr '\n' ' ')"
+grep -q '"type":"turn.completed"' "$base/events.jsonl" || fail "no turn.completed: $(tail -c 400 "$base/events.jsonl" | tr '\n' ' ')"
+grep -q "door: sent at the turn's end: exit 0" "$base/door.log" || fail "the door did not send the message for the turn's end: $(tail -c 400 "$base/door.log")"
+say "a turn of codex exec against the stand-in; a message sent by the session's own command during it, and one sent by this agent before its last answer"
+
+python3 -I - "$CODEX_HOME" "$base/requests.jsonl" "$base/events.jsonl" "$mid" "$end" <<'PY' || exit 1
+import glob, json, os, sys
+home, requests, events, mid, end = sys.argv[1:6]
+def fail(why):
+    print("codex-hook: failed: " + why)
+    sys.exit(1)
+files = glob.glob(os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl"))
+if len(files) != 1:
+    fail("Codex kept %d conversations, not one: %s" % (len(files), files))
+said = {}
+for line in open(files[0]):
+    d = json.loads(line)
+    p = d.get("payload") or {}
+    if d.get("type") != "response_item" or p.get("type") != "message":
+        continue
+    text = json.dumps(p.get("content"))
+    for w in (mid, end):
+        if w in text:
+            said.setdefault(w, []).append(p.get("role"))
+if "developer" not in said.get(mid, []):
+    fail("the message sent during the turn is not in the conversation as added context (a developer message): %s" % said.get(mid))
+if "user" not in said.get(end, []):
+    fail("the message waiting at the turn's end is not in the conversation as the blocked Stop's prompt (a user message): %s" % said.get(end))
+print("codex-hook: in the conversation Codex kept (%s): the message sent during the turn as added context after the tool call, the one waiting at its end as the prompt the blocked Stop went on with" % os.path.basename(files[0]))
+asked = [json.loads(l) for l in open(requests)]
+turns = [r["body"] for r in asked if r["method"] == "POST" and r["path"].rstrip("/").endswith("/responses")]
+if len(turns) < 3:
+    fail("Codex asked the stand-in %d times, not at least three (the call, the answer, the answer after the blocked Stop)" % len(turns))
+if mid not in turns[1] or mid in turns[0]:
+    fail("the message sent during the turn was not first in what Codex sent the model after the tool call")
+if end not in turns[2] or end in turns[1]:
+    fail("the message waiting at the turn's end was not first in what Codex sent the model after its answer")
+print("codex-hook: in what Codex sent the model: the first message after the tool call, the second after the turn's answer; %d requests" % len(turns))
+out = ""
+for line in open(events):
+    e = json.loads(line)
+    item = e.get("item") or {}
+    if e.get("type") == "item.completed" and item.get("type") == "command_execution":
+        out += item.get("aggregated_output", "")
+if "hook-session=none" not in out or "session=" not in out or "session=none" in out.replace("hook-session=none", ""):
+    fail("the command Codex ran had: %s (DISPATCHER_HOOK_SESSION must be kept out of it, DISPATCHER_SESSION given)" % out.strip())
+print("codex-hook: the command Codex ran had DISPATCHER_SESSION and not DISPATCHER_HOOK_SESSION")
+PY
+say ok

@@ -81,6 +81,7 @@ import (
 	"carman/internal/dispatch/pgxdispatch"
 	"carman/internal/dispatch/slots"
 	"carman/internal/dispatch/trigger"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -283,6 +284,7 @@ dispatcher reopen --note CONVERSATION [--ran FILE] [--started TIME|none]
                                           what of the session's ended with it (ADR 0136); nothing if not,
                                           nor if FILE (touched as its harness starts) was written since
 dispatcher hook claude-code [--wait D]    the harness's hook that carries messages into a running session
+dispatcher hook codex                     the same on Codex, from its managed hooks (ADR 0148)
 dispatcher attend [--notify 'CMD']        on the owner's machine (DISPATCHER_PLACE and the place's token): say when a
                                           session's harness has gone; opens nothing. CMD, or DISPATCHER_ATTEND_NOTIFY,
                                           is run as CMD NAME COUNT (DISPATCHER_NOTIFY_FIRST: the first one's first line)
@@ -350,6 +352,11 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		if args[0] == "hook" {
+			// Codex's (ADR 0148, decision 7); any other word is the first
+			// harness's, as its settings name it (claude-code).
+			if len(pos) > 0 && pos[0] == string(harness.Codex) {
+				return hookCodex(ctx, os.Stdin, os.Stdout)
+			}
 			return hook(ctx, flags)
 		}
 		mc, err := client()

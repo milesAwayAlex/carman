@@ -20,11 +20,19 @@
 #   scripts/trial.sh CONTEXT down                                     afterwards
 #
 # TRIAL_AGENT_BASE is an image with the harness. Nothing is asked of a model.
+#
+# With HARNESS=codex (ADR 0148), in parts. Delivery between tool calls and
+# at the end of a turn (slice B2): a trial whose agent image has the pinned
+# Codex runs one job whose pod has Codex take a turn against the stand-in,
+# as a session of the trial's dispatcher, with the image's managed hooks
+# (deploy/codex-trial/codex-hook-try): a message sent during the turn must
+# be handed after a tool call and one waiting at its end as a blocked Stop,
+# both in the conversation Codex kept, and the dispatcher must have them
+# delivered so (how tool, how stop) and the session registered, idle and
+# ended. Message runs on Codex (agent-resume) are slice B4's: not yet.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'delivery between tool calls and at the end of a turn (B2)' \
-    'message runs (B4)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-messages: $*" >&2; exit 1; }
@@ -32,6 +40,58 @@ context="${1:-}"
 [ -n "$context" ] || die "say: TRIAL_AGENT_BASE=IMAGE scripts/check-trial-messages.sh CONTEXT"
 [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an image with the harness"
 step() { echo "ok: $*"; }
+
+if [ "$HARNESS" = codex ]; then
+    part='delivery between tool calls and at the end of a turn (B2)'
+    fail_part() { harness_part "$part" fail "$1"; die "$1"; }
+    name="$(scripts/trial.sh "$context" name)"
+    namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
+    kube=(kubectl --context "$context" --namespace "$namespace")
+    TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES=deploy/codex-trial/hook-values.yaml scripts/trial.sh "$context" up | tail -1
+    owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
+    # The job's pod, as the platform makes it, run once.
+    pod="$name-codex-hook-try"
+    "${kube[@]}" delete "pod/$pod" --ignore-not-found --wait=true --timeout=120s >/dev/null
+    "${kube[@]}" get "cronjob/$name-agent-codex-hook" -o json | python3 -I -c '
+import json, sys
+job, name = json.load(sys.stdin), sys.argv[1]
+t = job["spec"]["jobTemplate"]["spec"]["template"]
+meta = t.get("metadata", {})
+meta["name"] = name
+spec = t["spec"]
+spec["restartPolicy"] = "Never"
+print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}))
+' "$pod" | "${kube[@]}" apply -f - >/dev/null
+    phase=""
+    for _ in $(seq 200); do
+        phase="$("${kube[@]}" get "pod/$pod" -o 'jsonpath={.status.phase}')"
+        case "$phase" in Succeeded | Failed) break ;; esac
+        sleep 3
+    done
+    out="$("${kube[@]}" logs "pod/$pod" --tail=-1 2>&1 || true)"
+    grep '^codex-hook: ' <<<"$out" || true
+    case "$phase" in Succeeded | Failed) ;; *) fail_part "the pod did not end ($phase)" ;; esac
+    [ "$(grep '^codex-hook: ' <<<"$out" | tail -1)" = "codex-hook: ok" ] ||
+        fail_part "the turn on Codex did not carry both messages (the pod's last lines: $(tail -5 <<<"$out" | tr '\n' ' '))"
+    session="$(sed -n 's/^codex-hook: session //p' <<<"$out" | head -1)"
+    [ -n "$session" ] || fail_part "the pod did not say its session"
+    # The dispatcher's records of it.
+    records="$(owner log --last 400 2>/dev/null | grep -F "$session" || true)"
+    for want in '"how":"tool"' '"how":"stop"'; do
+        grep -F message.delivered <<<"$records" | grep -qF "$want" ||
+            fail_part "the dispatcher has no delivery to session/$session with $want: $(grep -F message.delivered <<<"$records" | cut -c1-300)"
+    done
+    step "the dispatcher delivered to session/$session one message after a tool call (how tool) and one at the turn's end (how stop)"
+    for want in session.started session.ended; do
+        grep -qF "$want" <<<"$records" || fail_part "the dispatcher has no $want for session/$session: $(cut -c1-200 <<<"$records" | tail -5)"
+    done
+    step "the session was registered by its start's name for it, not Codex's id, and ended at SessionEnd"
+    harness_part "$part" pass
+    harness_part 'message runs (B4)' 'not yet'
+    echo "a turn on Codex in the trial $name had a message handed between tool calls and one at its end. Take it down with: scripts/trial.sh $context down"
+    harness_end
+    exit 0
+fi
 
 values="$(mktemp)"
 cat > "$values" <<'YAML'

@@ -52,8 +52,10 @@ func client() (*api.Client, error) {
 func session(flags map[string][]string) string {
 	// The hook puts the session's id in the shell; where the shell did not
 	// take it (seen in a session resumed on the owner's machine, 2.1.326),
-	// the harness's own variable says it.
-	return one(flags, "session", or(os.Getenv("DISPATCHER_SESSION"), os.Getenv("CLAUDE_CODE_SESSION_ID")))
+	// the harness's own variable says it. On Codex the start gives it; a
+	// Codex started with none is a session under its own id (hookCodex),
+	// which it gives its commands.
+	return one(flags, "session", or(os.Getenv("DISPATCHER_SESSION"), or(os.Getenv("CLAUDE_CODE_SESSION_ID"), os.Getenv("CODEX_THREAD_ID"))))
 }
 
 // text is the words after the command, or what is on stdin when they are "-".

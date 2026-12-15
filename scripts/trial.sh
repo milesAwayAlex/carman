@@ -264,7 +264,7 @@ build_agent_image() {
             deploy/agent/codex-fetch "$work/build/codex" >/dev/null || die "the Codex release did not come"
         cp "$work/build/codex/codex" "$work/build/codex/codex-code-mode-host" "$dir/bin/"
         cp "$work/build/codex/codex-resources/bwrap" "$dir/bin/codex-resources/bwrap"
-        for f in codex-trial codex-hook-record codex-seccomp codex-config-try; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
+        for f in codex-trial codex-hook-record codex-seccomp codex-config-try codex-hook-try; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
         # The image's managed configuration of Codex (ADR 0148, slice B1),
         # as the agent image lays it, for a base that has none yet.
         mkdir -p "$dir/etc/codex" && cp deploy/agent/codex-managed-config.toml "$dir/etc/codex/managed_config.toml" &&
