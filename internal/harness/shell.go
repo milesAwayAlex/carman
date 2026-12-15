@@ -91,17 +91,29 @@ func ParseShell(line string) ([]ShellCommand, error) {
 // line where the two differ in what runs ([[ a command's name, (( two
 // brackets).
 func parseShell(line string, posix bool) ([]ShellCommand, error) {
+	cmds, _, err := parseShellShapes(line, posix)
+	return cmds, err
+}
+
+// parseShellShapes is parseShell, and the shapes in the line that run a
+// command more often than it is written or set a variable other than by
+// NAME=value: a loop (for, select, while, until), a function, an
+// arithmetic command (( )), a [[ ]] test (whose arithmetic assigns), and
+// a case (whose word and patterns no command holds).
+// A restricted entry's hold refuses each (ADR 0148, slice C4); a deny
+// rule's has no need to.
+func parseShellShapes(line string, posix bool) ([]ShellCommand, []string, error) {
 	if len(line) > shellMaxLine {
-		return nil, errors.New("the line is too long to parse")
+		return nil, nil, errors.New("the line is too long to parse")
 	}
 	if strings.ContainsRune(line, 0) {
-		return nil, errors.New("a NUL in the line")
+		return nil, nil, errors.New("a NUL in the line")
 	}
 	p := &shellParser{posix: posix}
 	if err := p.parse(line, 0); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return p.cmds, nil
+	return p.cmds, p.shapes, nil
 }
 
 type shellTok struct {
@@ -139,6 +151,8 @@ type shellParser struct {
 	peeked *shellTok
 	// heredocs wait for the next newline, where their bodies stand.
 	heredocs []shellHeredoc
+	// shapes: see parseShellShapes.
+	shapes []string
 }
 
 // parse reads a whole script, its commands added to the parser's.
@@ -155,6 +169,7 @@ func (p *shellParser) parse(src string, depth int) error {
 		sub.heredocs = nil
 	}
 	p.cmds = append(p.cmds, sub.cmds...)
+	p.shapes = append(p.shapes, sub.shapes...)
 	return nil
 }
 
@@ -851,6 +866,7 @@ func (p *shellParser) command() error {
 	if !p.posix && p.peeked != nil && p.peeked.kind == tokOp && p.peeked.op == "(" && p.at("(") {
 		p.peeked = nil
 		p.pos++
+		p.shapes = append(p.shapes, "an arithmetic command (( ))")
 		return p.arith()
 	}
 	t, err := p.next()
@@ -862,7 +878,10 @@ func (p *shellParser) command() error {
 	}
 	if t.kind == tokWord && t.plain {
 		switch t.word.Text {
-		case "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "{", "}", "!":
+		case "while", "until":
+			p.shapes = append(p.shapes, "a loop ("+t.word.Text+")")
+			return nil
+		case "if", "then", "elif", "else", "fi", "do", "done", "{", "}", "!":
 			// What follows is a command, or the end of one: held as it comes.
 			return nil
 		case "time":
@@ -881,10 +900,15 @@ func (p *shellParser) command() error {
 			}
 			return nil
 		case "for", "select":
+			p.shapes = append(p.shapes, "a loop ("+t.word.Text+")")
 			return p.forClause()
 		case "case":
+			// Its word and patterns are expanded with no command to hold
+			// them: ${NAME:=value} there sets a variable.
+			p.shapes = append(p.shapes, "a case")
 			return p.caseClause()
 		case "function":
+			p.shapes = append(p.shapes, "a function")
 			name, err := p.next()
 			if err != nil {
 				return err
@@ -895,6 +919,7 @@ func (p *shellParser) command() error {
 			return p.functionBrackets()
 		case "[[":
 			if !p.posix {
+				p.shapes = append(p.shapes, "a [[ ]] test")
 				return p.cond()
 			}
 		case "coproc":
@@ -908,6 +933,7 @@ func (p *shellParser) command() error {
 			return err
 		}
 		if n.kind == tokOp && n.op == "(" && !t.assign {
+			p.shapes = append(p.shapes, "a function")
 			return p.functionBrackets()
 		}
 	}

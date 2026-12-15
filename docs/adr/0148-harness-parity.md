@@ -1164,7 +1164,11 @@ flag. What it names:
   every simple command in it must be named; a line with anything the
   shell works out (a variable but the home at a path's beginning, a
   substitution, a pattern, braces, a here document whose body expands),
-  an assignment, or a command named by a path is refused.
+  an assignment, a loop, a function, a `case`, a `[[ ]]` test or an
+  arithmetic command, or a command named by a path is refused: a loop's
+  name, a case's word and a test's arithmetic set a variable (`PWD`,
+  `CDPATH`, `PATH`, `HOME`) with no `NAME=value`, and a loop or a function
+  runs a `cd` more often than it is written (its first hard review).
 - *Reading*: the known reading programs (`cat`, `head`, `tail`, `wc`,
   `nl`, `ls`, `grep`, `rg`, `sort`, `uniq`, `cut`, `tr`, `stat`, `find`
   without its acting tests, `sed` only as `sed -n 'A,Bp'`), each flag
@@ -1175,9 +1179,14 @@ flag. What it names:
   where they stand, `..` after them, nothing through `/proc` (whose
   `self` is the hook's). A relative path must be inside from the call's
   directory and from every directory a `cd` of the line names, since
-  the hook cannot tell which the shell is in.
+  the hook cannot tell which the shell is in; a `cd` is followed both by
+  the words (bash's `-L`: `..` after a link goes back where the link
+  stands) and by the links. `ls` and `stat` take `-` as a name.
 - *Writing*: only with the patch tool, inside the directories for
-  writing (none for `tools: memory`; the chart gives a map none today),
+  writing (a path given the patch tool or the viewer with a control
+  character, which Codex takes out before it joins the path, or a blank
+  after the patch line's colon, which it keeps, is refused; so it is
+  under B5's rules on files) (none for `tools: memory`; the chart gives a map none today),
   and redirections into them; to `/dev/null` anywhere.
 - *Other tools*: an MCP tool the map names, by Codex's name for it; the
   viewer on a readable path; the plan and the goals. The rest (image

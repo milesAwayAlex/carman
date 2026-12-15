@@ -10,6 +10,7 @@
 # sign-in.
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-codex-permit.sh CONTEXT   stands the trial up, tries, and leaves it up
+#   ... scripts/check-codex-permit.sh CONTEXT AGENT...             only those jobs (codex-permit, codex-permit-free, codex-restricted)
 #   scripts/trial.sh CONTEXT down                                  afterwards
 #
 # It passes when, under the deny rules, the five conditions of decision 9
@@ -69,7 +70,7 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": s
     [ "$(grep '^codex-permit: ' <<<"$out" | tail -1)" = "codex-permit: ok" ] ||
         die "$1: not as the platform should make it (the pod's last lines: $(tail -5 <<<"$out" | tr '\n' ' '))"
 }
-run_pod codex-permit
-run_pod codex-permit-free
-run_pod codex-restricted
+shift
+[ $# -gt 0 ] || set -- codex-permit codex-permit-free codex-restricted
+for agent in "$@"; do run_pod "$agent"; done
 echo "ok: decision 9's managed hook holds a Codex in bypass to its entry's deny rules, and a restricted entry to what its tools name, in the trial $name, as written down. Take the trial down with: scripts/trial.sh $context down"

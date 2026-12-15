@@ -387,10 +387,14 @@ of the session. */ -}}
 {{- /* Which of Codex's requirements an entry's pods are given over the
 image's (the key of agent-codex-requirements), given the root and the
 entry: _refused.toml where Codex starts no session (agent.codexRefused);
-NAME.toml for an entry with a free shell under a deny rule
-(agent.codexHeld); nothing where the image's own stand. */ -}}
+NAME.toml for an entry under a deny rule or held to what its tools name
+(agent.codexHeld); nothing where the image's own stand, and nothing of
+an entry's for the platform's own templates (dispatched.yaml: a
+cronjob), which are no entry, start no Codex and whose names are not
+the ConfigMap's keys. */ -}}
 {{- define "agent.codexRequirements" -}}
 {{- if include "agent.codexRefused" . }}_refused.toml
+{{- else if hasKey .agent "cronjob" }}
 {{- else if or (include "agent.denyRules" . | fromJson).all (include "agent.restricted" .agent) }}{{ .agent.name }}.toml
 {{- end }}
 {{- end -}}

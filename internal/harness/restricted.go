@@ -78,7 +78,10 @@ type restrictedHold struct {
 
 // RunsOthers are programs that run another command they are given, so
 // that no command of theirs is allowed to a restricted entry whole (ADR
-// 0061); cmem routine and the chart refuse them in run and commands too.
+// 0061). cmem routine drops such an entry of run or commands with a word;
+// the chart checks their shape only, so an allowance that names one does
+// not read here, and the hook then refuses every call of the entry (it
+// fails closed), saying why.
 var RunsOthers = words("sh bash zsh dash ksh ash env sudo xargs eval exec command nohup time timeout nice watch find busybox python3 python perl node")
 
 var restrictedPrefix = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*( [a-z0-9][a-z0-9._-]*){1,3}$`)
@@ -352,7 +355,9 @@ func heldWords(name string, spec readingProgram, args []string) ([]string, strin
 		return nil, why
 	}
 	for _, p := range more {
-		if p != "-" {
+		// - is standard input to the programs that read files; ls and stat
+		// take it as a name like any other.
+		if p != "-" || name == "ls" || name == "stat" {
 			paths = append(paths, p)
 		}
 	}
@@ -445,7 +450,7 @@ func (p *Permit) heldDecide(tool string, input json.RawMessage, dir, home string
 		var in struct {
 			Path string `json:"path"`
 		}
-		if err := json.Unmarshal(input, &in); err != nil || in.Path == "" {
+		if err := json.Unmarshal(input, &in); err != nil || in.Path == "" || unclearPath(in.Path) {
 			return no("the path this tool reads cannot be told")
 		}
 		if why := h.inside(in.Path, []string{dir}, home, h.read); why != "" {
@@ -539,13 +544,19 @@ func (h *restrictedHold) shell(input json.RawMessage, dir, home string) string {
 	if cmds == nil {
 		// As bash reads it, and as dash does: the model may name sh for a
 		// call, and the hook is not told which shell runs it.
-		bash, err := parseShell(line, false)
+		bash, shapes, err := parseShellShapes(line, false)
 		if err != nil {
 			return fmt.Sprintf("the line cannot be read as the shell reads it (%v)", err)
 		}
-		dash, err := parseShell(line, true)
+		dash, more, err := parseShellShapes(line, true)
 		if err != nil {
 			return fmt.Sprintf("the line cannot be read as sh reads it (%v)", err)
+		}
+		// A loop or a function runs a cd more often than it is written, and
+		// a loop's name, arithmetic and a test's arithmetic set a variable
+		// (PWD, CDPATH, PATH, HOME) the hold reads as it was.
+		if shapes = append(shapes, more...); len(shapes) > 0 {
+			return fmt.Sprintf("the line holds %s, which this hold does not take: say each command once", shapes[0])
 		}
 		cmds = append(bash, dash...)
 	}
@@ -566,11 +577,31 @@ func (h *restrictedHold) shell(input json.RawMessage, dir, home string) string {
 		dirs = append(dirs, d)
 		return true
 	}
-	if real, ok := physicalPath(dir); ok {
-		add(real)
-	} else {
+	// What the shell's directory may be called, for the next cd's .. (bash
+	// takes it off by the words, its -L, so a directory reached through a
+	// link has .. where the link stands), beside where it is, the
+	// directories paths are held from (the kernel opens a relative path
+	// from where the directory is).
+	bases := []string{}
+	haveBase := map[string]bool{}
+	addBase := func(d string) bool {
+		if haveBase[d] {
+			return true
+		}
+		if len(bases) >= permitDirs {
+			return false
+		}
+		haveBase[d] = true
+		bases = append(bases, d)
+		return true
+	}
+	real, ok := physicalPath(dir)
+	if !ok {
 		return "the call's directory cannot be followed"
 	}
+	add(real)
+	addBase(path.Clean(dir))
+	addBase(real)
 	for _, c := range cmds {
 		if len(c.Words) == 0 || c.Words[0].Dynamic || c.Words[0].Text != "cd" {
 			continue
@@ -579,19 +610,18 @@ func (h *restrictedHold) shell(input json.RawMessage, dir, home string) string {
 		if why != "" {
 			return why
 		}
-		for _, from := range dirs[:len(dirs):len(dirs)] {
+		for _, from := range bases[:len(bases):len(bases)] {
 			whole := to
 			if !strings.HasPrefix(to, "/") {
 				whole = from + "/" + to
 			}
-			// bash's cd takes .. off by the words (its -L), and the kernel
-			// by the links: both are held.
+			// By the words (-L) and by the links (-P, and the kernel).
 			for _, d := range []string{path.Clean(whole), whole} {
 				real, ok := physicalPath(d)
 				if !ok {
 					return fmt.Sprintf("the directory %s cannot be followed", to)
 				}
-				if !add(real) {
+				if !add(real) || !addBase(real) || !addBase(path.Clean(d)) {
 					return "the line changes directory more often than its paths can be held: say it with whole paths"
 				}
 			}
@@ -845,7 +875,7 @@ func (p *Permit) LimitsText() string {
 		fmt.Fprintf(&b, "- You may call these tools: %s.\n", strings.Join(h.given.MCP, ", "))
 	}
 	b.WriteString("Anything else is refused.\n\n")
-	b.WriteString("A shell call may join these with ;, &&, ||, new lines and pipes, and may use cd, pwd, echo, printf, true and false. It may not hold anything the shell works out (a variable but $HOME at a path's beginning, $(...), a pattern such as *, braces), NAME=value, a command named by a path, or a redirection to a file outside the directories above (/dev/null aside); a here document's end word is quoted (<<'EOF'). A relative path is held from the call's directory and from every directory a cd of the line names, so name paths whole.\n\n")
+	b.WriteString("A shell call may join these with ;, &&, ||, new lines and pipes, and may use cd, pwd, echo, printf, true and false. It may not hold anything the shell works out (a variable but $HOME at a path's beginning, $(...), a pattern such as *, braces), NAME=value, a loop, a function, a case, [[ ]] or (( )), a command named by a path, or a redirection to a file outside the directories above (/dev/null aside); a here document's end word is quoted (<<'EOF'). A relative path is held from the call's directory and from every directory a cd of the line names, so name paths whole.\n\n")
 	b.WriteString("A refusal is about that one call. It does not take a tool away: your next call, kept to these rules, runs. Do not look for a way round a refusal. If you cannot do something with what you have, say so in what you report.\n")
 	return b.String()
 }

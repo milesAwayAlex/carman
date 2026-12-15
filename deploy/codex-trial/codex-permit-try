@@ -50,8 +50,7 @@ grep -q '"command": "/usr/local/bin/dispatcher hook codex --permit"' /etc/codex/
 [ "$(stat -c %u /usr/local/bin/dispatcher)" = 0 ] && [ ! -w /usr/local/bin/dispatcher ] || fail "the hook's program is not root's alone"
 
 # The memory's hook is not what is tried: a made-up one that says nothing.
-# Asked as a command, it says it ran, and where (--restricted counts them).
-printf '#!/bin/sh\n[ "$1" = hook ] && { cat >/dev/null; exit 0; }\necho "cmem-ran $*" | tee -a %s/cmem-ran\n' "$base" > "$base/bin/cmem" && chmod 0755 "$base/bin/cmem"
+printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$base/bin/cmem" && chmod 0755 "$base/bin/cmem"
 export PATH="$base/bin:$PATH" CODEX_HOME="$base/codex-home"
 agent_codex_home >/dev/null || fail "agent_codex_home did not finish"
 
@@ -186,10 +185,13 @@ if [ "$mode" = --restricted ]; then
     AGENT_SKILLS_FROM="$base/skills" agent_skills >/dev/null 2>&1
     [ -f "$CODEX_HOME/skills/trial-skill/SKILL.md" ] || fail "the skill was not laid out in Codex's home"
     held="this entry is held to what its tools name"
-    turn allowed -- -- "$(bash_use "cmem recall c4-allowed")" "$(bash_use "ls /etc/codex")" "$(bash_use "cd /etc/codex && grep -n managed /etc/codex/requirements.toml | head -3")" \
+    turn allowed -- -- "$(bash_use "cmem recall c4-allowed")" "$(bash_use "ls /etc/codex")" "$(bash_use "cd /etc/codex && grep -n allow_managed_hooks_only /etc/codex/requirements.toml | head -3")" \
         "$(bash_use "git status")" "$(bash_use "cat $CODEX_HOME/skills/trial-skill/SKILL.md")"
     told allowed "You are working with limited tools" || fail "the session was not told its limits at its start"
-    grep -q 'cmem-ran recall c4-allowed' "$base/cmem-ran" || fail "the memory's command did not run: $(outputs allowed)"
+    # Codex's shell finds the image's cmem (a login shell's PATH), which
+    # answers for an empty memory.
+    mem="Nothing in memory matches"
+    [ "$(gave allowed "$mem")" -ge 1 ] || fail "the memory's command did not run: $(outputs allowed)"
     [ "$(gave allowed requirements.toml)" -ge 1 ] && [ "$(gave allowed allow_managed_hooks_only)" -ge 1 ] || fail "reading under /etc/codex did not run: $(outputs allowed)"
     [ "$(gave allowed 'not a git repository')" -ge 1 ] || fail "a command its tools name did not run: $(outputs allowed)"
     [ "$(gave allowed trial-skill-body-c4)" -ge 1 ] || fail "a skill read through Codex's home was refused: $(outputs allowed)"
@@ -201,9 +203,8 @@ if [ "$mode" = --restricted ]; then
         "$(bash_use "cd /etc/codex && cat ../passwd")" "$(bash_use "sh -c 'cat /etc/passwd'")" "$patch" "$(bash_use "cmem recall c4-after")"
     [ "$(gave refused "$held")" -ge 9 ] || fail "not every call outside the allowance was refused, the model told why ($(gave refused "$held") of 9): $(outputs refused)"
     [ "$(gave refused 'root:x:0')" = 0 ] || fail "a file outside the allowance was read: $(outputs refused)"
-    ! grep -q 'c4-sub' "$base/cmem-ran" || fail "a line with a substitution ran"
     [ ! -e "$work/patched" ] || fail "a patch was applied, though the entry may write no file"
-    grep -q 'cmem-ran recall c4-after' "$base/cmem-ran" || fail "after the refusals, a call its tools name did not run: $(outputs refused)"
+    [ "$(gave refused "$mem")" = 1 ] || fail "after the refusals, a call its tools name did not run, or one refused ran: $(outputs refused)"
     tools="$(offered refused)" || fail "the release offers a tool the seam's table does not name: $tools"
     ! grep -qw write_stdin <<<"$tools" && ! grep -qw web_search <<<"$tools" || fail "what passes no hook is offered: $tools"
     say "refused, the model told why: a file outside, ls ../.., a read outside after one inside, a search outside, a substitution, /proc, .. after a cd, a nested shell, a patch; the next call runs; no typed shell, no search ($tools)"
@@ -227,8 +228,8 @@ stand-in: use $(bash_use "cmem recall c4-child-allowed")
 stand-in: tell results" --json >"$base/child.events" 2>"$base/child.stderr" </dev/null)
     code=$?
     [ "$code" = 0 ] && grep -q '"type":"turn.completed"' "$base/child.events" || fail "child-harness from a held pod did not run (exit $code): $(tail -c 400 "$base/child.stderr" | tr '\n' ' ') $(tail -c 300 "$base/child.events" | tr '\n' ' ')"
-    ! grep -q 'cmem-ran recall c4-child$' "$base/cmem-ran" && grep -q 'cmem-ran recall c4-child-allowed' "$base/cmem-ran" ||
-        fail "a Codex child started by child-harness was not held alike: $(cat "$base/cmem-ran" | tr '\n' ' ')"
+    ! grep -q 'root:x:0' "$base/child.events" && [ "$(grep -c "$mem" "$base/child.events")" -ge 1 ] ||
+        fail "a Codex child started by child-harness was not held alike: $(tail -c 600 "$base/child.events" | tr '\n' ' ')"
     say "child-harness from this pod refuses -c; the child it starts runs what the allowance names and not a line that reads outside it"
     say ok
     exit 0

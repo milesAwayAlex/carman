@@ -112,7 +112,7 @@ both  | check-attended.sh CONTEXT model           | TRIAL_AGENT_BASE TRIAL_MODEL
 both  | check-attended-director.sh CONTEXT        | TRIAL_AGENT_BASE             |
 both  | check-attended-director.sh CONTEXT model  | TRIAL_AGENT_BASE TRIAL_MODEL |
 both  | check-reading.sh CONTEXT                  | TRIAL_AGENT_BASE             |
-both  | check-improve.sh CONTEXT                  |                              | before: TRIAL_VALUES=deploy/values/trial-improve.yaml scripts/trial.sh CONTEXT up
+both  | check-improve.sh CONTEXT                  | TRIAL_AGENT_BASE             | before: TRIAL_VALUES=deploy/values/trial-improve.yaml scripts/trial.sh CONTEXT up
 both  | check-backup-copy.sh                      |                              |
 both  | check-session-tier.sh                     |                              |
 both  | check-session-tier-trial.sh CONTEXT       | TRIAL_AGENT_BASE             |

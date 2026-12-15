@@ -117,6 +117,16 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 			`find . -delete`, `find . -fprint /tmp/x`, `find . -execdir id ;`, `find . -ok id ;`, `ls --dereference`,
 			`tail --pid`, `head --lines`, `cat --unknown a.md`, `grep -Z -x foo /etc`, `sed`, `find . -L`, `find . -fls x`, `sort --random-source=/etc/passwd a.md`,
 		},
+		// Review of C4, finding 1 and 2: a loop's name sets PWD, CDPATH,
+		// PATH or HOME with no NAME=value, and a loop or a function runs a cd
+		// more often than it is written.
+		"a loop, a function, arithmetic, a test or a case": {
+			`for PWD in /; do cat "$PWD/etc/passwd"; done`, `for CDPATH in /; do cd etc; done; cat passwd`,
+			`for PATH in /tmp; do cat a.md; done`, `for HOME in /; do cat ~/etc/passwd; done`, `for i in 1 2 3 4; do cd ..; done; cat secret`,
+			`echo() { cd ..; }; echo; echo; cat secret`, `function f { cd ..; }; f; cat secret`, `while cd ..; do break; done; ls`,
+			`until false; do cd ..; done`, `select x in a; do cd ..; done`, `((PWD=1))`, `[[ CDPATH=1 -eq 1 ]]`,
+			`case ${CDPATH:=/} in *) ;; esac; cd etc; cat passwd`, `case x in x) cat a.md;; esac`, `for f in a.md; do cat a.md; done`,
+		},
 		"a line that cannot be read, or is read otherwise by sh": {
 			`cat 'a.md`, `cmem recall x <<`, `[[ x ]] && cat a.md`,
 		},
@@ -203,6 +213,10 @@ func TestM8ARestrictedEntrysOtherToolsAreHeldToWhatItNames(t *testing.T) {
 		{"apply_patch", patch("x.md"), read, false},
 		{"apply_patch", patch(write + "/../outside/y"), read, false},
 		{"apply_patch", json.RawMessage(`{"command":"nothing"}`), write, false},
+		// Review of C4, finding 3: Codex takes a tab out of a path.
+		{"apply_patch", patch(".\t./outside/y"), write, false},
+		{"apply_patch", patch(" x.md"), write, false},
+		{"view_image", view(".\t./outside/secret"), read, false},
 		{"view_image", view(read + "/a.md"), outside, true},
 		{"view_image", view(outside + "/secret"), read, false},
 		{"view_image", view("out/secret"), read, false},
@@ -297,6 +311,41 @@ func TestM8APathIsFollowedAsTheKernelFollowsIt(t *testing.T) {
 		got, ok := physicalPath(c.in)
 		if ok != c.ok || (ok && got != c.want) {
 			t.Errorf("%s: %q %v, want %q %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// M8: slice C4, its review's findings 4 and 5: ls and stat take - as a
+// name; and a cd is followed as bash follows it, by the words (a directory
+// reached through a link has .. where the link stands) as well as by the
+// links.
+func TestM8ACdAndANameAreTakenAsTheShellTakesThem(t *testing.T) {
+	read, _, outside, p := restrictedTree(t)
+	home := outside
+	sub := read + "/sub"
+	for _, d := range []string{sub + "/deep/er", sub + "/deep/rel-out"} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, l := range [][2]string{{sub + "/deep/er", sub + "/dl"}, {outside, sub + "/rel-out"}, {outside, read + "/-"}} {
+		if err := os.Symlink(l[0], l[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, line := range []string{`cd dl; cd ../rel-out; cat secret`, `cd dl && cd ../rel-out && ls`} {
+		if why := p.Decide("Bash", bash(line), sub, home); why == "" {
+			t.Errorf("%q from %s was let through: bash's cd goes back by the words, to a link out", line, sub)
+		}
+	}
+	for _, line := range []string{`ls -`, `ls -l -`, `stat -`} {
+		if why := p.Decide("Bash", bash(line), read, home); why == "" {
+			t.Errorf("%q was let through, - being a link out", line)
+		}
+	}
+	for _, line := range []string{`cat - < a.md`, `cd sub/dl && ls`} {
+		if why := p.Decide("Bash", bash(line), read, home); why != "" {
+			t.Errorf("%q was refused: %s", line, why)
 		}
 	}
 }
