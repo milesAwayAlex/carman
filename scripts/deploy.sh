@@ -131,6 +131,9 @@ case "${CARMAN_VALUES:-}" in */*) values="$CARMAN_VALUES" ;; *) values="deploy/v
 # What belongs to one installation and not to the repository: its agents,
 # the cloud identity they take. Git-ignored, and optional.
 chart_values=(-f "$values")
+# An installation is never a trial (the chart's trial, which only
+# scripts/trial.sh sets): on the command line, over whatever its values say.
+chart_values+=(--set trial=false)
 # (Values named by their path are all there is: this machine's own are not laid over them.)
 case "${CARMAN_VALUES:-}" in */*) ;; *) [ ! -f .local/values.yaml ] || chart_values+=(-f .local/values.yaml) ;; esac
 url="${CMEM_URL:-http://127.0.0.1:8377}"

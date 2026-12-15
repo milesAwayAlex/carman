@@ -228,6 +228,18 @@ says bypassPermissions (decision 9). And the strongest (queue.strongest,
 else the tier hard) is a tier or a tier's model. */ -}}
 {{- define "harness.check" -}}
 {{- $seam := .Files.Get "files/harness.json" | fromJson }}
+{{- /* harness.trying: kinds of start of the list that a trial starts
+anyway, for a trial of the slice that builds them (ADR 0148; the
+dispatcher is told them too). Each is a start the list has, and only a
+trial's release (trial, which scripts/trial.sh sets and scripts/deploy.sh
+holds false) tries any. */}}
+{{- $trying := (.Values.harness | default dict).trying | default list }}
+{{- if not (kindIs "slice" $trying) }}{{ fail "harness.trying is a list of kinds of start (ADR 0148)" }}{{ end }}
+{{- if and $trying (not (eq (toString .Values.trial) "true")) }}{{ fail (printf "harness.trying (%s) is for a trial's release only (trial: true, which scripts/trial.sh sets): an installation starts only what is built (ADR 0148)" (join ", " $trying)) }}{{ end }}
+{{- $starts := list }}
+{{- range $seam.notBuilt }}{{ $starts = append $starts .start }}{{ end }}
+{{- range $trying }}{{ if not (has (toString .) $starts) }}{{ fail (printf "harness.trying: %q is no kind of start the harness seam's list refuses (%s)" (toString .) (join ", " ($starts | uniq))) }}{{ end }}{{ end }}
+{{- $_ := set $seam "trying" $trying }}
 {{- $tiers := .Values.tiers | default dict }}
 {{- $codex := list }}
 {{- range $name, $t := $tiers }}{{ if and (kindIs "map" $t) (eq (toString ($t.harness | default "")) "codex") }}{{ $codex = append $codex $name }}{{ end }}{{ end }}
@@ -341,7 +353,7 @@ WORDS): the first row of the seam's list, in its order, of harness codex
 and one of the starts. */ -}}
 {{- define "harness.refuse" -}}
 {{- range .seam.notBuilt }}
-{{- if and (eq .harness "codex") (has .start $.starts) }}{{ fail (printf "%s is a tier of harness codex: harness codex: %s (until slice %s of ADR 0148)" $.who .reason .until) }}{{ end }}
+{{- if and (eq .harness "codex") (has .start $.starts) (not (has .start ($.seam.trying | default list))) }}{{ fail (printf "%s is a tier of harness codex: harness codex: %s (until slice %s of ADR 0148)" $.who .reason .until) }}{{ end }}
 {{- end }}
 {{- end -}}
 

@@ -730,7 +730,9 @@ the task-stream benchmark (M7), a second harness (M8; tried in a trial,
 and its plan of slices to parity is ADR 0148, proposed: a tier names its
 harness, `tiers.NAME.harness: codex`, and every kind of start on one is
 refused at the render and at its making, with its reason, from the list
-in `internal/harness` that each slice shortens;
+in `internal/harness` that each slice shortens (a trial's release alone may
+try a row with `harness.trying`, the chart refusing it unless `trial: true`,
+which only `scripts/trial.sh` sets);
 `scripts/check-tier-harness.sh CONTEXT`), and
 for agents that
 do work outside memory: rules that chain or keep events for later (ADR

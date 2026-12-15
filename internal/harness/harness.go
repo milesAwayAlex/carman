@@ -10,6 +10,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 )
 
@@ -153,12 +155,31 @@ func (r *Refusal) Error() string {
 	return fmt.Sprintf("harness %s: %s (until slice %s of ADR 0148)", r.Harness, r.Reason, r.Until)
 }
 
+// TryingEnv names the kinds of start of the list that a process starts
+// anyway, by commas: a trial's dispatcher, given harness.trying, to try
+// the slice that builds them before the slices after it have finished
+// them. Set nowhere else.
+const TryingEnv = "DISPATCHER_HARNESS_TRYING"
+
+// trying are the kinds of start the process is told to start anyway.
+func trying() []Start {
+	var out []Start
+	for _, w := range strings.Split(os.Getenv(TryingEnv), ",") {
+		if w = strings.TrimSpace(w); w != "" {
+			out = append(out, Start(w))
+		}
+	}
+	return out
+}
+
 // Refused says why a start on harness k that is of each of the kinds
 // given is refused: the first row of the list, in the list's order, that
-// names k and one of them; nil where none does.
+// names k and one of them, and that the process is not told to try
+// (TryingEnv); nil where none does.
 func Refused(k Kind, starts ...Start) error {
+	tried := trying()
 	for _, nb := range List() {
-		if nb.Harness != k {
+		if nb.Harness != k || slices.Contains(tried, nb.Start) {
 			continue
 		}
 		for _, s := range starts {
