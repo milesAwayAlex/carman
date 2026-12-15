@@ -117,7 +117,7 @@ to be kept one that every agent has. */}}
 {{- if not (has .host $hosts) }}{{ fail (printf "egress.watched: %v has no credential here (egress.credentials); the proxy sees only the hosts it answers for" .host) }}{{ end }}
 {{- if has .host $watchedHosts }}{{ fail (printf "egress.watched: two entries for %s" .host) }}{{ end }}
 {{- $watchedHosts = append $watchedHosts .host }}
-{{- range (prepend (.open | default list) .path) }}{{- if or (not (kindIs "string" .)) (not (regexMatch "^/[A-Za-z0-9/._~-]*$" (toString .))) }}{{ fail (printf "egress.watched: %v is not the start of a path (from the first /; letters, digits and / . _ ~ -)" .) }}{{ end }}{{- end }}
+{{- range (prepend (.open | default list) .path) }}{{- if or (not (kindIs "string" .)) (not (regexMatch "^(/[A-Za-z0-9._~-]+)+$" (toString .))) }}{{ fail (printf "egress.watched: %v is not a path's first segments (from the first /, not ending in one; letters, digits and . _ ~ -)" .) }}{{ end }}{{- end }}
 {{- $path := .path }}{{- range (.open | default list) }}{{- if hasPrefix $path . }}{{ fail (printf "egress.watched: the open path %s starts with the counted one (%s), and would be counted" . $path) }}{{ end }}{{- end }}
 {{- if lt (int (.atMost | default 0)) 1 }}{{ fail (printf "egress.watched: %s: atMost is the bucket of counted requests, 1 or more" .host) }}{{ end }}
 {{- if and (hasKey . "every") (lt (int .every) 1) }}{{ fail (printf "egress.watched: %s: every is the seconds the bucket is filled again over, 1 or more" .host) }}{{ end }}
@@ -314,6 +314,8 @@ static_resources:
                 normalize_path: true
                 merge_slashes: true
                 path_with_escaped_slashes_action: REJECT_REQUEST
+                # An answer may pause while the model thinks.
+                stream_idle_timeout: 900s
                 {{- end }}
                 {{- if $model }}
                 # The caller is where the tunnel came from, as the listener
@@ -427,7 +429,7 @@ static_resources:
                         # Answered here, and not asked of the host: what the
                         # host would say names more than a pod is to learn.
                         - name: "answered"
-                          match: {path: "{{ $path }}"}
+                          match: {path: "{{ $path }}", headers: [{name: ":method", string_match: {exact: GET}}]}
                           direct_response:
                             status: 200
                             body: {inline_string: {{ $body | quote }}}
@@ -441,7 +443,7 @@ static_resources:
                           {{- end }}
                         {{- end }}
                         - name: "yes"
-                          match: {prefix: "{{ $watch.path }}"}
+                          match: {path_separated_prefix: "{{ $watch.path }}", headers: [{name: ":method", string_match: {exact: POST}}]}
                           route: {cluster: real-{{ .key }}, timeout: 0s}
                           request_headers_to_remove: ["accept-encoding"]
                           typed_per_filter_config:
@@ -456,7 +458,7 @@ static_resources:
                         {{- range ($watch.open | default list) }}
                         # Passes with the credential, not counted.
                         - name: "no"
-                          match: {prefix: "{{ . }}"}
+                          match: {path_separated_prefix: "{{ . }}", headers: [{name: ":method", string_match: {exact: GET}}]}
                           route: {cluster: real-{{ $key }}, timeout: 0s}
                           {{- if $watch.usage }}
                           typed_per_filter_config:

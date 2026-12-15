@@ -4,7 +4,10 @@
 # cluster and no sign-in: it takes a sign-in from the secret's file once,
 # hands on the token and the account's id, renews when little time is left
 # and when asked, keeps the refresh token that comes back, and says what a
-# refusal was without repeating a token or offering the refused one again.
+# refusal was without repeating a token or offering the refused one again
+# unless a person asks; it takes a sign-in from the secret only when it is
+# newer than the one kept, and keeps the one it replaces aside; as shipped it
+# renews two days before the token runs out.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -44,7 +47,7 @@ class H(http.server.BaseHTTPRequestHandler):
             body = json.dumps({"error": {"code": "refresh_token_reused", "message": "was " + str(asked.get("refresh_token"))}}).encode()
             self.send_response(401); self.end_headers(); self.wfile.write(body); return
         state["n"] += 1; state["good"] = "refresh-%d" % state["n"]
-        body = json.dumps({"access_token": jwt({"exp": int(time.time()) + 3600, "n": state["n"]}), "refresh_token": state["good"]}).encode()
+        body = json.dumps({"access_token": jwt({"exp": int(time.time()) + 3600, "iat": int(time.time()), "n": state["n"]}), "refresh_token": state["good"]}).encode()
         self.send_response(200); self.end_headers(); self.wfile.write(body)
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
 print(srv.server_address[1], flush=True)
@@ -56,15 +59,15 @@ for _ in $(seq 50); do [ -s "$dir/port" ] && break; sleep 0.1; done
 port="$(cat "$dir/port")"
 [ -n "$port" ] || die "the stand-in did not start"
 
-seed() {  # SECONDS-LEFT REFRESH-TOKEN
+seed() {  # SECONDS-LEFT REFRESH-TOKEN [ISSUED-IN-SECONDS]
     python3 -I -c '
 import base64, json, sys, time
 part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
 jwt = lambda c: ".".join([part({"alg": "none"}), part(c), "sig"])
 print(json.dumps({"auth_mode": "chatgpt", "tokens": {"id_token": jwt({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-1", "chatgpt_plan_type": "plus"}}),
-    "access_token": jwt({"exp": int(time.time()) + int(sys.argv[1]), "n": 0, "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}), "refresh_token": sys.argv[2]}}))' "$1" "$2" > "$dir/seed/auth.json"
+    "access_token": jwt({"exp": int(time.time()) + int(sys.argv[1]), "iat": int(time.time()) + int(sys.argv[3]), "n": 0, "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}), "refresh_token": sys.argv[2]}}))' "$1" "$2" "${3:-0}" > "$dir/seed/auth.json"
 }
-run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_ACCOUNT_NAME=team-a CODEX_REFRESH_URL="http://127.0.0.1:$port/oauth/token" python3 -I deploy/agent/codex-credential "$@"; }
+run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_ACCOUNT_NAME=team-a CODEX_RENEW_MARGIN="${MARGIN:-600}" CODEX_REFRESH_URL="http://127.0.0.1:$port/oauth/token" python3 -I deploy/agent/codex-credential "$@"; }
 n_of() { python3 -I -c 'import base64, json, sys; p = sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))["n"])' "${1#Bearer }"; }
 next_answer() { python3 -I -c 'import sys, urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/" % sys.argv[1], data=sys.argv[2].encode(), method="PUT"))' "$port" "$1"; }
 asked() { python3 -I -c 'import json, sys, urllib.request; print(len(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["asked"]))' "$port"; }
@@ -110,10 +113,16 @@ a = json.load(open(sys.argv[1])); a["tokens"]["access_token"] = ".".join([part({
 json.dump(a, open(sys.argv[1], "w"))' "$dir/store/auth.json"
 [ "$(n_of "$(run token)")" = 2 ] && [ "$(asked)" = 3 ] || die "a token with a minute left was not renewed"
 
-# A new sign-in in the secret replaces the kept one; one whose refresh token
-# the service refuses says so, with the code and no token, and hands on nothing.
-# (the new sign-in's own token has n 0 again)
-seed 60 refresh-stale
+# A secret written again or from an older copy (different bytes, issued no
+# later than what is kept) is not taken: the live refresh token stays.
+seed 60 refresh-old -100000
+out="$(run token 2>&1)"
+grep -q "not newer than the one kept" <<<"$out" && [ "$(n_of "$(tail -1 <<<"$out")")" = 2 ] || die "an older sign-in in the secret replaced the kept one: $out"
+grep -q '"refresh_token": "refresh-2"' "$dir/store/auth.json" || die "the kept refresh token was put aside for an older one"
+# A new sign-in in the secret replaces the kept one, which is kept aside;
+# one whose refresh token the service refuses says so, with the code and no
+# token, and hands on nothing. (the new sign-in's own token has n 0 again)
+seed 60 refresh-stale 5
 out="$(run token 2>&1)" && die "a refused renewal handed on a token"
 grep -q "status 401 refresh_token_reused" <<<"$out" || die "a refused renewal said: $out"
 ! grep -q "refresh-stale" <<<"$out" || die "the refusal repeats the refresh token: $out"
@@ -122,4 +131,17 @@ was="$(asked)"
 out="$(run token)"
 [ "${out#Bearer }" != "$out" ] && [ "$(n_of "$out")" = 0 ] && [ "$(asked)" = "$was" ] || die "a refused refresh token was offered again, or the token kept was not handed on"
 grep -q 'status 401 refresh_token_reused' <<<"$(run status)" || die "status does not say the refusal: $(run status)"
+ls "$dir/store/" | grep -q '^auth.json.replaced-' || die "the sign-in a newer one replaced was not kept aside"
+# A person's ask offers the refused token once more, and only once.
+run refresh >/dev/null
+was="$(asked)"
+out="$(run token 2>&1)" && die "a refused renewal asked again handed on a token: $out"
+[ "$(asked)" = $((was + 1)) ] || die "asked to renew after a refusal, it did not offer the token once more"
+run token >/dev/null 2>&1
+[ "$(asked)" = $((was + 1)) ] || die "a refusal after a person's ask was offered again without one"
+# As shipped, a renewal is two days before the token runs out: an hour left renews.
+rm -rf "$dir/store"; seed 3600 "$(python3 -I -c 'import json,sys,urllib.request; print(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["good"])' "$port")" 10
+was="$(asked)"
+MARGIN=172800 run token >/dev/null || die "with the shipped margin, a token with an hour left was not handed on"
+[ "$(asked)" = $((was + 1)) ] || die "with the shipped margin, a token with an hour left was not renewed"
 echo "ok: Codex's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"

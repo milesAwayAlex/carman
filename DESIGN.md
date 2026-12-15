@@ -557,7 +557,10 @@ schedule, is the alarm that each of these still holds, with a short turn;
 renewal's standing, the secret held to its container, the turn's use in
 the proxy's log equal to what Codex said); `scripts/check-codex-pod.sh`
 tries the alarm against a stand-in, with no cluster. The trial's live
-sign-in was taken over by ADR 0147's steps, once.
+sign-in is taken over once, by ADR 0147's steps with the trial disarmed
+rather than taken down until the installation has renewed it; the
+renewal takes a seed only newer than what it keeps, and renews two days
+before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 

@@ -501,7 +501,7 @@ spec:
               mountPath: /etc/envoy/renewed
               readOnly: true
             {{- end }}
-            {{- if or (and $creds (not $kept)) $own }}
+            {{- if $own }}
             - name: credentials
               mountPath: /etc/envoy/credentials
               readOnly: true
@@ -542,7 +542,7 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
-        {{- if or (and $creds (not $kept)) $own }}
+        {{- if $own }}
         # One key for each host, holding the whole header value, for example
         # "Bearer ...". Put there by a pipe (scripts/deploy.sh CONTEXT secret).
         - name: credentials

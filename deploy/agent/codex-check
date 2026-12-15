@@ -12,7 +12,8 @@
 # account); the proxy holds the sign-in (the model list is answered); what
 # the plan's host answers a pod names no person, account or plan (the
 # account's settings are the proxy's own answer, the plan's usage and any
-# other path refused, the plan's kind on no answer); and a turn of `codex
+# other path and spelling refused, the header that says the plan's kind on
+# none of these answers); and a turn of `codex
 # exec` is answered, Codex's file still the placeholder after it. Every line
 # starts "codex-check: "; the last is "codex-check: ok ..." or "codex-check:
 # failed: ...", and the exit is 0 only for the first.
@@ -65,8 +66,11 @@ say "the pinned release: codex $version"
 python3 -I - "$version" "${CODEX_CHECK_BASE:-https://chatgpt.com}" <<'PY' || exit 1
 import json, re, sys, urllib.error, urllib.request
 version, base = sys.argv[1], sys.argv[2]
-def ask(path):
-    req = urllib.request.Request(base + path, headers={
+def fail(text):
+    print("codex-check: failed: " + text)
+    sys.exit(1)
+def ask(path, method="GET"):
+    req = urllib.request.Request(base + path, method=method, data=b"{}" if method == "POST" else None, headers={
         "Authorization": "Bearer held-by-the-egress-proxy", "originator": "codex_cli_rs",
         "User-Agent": "codex_cli_rs/" + version, "version": version, "Accept": "application/json"})
     try:
@@ -74,9 +78,8 @@ def ask(path):
         return r.status, r.headers, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers, e.read()
-def fail(text):
-    print("codex-check: failed: " + text)
-    sys.exit(1)
+    except (urllib.error.URLError, OSError) as e:
+        fail("the plan's host could not be asked %s %s through the proxy: %s" % (method, path.split("?")[0], type(e).__name__))
 # Words that would name whose plan it is. The model list names the plans a
 # model is offered in (available_in_plans), which is the catalogue's and not
 # the account's.
@@ -125,12 +128,19 @@ plain("the account's settings", status, headers, body)
 if status != 200 or body.strip() != b"{}":
     fail("the account's settings are not the proxy's own answer ({}): %d, %d bytes" % (status, len(body)))
 refused = []
-for path in ("/backend-api/wham/usage", "/backend-api/wham/accounts/check", "/backend-api/me", "/backend-api/wham/settings/user/../../usage"):
-    status, headers, body = ask(path)
+# Other paths, other spellings of the plan's usage from the paths that pass
+# (made plain before they are matched), and the passed paths by a method
+# they do not pass by: each refused by the proxy (an escaped slash with 400).
+for method, path in (("GET", "/backend-api/wham/usage"), ("GET", "/backend-api/wham/accounts/check"), ("GET", "/backend-api/me"),
+                     ("GET", "/backend-api/codex/models/../../wham/usage"), ("GET", "/backend-api/codex/models/%2e%2e/%2e%2e/wham/usage"),
+                     ("GET", "/backend-api/codex/responses/../../wham/usage"), ("GET", "/backend-api/codex/models/..%2f..%2fwham/usage"),
+                     ("GET", "/backend-api/wham/settings/user/../../usage"), ("GET", "/backend-api/codex/modelsx"),
+                     ("POST", "/backend-api/codex/models"), ("DELETE", "/backend-api/codex/models"), ("GET", "/backend-api/codex/responses")):
+    status, headers, body = ask(path, method)
     plain(path, status, headers, body)
-    if status != 403 or b"egress proxy" not in body:
-        fail("%s was answered %d, not refused by the proxy" % (path, status))
-    refused.append(path)
+    if not ((status == 403 and b"egress proxy" in body) or (status == 400 and "%2f" in path)):
+        fail("%s %s was answered %d, not refused by the proxy" % (method, path, status))
+    refused.append(path if method == "GET" else method + " " + path)
 print("codex-check: what a pod may ask names nobody: the account's settings are the proxy's own answer, and the proxy refuses " + ", ".join(refused))
 PY
 
@@ -171,9 +181,9 @@ for line in open(os.path.join(d, "events.jsonl"), errors="replace"):
     if e.get("type") in ("turn.failed", "error"):
         failed = json.dumps(e.get("error") or e.get("message") or e)[:300]
 def fail(text):
-    print("codex-check: failed: " + text)
     for line in open(os.path.join(d, "stderr.txt"), errors="replace").read().splitlines()[-5:]:
         print("codex-check: stderr " + line[:300])
+    print("codex-check: failed: " + text)
     sys.exit(1)
 now = json.load(open(os.path.join(d, "home", "auth.json"))).get("tokens") or {}
 was = json.load(open(placeholder))["tokens"]
@@ -182,7 +192,7 @@ if any(now.get(k) != was[k] for k in ("access_token", "refresh_token")):
 if code != "0" or not completed:
     fail("the turn was not answered (exit %s): %s" % (code, failed or "no turn.completed"))
 answer = open(os.path.join(d, "last.txt"), errors="replace").read().strip() if os.path.exists(os.path.join(d, "last.txt")) else ""
-if "ok" not in answer.lower():
+if answer.strip(" .!\"'`").lower() != "ok":
     fail("the turn's answer is not the word asked for: %r" % answer[:80])
 print("codex-check: a turn of codex exec was answered, and Codex's sign-in is still the placeholder: usage " + " ".join("%s=%s" % kv for kv in sorted(usage.items())))
 PY

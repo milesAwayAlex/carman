@@ -40,6 +40,9 @@ class H(http.server.BaseHTTPRequestHandler):
         c, path = case["name"], self.path.split("?")[0]
         if self.headers.get("Authorization") != "Bearer held-by-the-egress-proxy":
             return answer(self, 400, {"error": "the pod did not send the placeholder"})
+        if c == "no-plain-paths" and path.startswith("/backend-api/codex/models/"):
+            # A proxy that matches paths as sent: the host reads it as the usage.
+            return answer(self, 200, {"user_id": "user-x__acct", "plan_type": "team"})
         if path == "/backend-api/codex/models":
             if c == "no-sign-in":
                 return answer(self, 401, {"detail": "Could not parse your authentication token"})
@@ -59,6 +62,14 @@ class H(http.server.BaseHTTPRequestHandler):
         if path == "/backend-api/me" and c == "me-mail":
             return answer(self, 403, b"the egress proxy refuses; person@example.com\n")
         return answer(self, 403, refused)
+def other(self):
+    n = int(self.headers.get("Content-Length") or 0)
+    if n:
+        self.rfile.read(n)
+    if case["name"] == "any-method" and self.path == "/backend-api/codex/models":
+        return answer(self, 200, {"models": []})
+    answer(self, 403, refused)
+H.do_POST = H.do_DELETE = other
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
 print(srv.server_address[1], flush=True)
 srv.serve_forever()
@@ -83,7 +94,7 @@ case "${CODEX_FAKE:-good}" in
     failed) echo '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1 ;;
     rewrites-sign-in) printf '{"tokens": {"access_token": "real", "refresh_token": "real"}}' > "$CODEX_HOME/auth.json" ;;
 esac
-[ "${CODEX_FAKE:-good}" = wrong-answer ] && printf 'no' > "$last" || printf 'ok' > "$last"
+[ "${CODEX_FAKE:-good}" = wrong-answer ] && printf 'look' > "$last" || printf 'ok' > "$last"
 echo '{"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":100,"output_tokens":7}}'
 SH
 chmod +x "$dir/bin/codex"
@@ -114,7 +125,7 @@ out="$(check)" || die "the check failed where everything is as it should be: $ou
 [ "$(tail -1 <<<"$out")" = "codex-check: ok: the proxy holds the sign-in, the pod holds none and learns no account from the plan's host, and a turn is answered" ] ||
     die "the check did not end with its ok: $out"
 grep -q "usage cached_input_tokens=100 input_tokens=120 output_tokens=7" <<<"$out" || die "the check does not say what the turn used: $out"
-grep -q "the proxy refuses /backend-api/wham/usage, /backend-api/wham/accounts/check, /backend-api/me" <<<"$out" || die "the check does not say what was refused: $out"
+grep -q "the proxy refuses /backend-api/wham/usage, /backend-api/wham/accounts/check, /backend-api/me, /backend-api/codex/models/../../wham/usage" <<<"$out" || die "the check does not say what was refused: $out"
 out="$(check -- --no-turn)" || die "--no-turn failed: $out"
 [ "$(tail -1 <<<"$out")" = "codex-check: ok: all but the turn (--no-turn)" ] || die "--no-turn ran the turn, or did not say so: $out"
 
@@ -126,6 +137,9 @@ fails settings-pass "the answer to the account's settings names whose plan it is
 fails settings-other "the account's settings are not the proxy's own answer"
 fails usage-pass "the answer to /backend-api/wham/usage names whose plan it is"
 fails me-mail "has an address of mail in it"
+fails no-plain-paths "names whose plan it is"
+fails any-method "POST /backend-api/codex/models was answered 200, not refused by the proxy"
+fails good "the plan's host could not be asked GET /backend-api/codex/models through the proxy" CODEX_CHECK_BASE=http://127.0.0.1:9
 fails good "the turn was not answered" CODEX_FAKE=failed
 fails good "not the word asked for" CODEX_FAKE=wrong-answer
 fails good "no longer the placeholder" CODEX_FAKE=rewrites-sign-in

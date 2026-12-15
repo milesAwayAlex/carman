@@ -176,10 +176,25 @@ kind.
   catalogue's). So in A3 the settings are answered by the proxy itself
   with `{}`, which Codex 0.177.4 takes and goes on to the model with (as
   it does with a refusal), the usage path is refused to every pod (the
-  reading job's and the meter's own calls come with C6 and A5), the plan's
-  kind (`x-codex-plan-type`) is taken off every answer, and
-  `codex-check` in an agent's pod is the scheduled alarm that each of
-  these still holds (`egress.watched`'s `answered` and `strip`).
+  reading job's and the meter's own calls come with C6 and A5), the header
+  that says the plan's kind (`x-codex-plan-type`) is taken off every
+  answer, the passed paths pass by their one method and at a segment's
+  end, and `codex-check` in an agent's pod is the scheduled alarm that
+  each of these still holds (`egress.watched`'s `answered` and `strip`).
+  Left to A5, whose meter answers the plan's host itself: the plan's
+  standing (its windows' percent and resets) reaches a pod on every model
+  answer's headers, the plan's kind is in the body of the plan's own 429
+  (`error.plan_type`), and the other headers of a model answer were not
+  inventoried.
+- The take-over is ADR 0147's four steps with one change, after A3's
+  hard-tier review: the trial is not taken down at once but disarmed (its
+  renewal's kept file moved aside, which it cannot renew without and does
+  not take its seed again), and taken down only once the installation's
+  renewal holds the sign-in and has renewed it once
+  (`scripts/check-codex.sh CONTEXT renew`), so that a failed pipe loses
+  nothing and two refreshers are never both armed. The renewal takes a
+  sign-in from its secret only when it is newer than the one it keeps, and
+  renews two days before the token runs out.
 - The trial's live sign-in is taken over without a new one, by ADR
   0147's four steps (the kept file piped into the installation's secret,
   the trial taken down at once, the installation's renewal taking it
@@ -1134,10 +1149,12 @@ requests and weighted tokens a day.
   skills and task protocol were written for one family of models. The
   matrix proves the mechanics on the stand-in; the evaluation's first
   stage is where wording is found wanting.
-- **What a pod can learn of the account** from an answer's headers
-  beyond the plan's kind: A3 took that one off, and saw only the headers
-  ADR 0147 named; an answer to the model was not inventoried header by
-  header (decision 2).
+- **What a pod can learn of the account** from a model answer until A5:
+  the plan's standing in its headers, the plan's kind in the body of the
+  plan's own refusal, and headers not inventoried (decision 2).
+- **A renewal refused or unanswered** is seen by `codex-check` only when
+  the token has run out (the renewal tries for two days first), and by
+  `check-codex.sh` run by hand; nothing tells the owner sooner.
 - **A sign-in that lapses.** ADR 0147 did not see how long a refresh
   token that is not used stays good, and its renewal renewed only when
   asked. The installation's renewal renews by itself about every ten

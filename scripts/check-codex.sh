@@ -49,6 +49,8 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 agent="${CODEX_CHECK_AGENT:-codex-check}"
 step() { echo "ok: $*"; }
 field() { python3 -I -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$1" "$2"; }
+# The renewal's status as this says it: no plan's kind.
+plainly() { python3 -I -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); d.pop("plan", None); print(json.dumps(d))' "$1" 2>/dev/null || echo "unreadable"; }
 
 spec="$("${kube[@]}" get deployment egress -o json)" || die "no egress proxy in $namespace"
 secret="$(python3 -I -c '
@@ -74,9 +76,9 @@ for _ in $(seq 40); do
     sleep 5
 done
 [ "$(field "${status:-{\}}" account_known 2>/dev/null)" = True ] ||
-    die "the renewal beside the proxy holds no sign-in (status: ${status:-none}); the head of this script says how one is put in the secret $secret"
+    die "the renewal beside the proxy holds no sign-in (status: $(plainly "$status")); the head of this script says how one is put in the secret $secret"
 [ -z "$(field "$status" failed)" ] || die "a renewal of the sign-in was refused, and it may be spent (a new one is then needed): $(field "$status" failed)"
-[ "$(field "$status" seconds_left)" -gt 0 ] 2>/dev/null || die "the sign-in's token has run out and was not renewed: $status"
+[ "$(field "$status" seconds_left)" -gt 0 ] 2>/dev/null || die "the sign-in's token has run out and was not renewed: $(plainly "$status")"
 step "the proxy's renewal holds the sign-in (account $(field "$status" account), taken $(field "$status" taken), its token good until $(field "$status" expires), renewed $(field "$status" refreshes) time(s) here)"
 
 if [ "$renew" = renew ]; then
@@ -107,9 +109,10 @@ for pod in json.load(sys.stdin)["items"]:
         named = [(v.get("secret") or {}).get("secretName")] + [(s.get("secret") or {}).get("name") for s in (v.get("projected") or {}).get("sources", [])]
         if secret in named:
             vols.add(v["name"])
-    for c in spec["containers"] + spec.get("initContainers", []):
+    egress = (pod["metadata"].get("labels") or {}).get("app") == "egress"
+    for c in spec["containers"] + spec.get("initContainers", []) + spec.get("ephemeralContainers", []):
         mounts = [m["name"] for m in c.get("volumeMounts", []) if m["name"] in vols]
-        if mounts and not (name.startswith("egress-") and c["name"] == "renew-codex"):
+        if mounts and not (egress and c["name"] == "renew-codex"):
             wrong.append("%s/%s mounts it" % (name, c["name"]))
         if any((f.get("secretRef") or {}).get("name") == secret for f in c.get("envFrom", [])) or \
            any(((e.get("valueFrom") or {}).get("secretKeyRef") or {}).get("name") == secret for e in c.get("env", [])):
