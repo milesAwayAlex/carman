@@ -640,7 +640,9 @@ Built so far:
   `seed`), and the plan's host closed to what names the person; a pod holds the image's
   placeholder and fetches the pinned release (`codex-fetch`); `codex-check`
   on a schedule is the alarm, and `scripts/check-codex.sh CONTEXT` runs it
-  against the installation with the proxy's side;
+  against the installation, setting the turn's `model.usage` records
+  (provider codex) against what Codex said the turn used, and the proxy's
+  log of the plan's host (`x-codex-plan-type=-`) against the plan's kind;
   `scripts/check-codex-credential.sh` and `scripts/check-codex-pod.sh` try
   the renewal and the alarm against stand-ins, with no cluster.
   The agent image carries the release and Codex's managed configuration
@@ -668,9 +670,17 @@ Built so far:
   426, takes the plan's kind off, and records `model.usage` and
   `usage.observed` with `provider: codex`; what plans for the first
   provider reads none of those until slice C6; the meter for trials takes
-  `/backend-api/` too; `egress.watched` is gone
+  `/backend-api/` too. The proxy refuses a WebSocket at the plan's host
+  itself (426 in Codex's shape) before the meter; `egress.codex.upstream`
+  (default the plan's host) is where the meter sends the plan's requests,
+  and another (a trial's stand-in or meter for trials) takes the model's
+  credential, with no renewal. `egress.watched`, `egress.codex.atMost` and
+  `atMostEvery` are gone and fail the render. A trial with
+  `TRIAL_HARNESS=codex` and `TRIAL_PROXY` has `egress.codex` on, its meter
+  sending the plan's host to the stand-in or, chained, to `TRIAL_MODEL`;
+  `TRIAL_CODEX_SIGNIN` keeps the real host and the renewal
   (`scripts/check-trial-proxy.sh` and `scripts/check-proxy-reach.sh`
-  with `HARNESS=codex`).
+  with `HARNESS=codex` and `TRIAL_AGENT_BASE`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again

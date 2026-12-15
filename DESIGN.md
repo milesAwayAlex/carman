@@ -597,18 +597,25 @@ agent's, and passes: a turn (`POST /backend-api/codex/responses`),
 counted; the model list; the account's settings, which it answers itself
 with `{}`; the plan's standing (`/backend-api/wham/usage`) to the reading
 job's pod alone, cut to its windows. Everything else, a path in another
-spelling, a request compressed (the image's Codex sends plain), an agent
+spelling, a request compressed (the image's Codex sends plain), a turn
+that is not one JSON object naming its model once or is over 64 MiB, an agent
 over its limit at the proxy (ADR 0064) and a request that names a session
 another agent named first are refused with a 403 whose code
 (`inference_hook_denied`) Codex takes as final, showing the meter's words;
 an upgrade to a WebSocket is refused with 426, on which Codex asks over
 HTTP at once (no setting of Codex's skips the WebSocket on the plan's
-built-in provider). It puts on the token and the account's id the renewal
-writes (read again when the renewal replaces them), takes the plan's kind
-off every answer and off the plan's own refusal, which otherwise passes as
+built-in provider): the proxy's route for the plan's host (an internal
+listener `answer-codex`, whose log line records `x-codex-plan-type` as the
+pod got it) answers it before the meter, which does the same as a
+backstop. It puts on the token and the account's id the renewal writes,
+read from the `renewed` volume mounted read-only in the meter alone
+(`/etc/meter/renewed`; the proxy holds no token of the plan's), again when
+the renewal replaces them, and keeps the one it holds while a file is half
+written; it takes the plan's kind, credits and offers off every answer and
+off the plan's own refusal, which otherwise passes as
 the backend said it (429 `usage_limit_reached`) and is a reading. The use
 is read from the stream's `response.completed` (or its incomplete or failed
-end; an answer cut before it is counted from what came) and recorded in the
+end; an answer cut before it is counted from its request and what came) and recorded in the
 first provider's names, so that a budget means the same number on either
 harness: the input not cached as `input_tokens`, the cached as
 `cache_read_input_tokens` (weight 0.1), the output, reasoning included, as
@@ -620,7 +627,8 @@ and the account's label, a window named by its length (300 minutes
 `five_hour`, 10 080 `seven_day`, another `N_minutes`). What plans for the
 first provider (the plan, the limits, the accounts, the bindings, the
 standing `dispatch status` prints) reads none of the second's records until
-planning per provider (slice C6); budgets, task budgets and the meter for
+planning per provider (slice C6), and reads further back where they take
+places among the last it reads (`meter.LastOfFirst`); budgets, task budgets and the meter for
 trials count both. The meter for trials hands requests under
 `/backend-api/` to the second provider, under the same trial limits. A
 model of the second provider is priced by the installation's own price

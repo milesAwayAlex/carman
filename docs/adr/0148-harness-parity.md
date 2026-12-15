@@ -180,7 +180,8 @@ kind.
   that says the plan's kind (`x-codex-plan-type`) is taken off every
   answer, the passed paths pass by their one method and at a segment's
   end, and `codex-check` in an agent's pod is the scheduled alarm that
-  each of these still holds (`egress.watched`'s `answered` and `strip`).
+  each of these still holds (`egress.watched`'s `answered` and `strip`;
+  since A5, the meter's own answers and stripping).
   Left to A5, whose meter answers the plan's host itself: the plan's
   standing (its windows' percent and resets) reaches a pod on every model
   answer's headers, the plan's kind is in the body of the plan's own 429
@@ -767,7 +768,7 @@ and no harness; **none**, no harness and no provider.
 | Check | Tries | What the Codex column needs beyond the trial switch | Slice |
 |---|---|---|---|
 | `check-stand-in.sh` | M and SI | The stand-in's second shape; `stand-in compare` starts Codex against both and fails where the stand-in says what the backend does not | A4 |
-| `check-trial-proxy.sh` | P | The meter's second provider: the credential put on, a pod that is no agent's refused, the standing from Codex's headers, a limit held, the renewed credential taken up, the model that answered recorded, a pod that names another pod's session refused | A5 |
+| `check-trial-proxy.sh` | P | The meter's second provider: the credential put on, a pod that is no agent's refused, the standing from Codex's headers, a limit held, the renewed credential taken up, the model that answered recorded, a pod that names another pod's session refused; Codex's requests are asked with python3 from a pod of the agent's image (`TRIAL_AGENT_BASE`) | A5 |
 | `check-proxy-reach.sh` | P | Its raw request in the second API's shape at the second route | A5 |
 | `check-skills.sh` | M | Skills linked into Codex's home and loaded; the first-prompt wait asked of the seam. Parts: the files and a headless job (B1); a prompt typed into a standing session (C2); a restricted job (C4) | B1, C2, C4 |
 | `check-trial-messages.sh` | SI | Message runs on Codex (`agent-resume`), `dispatcher hook codex` delivering between tool calls and at the end of a turn | B2, B4 |
