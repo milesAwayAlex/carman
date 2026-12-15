@@ -1617,7 +1617,9 @@ egress:
 #       workFrom: platform            # attended only: its pods, its children's too, share that
 #                                     # interactive agent's ~/work at /home/agent/work, and read its
 #                                     # transcripts at /var/lib/agent/standing/projects (ADR
-#                                     # 0119); --dir may name the tree
+#                                     # 0119) and its conversations on Codex at
+#                                     # /var/lib/agent/standing/codex-sessions (ADR 0148);
+#                                     # --dir may name the tree
 #                                     # (with env GOCACHE, GOMODCACHE under
 #                                     # /home/agent/work/.cache its children
 #                                     # build warm: ADR 0128)

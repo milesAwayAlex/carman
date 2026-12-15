@@ -18,8 +18,9 @@ const directing = `agents=[{"name":"platform","interactive":true},` +
 	`{"name":"studio","lifecycle":"attended","tools":"all"}]`
 
 // TestR2_AnAttendedAgentSharesAStandingWorkTree: an attended entry with
-// workFrom: AGENT mounts that standing agent's home claim twice, its work
-// tree read-write at the path it has there and its transcripts read-only,
+// workFrom: AGENT mounts that standing agent's home claim, its work
+// tree read-write at the path it has there, its transcripts and its
+// conversations on Codex (ADR 0148) read-only,
 // and the dispatcher counts the tree among the agent's directories; an
 // entry without the word mounts nothing of it. The default attended agent
 // is given to the dispatcher (ADR 0119).
@@ -52,7 +53,8 @@ func TestR2_AnAttendedAgentSharesAStandingWorkTree(t *testing.T) {
 			if !slices.Equal(claims, []string{"work-from=home-agent-platform-0"}) {
 				t.Errorf("%s: claims %v", p.where, claims)
 			}
-			if !slices.Equal(mounts, []string{"/home/agent/work:work", "/var/lib/agent/standing/projects:.claude/projects:ro"}) {
+			if !slices.Equal(mounts, []string{"/home/agent/work:work", "/var/lib/agent/standing/projects:.claude/projects:ro",
+				"/var/lib/agent/standing/codex-sessions:.codex/sessions:ro"}) {
 				t.Errorf("%s: mounts of the standing home %v", p.where, mounts)
 			}
 		case strings.HasSuffix(p.where, "/agent-studio"):

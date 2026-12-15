@@ -438,3 +438,58 @@ func TestM8CodexSessionMarkOnTheVolume(t *testing.T) {
 		t.Fatalf("marks %v", got)
 	}
 }
+
+// R6, M8 (ADR 0148, decision 8): a session that took a task over, or is
+// resumed for a follow-up, on a volume that passed from Codex sessions is
+// told where each earlier session's conversation is: the file of the
+// conversation its mark names, in Codex's conversations or the ones Codex
+// moved aside, beside a first harness's transcript; and the search names
+// Codex's conversations too. A mark whose file is not there, or that names
+// no id of Codex's, gives nothing.
+func TestR6_TheHistoryNamesCodexsConversationsByTheirMarks(t *testing.T) {
+	dir := t.TempDir()
+	const (
+		claude = "0123abcd-0000-4000-8000-0000000000a0"
+		one    = "0123abcd-0000-4000-8000-0000000000a1"
+		two    = "0123abcd-0000-4000-8000-0000000000a2"
+		three  = "0123abcd-0000-4000-8000-0000000000a3"
+		odd    = "0123abcd-0000-4000-8000-0000000000a4"
+		c1     = "01a279cc-9907-7952-ab81-da037e40864b"
+		c2     = "01a279cd-0a71-7e91-87fc-1f5e1ed70b85"
+		c3     = "01a279cd-9525-7ed2-b784-5e0570c55640"
+	)
+	write := func(rel, body string) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("projects/-session-work/"+claude+".jsonl", "{}\n")
+	write("codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-"+c1+".jsonl", "{}\n")
+	write("codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-"+c2+".jsonl", "{}\n")
+	write("codex/carman-session-"+one, c1+"\n")
+	write("codex/carman-session-"+two, c2+"\n")
+	write("codex/carman-session-"+three, c3+"\n") // marked, its file not written
+	write("codex/carman-session-"+odd, "../../projects\n")
+	task := runner.Task{ID: "t1", Sessions: []string{claude, one, two, odd, three}}
+	got := historyWords(dir, task, three)
+	for _, w := range []string{
+		"session 1 (" + claude + "): conversation /session/projects/-session-work/" + claude + ".jsonl",
+		"session 2 (" + one + "): conversation /session/codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-" + c1 + ".jsonl",
+		"session 3 (" + two + "): conversation /session/codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-" + c2 + ".jsonl",
+		"session 4 (" + odd + "): nothing of it on this volume",
+		"session 5 (" + three + ", this one): nothing of it on this volume",
+		"`grep -l 'WORDS' /session/projects/*/*.jsonl /session/codex/sessions/*/*/*/*.jsonl /session/codex/archived_sessions/*/*/*/*.jsonl`",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the history does not say %q:\n%s", w, got)
+		}
+	}
+	// A volume with no Codex conversations is searched as before.
+	if got := historyWords(t.TempDir(), runner.Task{ID: "t2", Sessions: []string{claude}}, claude); strings.Contains(got, "codex") {
+		t.Errorf("a volume with no Codex home is told of Codex's conversations:\n%s", got)
+	}
+}

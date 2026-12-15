@@ -376,6 +376,12 @@ containers:
         mountPath: /var/lib/agent/standing/projects
         subPath: .claude/projects
         readOnly: true
+      # Its sessions' conversations on Codex (its CODEX_HOME is ~/.codex,
+      # ADR 0148, decision 5), to read; nothing else of its Codex home.
+      - name: work-from
+        mountPath: /var/lib/agent/standing/codex-sessions
+        subPath: .codex/sessions
+        readOnly: true
       {{- end }}
       {{- if $sharedWork }}
       # The work tree the agent's sessions share: the repositories'

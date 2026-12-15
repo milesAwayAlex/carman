@@ -24,7 +24,8 @@
 # leaves out a conversation; the archive keeps, of a Codex home (codex/ at
 # the volume's top, a home's .codex), its conversations and the sessions'
 # marks, and not its sign-in, configuration, state, logs or caches. The
-# script does not run a harness: both columns are this one check.
+# script runs no harness: the first column holds Codex's home on the whole
+# volume, and the Codex column tries Codex's home alone, on a small one.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude codex
@@ -48,7 +49,82 @@ export BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/ca
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid \
     GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid
 quiet() { "$@" >/dev/null 2>&1; }
-s=11111111-2222-4333-8444-555555555555
+
+# Codex's home on the volume (CODEX_HOME=/session/codex, ADR 0148), as
+# Codex 0.177.4 lays it out at a turn: this session's conversation and the
+# one of the session before it (each named by its mark), one Codex moved to
+# archived_sessions, a mark half-written; and what a start lays out again,
+# Codex's state databases, logs, caches and temporary files. And a home's
+# .codex elsewhere on the volume (a standing agent's home), with a
+# conversation and a sign-in.
+cid=01a279cd-0a71-7e91-87fc-1f5e1ed70b85 cpred=01a279cc-9907-7952-ab81-da037e40864b
+codex_home() {  # VOLUME
+    ch="$1/codex"
+    mkdir -p "$ch/sessions/2026/12/15" "$ch/sessions/2026/12/14" "$ch/archived_sessions/2026/12/01" "$ch/log" "$ch/cache" \
+        "$ch/shell_snapshots" "$ch/tmp/arg0/codex-arg0x" "$ch/thread-writer-locks" "$ch/skills" "$1/home/.codex/sessions/2026/12/10"
+    printf '{"type":"session_meta","payload":{"id":"%s"}}\n{"type":"response_item","payload":{"type":"message","role":"user"}}\n' "$cid" > "$ch/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl"
+    printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$cpred" > "$ch/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$cpred.jsonl"
+    printf '{"type":"session_meta","payload":{"id":"old"}}\n' > "$ch/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-01a279c0-0000-7000-8000-000000000000.jsonl"
+    echo "$cid" > "$ch/carman-session-$s" && echo "$cpred" > "$ch/carman-session-$pred" && echo half > "$ch/carman-session-$s.new"
+    echo '{"auth_mode":"chatgpt","tokens":{"access_token":"placeholder"}}' > "$ch/auth.json"
+    echo 'model = "m"' > "$ch/config.toml" && echo 'instructions' > "$ch/AGENTS.md" && echo 1 > "$ch/installation_id" && echo '{}' > "$ch/models_cache.json"
+    for db in state_5 logs_2 goals_1 memories_1 queue_1 thread_history_1 turn_metadata_1; do echo "$db" > "$ch/$db.sqlite"; done
+    echo wal > "$ch/state_5.sqlite-wal" && echo log > "$ch/log/codex-tui.log" && echo c > "$ch/cache/x" && echo 'export A=1' > "$ch/shell_snapshots/s.sh" &&
+        : > "$ch/thread-writer-locks/.coordination.lock" && : > "$ch/.sandbox_migration" && ln -s /usr/local/bin/codex "$ch/tmp/arg0/codex-arg0x/apply_patch" &&
+        ln -s /etc/agent/skills "$ch/skills/shared"
+    printf '{"type":"session_meta"}\n' > "$1/home/.codex/sessions/2026/12/10/rollout-2026-12-10T08-00-00-01a279c1-0000-7000-8000-000000000000.jsonl"
+    echo '{"tokens":{}}' > "$1/home/.codex/auth.json" && echo 'model = "m"' > "$1/home/.codex/config.toml"
+}
+# Of an archive (DIR) of a volume that codex_home laid out, made from
+# the session's copy: the Codex home's conversations and marks as they
+# were, and nothing else (no link either: its temporary files' and
+# skills'), said in kept.tsv.
+codex_archived() {  # DIR VOLUME
+    [ "$(cd "$1" && find codex/sessions codex/archived_sessions home/.codex/sessions codex/carman-session-* -type f | LC_ALL=C sort | tr '\n' ' ')" = "codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-01a279c0-0000-7000-8000-000000000000.jsonl codex/carman-session-$pred codex/carman-session-$s codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$cpred.jsonl codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl home/.codex/sessions/2026/12/10/rollout-2026-12-10T08-00-00-01a279c1-0000-7000-8000-000000000000.jsonl " ] ||
+        fail "the archive did not keep Codex's conversations and marks: $(cd "$1" && find codex home -type f | LC_ALL=C sort | tr '\n' ' ')"
+    cmp -s "$1/codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl" "$2/codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl" &&
+        [ "$(cat "$1/codex/carman-session-$s")" = "$cid" ] || fail "the archive's Codex conversation or mark is not the session's"
+    [ "$(cd "$1" && find codex home -not -type d | LC_ALL=C sort | grep -v '/sessions/\|/archived_sessions/\|/carman-session-' | tr '\n' ' ')" = "" ] ||
+        fail "the archive kept of Codex's home other than its conversations and marks: $(cd "$1" && find codex home -not -type d | grep -v '/sessions/\|/archived_sessions/')"
+    grep -qx "codex	Codex's conversations (3) and session marks (2); not its sign-in, configuration, state, logs or caches" "$1/kept.tsv" &&
+        grep -qx "home/.codex	Codex's conversations (1) and session marks (0); not its sign-in, configuration, state, logs or caches" "$1/kept.tsv" ||
+        fail "the archive's kept.tsv does not say what it kept of Codex's homes: $(cat "$1/kept.tsv")"
+}
+# Of a volume codex_home laid out, restored from a cold copy (DIR): the
+# Codex home whole, its conversations and marks and all the rest.
+codex_cold() {  # DIR
+    for f in "codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl" "codex/carman-session-$s" "codex/carman-session-$pred" \
+        codex/archived_sessions/2026/12/01 codex/auth.json codex/config.toml codex/state_5.sqlite codex/log/codex-tui.log home/.codex/auth.json; do
+        [ -e "$1/$f" ] || fail "the cold copy did not keep Codex's home whole: $f"
+    done
+}
+s=11111111-2222-4333-8444-555555555555 pred=11111111-2222-4333-8444-000000000000
+
+# The Codex column: Codex's home on a small volume beside a transcript,
+# through a cold copy and its restore, a copy that leaves dependencies
+# out, and the archive. The rest of the volume's layout is the first
+# column's, which holds Codex's home too.
+if [ "$HARNESS" = codex ]; then
+    cv="$t/volume-codex"
+    mkdir -p "$cv/projects/-session-work" "$cv/work" && echo '{"said":"hello"}' > "$cv/projects/-session-work/$s.jsonl" && echo notes > "$cv/work/notes.md"
+    codex_home "$cv"
+    tier copy "$s" "$s-c1" "$cv" >/dev/null || fail "a copy of a volume with Codex's home was not kept"
+    tier restore "$s" "$s-c1" "$t/codex-new" >/dev/null && diff -r --no-dereference "$cv" "$t/codex-new" >/dev/null ||
+        fail "a volume with Codex's home was not restored as it was"
+    codex_cold "$t/codex-new"
+    for n in codex .codex sessions archived_sessions; do
+        if SESSION_COLD_EXCLUDE="node_modules $n" quiet tier copy "$s" "$s-c2" "$cv"; then fail "a SESSION_COLD_EXCLUDE that names $n was taken"; fi
+    done
+    SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$s" "$s-c2" "$cv" >/dev/null 2>&1 && tier restore "$s" "$s-c2" "$t/codex-deps" >/dev/null || fail "a copy of a volume with Codex's home that leaves dependencies out failed"
+    codex_cold "$t/codex-deps"
+    out="$(SESSION_RECORD='{"id":"'"$s"'"}' archive_steps "$s" "$s-c2" "$s-a1")" || fail "a volume with Codex's home was not archived"
+    grep -q 'codex(codex: 3 conversations, 2 marks); home/.codex(codex: 1 conversations, 0 marks)' <<<"$out" || fail "the archive's line does not say what it kept of Codex's homes: $out"
+    tier restore "$s" "$s-a1" "$t/codex-arch" >/dev/null || fail "the archive of a volume with Codex's home cannot be restored"
+    codex_archived "$t/codex-arch" "$cv"
+    [ -f "$t/codex-arch/projects/-session-work/$s.jsonl" ] && grep -qx notes "$t/codex-arch/work/notes.md" || fail "the archive beside Codex's home lost the transcript or the notes"
+    echo "check-session-tier: Codex's home on a session's volume: kept whole by a cold copy and its restore, no name a cold copy may leave out cuts its conversations, and its conversations and marks kept by the archive, not its sign-in, configuration, state, logs or caches"
+    exit 0
+fi
 
 # A session's volume as a session's pod lays it out: the harness's projects
 # directory, the working directory with checkouts in it (one with everything
@@ -63,7 +139,6 @@ ln -s "$s.jsonl" "$v/projects/-session-work/latest"
 # The task's history on the volume (ADR 0101): the transcript of a
 # session before this one, which handed the task over to it, each
 # session's last turn and the hand-over.
-pred=11111111-2222-4333-8444-000000000000
 echo '{"said":"the session before"}' > "$v/projects/-session-work/$pred.jsonl"
 mkdir -p "$v/turns" "$v/handovers" && echo '{}' > "$v/turns/$pred.jsonl" && echo '{}' > "$v/turns/$s.jsonl" && echo 'Done: half.' > "$v/handovers/1-$pred.md"
 git init -q --bare "$t/remote.git"
@@ -84,6 +159,7 @@ mk stashed && echo s >> "$v/work/stashed/README" && git -C "$v/work/stashed" sta
 mk main && git -C "$v/work/main" worktree add -q "$v/work/main-wt" -b feat origin/main 2>/dev/null &&
     echo wip >> "$v/work/main-wt/README" && echo new > "$v/work/main-wt/new.txt" &&
     sed -i "s|gitdir: $v/|gitdir: /session/|" "$v/work/main-wt/.git"
+codex_home "$v"
 # Commits on a detached HEAD; notes in no repository; a file its repository
 # ignores (a machine's settings), which the archive does not keep.
 mk detached && git -C "$v/work/detached" checkout -q --detach && echo d >> "$v/work/detached/README" &&
@@ -91,29 +167,6 @@ mk detached && git -C "$v/work/detached" checkout -q --detach && echo d >> "$v/w
 echo "my report" > "$v/work/report.md"
 mkdir "$v/work/pushed/.local" && echo 'token: secret' > "$v/work/pushed/.local/values.yaml" && echo '.local/' >> "$v/work/pushed/.gitignore" &&
     git -C "$v/work/pushed" commit -q -am "ignore .local" && git -C "$v/work/pushed" push -q origin "main:pushed" && git -C "$v/work/pushed" fetch -q origin
-# Codex's home on the volume (CODEX_HOME=/session/codex, ADR 0148), as
-# Codex 0.177.4 lays it out at a turn: this session's conversation and the
-# one of the session before it (each named by its mark), one Codex moved to
-# archived_sessions, a mark half-written; and what a start lays out again,
-# Codex's state databases, logs, caches and temporary files. And a home's
-# .codex elsewhere on the volume (a standing agent's home), with a
-# conversation and a sign-in.
-cid=01a279cd-0a71-7e91-87fc-1f5e1ed70b85 cpred=01a279cc-9907-7952-ab81-da037e40864b
-ch="$v/codex"
-mkdir -p "$ch/sessions/2026/12/15" "$ch/sessions/2026/12/14" "$ch/archived_sessions/2026/12/01" "$ch/log" "$ch/cache" \
-    "$ch/shell_snapshots" "$ch/tmp/arg0/codex-arg0x" "$ch/thread-writer-locks" "$ch/skills" "$v/home/.codex/sessions/2026/12/10"
-printf '{"type":"session_meta","payload":{"id":"%s"}}\n{"type":"response_item","payload":{"type":"message","role":"user"}}\n' "$cid" > "$ch/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl"
-printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$cpred" > "$ch/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$cpred.jsonl"
-printf '{"type":"session_meta","payload":{"id":"old"}}\n' > "$ch/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-01a279c0-0000-7000-8000-000000000000.jsonl"
-echo "$cid" > "$ch/carman-session-$s" && echo "$cpred" > "$ch/carman-session-$pred" && echo half > "$ch/carman-session-$s.new"
-echo '{"auth_mode":"chatgpt","tokens":{"access_token":"placeholder"}}' > "$ch/auth.json"
-echo 'model = "m"' > "$ch/config.toml" && echo 'instructions' > "$ch/AGENTS.md" && echo 1 > "$ch/installation_id" && echo '{}' > "$ch/models_cache.json"
-for db in state_5 logs_2 goals_1 memories_1 queue_1 thread_history_1 turn_metadata_1; do echo "$db" > "$ch/$db.sqlite"; done
-echo wal > "$ch/state_5.sqlite-wal" && echo log > "$ch/log/codex-tui.log" && echo c > "$ch/cache/x" && echo 'export A=1' > "$ch/shell_snapshots/s.sh" &&
-    : > "$ch/thread-writer-locks/.coordination.lock" && : > "$ch/.sandbox_migration" && ln -s /usr/local/bin/codex "$ch/tmp/arg0/codex-arg0x/apply_patch" &&
-    ln -s /etc/agent/skills "$ch/skills/shared"
-printf '{"type":"session_meta"}\n' > "$v/home/.codex/sessions/2026/12/10/rollout-2026-12-10T08-00-00-01a279c1-0000-7000-8000-000000000000.jsonl"
-echo '{"tokens":{}}' > "$v/home/.codex/auth.json" && echo 'model = "m"' > "$v/home/.codex/config.toml"
 
 # A repository whose configuration names programs (review M1): an
 # fsmonitor, an external diff, a clean filter and a textconv driver its
@@ -261,11 +314,7 @@ diff -r --no-dereference "$v" "$t/new" >/dev/null || fail "what was restored dif
 for f in "projects/-session-work/$pred.jsonl" "turns/$pred.jsonl" "turns/$s.jsonl" "handovers/1-$pred.md"; do
     [ -f "$t/new/$f" ] || fail "the cold copy did not keep the task's history: $f"
 done
-# Codex's home, whole: its conversations and marks, and all the rest.
-for f in "codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl" "codex/carman-session-$s" "codex/carman-session-$pred" \
-    codex/archived_sessions/2026/12/01 codex/auth.json codex/config.toml codex/state_5.sqlite codex/log/codex-tui.log home/.codex/auth.json; do
-    [ -e "$t/new/$f" ] || fail "the cold copy did not keep Codex's home whole: $f"
-done
+codex_cold "$t/new"
 # Restored again over a try that was cut off.
 echo partial > "$t/new/leftover"
 tier restore "$s" "$s-c1" "$t/new" >/dev/null && [ ! -e "$t/new/leftover" ] || fail "a restore over a cut-off try kept what that left"
@@ -437,14 +486,7 @@ restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail 
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
 [ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-01a279c0-0000-7000-8000-000000000000.jsonl ./codex/carman-session-$pred ./codex/carman-session-$s ./codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$cpred.jsonl ./codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl ./commands/1.exit ./commands/1.log ./handovers/1-$pred.md ./home/.codex/sessions/2026/12/10/rollout-2026-12-10T08-00-00-01a279c1-0000-7000-8000-000000000000.jsonl ./ignored.tsv ./kept.tsv ./projects/-session-work/$pred.jsonl ./projects/-session-work/$s.jsonl ./pushed.tsv ./record.json ./supervisor.log ./turns/$pred.jsonl ./turns/$s.jsonl ./work/ahead/head ./work/ahead/remotes ./work/ahead/repo.bundle ./work/detached/head ./work/detached/remotes ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/head ./work/dirty/remotes ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/headlink/changes.patch ./work/headlink/head ./work/headlink/remotes ./work/headlink/repo.bundle ./work/hostile/changes.patch ./work/hostile/head ./work/hostile/remotes ./work/hostile/repo.bundle ./work/local/head ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/head ./work/main-wt/remotes ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/head ./work/nospace/remotes ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/head ./work/shared-wt/remotes ./work/shared-wt/repo.bundle ./work/stashed/head ./work/stashed/remotes ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
-# Of Codex's home, the conversations and marks as they were; nothing else
-# (no link either: its temporary files' and skills').
-cmp -s "$t/arch/codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl" "$v/codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl" &&
-    [ "$(cat "$t/arch/codex/carman-session-$s")" = "$cid" ] || fail "the archive's Codex conversation or mark is not the session's"
-[ "$(cd "$t/arch" && find codex home -not -type d | LC_ALL=C sort | grep -v '/sessions/\|/archived_sessions/\|/carman-session-' | tr '\n' ' ')" = "" ] ||
-    fail "the archive kept of Codex's home other than its conversations and marks: $(cd "$t/arch" && find codex home -not -type d | grep -v '/sessions/\|/archived_sessions/')"
-grep -qx "codex	Codex's conversations (3) and session marks (2); not its sign-in, configuration, state, logs or caches" "$t/arch/kept.tsv" ||
-    fail "the archive's kept.tsv does not say what it kept of Codex's home: $(cat "$t/arch/kept.tsv")"
+codex_archived "$t/arch" "$v"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
 cmp -s "$t/arch/projects/-session-work/$pred.jsonl" "$v/projects/-session-work/$pred.jsonl" || fail "the archive did not keep the transcript of the session before"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
@@ -746,4 +788,4 @@ if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon qui
     env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
     fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection; Codex's home on the volume is kept whole by a cold copy, and of it the archive keeps its conversations and marks alone"
