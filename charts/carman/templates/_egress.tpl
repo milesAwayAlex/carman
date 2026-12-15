@@ -21,12 +21,62 @@ whatever egress.closedTo names. */}}
 {{- $ranges | toJson }}
 {{- end -}}
 
+{{/* Codex under a ChatGPT plan (ADR 0148, decision 2): what egress.codex
+adds to the proxy's credentials, renewals and watched hosts, as JSON
+{"credentials": [...], "renewals": [...], "watched": [...]}, each empty
+while it is off. The plan's host is the meter's in a later slice (ADR 0148,
+A5); until then the proxy holds and bounds it as egress.watched does. */}}
+{{- define "egress.codex" -}}
+{{- $c := .Values.egress.codex | default dict }}
+{{- $out := dict "credentials" list "renewals" list "watched" list }}
+{{- if $c.enabled }}
+{{- range $word, $_ := $c }}{{- if not (has $word (list "enabled" "secret" "account" "every" "atMost" "atMostEvery")) }}{{ fail (printf "egress.codex: %q is not one of enabled, secret, account, every, atMost, atMostEvery" $word) }}{{ end }}{{- end }}
+{{- if not .Values.egress.enabled }}{{ fail "egress.codex needs egress.enabled: the proxy holds the sign-in" }}{{ end }}
+{{- $secret := $c.secret | default "codex-sign-in" }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $secret)) }}{{ fail (printf "egress.codex.secret: %q is not a secret's name" $secret) }}{{ end }}
+{{- if not (regexMatch "^([a-z0-9][a-z0-9-]{0,62})?$" (toString ($c.account | default ""))) }}{{ fail (printf "egress.codex.account: %q is a label: lowercase letters, digits and dashes" $c.account) }}{{ end }}
+{{- range (list "every" "atMost" "atMostEvery") }}{{- if and (hasKey $c .) (lt (int (index $c .)) 1) }}{{ fail (printf "egress.codex.%s is a number of 1 or more" .) }}{{ end }}{{- end }}
+{{- range .Values.egress.credentials }}{{- if eq .host "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex holds; take the entry out" .key) }}{{ end }}{{- end }}
+{{- range .Values.egress.renewals }}{{- if or (has .key (list "codex" "codex-account")) (has "codex" (.also | default list)) (has "codex-account" (.also | default list)) }}{{ fail (printf "egress.renewals: %s: the keys codex and codex-account are egress.codex's" .key) }}{{ end }}{{- end }}
+{{- range .Values.egress.watched }}{{- if eq .host "chatgpt.com" }}{{ fail "egress.watched: chatgpt.com is egress.codex's; take the entry out" }}{{ end }}{{- end }}
+{{- $_ := set $out "credentials" (list (dict "host" "chatgpt.com" "key" "codex") (dict "host" "chatgpt.com" "key" "codex-account" "header" "ChatGPT-Account-ID")) }}
+{{- /* The one refresher (ADR 0147): the sign-in taken once from the secret,
+kept and renewed on the renewals' volume; it hands the proxy the account's
+id itself. */}}
+{{- $env := dict "CODEX_ACCOUNT_KEY" "codex-account" }}
+{{- with $c.account }}{{- $_ := set $env "CODEX_ACCOUNT_NAME" . }}{{- end }}
+{{- $_ := set $out "renewals" (list (dict "key" "codex" "every" (int ($c.every | default 60)) "also" (list "codex-account") "command" (list "codex-credential" "token") "env" $env "seed" $secret)) }}
+{{- /* What a pod may ask of the plan's host (ADR 0148, decision 2, as
+slice A3 found it): the model, counted; the model list, which names no
+account; the account's settings, which name the person, answered here with
+what Codex takes in their place; and nothing else, the plan's own usage
+(the person, the account and the plan) among what is refused. The plan's
+kind is taken off every answer. */}}
+{{- $_ := set $out "watched" (list (dict "host" "chatgpt.com" "path" "/backend-api/codex/responses" "open" (list "/backend-api/codex/models") "answered" (dict "/backend-api/wham/settings/user" "{}") "strip" (list "x-codex-plan-type") "atMost" (int ($c.atMost | default 300)) "every" (int ($c.atMostEvery | default 86400)) "headers" (list "x-codex-primary-used-percent" "x-codex-primary-window-minutes" "x-codex-primary-reset-at" "x-codex-secondary-used-percent" "x-codex-secondary-window-minutes" "x-codex-secondary-reset-at") "usage" (list "input_tokens" "cached_tokens" "output_tokens" "reasoning_tokens"))) }}
+{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
+{{/* The proxy's credentials, renewals and watched hosts: the values' and
+what egress.codex adds, each as a JSON list. */}}
+{{- define "egress.credentials" -}}
+{{- concat (.Values.egress.credentials | default list) (get (include "egress.codex" . | fromJson) "credentials") | toJson }}
+{{- end -}}
+{{- define "egress.renewals" -}}
+{{- concat (.Values.egress.renewals | default list) (get (include "egress.codex" . | fromJson) "renewals") | toJson }}
+{{- end -}}
+{{- define "egress.watched" -}}
+{{- concat (.Values.egress.watched | default list) (get (include "egress.codex" . | fromJson) "watched") | toJson }}
+{{- end -}}
+
 {{/* What the egress proxy runs on: see egress.yaml and ADR 0031. */}}
 {{- define "egress.envoy" -}}
-{{- $creds := .Values.egress.credentials }}
+{{- $creds := include "egress.credentials" . | fromJsonArray }}
+{{- $renewals := include "egress.renewals" . | fromJsonArray }}
+{{- $watched := include "egress.watched" . | fromJsonArray }}
 {{- $model := include "egress.model" . }}
 {{- $modelHost := .Values.egress.model.host }}
-{{- $renewed := list }}{{- range .Values.egress.renewals }}{{- $renewed = append $renewed .key }}{{- range (.also | default list) }}{{- $renewed = append $renewed . }}{{- end }}{{- end }}
+{{- $renewed := list }}{{- range $renewals }}{{- $renewed = append $renewed .key }}{{- range (.also | default list) }}{{- $renewed = append $renewed . }}{{- end }}{{- end }}
 {{- /* A host may have more than one credential, each on a header of its
 own (Authorization unless the entry names one): the host is answered once,
 under the key of its first entry, and every entry of it is added there.
@@ -61,8 +111,8 @@ to be kept one that every agent has. */}}
 {{- end }}
 {{- /* A host the proxy itself holds and records (ADR 0147). */}}
 {{- $watchedHosts := list }}
-{{- range .Values.egress.watched }}
-{{- range $word, $_ := . }}{{- if not (has $word (list "host" "path" "open" "atMost" "every" "headers" "usage")) }}{{ fail (printf "egress.watched: an entry says %q, which is not one of host, path, open, atMost, every, headers, usage" $word) }}{{ end }}{{- end }}
+{{- range $watched }}
+{{- range $word, $_ := . }}{{- if not (has $word (list "host" "path" "open" "answered" "strip" "atMost" "every" "headers" "usage")) }}{{ fail (printf "egress.watched: an entry says %q, which is not one of host, path, open, answered, strip, atMost, every, headers, usage" $word) }}{{ end }}{{- end }}
 {{- if not (has .host $hosts) }}{{ fail (printf "egress.watched: %v has no credential here (egress.credentials); the proxy sees only the hosts it answers for" .host) }}{{ end }}
 {{- if has .host $watchedHosts }}{{ fail (printf "egress.watched: two entries for %s" .host) }}{{ end }}
 {{- $watchedHosts = append $watchedHosts .host }}
@@ -72,6 +122,9 @@ to be kept one that every agent has. */}}
 {{- if and (hasKey . "every") (lt (int .every) 1) }}{{ fail (printf "egress.watched: %s: every is the seconds the bucket is filled again over, 1 or more" .host) }}{{ end }}
 {{- range (.headers | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString .)) }}{{ fail (printf "egress.watched: %q is not a header's name in lower case" .) }}{{ end }}{{- end }}
 {{- range (.usage | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9_]*$" (toString .)) }}{{ fail (printf "egress.watched: %q is not a field's name (lower case, digits, _)" .) }}{{ end }}{{- end }}
+{{- range $p, $body := (.answered | default dict) }}{{- if not (regexMatch "^/[A-Za-z0-9/._~-]*$" $p) }}{{ fail (printf "egress.watched: answered: %v is not a path (from the first /; letters, digits and / . _ ~ -)" $p) }}{{ end }}{{- if not (kindIs "string" $body) }}{{ fail (printf "egress.watched: answered: %s: the answer is a string, the body the proxy gives" $p) }}{{ end }}{{- end }}
+{{- range $p, $_ := (.answered | default dict) }}{{- if hasPrefix $path $p }}{{ fail (printf "egress.watched: the answered path %s starts with the counted one (%s)" $p $path) }}{{ end }}{{- end }}
+{{- range (.strip | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString .)) }}{{ fail (printf "egress.watched: strip: %q is not a header's name in lower case" .) }}{{ end }}{{- end }}
 {{- $host := .host }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{ fail (printf "egress.watched: %s has a credential kept for named agents (%s); a watched host has none" $host .key) }}{{ end }}{{- end }}
 {{- end }}
 {{- if $renewed }}
@@ -224,7 +277,7 @@ static_resources:
     {{- $host := .host }}
     {{- /* The credentials of this host that are kept for named agents. */}}
     {{- $kept := list }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{- $kept = append $kept . }}{{- end }}{{- end }}
-    {{- $watch := dict }}{{- range $.Values.egress.watched }}{{- if eq .host $host }}{{- $watch = . }}{{- end }}{{- end }}
+    {{- $watch := dict }}{{- range $watched }}{{- if eq .host $host }}{{- $watch = . }}{{- end }}{{- end }}
     - name: answer-{{ .key }}
       internal_listener: {}
       {{- if $model }}
@@ -292,6 +345,10 @@ static_resources:
                   virtual_hosts:
                     - name: host
                       domains: ["{{ .host }}", "{{ .host }}:443"]
+                      {{- with $watch.strip }}
+                      # Taken off every answer before the pod has it.
+                      response_headers_to_remove: {{ toJson . }}
+                      {{- end }}
                       routes:
                         {{- $key := .key }}
                         {{- range $kept }}
@@ -365,6 +422,23 @@ static_resources:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
                               disabled: true
                           {{- end }}
+                        {{- range $path, $body := ($watch.answered | default dict) }}
+                        # Answered here, and not asked of the host: what the
+                        # host would say names more than a pod is to learn.
+                        - name: "answered"
+                          match: {path: "{{ $path }}"}
+                          direct_response:
+                            status: 200
+                            body: {inline_string: {{ $body | quote }}}
+                          response_headers_to_add:
+                            - header: {key: content-type, value: application/json}
+                          {{- if $watch.usage }}
+                          typed_per_filter_config:
+                            envoy.filters.http.lua:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
+                              disabled: true
+                          {{- end }}
+                        {{- end }}
                         - name: "yes"
                           match: {prefix: "{{ $watch.path }}"}
                           route: {cluster: real-{{ .key }}, timeout: 0s}

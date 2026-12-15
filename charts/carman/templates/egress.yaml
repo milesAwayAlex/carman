@@ -1,6 +1,7 @@
+{{- if and (dig "codex" "enabled" false .Values.egress) (not .Values.egress.enabled) }}{{ fail "egress.codex needs egress.enabled: the proxy holds the sign-in" }}{{ end }}
 {{- if .Values.egress.enabled }}
-{{- $creds := .Values.egress.credentials }}
-{{- $renewals := .Values.egress.renewals }}
+{{- $creds := include "egress.credentials" . | fromJsonArray }}
+{{- $renewals := include "egress.renewals" . | fromJsonArray }}
 {{- $renewed := list }}{{- range $renewals }}{{- $renewed = append $renewed .key }}{{- range (.also | default list) }}{{- $renewed = append $renewed . }}{{- end }}{{- end }}
 {{- $hosts := list }}{{- $keys := list }}
 {{- /* Credentials kept for named agents (ADR 0085):
@@ -270,6 +271,13 @@ spec:
             - name: renewals-home
               mountPath: /home/agent
               subPath: {{ .key }}
+            {{- if .seed }}
+            # Where the renewal takes its sign-in from, once: this
+            # container's alone.
+            - name: seed-{{ .key }}
+              mountPath: /seed
+              readOnly: true
+            {{- end }}
         {{- end }}
         {{- if $model }}
         # The meter (ADR 0050): the proxy hands it every request to the
@@ -522,6 +530,17 @@ spec:
         - name: renewals-home
           persistentVolumeClaim:
             claimName: egress-renewals
+        {{- range $renewals }}
+        {{- if .seed }}
+        # A sign-in a person put there, for the renewal {{ .key }} to take
+        # once; optional, so that the proxy starts before it is there.
+        - name: seed-{{ .key }}
+          secret:
+            secretName: {{ .seed }}
+            optional: true
+            defaultMode: 0440
+        {{- end }}
+        {{- end }}
         {{- end }}
         {{- if or (and $creds (not $kept)) $own }}
         # One key for each host, holding the whole header value, for example

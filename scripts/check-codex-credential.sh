@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The Codex trial's renewal (deploy/codex-trial/codex-credential, ADR
-# 0147) against a stand-in for the sign-in service, with no
+# M8: Codex's renewal beside the egress proxy (deploy/agent/codex-credential,
+# ADR 0147, ADR 0148) against a stand-in for the sign-in service, with no
 # cluster and no sign-in: it takes a sign-in from the secret's file once,
 # hands on the token and the account's id, renews when little time is left
 # and when asked, keeps the refresh token that comes back, and says what a
@@ -64,7 +64,7 @@ jwt = lambda c: ".".join([part({"alg": "none"}), part(c), "sig"])
 print(json.dumps({"auth_mode": "chatgpt", "tokens": {"id_token": jwt({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-1", "chatgpt_plan_type": "plus"}}),
     "access_token": jwt({"exp": int(time.time()) + int(sys.argv[1]), "n": 0, "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}), "refresh_token": sys.argv[2]}}))' "$1" "$2" > "$dir/seed/auth.json"
 }
-run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_REFRESH_URL="http://127.0.0.1:$port/oauth/token" python3 -I deploy/codex-trial/codex-credential "$@"; }
+run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_ACCOUNT_NAME=team-a CODEX_REFRESH_URL="http://127.0.0.1:$port/oauth/token" python3 -I deploy/agent/codex-credential "$@"; }
 n_of() { python3 -I -c 'import base64, json, sys; p = sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))["n"])' "${1#Bearer }"; }
 next_answer() { python3 -I -c 'import sys, urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/" % sys.argv[1], data=sys.argv[2].encode(), method="PUT"))' "$port" "$1"; }
 asked() { python3 -I -c 'import json, sys, urllib.request; print(len(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["asked"]))' "$port"; }
@@ -83,7 +83,7 @@ rm "$dir/written.codex-account"; run token >/dev/null
 [ "$(cat "$dir/written.codex-account" 2>/dev/null)" = acct-1 ] || die "the account's id was not handed to a proxy made again"
 [ "$(asked)" = 0 ] || die "a token with an hour left was renewed"
 status="$(run status)"
-grep -q '"plan": "plus"' <<<"$status" && grep -q '"refreshes": 0' <<<"$status" && ! grep -q "refresh-0\|eyJ" <<<"$status" || die "status says a secret or not the plan: $status"
+grep -q '"plan": "plus"' <<<"$status" && grep -q '"refreshes": 0' <<<"$status" && grep -q '"account": "team-a"' <<<"$status" && ! grep -q 'acct-1' <<<"$status" && ! grep -q "refresh-0\|eyJ" <<<"$status" || die "status says a secret or not the plan: $status"
 
 # Asked to renew while the service is busy, or its edge refuses: said, with
 # nothing of the answer but a plain code; the sign-in is not given up, and
@@ -122,4 +122,4 @@ was="$(asked)"
 out="$(run token)"
 [ "${out#Bearer }" != "$out" ] && [ "$(n_of "$out")" = 0 ] && [ "$(asked)" = "$was" ] || die "a refused refresh token was offered again, or the token kept was not handed on"
 grep -q 'status 401 refresh_token_reused' <<<"$(run status)" || die "status does not say the refusal: $(run status)"
-echo "ok: the Codex trial's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"
+echo "ok: Codex's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"

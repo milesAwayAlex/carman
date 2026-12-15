@@ -1502,6 +1502,34 @@ egress:
   #       headers: [x-example-used-percent]
   #       usage: [input_tokens, output_tokens]
   watched: []
+  # Codex under a ChatGPT plan (ADR 0147, ADR 0148): the proxy holds a
+  # person's sign-in and puts its token and the account's id on what agents
+  # send to the plan's host, and a pod holds only the image's placeholder
+  # (/usr/local/lib/codex/auth.json), which names no account. With it on:
+  #   - the renewal `codex` beside the proxy (codex-credential, the only
+  #     refresher), which takes the sign-in once from `secret` (its
+  #     auth.json, made by a person with `codex login` under a CODEX_HOME of
+  #     its own and put there by a pipe), mounted in that container alone,
+  #     and keeps and renews it on the renewals' volume;
+  #   - the plan's host, chatgpt.com, watched as egress.watched says, until
+  #     the meter knows the provider: requests to the model counted against a
+  #     bucket of `atMost` filled again over `atMostEvery` seconds, the model
+  #     list open, the account's settings answered by the proxy itself with
+  #     none of the person's, the plan's own usage and everything else
+  #     refused, and the header that says the plan's kind taken off every
+  #     answer.
+  # `account` is the account's name for the records, a label of the
+  # installation's, never read from the sign-in. scripts/check-codex.sh
+  # CONTEXT checks it against the installation; `codex-check` in the agent
+  # image is its scheduled part (an agent entry with `command:
+  # [codex-check]` and a schedule).
+  codex:
+    enabled: false
+    secret: codex-sign-in
+    account: ""
+    every: 60
+    atMost: 300
+    atMostEvery: 86400
   # Addresses agent pods may ask for names, beside the name service's own
   # pods. A cluster whose nodes answer for the name service themselves (a
   # node-local cache) needs them listed: the service's address and the

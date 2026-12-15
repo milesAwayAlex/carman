@@ -777,6 +777,60 @@ if command -v helm >/dev/null; then
         --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1","atMost":1}]' >/dev/null 2>&1; then
         echo "the chart renders a watched host with a credential kept for named agents" >&2; exit 1
     fi
+    # M8: a watched host's answers of its own and headers taken off (ADR
+    # 0148): an answered path is the proxy's, matched whole, before the
+    # rest; a stripped header is off every answer of the host.
+    ans="$("${watch[@]}" --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1/answers","open":["/v1/models"],"answered":{"/v1/me":"{}"},"strip":["x-plan"],"atMost":4,"usage":["input_tokens"]}]')"
+    grep -A7 'name: "answered"' <<<"$ans" | grep -q 'match: {path: "/v1/me"}' && grep -A7 'name: "answered"' <<<"$ans" | grep -q 'inline_string: "{}"' &&
+        grep -q 'response_headers_to_remove: \["x-plan"\]' <<<"$ans" && [ "$(grep -c 'LuaPerRoute' <<<"$ans")" = 4 ] &&
+        [ "$(grep -n 'name: "answered"\|name: "yes"' <<<"$ans" | sed 's/.*name: //' | tr '\n' ' ')" = '"answered" "yes" ' ] ||
+        { echo "the chart does not answer a watched host's named path itself, or take the named headers off its answers" >&2; exit 1; }
+    for bad in '"answered":{"v1/me":"{}"}' '"answered":{"/v1/me":{"a":1}}' '"answered":{"/v1/answers/x":"{}"}' '"strip":["X-Plan"]' '"strip":"x-plan"'; do
+        if "${watch[@]}" --set-json "egress.watched=[{\"host\":\"a.example.com\",\"path\":\"/v1/answers\",\"atMost\":1,$bad}]" >/dev/null 2>&1; then
+            echo "the chart renders the watched host with $bad" >&2; exit 1
+        fi
+    done
+    # M8: Codex under a ChatGPT plan at the installation's proxy (ADR 0148,
+    # decision 2): egress.codex gives the proxy the renewal codex (the one
+    # refresher, the sign-in's secret mounted in its container alone,
+    # optional), the token and the account's id on chatgpt.com, and the
+    # host watched as slice A3 found it must be: the model counted, the
+    # model list open, the account's settings the proxy's own answer, the
+    # rest refused, the plan's kind off every answer; off, none of it.
+    codex=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
+    cx="$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.account=team-a --set egress.codex.atMost=50 --show-only templates/egress.yaml)"
+    grep -q 'hosts: "chatgpt.com"' <<<"$cx" && grep -q 'keys: ""' <<<"$cx" && grep -q 'for key in codex codex-account;' <<<"$cx" &&
+        grep -q 'args: \["codex-credential","token"\]' <<<"$cx" && grep -q 'command: \["renew-credential", "codex", "60", "--"\]' <<<"$cx" &&
+        grep -A1 'name: CODEX_ACCOUNT_KEY' <<<"$cx" | grep -q 'value: "codex-account"' && grep -A1 'name: CODEX_ACCOUNT_NAME' <<<"$cx" | grep -q 'value: "team-a"' &&
+        grep -q 'header: ChatGPT-Account-ID' <<<"$cx" && grep -q 'strategy: {type: Recreate}' <<<"$cx" ||
+        { echo "egress.codex does not give the proxy the renewal of Codex's sign-in, its token and the account's id" >&2; exit 1; }
+    # The secret: one volume, optional, in the renewal's container alone.
+    renew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$cx")"
+    [ "$(grep -c 'secretName: codex-sign-in' <<<"$cx")" = 1 ] && grep -A2 'secretName: codex-sign-in' <<<"$cx" | grep -q 'optional: true' &&
+        [ "$(grep -c -- '- name: seed-codex$' <<<"$cx")" = 2 ] && grep -A2 -- '- name: seed-codex$' <<<"$renew" | grep -q 'mountPath: /seed' &&
+        grep -A2 -- '- name: seed-codex$' <<<"$renew" | grep -q 'readOnly: true' ||
+        { echo "egress.codex does not mount the sign-in's secret in the renewal's container alone" >&2; exit 1; }
+    grep -q 'token_bucket: {max_tokens: 50, tokens_per_fill: 50, fill_interval: 86400s}' <<<"$cx" && grep -q 'match: {prefix: "/backend-api/codex/responses"}' <<<"$cx" &&
+        grep -q 'match: {prefix: "/backend-api/codex/models"}' <<<"$cx" && [ "$(grep -c 'match: {prefix: "/backend-api/' <<<"$cx")" = 2 ] &&
+        grep -A7 'name: "answered"' <<<"$cx" | grep -q 'match: {path: "/backend-api/wham/settings/user"}' &&
+        grep -A7 'name: "answered"' <<<"$cx" | grep -q 'inline_string: "{}"' && ! grep -q '/backend-api/wham/usage' <<<"$cx" &&
+        grep -q 'response_headers_to_remove: \["x-codex-plan-type"\]' <<<"$cx" && ! grep -q 'x-codex-plan-type=' <<<"$cx" &&
+        grep -q 'counted=%ROUTE_NAME% x-codex-primary-used-percent=%RESP(x-codex-primary-used-percent)%' <<<"$cx" ||
+        { echo "egress.codex does not watch the plan's host as slice A3 found it must be" >&2; exit 1; }
+    ! "${codex[@]}" --show-only templates/egress.yaml | grep -q 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
+    [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.secret=other --show-only templates/egress.yaml | grep -c 'secretName: other')" = 1 ] ||
+        { echo "egress.codex.secret does not name the secret the renewal takes the sign-in from" >&2; exit 1; }
+    for bad in 'egress.codex.secret=Not_A_Name' 'egress.codex.account=Team A' 'egress.codex.atMost=0' 'egress.codex.every=0' 'egress.codex.typo=1' 'egress.enabled=false'; do
+        if "${codex[@]}" --set egress.codex.enabled=true --set "$bad" >/dev/null 2>&1; then
+            echo "the chart renders egress.codex with $bad" >&2; exit 1
+        fi
+    done
+    for bad in 'egress.credentials=[{"host":"chatgpt.com","key":"x"}]' 'egress.renewals=[{"key":"codex","command":["x"]}]' \
+        'egress.renewals=[{"key":"x","command":["x"],"also":["codex-account"]}]' 'egress.watched=[{"host":"chatgpt.com","path":"/x","atMost":1}]'; do
+        if "${codex[@]}" --set egress.codex.enabled=true --set-json "$bad" >/dev/null 2>&1; then
+            echo "the chart renders egress.codex beside $bad" >&2; exit 1
+        fi
+    done
     # A credential kept for named agents (ADR 0085):
     # the proxy holds no secret and no file of it, asks the meter for a
     # request that asks by name and for no other, and the meter's container
@@ -1399,12 +1453,19 @@ if command -v python3 >/dev/null; then
 else
     skip "a trial's clean-up (scripts/check-trial-cleanup.sh): no python3"
 fi
-# The Codex trial's renewal (ADR 0147), against a stand-in for
-# the sign-in service.
+# M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
+# against a stand-in for the sign-in service.
 if command -v python3 >/dev/null; then
     scripts/check-codex-credential.sh
 else
-    skip "the Codex trial's renewal (scripts/check-codex-credential.sh): no python3"
+    skip "Codex's renewal (scripts/check-codex-credential.sh): no python3"
+fi
+# M8: the pod's side of it (deploy/agent/codex-check, ADR 0148), against a
+# stand-in for the proxy and the plan's host, with a made-up codex.
+if command -v python3 >/dev/null; then
+    scripts/check-codex-pod.sh
+else
+    skip "the pod's side of Codex's credential (scripts/check-codex-pod.sh): no python3"
 fi
 # kubectl's JSON for several objects (a client dry run's), read the same
 # whichever way its version prints them: one List, or the objects one

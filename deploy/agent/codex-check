@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Codex through the installation's egress proxy, from an agent's pod (ADR
+# 0148, decision 2): the alarm that is run on a schedule and after every
+# change of the pinned release. Spends a little of the plan: one short turn,
+# two to four requests to the model.
+#
+#   codex-check            all of it
+#   codex-check --no-turn  all but the turn: nothing is spent
+#
+# What is tried: the pod holds no credential (no key of Codex's in its
+# environment; the image's sign-in is the placeholder, which names no
+# account); the proxy holds the sign-in (the model list is answered); what
+# the plan's host answers a pod names no person, account or plan (the
+# account's settings are the proxy's own answer, the plan's usage and any
+# other path refused, the plan's kind on no answer); and a turn of `codex
+# exec` is answered, Codex's file still the placeholder after it. Every line
+# starts "codex-check: "; the last is "codex-check: ok ..." or "codex-check:
+# failed: ...", and the exit is 0 only for the first.
+#
+# CODEX_CHECK_DIR is where the release and Codex's home go (a directory of
+# its own under the temporary directory unless said); CODEX_FETCH_CACHE, as
+# for codex-fetch. For its own tests: CODEX_CHECK_CODEX, a codex to run in
+# place of the release's, and CODEX_CHECK_BASE, where the plan's host is
+# asked (https://chatgpt.com).
+set -uo pipefail
+
+say() { echo "codex-check: $*"; }
+fail() { say "failed: $*"; exit 1; }
+turn=1
+case "${1:-}" in "") ;; --no-turn) turn="" ;; *) echo "say: codex-check [--no-turn]" >&2; exit 2 ;; esac
+[ -f /usr/local/lib/agent-env ] && . /usr/local/lib/agent-env >/dev/null 2>&1
+placeholder="${CODEX_PLACEHOLDER:-/usr/local/lib/codex/auth.json}"
+dir="${CODEX_CHECK_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/codex-check.XXXXXX")}"
+mkdir -p "$dir" || fail "no directory $dir"
+
+# The pod holds no credential: no key of Codex's in the environment, and the
+# sign-in it has is the placeholder, which names no account.
+for name in OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN; do
+    [ -z "${!name:-}" ] || fail "the pod has $name in its environment"
+done
+python3 -I - "$placeholder" <<'PY' || fail "the image's sign-in for Codex ($placeholder) is not the placeholder"
+import base64, json, sys
+auth = json.load(open(sys.argv[1]))
+t = auth["tokens"]
+claims = lambda j: json.loads(base64.urlsafe_b64decode(j.split(".")[1] + "=" * (-len(j.split(".")[1]) % 4)))
+held = "held-by-the-egress-proxy"
+assert t["refresh_token"] == held and t.get("account_id") is None and not auth.get("OPENAI_API_KEY")
+for k in ("access_token", "id_token"):
+    c = claims(t[k])
+    assert c.get("sub") == held and not (c.get("https://api.openai.com/auth") or {}).get("chatgpt_account_id"), k
+PY
+say "the pod holds no credential: no key of Codex's in its environment, and its sign-in is the placeholder, which names no account"
+
+if [ -n "${CODEX_CHECK_CODEX:-}" ]; then
+    codex="$CODEX_CHECK_CODEX"
+else
+    codex="$(codex-fetch "$dir/release")" || fail "the pinned release did not come (codex-fetch)"
+fi
+version="$("$codex" --version 2>/dev/null | awk '{print $NF}')"
+[ -n "$version" ] || fail "the release's codex does not run here"
+say "the pinned release: codex $version"
+
+# What the plan's host answers a pod, asked as Codex asks, with the
+# placeholder: the proxy puts the sign-in on what it passes.
+python3 -I - "$version" "${CODEX_CHECK_BASE:-https://chatgpt.com}" <<'PY' || exit 1
+import json, re, sys, urllib.error, urllib.request
+version, base = sys.argv[1], sys.argv[2]
+def ask(path):
+    req = urllib.request.Request(base + path, headers={
+        "Authorization": "Bearer held-by-the-egress-proxy", "originator": "codex_cli_rs",
+        "User-Agent": "codex_cli_rs/" + version, "version": version, "Accept": "application/json"})
+    try:
+        r = urllib.request.urlopen(req, timeout=60)
+        return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+def fail(text):
+    print("codex-check: failed: " + text)
+    sys.exit(1)
+# Words that would name whose plan it is. The model list names the plans a
+# model is offered in (available_in_plans), which is the catalogue's and not
+# the account's.
+NAMING = {"email", "user_id", "account_id", "chatgpt_account_id", "chatgpt_user_id", "plan_type",
+          "workspace_id", "workspace_name", "organization_id", "org_id"}
+EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+def names(value, path="$"):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in NAMING and v not in (None, "", [], {}):
+                yield "%s.%s" % (path, k)
+            yield from names(v, "%s.%s" % (path, k))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from names(v, "%s[%d]" % (path, i))
+def plain(path, status, headers, body, mail=True):
+    if headers.get("x-codex-plan-type") is not None:
+        fail("the answer to %s says the plan's kind (x-codex-plan-type)" % path)
+    # The model list carries Codex's own instructions, whose text may give
+    # an address as an example: there only the words are looked at.
+    if mail and EMAIL.search(body):
+        fail("the answer to %s has an address of mail in it" % path)
+    try:
+        found = list(names(json.loads(body)))
+    except ValueError:
+        found = []
+    if found:
+        fail("the answer to %s names whose plan it is: %s" % (path, ", ".join(found[:5])))
+
+status, headers, body = ask("/backend-api/codex/models?client_version=" + version)
+if status == 401:
+    fail("the plan's host refused the proxy's credential (401): the proxy holds no sign-in, or one that has run out")
+if status != 200:
+    fail("the model list was answered %d" % status)
+plain("the model list", status, headers, body, mail=False)
+try:
+    models = [m.get("slug") for m in json.loads(body).get("models", [])]
+except (ValueError, AttributeError):
+    models = []
+if not models:
+    fail("the model list has no models")
+print("codex-check: the proxy holds the sign-in: the model list is answered (%d models), and names no account" % len(models))
+
+status, headers, body = ask("/backend-api/wham/settings/user")
+plain("the account's settings", status, headers, body)
+if status != 200 or body.strip() != b"{}":
+    fail("the account's settings are not the proxy's own answer ({}): %d, %d bytes" % (status, len(body)))
+refused = []
+for path in ("/backend-api/wham/usage", "/backend-api/wham/accounts/check", "/backend-api/me", "/backend-api/wham/settings/user/../../usage"):
+    status, headers, body = ask(path)
+    plain(path, status, headers, body)
+    if status != 403 or b"egress proxy" not in body:
+        fail("%s was answered %d, not refused by the proxy" % (path, status))
+    refused.append(path)
+print("codex-check: what a pod may ask names nobody: the account's settings are the proxy's own answer, and the proxy refuses " + ", ".join(refused))
+PY
+
+[ -n "$turn" ] || { say "ok: all but the turn (--no-turn)"; exit 0; }
+
+# A turn of codex exec, in a home of its own with the placeholder; Codex's
+# refresh address goes nowhere, in case it ever tries.
+home="$dir/home"
+rm -rf "$home" "$dir/work" && mkdir -p "$home" "$dir/work"
+cp "$placeholder" "$home/auth.json" && chmod 0600 "$home/auth.json"
+cat > "$home/config.toml" <<'TOML'
+check_for_update_on_startup = false
+cli_auth_credentials_store = "file"
+model_reasoning_effort = "low"
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
+TOML
+(cd "$dir/work" && CODEX_HOME="$home" CODEX_REFRESH_TOKEN_URL_OVERRIDE="http://127.0.0.1:9/held-by-the-egress-proxy" \
+    timeout "${CODEX_CHECK_SECONDS:-300}" "$codex" exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
+    -o "$dir/last.txt" "Answer with the one word: ok" < /dev/null > "$dir/events.jsonl" 2> "$dir/stderr.txt")
+code=$?
+python3 -I - "$dir" "$code" "$placeholder" <<'PY'
+import json, os, sys
+d, code, placeholder = sys.argv[1], sys.argv[2], sys.argv[3]
+completed, usage, failed = 0, {}, ""
+for line in open(os.path.join(d, "events.jsonl"), errors="replace"):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    if e.get("type") == "turn.completed":
+        completed += 1
+        usage = e.get("usage") or {}
+    if e.get("type") in ("turn.failed", "error"):
+        failed = json.dumps(e.get("error") or e.get("message") or e)[:300]
+def fail(text):
+    print("codex-check: failed: " + text)
+    for line in open(os.path.join(d, "stderr.txt"), errors="replace").read().splitlines()[-5:]:
+        print("codex-check: stderr " + line[:300])
+    sys.exit(1)
+now = json.load(open(os.path.join(d, "home", "auth.json"))).get("tokens") or {}
+was = json.load(open(placeholder))["tokens"]
+if any(now.get(k) != was[k] for k in ("access_token", "refresh_token")):
+    fail("Codex's sign-in in the pod is no longer the placeholder after the turn")
+if code != "0" or not completed:
+    fail("the turn was not answered (exit %s): %s" % (code, failed or "no turn.completed"))
+answer = open(os.path.join(d, "last.txt"), errors="replace").read().strip() if os.path.exists(os.path.join(d, "last.txt")) else ""
+if "ok" not in answer.lower():
+    fail("the turn's answer is not the word asked for: %r" % answer[:80])
+print("codex-check: a turn of codex exec was answered, and Codex's sign-in is still the placeholder: usage " + " ".join("%s=%s" % kv for kv in sorted(usage.items())))
+PY
+[ $? -eq 0 ] || exit 1
+say "ok: the proxy holds the sign-in, the pod holds none and learns no account from the plan's host, and a turn is answered"
