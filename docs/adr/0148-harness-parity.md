@@ -1179,7 +1179,12 @@ flag. What it names:
   background and a new one; a descriptor after `>&` or `<&` is digits
   (`1-2` is a file, and `-1` closes one and gives the command the word
   `1`); a word with `=~` or `:~`, which bash may take for the home, is
-  worked out (its second review). A deny rule's hold (B5) reads a line as
+  worked out, a line carried on inside it too (its second and third
+  reviews). Codex finds `sh` by the session's PATH: where that is bash
+  under the name sh (bash in its POSIX mode, as a home's nix profile
+  gives it), it reads a line as bash does but for fewer expansions and
+  aliases, which only the image's and the home's profiles could define,
+  and a restricted line cannot write either. A deny rule's hold (B5) reads a line as
   bash alone, but for a script a shell is given: `echo &>/dev/null git
   push`, run by sh, is a contrivance that hold does not see, within the
   honest path it is said to hold.

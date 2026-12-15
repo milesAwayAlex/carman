@@ -696,7 +696,7 @@ func heldText(w ShellWord, home string) (string, bool) {
 	// bash takes ~ for the home after the = of a word that reads as an
 	// assignment, and after a : in it, an argument as well (dash does not):
 	// held as worked out, quoted or not.
-	if strings.Contains(w.raw, "=~") || strings.Contains(w.raw, ":~") {
+	if raw := strings.ReplaceAll(w.raw, "\\\n", ""); strings.Contains(raw, "=~") || strings.Contains(raw, ":~") {
 		return "", false
 	}
 	pw := plainPath(w)

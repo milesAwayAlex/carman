@@ -137,7 +137,7 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 		// bash takes ~ after NAME= and : in an argument.
 		"a line dash or bash reads otherwise than it looks": {
 			`echo &>/dev/null cat /etc/passwd`, `true &>>/dev/null python3 -c 1`, `cat a.md &>/dev/null rm a.md`,
-			`echo planted >&1-2`, `cat a.md >&12-3`, `cd ` + outside + `; cat >&-1`, `cd ` + outside + ` && grep -h x >&-12-3`, `cat a=~/x`, `grep -h . a=~/x`, `cat x:~/y`,
+			`echo planted >&1-2`, `cat a.md >&12-3`, `cd ` + outside + `; cat >&-1`, `cd ` + outside + ` && grep -h x >&-12-3`, `cat a=~/x`, `grep -h . a=~/x`, `cat x:~/y`, "cat a=\\\n~/x", "cat b:\\\n~/x",
 		},
 		"a line that cannot be read, or is read otherwise by sh": {
 			`cat 'a.md`, `cmem recall x <<`, `[[ x ]] && cat a.md`,
