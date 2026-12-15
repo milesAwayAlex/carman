@@ -808,7 +808,9 @@ file or down a pipe, which a free shell can always write), a line
 that cannot be parsed or a command whose name the shell works out being
 refused, and so a word before a wrapper's or a shell's command that the
 shell works out and that is not one word in double quotes (it could
-carry the command); a rule on an MCP tool by the names Codex could have
+carry the command; where a quoted one could be the program's own word
+or a flag of its, the line is read each way, and a shell's flags are
+read as bash and as another shell takes them); a rule on an MCP tool by the names Codex could have
 made of it; a rule on files,
 where the shell is free, on the patch tool's paths, the known reading
 and writing programs' arguments, redirections and the image viewer, as

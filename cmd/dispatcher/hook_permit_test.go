@@ -28,6 +28,7 @@ func TestM8TheManagedHookRefusesWhatTheRulesDenyAndFailsClosed(t *testing.T) {
 	rules := write("rules.json", `{"deniedTools":["Artifact"],"deny":["Bash(git push *)"]}`)
 	none := write("none.json", `{"deniedTools":[],"deny":[]}`)
 	untranslated := write("untranslated.json", `{"deny":["Skill(deploy)"]}`)
+	server := write("server.json", `{"deny":["mcp__my-server__*"]}`)
 	call := func(event, tool, input string) string {
 		raw, _ := json.Marshal(map[string]any{"session_id": "s", "cwd": dir, "hook_event_name": event, "tool_name": tool, "tool_input": json.RawMessage(input)})
 		return string(raw)
@@ -61,6 +62,10 @@ func TestM8TheManagedHookRefusesWhatTheRulesDenyAndFailsClosed(t *testing.T) {
 		{"two keys that differ in case", rules, `{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/","tool_input":{"command":"git push","Command":"true"}}`, 2, false},
 		{"a key that folds to another's letters (a long s)", rules, `{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/","tool_input":{"command":"true","ſerver":"a","server":"b"}}`, 2, false},
 		{"an event named twice", rules, `{"hook_event_name":"PreToolUse","Hook_Event_Name":"Stop","tool_name":"Bash","tool_input":{"command":"git push"}}`, 2, false},
+		// Codex reads the key server exactly, and with none lists the
+		// resources of every server.
+		{"a server's resources listed with the key in capitals", server, call("PreToolUse", "list_mcp_resources", `{"SERVER":"other"}`), 0, true},
+		{"another server's resources listed", server, call("PreToolUse", "list_mcp_resources", `{"server":"other"}`), 0, false},
 		{"the same key in two objects", rules, `{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/","tool_input":{"command":"git status","env":[{"command":"a"},{"command":"b"}]}}`, 0, false},
 	} {
 		var out, errs bytes.Buffer

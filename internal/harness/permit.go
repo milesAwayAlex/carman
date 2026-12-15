@@ -155,13 +155,13 @@ func (p *Permit) Fetch() bool { return p.whole["fetch"] != "" }
 func (p *Permit) Notes() []string {
 	var out []string
 	if len(p.read)+len(p.write) > 0 || p.whole["read"] != "" || p.whole["write"] != "" {
-		out = append(out, "on Codex, with a free shell, the deny rules on files are held on the patch tool's paths, the image viewer, and in a line of the shell on redirections and the arguments of the common reading and writing programs, as the paths are written (from the call's directory and each a cd of the line names, with ~, $HOME or $PWD at a path's beginning), and no further: not a path that begins with anything else the shell works out (another variable, a pattern), not a directory above the one a rule names, not what another program reads; a free shell reads what the pod can read")
+		out = append(out, "on Codex, with a free shell, the deny rules on files are held on the patch tool's paths, the image viewer, and in a line of the shell on redirections and the arguments of the common reading and writing programs, as the paths are written (from the call's directory and each a cd of the line names, with ~, $HOME or $PWD at a path's beginning, also after a = as in of=PATH), and no further: not a path that begins with anything else the shell works out (another variable, a pattern), not a directory above the one a rule names, not what another program reads; a free shell reads what the pod can read")
 	}
 	if p.Fetch() {
 		out = append(out, "on Codex the deny rules on fetching and searching switch its hosted search off and refuse its fetching tools; what the shell's programs fetch is held by the proxy alone")
 	}
 	if len(p.shell) > 0 || p.whole["shell"] != "" {
-		out = append(out, "on Codex a deny rule on a command is held on each simple command of a line as the shell reads it, and on what a wrapper (env, timeout, xargs and the like), sh -c, a shell given a here document, eval, trap and find -exec run; a line that cannot be read, or whose command's name the shell works out, is refused, and so is a wrapper's or a shell's word before its command that the shell works out and that is not one word in double quotes. Not seen, as on the first harness: a script in a file, down a pipe or in a process substitution, what a program runs itself, and a command the rule's words do not match (git -C DIR push under Bash(git push *))")
+		out = append(out, "on Codex a deny rule on a command is held on each simple command of a line as the shell reads it, and on what a wrapper (env, timeout, xargs and the like), sh -c, a shell given a here document, eval, trap and find -exec run; a line that cannot be read, or whose command's name the shell works out, is refused, and so is a wrapper's or a shell's word before its command that the shell works out and that is not one word in double quotes (after a shell's name such a word passes only with plain words after it). Not seen, as on the first harness: a script in a file, down a pipe or in a process substitution, what a program runs itself, a shell under a name of its own, and a command the rule's words do not match (git -C DIR push under Bash(git push *))")
 	}
 	return out
 }
@@ -252,12 +252,15 @@ func (p *Permit) Decide(tool string, input json.RawMessage, dir, home string) st
 		}
 		return ""
 	case "mcp-resource":
-		var in struct {
-			Server string `json:"server"`
-		}
+		// The key as Codex reads it, exactly (Go's decoding into a struct
+		// would take SERVER for it, and Codex, given no server, lists the
+		// resources of them all).
+		var in map[string]json.RawMessage
 		_ = json.Unmarshal(input, &in)
+		var named string
+		_ = json.Unmarshal(in["server"], &named)
 		// Codex takes the blanks off the server's name after the hook saw it.
-		server := strings.TrimSpace(in.Server)
+		server := strings.TrimSpace(named)
 		for _, r := range p.mcp {
 			if ruleServer, ruleTool := mcpRuleParts(r.spec); ruleTool == "" {
 				if server == "" || server == ruleServer || codexMCPName(server) == codexMCPName(ruleServer) {
@@ -392,7 +395,7 @@ func patchPaths(patch string) []string {
 
 // permitDirs bounds the directories a line's paths are held from (the
 // call's own and those its cd's name): a line with more is refused.
-const permitDirs = 64
+const permitDirs = 4096
 
 // shellDenied holds a shell call to the rules on commands and on files.
 func (p *Permit) shellDenied(input json.RawMessage, dir, home string) string {
@@ -487,6 +490,34 @@ func (p *Permit) shellDenied(input json.RawMessage, dir, home string) string {
 			continue
 		}
 		name := path.Base(c.Words[0].Text)
+		if name == "apply_patch" || name == "applypatch" {
+			// Codex's patch program run as a command of the line: the
+			// files its patch names, in its words or its here document.
+			if whole := p.whole["write"]; whole != "" {
+				return fmt.Sprintf("denied by the installation's rule %s (the program %s)", whole, name)
+			}
+			if len(p.write) > 0 {
+				texts := c.Input()
+				for _, w := range c.Words[1:] {
+					if w.Dynamic {
+						return "the patch a line of the shell gives apply_patch cannot be told, and the pod is under deny rules on writing: use the patch tool"
+					}
+					texts = append(texts, w.Text)
+				}
+				var files []string
+				for _, t := range texts {
+					files = append(files, patchPaths(t)...)
+				}
+				if len(files) == 0 {
+					return "the patch a line of the shell gives apply_patch names no file that can be told, and the pod is under deny rules on writing: use the patch tool"
+				}
+				for _, f := range files {
+					if why := p.pathDenied(p.write, ShellWord{Text: f}, dirs, home); why != "" {
+						return why
+					}
+				}
+			}
+		}
 		for _, k := range []struct {
 			programs map[string]bool
 			rules    []permitRule
@@ -499,16 +530,18 @@ func (p *Permit) shellDenied(input json.RawMessage, dir, home string) string {
 				return fmt.Sprintf("denied by the installation's rule %s (the program %s)", k.whole, name)
 			}
 			for _, w := range c.Words[1:] {
-				if !w.Dynamic {
-					// --file=PATH, of=PATH and the like: the path after the =.
-					if i := strings.Index(w.Text, "="); i > 0 {
-						if why := p.pathDenied(k.rules, ShellWord{Text: w.Text[i+1:]}, dirs, home); why != "" {
-							return why
-						}
+				// --file=PATH, of=PATH and the like: the path after the =.
+				if i := strings.Index(w.Text, "="); i > 0 {
+					after := ShellWord{Text: w.Text[i+1:]}
+					if j := strings.Index(w.raw, "="); w.Dynamic && j > 0 {
+						after = ShellWord{Text: w.Text[i+1:], Dynamic: true, raw: w.raw[j+1:]}
 					}
-					if strings.HasPrefix(w.Text, "-") {
-						continue
+					if why := p.pathDenied(k.rules, after, dirs, home); why != "" {
+						return why
 					}
+				}
+				if !w.Dynamic && strings.HasPrefix(w.Text, "-") {
+					continue
 				}
 				if why := p.pathDenied(k.rules, w, dirs, home); why != "" {
 					return why
@@ -571,7 +604,24 @@ type wrapperSpec struct {
 	joined bool
 	// number: -N, a number, is a flag (nice -5).
 	number bool
+	// ownLike: what a word of its own must look like for the program to
+	// go on (a duration, a priority), read widely; nil: anything.
+	ownLike *regexp.Regexp
+	// valueLike: the same for the word one of its short or long flags
+	// takes; nil: anything.
+	valueLike *regexp.Regexp
 }
+
+// takesWord says whether the program has a flag that takes a word.
+func (s wrapperSpec) takesWord() bool { return s.short != "" || len(s.long) > 0 }
+
+// What a number, a duration or a signal begins with or is, as the
+// programs' own readers take them (blanks and a sign first, any base,
+// infinity): wider than what they go on with, never narrower.
+const (
+	numberLike = `^\s*[+-]?([0-9]|[.,][0-9]|(?i:inf|nan))`
+	signalLike = `^(?i:sig)?(?i:hup|int|quit|ill|trap|abrt|iot|bus|fpe|kill|usr[12]|segv|pipe|alrm|term|stkflt|chld|cld|cont|stop|tstp|ttin|ttou|urg|xcpu|xfsz|vtalrm|prof|winch|io|poll|pwr|sys|unused|emt|info|lost|exit|rtmin|rtmax)([+-][0-9]+)?$`
+)
 
 // The programs that run their words as a command: the hold is on the
 // command they run as well. Where the command begins is read from the
@@ -586,7 +636,8 @@ var wrappers = map[string]wrapperSpec{
 		longPlain: []string{"--append", "--portability", "--verbose", "--quiet"}},
 	"nice": {short: "n", long: []string{"--adjustment"}, number: true},
 	"timeout": {short: "sk", plain: "fpv", long: []string{"--signal", "--kill-after"},
-		longPlain: []string{"--foreground", "--preserve-status", "--verbose"}, own: 1},
+		longPlain: []string{"--foreground", "--preserve-status", "--verbose"}, own: 1,
+		ownLike: regexp.MustCompile(numberLike), valueLike: regexp.MustCompile(numberLike + "|" + signalLike)},
 	"stdbuf": {short: "ioe", long: []string{"--input", "--output", "--error"}},
 	"sudo": {short: "ugCDhpRrTtU", plain: "AbEeHiKklnPSsVv", chdir: "D", assigns: true,
 		long: []string{"--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--chroot", "--role",
@@ -608,8 +659,9 @@ var wrappers = map[string]wrapperSpec{
 		longPlain: []string{"--shared", "--exclusive", "--nonblock", "--nb", "--unlock", "--close", "--no-fork", "--verbose"}},
 	"chrt": {short: "TPD", plain: "ampRvbdfior", own: 1, long: []string{"--sched-runtime", "--sched-period", "--sched-deadline"},
 		longPlain: []string{"--all-tasks", "--max", "--pid", "--reset-on-fork", "--verbose", "--batch", "--deadline",
-			"--fifo", "--idle", "--other", "--rr"}},
-	"taskset": {plain: "acp", own: 1, longPlain: []string{"--all-tasks", "--cpu-list", "--pid"}},
+			"--fifo", "--idle", "--other", "--rr"}, ownLike: regexp.MustCompile(numberLike), valueLike: regexp.MustCompile(numberLike)},
+	"taskset": {plain: "acp", own: 1, longPlain: []string{"--all-tasks", "--cpu-list", "--pid"},
+		ownLike: regexp.MustCompile(`^\s*(0[xX])?[0-9a-fA-F,:-]+\s*$`)},
 	"setpriv": {plain: "d", long: []string{"--ruid", "--euid", "--reuid", "--rgid", "--egid", "--regid", "--groups",
 		"--inh-caps", "--ambient-caps", "--bounding-set", "--securebits", "--pdeathsig", "--selinux-label",
 		"--apparmor-profile", "--landlock-access", "--landlock-rule", "--seccomp-filter", "--ptracer"},
@@ -653,7 +705,10 @@ func (s wrapperSpec) flag(text string, glued bool) (known, takes bool) {
 	for j, r := range cluster {
 		switch {
 		case strings.ContainsRune(s.short, r):
-			// It takes the rest of the cluster, or the next word where it is last.
+			// It takes the rest of the cluster, or the next word where it
+			// is last (glued: what the shell works out is glued on, and
+			// where that comes out empty the next word is taken: the
+			// caller reads the line both ways).
 			return true, j == len(cluster)-1 && !glued
 		case strings.ContainsRune(s.optional, r):
 			return true, false
@@ -665,7 +720,10 @@ func (s wrapperSpec) flag(text string, glued bool) (known, takes bool) {
 }
 
 var (
-	shellNames = words("sh bash dash zsh ksh ash")
+	shellNames = words("sh bash rbash dash zsh ksh ash")
+	// posixShells are those that may read a script otherwise than bash
+	// ([[ a command's name, (( two brackets): /bin/sh is dash in the image.
+	posixShells = words("sh dash ash")
 	// shellLong are bash's long flags, which it takes with one - or two,
 	// and how many words each takes.
 	shellLong = map[string]int{"rcfile": 1, "init-file": 1, "norc": 0, "noprofile": 0, "login": 0, "posix": 0,
@@ -719,7 +777,7 @@ func unwrapCommands(cmds []ShellCommand, named bool, depth int) ([]ShellCommand,
 			return nil, errors.New("what a shell reads as its script from a here string cannot be told")
 		}
 		for _, text := range in.texts {
-			if err := u.script(text, depth+1); err != nil {
+			if err := u.script(text, depth+1, true); err != nil {
 				return nil, err
 			}
 		}
@@ -727,11 +785,23 @@ func unwrapCommands(cmds []ShellCommand, named bool, depth int) ([]ShellCommand,
 	return u.out, nil
 }
 
-func (u *unwrapper) script(text string, depth int) error {
+func (u *unwrapper) script(text string, depth int, posix bool) error {
 	if depth > shellMaxDepth {
 		return errors.New("nested too deep to parse")
 	}
 	inner, err := ParseShell(text)
+	if posix {
+		// The shell it is given to may not be bash: the commands of its
+		// other reading are taken as well; where one reading does not
+		// parse, that shell runs nothing of it.
+		other, perr := parseShell(text, true)
+		switch {
+		case err != nil && perr == nil:
+			inner, err = other, nil
+		case err == nil && perr == nil:
+			inner = append(inner, other...)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -758,7 +828,7 @@ func (u *unwrapper) scriptWord(w ShellWord, who string, depth int, sure bool) er
 		}
 		text = quoted
 	}
-	err := u.script(text, depth+1)
+	err := u.script(text, depth+1, posixShells[who])
 	if err != nil && !sure {
 		return nil
 	}
@@ -781,7 +851,7 @@ func (u *unwrapper) joined(cmd []ShellWord, who string, depth int, sure bool) er
 	if len(parts) == 0 {
 		return nil
 	}
-	if err := u.script(strings.Join(parts, " "), depth+1); err != nil && sure {
+	if err := u.script(strings.Join(parts, " "), depth+1, who != "eval"); err != nil && sure {
 		return err
 	}
 	return nil
@@ -832,7 +902,7 @@ func oneWord(raw string) bool {
 			i++
 		case quoted && c == '"':
 			quoted = false
-		case quoted && c == '@':
+		case quoted && (c == '@' || (c == '!' && i >= 2 && r[i-1] == '{' && r[i-2] == '$')):
 			return false
 		case quoted:
 		case c == '"':
@@ -897,8 +967,23 @@ func (u *unwrapper) command(c ShellCommand, depth int, sure bool) error {
 			}
 			return u.scriptWord(w, "trap", depth, sure)
 		}
+	case name == "mapfile" || name == "readarray":
+		// -C STRING is run for every so many lines read.
+		for i, w := range rest {
+			if !w.Dynamic && w.Text == "-C" && i+1 < len(rest) {
+				return u.scriptWord(rest[i+1], name, depth, sure)
+			}
+		}
+	case name == "let":
+		// Its words are arithmetic, in which bash runs a substitution
+		// that stands quoted on the line.
+		for _, w := range rest {
+			if u.named && sure && !w.Dynamic && (strings.Contains(w.Text, "$(") || strings.Contains(w.Text, "`")) {
+				return errors.New("let is given a quoted word with a substitution in it, which it would run")
+			}
+		}
 	case name == "source" || name == ".":
-		if len(rest) > 0 && !rest[0].Dynamic && stdinFile.MatchString(rest[0].Text) {
+		if len(rest) > 0 && !rest[0].Dynamic && stdinFile.MatchString(path.Clean(rest[0].Text)) {
 			u.stdinShell = true
 		}
 	case name == "find":
@@ -906,7 +991,8 @@ func (u *unwrapper) command(c ShellCommand, depth int, sure bool) error {
 		// with find's own words after it.
 		for i, w := range rest {
 			if !w.Dynamic && (w.Text == "-exec" || w.Text == "-execdir" || w.Text == "-ok" || w.Text == "-okdir") && i+1 < len(rest) {
-				if err := u.command(ShellCommand{Words: rest[i+1:]}, depth+1, sure); err != nil {
+				// What find puts for {} stands for any text.
+				if err := u.command(ShellCommand{Words: replacedWords(rest[i+1:], "{}", false)}, depth+1, sure); err != nil {
 					return err
 				}
 			}
@@ -919,22 +1005,64 @@ func (u *unwrapper) command(c ShellCommand, depth int, sure bool) error {
 	return nil
 }
 
+// plainSlash says whether a word the shell works out holds a / that is
+// written on the line, outside what it works out: such a word is no flag
+// of a shell's, whatever its variables hold.
+func plainSlash(raw string) bool {
+	for _, re := range []*regexp.Regexp{substParens, substBraces, substTicks, substName} {
+		for {
+			next := re.ReplaceAllString(raw, "")
+			if next == raw {
+				break
+			}
+			raw = next
+		}
+	}
+	return strings.Contains(raw, "/")
+}
+
+var (
+	substParens = regexp.MustCompile(`\$\([^()]*\)`)
+	substBraces = regexp.MustCompile(`\$\{[^{}]*\}`)
+	substTicks  = regexp.MustCompile("`[^`]*`")
+	substName   = regexp.MustCompile(`\$[A-Za-z_][A-Za-z0-9_]*`)
+)
+
 // shell takes sh, bash and the like: -c's script; and where it reads its
 // script from standard input (no script named, -s, or a descriptor of its
 // own named as the file), the line's here documents. Which of its words is
-// the script is read from its flags; beside that, every plain word of its
-// own is read as a script it might be, and a word the shell works out
-// where the flags stand is refused.
+// the script is read from its flags, in each way a shell could read them
+// (bash takes its long flags with one dash before its first short one;
+// another shell reads the same word as a cluster); beside that, every
+// plain word of its own is read as a script it might be. A word the shell
+// works out where the flags stand is refused, but one that is one word in
+// double quotes with only plain words after it: that is read both as a
+// flag and as the script's file.
 func (u *unwrapper) shell(name string, c ShellCommand, depth int, sure bool) error {
+	long, err := u.shellRead(name, c, depth, sure, false)
+	if err != nil || !long {
+		return err
+	}
+	_, err = u.shellRead(name, c, depth, sure, true)
+	return err
+}
+
+// shellRead is one reading of a shell's words: clusters, with a word that
+// is a long flag of bash's behind one dash read as a cluster of short
+// ones; else as bash reads it, and long says there was such a word.
+func (u *unwrapper) shellRead(name string, c ShellCommand, depth int, sure, clusters bool) (long bool, err error) {
+	if u.work++; u.work > unwrapWork {
+		return false, errors.New("the line has more commands, and places one could begin, than are held: say it in fewer")
+	}
 	rest := c.Words[1:]
 	strict := u.named && sure
-	sawC, stdin, quiet, unsure := false, false, false, false
+	sawC, stdin, quiet, unsure, short, maybe := false, false, false, false, false, false
 	worked := func(w ShellWord) error {
 		unsure = true
 		if !strict {
 			return nil
 		}
-		return fmt.Errorf("%s has a word the shell works out (%s…) where its flags stand: which word it runs as its script cannot be told", name, w.Text)
+		return fmt.Errorf("%s has a word the shell works out (%s…) where its flags stand: which word it runs as its script cannot be told (in double quotes, with plain words after it, it can)", name, w.Text)
 	}
 	i := 0
 flags:
@@ -944,10 +1072,16 @@ flags:
 			if file := plainPath(w); file.Text != "" && file.Text[0] != '-' && file.Text[0] != '+' {
 				break // a file's name
 			}
-			if err := worked(w); err != nil {
-				return err
+			if !oneWord(w.raw) {
+				if err := worked(w); err != nil {
+					return long, err
+				}
+				continue
 			}
-			continue
+			if !plainSlash(w.raw) {
+				maybe = true
+			}
+			break
 		}
 		t := w.Text
 		if t == "--" || t == "-" {
@@ -958,29 +1092,35 @@ flags:
 			break
 		}
 		takes := 0
-		long := strings.TrimLeft(t, "-")
-		n, isLong := shellLong[long]
+		// A cluster of flags: c, the script is the next operand; s, the
+		// script is standard input; each o and O takes a word.
+		cluster := func() {
+			sawC = sawC || strings.ContainsRune(t[1:], 'c')
+			stdin = stdin || strings.ContainsRune(t[1:], 's')
+			takes = max(takes, strings.Count(t, "o")+strings.Count(t, "O"))
+		}
+		word := strings.TrimLeft(t, "-")
+		n, isLong := shellLong[word]
 		switch {
-		case t[0] == '-' && strings.HasPrefix(t, "--") && (long == "version" || long == "help") && name != "ash":
+		case strings.HasPrefix(t, "--") && (word == "version" || word == "help") && name != "ash":
 			// It says what it is and reads no script.
 			quiet = true
-		case t[0] == '-' && isLong:
-			takes = n
 		case strings.HasPrefix(t, "--"):
+			takes = n
+		case t[0] == '-' && isLong && !short && !clusters:
+			// bash's long flag; a cluster to another shell, which the
+			// other reading takes.
+			long = true
+			takes = n
 		default:
-			// A cluster of flags: c, the script is the next operand; s,
-			// the script is standard input; each o and O takes a word.
-			if t[0] == '-' {
-				sawC = sawC || strings.ContainsRune(t, 'c')
-				stdin = stdin || strings.ContainsRune(t, 's')
-			}
-			takes = strings.Count(t, "o") + strings.Count(t, "O")
+			short = true
+			cluster()
 		}
 		for ; takes > 0 && i+1 < len(rest); takes-- {
 			i++
 			if rest[i].Dynamic && !oneWord(rest[i].raw) {
 				if err := worked(rest[i]); err != nil {
-					return err
+					return long, err
 				}
 				continue flags
 			}
@@ -988,22 +1128,43 @@ flags:
 	}
 	// After the flags' end is said (-- or -), a word that may come out as
 	// none leaves the script to the word after it, or to standard input.
-	if i < len(rest) && i > 0 && rest[i].Dynamic && rest[i].Text == "" && !oneWord(rest[i].raw) && !sawC {
+	if i < len(rest) && i > 0 && !maybe && rest[i].Dynamic && rest[i].Text == "" && !oneWord(rest[i].raw) && !sawC {
 		if err := worked(rest[i]); err != nil {
-			return err
+			return long, err
 		}
 	}
 	script := -1
-	switch {
-	case sawC && i < len(rest):
+	if sawC && i < len(rest) {
 		script = i
 		if err := u.scriptWord(rest[i], name, depth, sure); err != nil {
-			return err
+			return long, err
 		}
-	case sawC || quiet:
-	case stdin || unsure || i >= len(rest):
-		u.stdinShell = true
-	case !rest[i].Dynamic && stdinFile.MatchString(rest[i].Text):
+	}
+	if maybe && !sawC {
+		// One word the shell works out: the script's file, or a flag (-c,
+		// -s, -e, one that takes a word). As a flag, the words after it
+		// are flags too and any of them could be the script, or standard
+		// input is: each is read as one.
+		unsure = true
+		for j, w := range rest[i+1:] {
+			if w.Dynamic {
+				if err := worked(w); err != nil {
+					return long, err
+				}
+				continue
+			}
+			if j == 0 {
+				script = i + 1
+			}
+			if err := u.scriptWord(w, name, depth, sure); err != nil {
+				return long, err
+			}
+		}
+	}
+	// Standard input is the script: said (-s), or no script named in a
+	// way the flags could be read, or a descriptor of its own named.
+	file := i < len(rest) && !rest[i].Dynamic && stdinFile.MatchString(path.Clean(rest[i].Text))
+	if !quiet && (stdin || unsure || i >= len(rest) || (!sawC && file)) {
 		u.stdinShell = true
 	}
 	for j, w := range rest {
@@ -1015,7 +1176,7 @@ flags:
 		}
 		_ = u.scriptWord(w, name, depth, false)
 	}
-	return nil
+	return long, nil
 }
 
 // wrapperPlaces bounds the words of a shell's own that are read as a
@@ -1030,19 +1191,44 @@ const wrapperPlaces = 32
 // commands, a word the shell works out anywhere among them is refused. A
 // word before the command that the shell works out and that may come out
 // as several words, or none, could carry the command itself: refused.
+// Where one word the shell works out could be read two ways (a word of
+// the program's own that is a flag instead; a flag's value glued on that
+// comes out empty, so that the flag takes the next word), the line is
+// read each way.
 func (u *unwrapper) wrapper(name string, c ShellCommand, depth int, sure bool) error {
+	if depth > shellMaxDepth {
+		return errors.New("nested too deep to parse")
+	}
+	if u.work++; u.work > unwrapWork {
+		return errors.New("the line has more commands, and places one could begin, than are held: say it in fewer")
+	}
 	rest := c.Words[1:]
 	spec := wrappers[name]
 	strict := u.named && sure
-	// uncertain: where the command begins is not known; soft: a word of
-	// the program's own is one the shell works out.
-	uncertain, soft, softAt := false, false, 0
+	// uncertain: where the command begins is not known; mismatch: a word
+	// of the program's own is none it goes on with.
+	uncertain, mismatch := false, false
 	several := func(w ShellWord) error {
 		uncertain = true
 		if !strict {
 			return nil
 		}
 		return fmt.Errorf("%s has a word the shell works out (%s…) before its command, which may come out as several words or as none: put it in double quotes if it is one word", name, w.Text)
+	}
+	// again reads the line without some of the program's words: another
+	// way the program could take them.
+	again := func(drop ...int) error {
+		words := append(make([]ShellWord, 0, len(c.Words)), c.Words[0])
+	next:
+		for j, w := range rest {
+			for _, d := range drop {
+				if j == d {
+					continue next
+				}
+			}
+			words = append(words, w)
+		}
+		return u.wrapper(name, ShellCommand{Words: words, input: c.input}, depth+1, sure)
 	}
 	flags, own, shellRuns := true, spec.own, spec.joined
 	replace := ""
@@ -1070,16 +1256,72 @@ scan:
 			i++
 		case flags && strings.HasPrefix(w.Text, "-") && (w.Dynamic || w.Text != "-"):
 			t := w.Text
-			if name == "env" && (strings.HasPrefix(t, "-S") || strings.HasPrefix(t, "--split-string")) {
-				return errors.New("env -S makes a command of a string")
+			if name == "env" {
+				// -S, in a cluster or shortened, makes a command of a string.
+				split := strings.HasPrefix(t, "--s")
+				for _, r := range strings.TrimPrefix(t, "-") {
+					if strings.HasPrefix(t, "--") {
+						break
+					}
+					if r == 'S' {
+						split = true
+					}
+					if strings.ContainsRune(spec.short, r) {
+						break
+					}
+				}
+				if split {
+					return errors.New("env -S makes a command of a string")
+				}
 			}
 			if name == "command" && !w.Dynamic && strings.ContainsAny(t, "vV") && !strings.HasPrefix(t, "--") {
 				// It names a command and runs none.
 				return nil
 			}
+			if name == "flock" {
+				// -cSTRING, --command=STRING: a shell is given the string.
+				script, has := "", false
+				if n, v, eq := strings.Cut(t, "="); strings.HasPrefix(t, "--") {
+					has = strings.HasPrefix(n, "--c") && (eq || w.Dynamic)
+					script = v
+				} else {
+					for j, r := range t[1:] {
+						if strings.ContainsRune(spec.short, r) {
+							has = r == 'c' && (j+2 < len(t) || w.Dynamic)
+							script = t[j+2:]
+							break
+						}
+					}
+				}
+				switch {
+				case has && w.Dynamic && strict:
+					return errors.New("flock is given the string a shell runs as a word the shell works out")
+				case has && !w.Dynamic:
+					if err := u.scriptWord(ShellWord{Text: script}, name, depth, sure); err != nil {
+						return err
+					}
+				}
+			}
 			known, takes := spec.flag(t, w.Dynamic)
 			if !known {
 				uncertain = true
+			}
+			if name == "xargs" && w.Dynamic && (strings.HasPrefix(t, "--") || strings.ContainsAny(t, "Ii")) {
+				// The text it replaces is not known.
+				uncertain = true
+			}
+			if known && w.Dynamic && !strings.HasPrefix(t, "--") && len(t) > 1 && strings.ContainsRune(spec.short, rune(t[len(t)-1])) && i+1 < len(rest) {
+				// The flag's value is glued on and worked out by the
+				// shell: where it comes out empty the flag takes the next
+				// word. Read that way too.
+				if name == "flock" && strings.HasSuffix(t, "c") {
+					if err := u.scriptWord(rest[i+1], name, depth, sure); err != nil {
+						return err
+					}
+				}
+				if err := again(i, i+1); err != nil {
+					return err
+				}
 			}
 			i++
 			var word *ShellWord
@@ -1146,21 +1388,47 @@ scan:
 					u.out = append(u.out, ShellCommand{Words: []ShellWord{{Text: "cd"}, *dir}})
 				}
 			}
+		case own > 0 && !w.Dynamic && spec.ownLike != nil && !spec.ownLike.MatchString(w.Text):
+			// Not a word the program goes on with (no duration, no
+			// priority): it runs nothing read this way. Held all the same
+			// as a place a command could begin, with every plain word
+			// after it.
+			mismatch = true
+			break scan
 		case own > 0:
-			// A word of the program's own: a duration, a lock's file.
+			// A word of the program's own: a duration, a lock's file. One
+			// the shell works out could be a flag instead, alone or taking
+			// the word after it: read those ways too.
+			if w.Dynamic {
+				if err := again(i); err != nil {
+					return err
+				}
+				// As a flag that takes the word after it: where the
+				// program has one, and that word is one it would take.
+				if next := i + 1; next < len(rest) && spec.takesWord() &&
+					(rest[next].Dynamic || spec.valueLike == nil || spec.valueLike.MatchString(rest[next].Text)) {
+					if name == "flock" {
+						// -c's word is a string a shell runs.
+						_ = u.scriptWord(rest[next], name, depth, false)
+					}
+					if err := again(i, next); err != nil {
+						return err
+					}
+				}
+			}
 			own--
 			flags = false
-			if w.Dynamic && !soft {
-				soft, softAt = true, i
-			}
 			i++
+			if own == 0 && i < len(rest) && !rest[i].Dynamic && rest[i].Text == "--" {
+				i++
+			}
 		default:
 			break scan
 		}
 	}
 	if uncertain && strict && name == "xargs" {
 		// Which text of the command it replaces is said by its flags.
-		return errors.New("xargs is given a flag that is not known here (say its flags whole), so what it puts into its command cannot be told")
+		return errors.New("xargs is given a flag that is not known here or that the shell works out (say its flags whole), so what it puts into its command cannot be told")
 	}
 	if uncertain && strict {
 		for _, w := range rest {
@@ -1169,18 +1437,9 @@ scan:
 			}
 		}
 	}
-	// A word of its own that the shell works out could be a flag instead,
-	// and the command then begin further on: with plain words after it
-	// those are held as places; with another the shell works out, refused.
-	if soft && strict {
-		for _, w := range rest[softAt+1:] {
-			if w.Dynamic {
-				return fmt.Errorf("%s is given a word of its own that the shell works out (%s…), and another (%s…) after it: where its command begins cannot be told", name, rest[softAt].Text, w.Text)
-			}
-		}
-	}
 	if i < len(rest) {
 		cmd := rest[i:]
+		sure := sure && !mismatch
 		switch {
 		case name == "flock" && !cmd[0].Dynamic && (cmd[0].Text == "-c" || cmd[0].Text == "--command"):
 			// flock FILE -c 'COMMAND': a shell is given the string.
@@ -1198,14 +1457,14 @@ scan:
 			}
 		default:
 			if name == "xargs" {
-				cmd = xargsWords(cmd, replace)
+				cmd = replacedWords(cmd, replace, true)
 			}
 			if err := u.command(ShellCommand{Words: cmd, input: c.input}, depth+1, sure); err != nil {
 				return err
 			}
 		}
 	}
-	if uncertain || soft {
+	if uncertain || mismatch {
 		for j := range rest {
 			w := rest[j]
 			if j == i || w.Dynamic || strings.HasPrefix(w.Text, "-") || !commandLike.MatchString(w.Text) {
@@ -1213,7 +1472,7 @@ scan:
 			}
 			words := rest[j:]
 			if name == "xargs" {
-				words = xargsWords(words, replace)
+				words = replacedWords(words, replace, true)
 			}
 			if err := u.command(ShellCommand{Words: words, input: c.input}, depth+1, false); err != nil {
 				return err
@@ -1223,11 +1482,12 @@ scan:
 	return nil
 }
 
-// xargsWords are the words of the command xargs runs, as it runs it: a
-// word that holds the text it replaces is one the shell, so to say, works
-// out (what xargs reads stands in it, for any word); with nothing
-// replaced, what it reads is added as words at the end.
-func xargsWords(cmd []ShellWord, replace string) []ShellWord {
+// replacedWords are the words of the command xargs or find -exec runs, as
+// it runs it: a word that holds the text it replaces is one the shell, so
+// to say, works out (what the program puts there stands in it, for any
+// word); with tail, what xargs reads is added as words at the end where
+// nothing is replaced.
+func replacedWords(cmd []ShellWord, replace string, tail bool) []ShellWord {
 	out := make([]ShellWord, 0, len(cmd)+1)
 	quote := strings.NewReplacer(`\`, `\\`, `$`, `\$`, "`", "\\`", `"`, `\"`)
 	for _, w := range cmd {
@@ -1242,7 +1502,7 @@ func xargsWords(cmd []ShellWord, replace string) []ShellWord {
 		}
 		out = append(out, w)
 	}
-	if replace == "" {
+	if replace == "" && tail {
 		// As many words as xargs reads, or none.
 		out = append(out, ShellWord{Dynamic: true, raw: "$@"})
 	}
@@ -1339,7 +1599,7 @@ func wildMeet(a, b []rune) bool {
 
 // The beginning of a word that is the home or the working directory as a
 // variable, or a user's home: $HOME, "$HOME, ${PWD}, ~name.
-var homeVar = regexp.MustCompile(`^(?:(")?\$(?:(HOME|PWD)\b|\{(HOME|PWD)\})|~([A-Za-z_][A-Za-z0-9_.-]*))`)
+var homeVar = regexp.MustCompile(`^(?:(")?\$(?:(HOME|PWD)\b|\{(HOME|PWD)\})|~([A-Za-z_][A-Za-z0-9_.-]*)|~(\+))`)
 
 // plainPath is a word as a path where the shell works out only the home
 // or the working directory at its beginning ($HOME/x, "$HOME"/x,
@@ -1356,7 +1616,7 @@ func plainPath(w ShellWord) ShellWord {
 	}
 	base := "~"
 	switch {
-	case m[2] == "PWD" || m[3] == "PWD":
+	case m[2] == "PWD" || m[3] == "PWD" || m[5] != "":
 		base = "."
 	case m[4] != "":
 		u, err := user.Lookup(m[4])

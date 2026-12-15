@@ -687,31 +687,68 @@ exec` in bypass against the stand-in):
    the command that may come out as several words or as none (`timeout
    $OPTS 60 ...`, `xargs -P $(nproc) ...`) could carry the command
    itself and is refused: in double quotes it is one word and passes.
-   A wrapper's own word (a duration, a lock's file) given as one quoted
-   variable could be a flag instead: the plain words after it are held
-   as places, and with another word the shell works out after it the
-   line is refused. A shell's script is found by its flags, a word the shell works out
-   where they stand is refused, and every other plain word of the
-   shell's is read as a script it might be. What `xargs` reads stands
-   for any word where it is put into the command, and for words added at
-   its end. It is bash's reading: Codex lets the model name `sh` or
-   `zsh` for a call, and runs a login shell, whose profile is the
-   home's. Not held, as on the first harness: a script in a file, down
-   a pipe or in a process substitution (`. <(...)`, `bash < <(...)`),
-   text a pipe gives `xargs` to put into a script, what a program runs
-   itself, and a command the rule's own words do not match (`git -C DIR
-   push` under `Bash(git push *)`). Two independent reviews each ran
-   several hundred thousand lines made by rule through the hook and
-   through bash with a `git` that records a push. What the first found
+   Where one quoted word the shell works out could be taken two ways by
+   the wrapper, the line is read each way: a wrapper's own word (a
+   duration, a lock's file) also as a flag of the table's, alone, or
+   taking the word after it where that word is one such a flag would
+   take (a signal, a number); a short flag with its value glued on
+   (`"-s$SIG"`) also with that value empty, the flag taking the next
+   word. An own word written plainly that the program does not go on
+   with (`timeout git push`: no duration) is held as a place the command
+   could begin, with the plain words after it, and one `--` after the
+   own words is passed over. `env -S` is refused however it is spelt,
+   and so is the string `flock` gives a shell where the shell works it
+   out. A shell's script is found by its flags as bash reads them (a
+   long flag behind one dash only before the first short one) and,
+   where the line has such a word, again as a shell that reads it as a
+   cluster; `c` and `s` count behind a `+` too. A word the shell works
+   out where the flags stand is refused, but for one word in double
+   quotes with only plain words after it (`bash "$script"`), which is
+   read both as a flag and as the script's file: standard input is then
+   taken for a script, and each word after it as well. With a word the
+   shell works out after it (`bash "$script" "$arg"`) the line is
+   refused, as `bash -c "$cmd"` is: were the first `-c`, the second
+   would be the script. Every other plain word of the shell's is read
+   as a script it might be. For `sh`, `dash` and `ash`, and for a
+   string a wrapper hands to a shell, the script is read as bash reads
+   it and as a shell that knows no `[[ ]]` and no `(( ))` reads it
+   (`/bin/sh` is dash in the image), and the commands of both readings
+   are held. What `xargs` reads, and what `find -exec` puts for `{}`,
+   stands for any word where it is put into the command, and for
+   `xargs` for words added at its end; a replaced text the shell works
+   out is refused. A here document whose body would begin inside a
+   substitution or a group that runs over the line's end is refused.
+   `let` given a quoted substitution is refused, and the word of
+   `mapfile -C` is read as a script. For the call's own shell it is
+   bash's reading: Codex lets the model name `sh` or `zsh` for a call,
+   and runs a login shell, whose profile is the home's. Not held, as on
+   the first harness: a script in a file, down a pipe or in a process
+   substitution (`. <(...)`, `bash < <(...)`), text a pipe gives
+   `xargs` to put into a script, what a program runs itself, a shell
+   under a name the table does not have (`/proc/self/exe -c`, a copy of
+   bash), a string a builtin evaluates other than those named (an
+   array's index in `read`, `printf -v` or `declare`), where dash reads
+   a line otherwise than bash beyond the two forms above, and a command
+   the rule's own words do not match (`git -C DIR push` under `Bash(git
+   push *)`). Three independent reviews each ran several hundred
+   thousand lines made by rule through the hook and through bash with a
+   `git` that records a push. What the first found
    (a cluster of a shell's flags before `-c`, a wrapper's long flags, a
    carriage return, the old `$[ ]`, a shell fed by a here document,
    text after an array's bracket) and the second (a `#` inside a
    `[[ ]]` test's pattern hiding the lines after it, a word the shell
    works out among a shell's or a wrapper's flags, the places of a
    wrapper, a line carried on after a `$`, arithmetic whose brackets
-   bash does not pair) is in the tables now. A `[[ ]]` test is read by
-   a reader of its own, and a `#` where a word begins inside one is
-   refused.
+   bash does not pair) is in the tables now, and so is what the third
+   found, four of them opened by the fixes to the second (`=~` inside a
+   `[[ ]]` test where it is no operator, bash's long flags after a
+   short one, a glued flag's value that comes out empty, `--` after a
+   wrapper's own word) and the rest older (a here document pending
+   across a substitution, `env -S` in a cluster, find's `{}`, a path
+   after `=` that begins with `$HOME`, an MCP listing's key in another
+   case). A `[[ ]]` test is read by a reader of its own: `=~` is its
+   operator only as the second word after a plain first, and a `#`
+   where a word begins inside one is refused.
 4. *It fails closed where Codex lets it.* Codex's default is to let a
    call through when a hook fails; with `onFailure: block` on the hook
    (the image's hooks file) a hook that ends badly, is killed or runs
@@ -766,12 +803,16 @@ narrows the limit above for those rules and is not relied on.
 
 **What is not held, and what it costs.** A rule on files is held on
 paths as they are written (from the call's directory and each a `cd` of
-the line names, with `~`, `~name`, `$HOME` and `$PWD` at a path's
-beginning however quoted, links followed in the path and in the rule, a
+the line names, with `~`, `~name`, `~+`, `$HOME` and `$PWD` at a path's
+beginning however quoted, also after the `=` of `of=PATH` or
+`--file=PATH`, links followed in the path and in the rule, a
 directory a rule names the files of; a line with more directories than
-are held is refused): not a path that begins with anything else the
-shell works out (another variable, a pattern), not a directory above,
-not what a program other than the common ones reads. A hooks file that does not read is a warning to Codex, and
+are held is refused; Codex's patch program named on a line of the
+shell, `apply_patch`, is held to the rules on writing by the files its
+patch names, and refused where they cannot be told): not a path that
+begins with anything else the shell works out (another variable, a
+pattern, the home said otherwise: `${HOME:-/x}`, `${HOME%/}`), not a
+directory above, not what a program other than the common ones reads. A hooks file that does not read is a warning to Codex, and
 the session then runs with no hook: the file is the image's, root's,
 and `scripts/test.sh` reads it. A shell call that names additional
 permissions with a path that is not whole is not shown to any hook; in

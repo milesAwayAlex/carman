@@ -77,13 +77,20 @@ const (
 // assignment, a redirection's target, a here document). An error means the
 // line cannot be read here, which is not to say bash could not.
 func ParseShell(line string) ([]ShellCommand, error) {
+	return parseShell(line, false)
+}
+
+// parseShell is ParseShell; posix: as a shell that is not bash reads the
+// line where the two differ in what runs ([[ a command's name, (( two
+// brackets).
+func parseShell(line string, posix bool) ([]ShellCommand, error) {
 	if len(line) > shellMaxLine {
 		return nil, errors.New("the line is too long to parse")
 	}
 	if strings.ContainsRune(line, 0) {
 		return nil, errors.New("a NUL in the line")
 	}
-	p := &shellParser{}
+	p := &shellParser{posix: posix}
 	if err := p.parse(line, 0); err != nil {
 		return nil, err
 	}
@@ -110,12 +117,16 @@ type shellHeredoc struct {
 	strip  bool // <<-
 	quoted bool
 	into   *shellInput // the command's, where the body is kept
+	depth  int         // how deep in brackets it was asked for
 }
 
 type shellParser struct {
 	src   []rune
 	pos   int
 	depth int
+	// posix: read as a shell that is not bash reads it (dash, as /bin/sh
+	// is here): [[ is a command's name and (( two brackets.
+	posix bool
 	cmds  []ShellCommand
 	// peeked is a token read and not yet taken.
 	peeked *shellTok
@@ -125,7 +136,7 @@ type shellParser struct {
 
 // parse reads a whole script, its commands added to the parser's.
 func (p *shellParser) parse(src string, depth int) error {
-	sub := &shellParser{src: []rune(src), depth: depth}
+	sub := &shellParser{src: []rune(src), depth: depth, posix: p.posix}
 	if depth > shellMaxDepth {
 		return errors.New("nested too deep to parse")
 	}
@@ -707,6 +718,11 @@ func (p *shellParser) heredocBodies() error {
 	docs := p.heredocs
 	p.heredocs = nil
 	for _, d := range docs {
+		if d.depth != p.depth {
+			// bash reads these lines as the substitution's own commands,
+			// and the body after it closes.
+			return errors.New("a here document whose body would begin inside a substitution or a group begun after it is not parsed")
+		}
 		var body strings.Builder
 		for {
 			if p.eof() {
@@ -744,7 +760,7 @@ func (p *shellParser) heredocBodies() error {
 		if d.quoted {
 			continue
 		}
-		sub := &shellParser{src: []rune(body.String()), depth: p.depth + 1}
+		sub := &shellParser{src: []rune(body.String()), depth: p.depth + 1, posix: p.posix}
 		if sub.depth > shellMaxDepth {
 			return errors.New("nested too deep to parse")
 		}
@@ -822,7 +838,7 @@ func (p *shellParser) list(ctx int) error {
 // command reads one command where a command may begin.
 func (p *shellParser) command() error {
 	// (( arithmetic )) as a command.
-	if p.peeked != nil && p.peeked.kind == tokOp && p.peeked.op == "(" && p.at("(") {
+	if !p.posix && p.peeked != nil && p.peeked.kind == tokOp && p.peeked.op == "(" && p.at("(") {
 		p.peeked = nil
 		p.pos++
 		return p.arith()
@@ -868,7 +884,9 @@ func (p *shellParser) command() error {
 			}
 			return p.functionBrackets()
 		case "[[":
-			return p.cond()
+			if !p.posix {
+				return p.cond()
+			}
 		case "coproc":
 			return errors.New("coproc is not parsed")
 		}
@@ -898,6 +916,10 @@ func (p *shellParser) cond() error {
 	var skip strings.Builder
 	// regex: in the word after =~; depth its open brackets; first: at its beginning.
 	regex, depth, first := false, 0, false
+	// words: the words of the expression so far, since its beginning or
+	// the last && || ( ; unary: its first is an operator on one word (-n).
+	// =~ is the operator only as the second word after a plain first.
+	words, unary := 0, false
 	for {
 		if p.eof() {
 			return errors.New("[[ is not closed")
@@ -909,10 +931,22 @@ func (p *shellParser) cond() error {
 			regex = false
 		}
 		if regex && first && c != ' ' && c != '\t' {
-			if c == '#' || c == '\n' {
+			if c == '#' || c == '\n' || (p.at("]]") && after(2)) {
 				return errors.New("a [[ ]] whose =~ has no plain word after it is not parsed")
 			}
 			first = false
+		}
+		operator := !regex && before && p.at("=~") && after(2) && words == 1 && !unary
+		if !regex && !operator {
+			switch {
+			case c == '(' || c == '&' || c == '|':
+				words = 0
+			case before && !isShellMeta(c) && !(c == '!' && after(1)) && !(p.at("]]") && after(2)):
+				words++
+				if words == 1 {
+					unary = c == '-' && p.pos+1 < len(p.src) && isNameStart(p.src[p.pos+1]) && after(2)
+				}
+			}
 		}
 		switch {
 		case regex && c == '(':
@@ -924,8 +958,9 @@ func (p *shellParser) cond() error {
 		case !regex && before && p.at("]]") && after(2):
 			p.pos += 2
 			return nil
-		case !regex && before && p.at("=~") && after(2):
+		case operator:
 			regex, depth, first = true, 0, true
+			words = 0
 			p.pos += 2
 		case !regex && c == '#' && before:
 			return errors.New("a # where a word begins inside [[ ]] is not parsed: quote it, or put the comment outside")
@@ -1107,7 +1142,7 @@ func (p *shellParser) simple(t shellTok) error {
 				if cmd.input == nil {
 					cmd.input = &shellInput{}
 				}
-				p.heredocs = append(p.heredocs, shellHeredoc{delim: target.word.Text, strip: t.op == "<<-", quoted: !target.plain, into: cmd.input})
+				p.heredocs = append(p.heredocs, shellHeredoc{delim: target.word.Text, strip: t.op == "<<-", quoted: !target.plain, into: cmd.input, depth: p.depth})
 			case "<<<":
 				if cmd.input == nil {
 					cmd.input = &shellInput{}
