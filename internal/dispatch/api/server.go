@@ -801,7 +801,7 @@ func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (
 	most := map[string]int64{}
 	for _, rec := range used {
 		var u meter.Record
-		if json.Unmarshal(rec.Data, &u) != nil || now.Sub(u.To) > 70*time.Minute {
+		if json.Unmarshal(rec.Data, &u) != nil || now.Sub(u.To) > 70*time.Minute || u.Provider != "" {
 			continue
 		}
 		cached := u.Tokens["cache_read_input_tokens"] + u.Tokens["cache_creation_input_tokens"]

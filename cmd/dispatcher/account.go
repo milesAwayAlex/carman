@@ -50,6 +50,7 @@ func accountCmd(ctx context.Context, c *api.Client, pos []string, flags map[stri
 		if err != nil {
 			return err
 		}
+		readings = firstProviderAPI(readings)
 		for _, l := range replayLines(readings) {
 			fmt.Println(l)
 		}

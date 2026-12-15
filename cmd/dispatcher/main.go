@@ -1086,6 +1086,7 @@ func serve(ctx context.Context) error {
 		if err != nil {
 			return nil, err
 		}
+		rs = firstProvider(rs)
 		changed, err := d.Last(ctx, TypeModelAccount, 1)
 		if err != nil {
 			return nil, err
@@ -1138,7 +1139,8 @@ func serve(ctx context.Context) error {
 			return err
 		}
 		go watchPlan(work, func(ctx context.Context) ([]dispatch.Record, error) {
-			return d.Last(ctx, TypeUsageObserved, planReadings)
+			rs, err := d.Last(ctx, TypeUsageObserved, planReadings)
+			return firstProvider(rs), err
 		},
 			func(ctx context.Context) ([]dispatch.Record, error) { return d.Last(ctx, TypeModelAccount, 200) },
 			d.Emit, cfg, time.Now, time.Minute, logger)
@@ -1277,6 +1279,7 @@ func serve(ctx context.Context) error {
 		if err != nil {
 			return meter.Logged{}, err
 		}
+		rs = firstProvider(rs)
 		changes, err := d.Last(ctx, TypeModelAccount, 200)
 		if err != nil {
 			return meter.Logged{}, err

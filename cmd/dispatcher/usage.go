@@ -623,6 +623,7 @@ func standing(ctx context.Context, c *api.Client) error {
 	if err := c.Do(ctx, http.MethodGet, "/v1/events", url.Values{"type": {TypeUsageObserved}, "last": {strconv.Itoa(readingsKept)}}, nil, &last); err != nil {
 		return err
 	}
+	last = firstProviderAPI(last)
 	now := time.Now()
 	rs := make([]dispatch.Record, len(last))
 	for i, r := range last {

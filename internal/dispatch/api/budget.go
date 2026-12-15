@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/meter"
 )
 
@@ -109,6 +110,7 @@ func (s *Server) usageLatest(_ http.ResponseWriter, r *http.Request, _ Role) (an
 	if err != nil {
 		return nil, err
 	}
+	rs = slices.DeleteFunc(rs, func(r dispatch.Record) bool { return meter.OfProvider(r.Data) != "" })
 	changed, err := s.Store.Last(r.Context(), "model.account", 1)
 	if err != nil {
 		return nil, err

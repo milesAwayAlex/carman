@@ -102,3 +102,44 @@ func ParsePrices(s string) (map[string]Price, error) {
 	}
 	return out, nil
 }
+
+// PriceOfProvider is a model's price where its provider is named (ADR
+// 0148, decision 3): the first provider's (none) as PriceOf; another's,
+// its own price in the installation's table (dispatcher.limits.prices),
+// else the dearest that table gives a model of no family of the first
+// provider, else the dearest price known: a model nobody priced is never
+// counted as cheap. The table built in here prices none of the second
+// provider's models: their list prices are the installation's to say.
+func PriceOfProvider(provider, model string, own map[string]Price) Price {
+	if provider == "" {
+		return PriceOf(model, own)
+	}
+	if p, ok := own[model]; ok {
+		return p
+	}
+	dearest, found := Price{}, false
+	for m, p := range own {
+		if _, first := Prices[m]; first || Family(m) != "" {
+			continue
+		}
+		if !found || p.Input+p.Output > dearest.Input+dearest.Output {
+			dearest, found = p, true
+		}
+	}
+	if found {
+		return dearest
+	}
+	return Families["fable"]
+}
+
+// DollarsOf is Dollars for a model of the provider named. The second
+// provider's use is recorded in the first's names (input not cached,
+// cached input as cache_read_input_tokens, output), with no cache write.
+func DollarsOf(provider, model string, tokens map[string]int64, own map[string]Price) float64 {
+	if provider == "" {
+		return Dollars(model, tokens, own)
+	}
+	p := PriceOfProvider(provider, model, own)
+	sum := float64(tokens["input_tokens"])*p.Input + float64(tokens["output_tokens"])*p.Output + float64(tokens["cache_read_input_tokens"])*p.Read
+	return sum / 1e6
+}

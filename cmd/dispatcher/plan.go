@@ -893,6 +893,7 @@ func planCmd(ctx context.Context, c *api.Client, flags map[string][]string) erro
 	if err != nil {
 		return err
 	}
+	rs = firstProvider(rs)
 	changes, err := get(TypeModelAccount, 200)
 	if err != nil {
 		return err

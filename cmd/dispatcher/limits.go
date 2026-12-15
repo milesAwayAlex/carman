@@ -281,6 +281,7 @@ func loadLimits(last func(context.Context, string, int) ([]dispatch.Record, erro
 				return l, err
 			}
 		}
+		l.readings, l.usage = firstProvider(l.readings), firstProvider(l.usage)
 		return l, nil
 	}
 }
@@ -326,6 +327,7 @@ func limitsCmd(ctx context.Context, c *api.Client, flags map[string][]string) er
 			return err
 		}
 	}
+	l.readings, l.usage = firstProvider(l.readings), firstProvider(l.usage)
 	rates, resets, p := limitsOf(l, time.Now(), cfg)
 	if _, ok := flags["json"]; ok {
 		b, _ := json.MarshalIndent(struct {
