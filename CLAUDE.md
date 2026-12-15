@@ -717,6 +717,16 @@ Built so far:
   `TRIAL_CODEX_SIGNIN` keeps the real host and the renewal
   (`scripts/check-trial-proxy.sh` and `scripts/check-proxy-reach.sh`
   with `HARNESS=codex` and `TRIAL_AGENT_BASE`).
+  A task's session on Codex (slice B3a): the supervisor runs each turn as
+  `codex exec [resume ID]` (the seam's headless turn, shared with B4), in bypass where decision 9 lets
+  it, with `CODEX_HOME` on the session's volume; the id Codex chose is kept
+  on the session's record as Codex names it (`conversation`), found again
+  from the conversation file by a pod that ended before keeping it, and
+  resumed by every later pod; a failed turn says by Codex's code whether
+  the plan's limit refused it (held until its reset) or it was cut; until
+  B3b the list still refuses such a session, and a trial's release tries it
+  with `harness.trying` (`scripts/check-session-runner.sh CONTEXT` with
+  `HARNESS=codex`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again

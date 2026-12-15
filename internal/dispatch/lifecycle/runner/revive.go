@@ -143,6 +143,17 @@ func (r *Runner) stopCause(ctx context.Context, sessionID string) kube.JobEnding
 // the task to the owner.
 const Retries = 3
 
+// LimitUnsaid is how long a turn refused for the plan's usage limit by its
+// harness's code (Codex's usage_limit_exceeded, ADR 0148, decision 8), with
+// no reset the standing or its words said, waits before each wake: the
+// refusal holds for longer than the retries' minutes.
+const LimitUnsaid = time.Hour
+
+// LimitHeldAtMost is the longest a wake is held for a reset a pod said
+// (Codex's), past a weekly window: then it is woken, and escalated as any
+// failed turn, so that a wrong word parks no session unseen.
+const LimitHeldAtMost = 8 * 24 * time.Hour
+
 // RetryWait is how long after a failure (or the last retry) the retry
 // after n others comes: 2, 8 and 32 minutes; the task is escalated 32
 // minutes after the last.
@@ -283,9 +294,21 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 		return true, err
 	}
 	// A turn stopped at the plan's usage limit is woken once the limit has
-	// reset, if its words say when (ADR 0067), and not before.
+	// reset, if its words say when (ADR 0067), or its harness's code and
+	// the standing it read (Codex: ADR 0148, decision 8), and not before.
 	if started {
-		if reset, limited := message.LimitReset(s.TurnError, s.TurnFailed); limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
+		reset, limited := s.TurnResets, s.TurnLimited
+		if !limited {
+			reset, limited = message.LimitReset(s.TurnError, s.TurnFailed)
+		} else if reset.IsZero() {
+			// Refused for the limit by its code, with no reset said: an
+			// hour after it each time, not the retries' minutes.
+			reset = s.TurnFailed.Add(LimitUnsaid)
+		} else if most := s.TurnFailed.Add(LimitHeldAtMost); reset.After(most) {
+			// A reset said further off than any window is held no longer.
+			reset = most
+		}
+		if limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
 			return false, nil
 		}
 	}

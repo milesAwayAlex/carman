@@ -26,6 +26,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 )
 
 // Config is what a session's pod is given (the runner's Job).
@@ -108,6 +109,16 @@ type Turn struct {
 	Name string
 	// Started is told the harness's process id once it runs.
 	Started func(pid int)
+	// Harness is the kind of harness the session is on (ADR 0148): the
+	// first harness where empty.
+	Harness harness.Kind
+	// Of a session on Codex (decision 8): Conversation is the id of the
+	// conversation the turn resumes, empty for its first; Learned is told
+	// the id Codex names, as soon as it does; Mode is the permission mode
+	// the turn runs in (harness.SessionMode).
+	Conversation string
+	Learned      func(id string)
+	Mode         string
 }
 
 // RoutineHarness runs a scheduled routine as the first turn of its task's
@@ -124,6 +135,13 @@ type TurnResult struct {
 	Failed bool
 	// Denials are the tools its permission mode refused, by name.
 	Denials []string
+	// Of a turn that failed, where the harness said how by a code (Codex;
+	// ADR 0148, decision 8): Cut, an error of the model's API; Limited,
+	// refused for the plan's usage limit, which resets at Resets (zero
+	// where not said).
+	Cut     bool
+	Limited bool
+	Resets  time.Time
 }
 
 // Supervisor runs a session's pod.
@@ -186,6 +204,38 @@ type Supervisor struct {
 	// attach is a person's terminal at the session (ADR
 	// 0104), under mu.
 	attach attachState
+
+	// conversation is the id its harness chose for its conversation, as
+	// kept or learned (Codex: ADR 0148, decision 8), under mu; mode the
+	// permission mode a turn on Codex runs in.
+	conversation string
+	mode         string
+}
+
+// kind is the harness the session is on: its profile's, as the dispatcher
+// replied at the pod's start, else as the Job carried it.
+func (s *Supervisor) kind() harness.Kind {
+	name := s.reply.Profile.HarnessName
+	if name == "" {
+		name = s.Profile.HarnessName
+	}
+	if name == string(harness.Codex) {
+		return harness.Codex
+	}
+	return harness.Claude
+}
+
+// begun says whether the session's conversation has begun, and a turn
+// resumes it: on Codex, whether the session's record (or this pod) knows
+// the id Codex chose; on the first harness, whether its file is there
+// (the session's own id is its conversation's).
+func (s *Supervisor) begun() bool {
+	if s.kind() == harness.Codex {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.conversation != ""
+	}
+	return s.Transcript() != ""
 }
 
 // endedWhy is why the dispatcher said the session ended, or "".
@@ -355,6 +405,30 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.end(ctx, "the session has ended: "+reply.Ended)
 		return nil
 	}
+	if s.kind() == harness.Codex {
+		// A session on Codex (ADR 0148, decision 8): the mode its turns run
+		// in, from its entry's (decision 9), and its conversation's id, as
+		// kept, or found again where a pod before ended before keeping it.
+		mode, err := harness.SessionMode(harness.Codex, reply.Profile.TierAsked, harness.PodFromEnv(os.Getenv))
+		if err != nil {
+			s.report(ctx, runner.Report{Kind: runner.KindFailed, Reason: err.Error()})
+			s.end(ctx, "no turn on Codex in this pod: "+err.Error())
+			return err
+		}
+		s.mode = mode
+		s.mu.Lock()
+		s.conversation = reply.HarnessConversation
+		s.mu.Unlock()
+		if reply.HarnessConversation == "" {
+			s.recoverConversation(ctx)
+		}
+		if s.Lifecycle == runner.Compact {
+			// Codex has no headless compaction here yet (B3b): it compacts
+			// by itself, and the hand-over at the second compaction stands.
+			s.end(ctx, "nothing to compact: a session on Codex compacts by itself (no headless way here yet, ADR 0148, slice B3b)")
+			return nil
+		}
+	}
 	if s.Lifecycle == runner.Compact && reply.Skip != "" {
 		s.end(ctx, "nothing to compact: "+reply.Skip)
 		return nil
@@ -388,7 +462,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if s.Message != "" {
 		ids = []string{s.Message}
 	}
-	first := s.Transcript() == ""
+	first := !s.begun()
 	if s.Lifecycle == runner.Attach {
 		// Woken for a person: no turn runs for it (what waits for the
 		// session is a turn as in any pod, which he is let in after), not
@@ -466,7 +540,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return nil
 		}
 		_ = s.D.Present(ctx, message.Idle)
-		if _, err := s.turn(ctx, s.prompt(false, late), answerable(late, s.Session)); err != nil {
+		if _, err := s.turn(ctx, s.prompt(!s.begun(), late), answerable(late, s.Session)); err != nil {
 			if why := s.endedWhy(); why != "" {
 				s.end(ctx, "the session has ended: "+why)
 				return nil
@@ -561,7 +635,7 @@ func (s *Supervisor) idle(ctx context.Context) error {
 			continue
 		}
 		held = false
-		if _, err := s.turn(ctx, s.prompt(false, msgs), answerable(msgs, s.Session)); err != nil {
+		if _, err := s.turn(ctx, s.prompt(!s.begun(), msgs), answerable(msgs, s.Session)); err != nil {
 			return err
 		}
 		deadline = s.now().Add(s.grace())
@@ -617,7 +691,7 @@ func answerable(t message.Taken, session string) []string {
 // turn runs one turn of the harness and answers what it was given.
 func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (TurnResult, error) {
 	s.gate.reset()
-	resume := s.Transcript() != ""
+	resume := s.begun()
 	told, waited := s.resumedTold, s.waitedTold
 	s.resumedTold, s.waitedTold = false, false
 	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume, Resumed: told, Waited: waited})
@@ -625,6 +699,12 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
+	if k := s.kind(); k == harness.Codex {
+		s.mu.Lock()
+		t.Harness, t.Conversation, t.Mode = k, s.conversation, s.mode
+		s.mu.Unlock()
+		t.Learned = func(id string) { s.learnConversation(ctx, id, "named by Codex in its stream") }
+	}
 	leftOut := s.leftOutTold
 	s.leftOutTold = false
 	s.turnRuns(true)
@@ -670,6 +750,7 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 		idle.Failed, idle.Reason = true, "its pod was ended during the turn"
 	case going && failed:
 		idle.Failed, idle.Reason = true, body
+		idle.Cut, idle.Limited, idle.Resets = res.Cut, res.Limited, res.Resets
 	}
 	s.report(actx, idle)
 	if err != nil {
@@ -688,6 +769,12 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	rh, ok := s.Harness.(RoutineHarness)
 	if !ok {
 		return fmt.Errorf("this pod's harness runs no routine")
+	}
+	if s.kind() == harness.Codex {
+		// A routine's run goes through cmem routine, on Codex from B4.
+		if err := harness.Refused(harness.Codex, harness.Job); err != nil {
+			return err
+		}
 	}
 	s.gate.reset()
 	// A session that takes the task over goes on from the hand-over

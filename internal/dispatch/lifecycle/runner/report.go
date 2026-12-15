@@ -28,6 +28,9 @@ const (
 	KindRefused    = "gate.refused" // the stop was blocked: something still ran
 	KindEnded      = "gate.ended"   // at the second refusal, what ran was ended
 	KindFailed     = "failed"       // the supervisor could not go on
+	// KindConversation: the harness chose its conversation's id, which is
+	// kept (Codex: ADR 0148, decision 8).
+	KindConversation = "conversation"
 	// KindTaken asks, from a wake's pod that waits for the session's
 	// volume, whether another pod has taken the session since the wake
 	// was asked; recorded only when it has (lifecycle.session.wake.taken).
@@ -59,6 +62,15 @@ type Report struct {
 	// Of idle: the turn that ended failed (an error of the harness or the
 	// model's API).
 	Failed bool `json:"failed,omitempty"`
+	// Of idle after a turn that failed, where the harness said how by a
+	// code (Codex; ADR 0148, decision 8): Cut, it ended on an error of the
+	// model's API; Limited, it was refused for the plan's usage limit,
+	// which resets at Resets (zero where not said).
+	Cut     bool      `json:"cut,omitempty"`
+	Limited bool      `json:"limited,omitempty"`
+	Resets  time.Time `json:"resets,omitzero"`
+	// Of conversation: the id the harness chose for the conversation.
+	Conversation string `json:"conversation,omitempty"`
 	// Of pod, for a wake to compact: the try it was started for.
 	Key string `json:"key,omitempty"`
 	// Of turn: the messages it was given, and whether the conversation was
@@ -121,6 +133,10 @@ type PodReply struct {
 	// taken since this pod's wake was asked: the wake is not needed (that
 	// pod takes its message), and this pod ends well, with this note.
 	Taken string `json:"taken,omitempty"`
+	// HarnessConversation is the id its harness chose for its
+	// conversation, as kept (Session.Conversation; Codex: ADR 0148,
+	// decision 8): a turn resumes it where it is given.
+	HarnessConversation string `json:"harness_conversation,omitempty"`
 }
 
 // MaxCmd is how much of a command line goes on record, in its events and
@@ -211,6 +227,15 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		}
 		if rep.Failed {
 			detail["failed"], detail["reason"] = true, clip(rep.Reason, 300)
+			if rep.Cut {
+				detail["cut"] = true
+			}
+			if rep.Limited {
+				detail["limited"] = true
+				if !rep.Resets.IsZero() {
+					detail["resets"] = rep.Resets.UTC()
+				}
+			}
 		}
 		if n := len(rep.Denials); n > 0 {
 			// At most twenty, each name clipped, and how many there were.
@@ -234,9 +259,11 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 				// follow-up ends failed when its pod goes.
 				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip(rep.Reason, 300)) {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, clip(rep.Reason, 300), pod
+					x.TurnLimited, x.TurnResets = rep.Limited, rep.Resets
 				}
 			} else {
 				x.TurnFailed, x.TurnError, x.Retries, x.TurnPod = time.Time{}, "", 0, ""
+				x.TurnLimited, x.TurnResets = false, time.Time{}
 			}
 			return nil
 		}
@@ -301,6 +328,27 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			what[i] = ClipCmd(w)
 		}
 		detail["what"] = what
+	case KindConversation:
+		id := strings.TrimSpace(rep.Conversation)
+		if id == "" || len(id) > 200 || strings.ContainsAny(id, "/\\ \t\n") {
+			return nil, fmt.Errorf("%w: a conversation's id is a word of at most 200 characters; got %q", dispatch.ErrInvalid, clip(id, 80))
+		}
+		if s.Conversation == id {
+			// Said again (a report tried again, a pod that found it
+			// again): already kept, nothing recorded.
+			return map[string]string{"session": s.ID, "kind": rep.Kind}, nil
+		}
+		if s.Conversation != "" {
+			return nil, fmt.Errorf("%w: session %s's conversation is %s; a session has one conversation (a hand-over makes another session)", dispatch.ErrInvalid, s.ID, s.Conversation)
+		}
+		detail["conversation"] = id
+		change = func(x *Session) error {
+			if x.Conversation != "" && x.Conversation != id {
+				return fmt.Errorf("%w: session %s's conversation is %s", dispatch.ErrInvalid, x.ID, x.Conversation)
+			}
+			x.Conversation = id
+			return nil
+		}
 	case KindFailed:
 		detail["reason"] = rep.Reason
 		if s.Profile.Harness != "" && s.Cut == "" && s.Ended.IsZero() {
@@ -308,12 +356,14 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			change = func(x *Session) error {
 				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip("its pod failed: "+rep.Reason, 300)) {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, clip("its pod failed: "+rep.Reason, 300), pod
+					// Not the plan's limit (a mark of an earlier turn's goes).
+					x.TurnLimited, x.TurnResets = false, time.Time{}
 				}
 				return nil
 			}
 		}
 	default:
-		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
+		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended, conversation or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
 	if err == nil && rep.Kind == KindIdle && rep.Finish != "" {
@@ -456,7 +506,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	if err != nil {
 		return nil, err
 	}
-	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first}
+	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first, HarnessConversation: ss.Conversation}
 	if t, ok, err := r.Records.Task(ctx, ss.Task); err == nil && ok {
 		reply.Task = t
 		reply.Conversation = r.conversationOf(ctx, t)
@@ -718,12 +768,16 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				if x.Activity == records.Turn && x.Ended.IsZero() && x.Cut == "" && !records.NoteFollowUpFailure(x, "its pod ended during the turn") {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod ended during the turn", x.Pod
+					// Not the plan's limit (a mark of an earlier turn's goes).
+					x.TurnLimited, x.TurnResets = false, time.Time{}
 				} else if known && escalates(end) && x.Ended.IsZero() && x.Cut == "" && x.FollowUp == nil {
 					// Its task's third kill for memory between turns: on
 					// record as a failed turn, so that Revive escalates the
 					// task with the facts instead of the note waking it,
 					// and wakes it, told, when the owner sets it open.
 					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod was killed for memory between turns", x.Pod
+					// Not the plan's limit (a mark of an earlier turn's goes).
+					x.TurnLimited, x.TurnResets = false, time.Time{}
 				} else if !x.TurnFailed.IsZero() && x.Ended.IsZero() && x.Cut == "" && x.Pod != "" {
 					// A failed turn's wake whose pod went before a turn
 					// began in it: the failed turn's pod is now this one,

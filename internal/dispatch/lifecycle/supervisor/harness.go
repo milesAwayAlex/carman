@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"carman/internal/harness"
 )
 
 // Exec is the harness as the agent image has it: set up by agent-env, run
@@ -27,6 +29,9 @@ type Exec struct {
 	Dir string
 	// Out is where set-up says what it did.
 	Out io.Writer
+	// Kind is the harness the session is on (its profile's, as the Job
+	// carried it): the first harness where empty (ADR 0148).
+	Kind harness.Kind
 
 	// term is the harness it has open at a person's terminal.
 	term tmuxState
@@ -55,6 +60,17 @@ func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 		fmt.Fprintf(e.Out, "supervisor: set-up did not finish (%v); going on\n", err)
 	}
 	missing := notInstalled(said.String())
+	if e.Kind == harness.Codex {
+		// A session on Codex (ADR 0148, decision 8): its version, and the
+		// flag of the one mode it is started in (decision 9: the mode it
+		// ran in is on its record; a pod whose entry's mode refuses it runs
+		// no turn, harness.SessionMode).
+		version, err := e.codexVersion(ctx)
+		if err != nil {
+			return SetUp{}, err
+		}
+		return SetUp{Version: version, Flags: []string{CodexBypassFlag}, MCP: mcpServers(os.Getenv("CMEM_ROUTINE_MCP_CONFIG")), Missing: missing}, nil
+	}
 	out, err := e.shell(ctx, "claude --version").Output()
 	if err != nil {
 		return SetUp{}, fmt.Errorf("the harness does not run: %w", err)
@@ -145,6 +161,9 @@ func (t Turn) Args() []string {
 // Turn runs the harness for one turn, in a process group of its own, and
 // gives what it ended with.
 func (e *Exec) Turn(ctx context.Context, t Turn) (TurnResult, error) {
+	if t.Harness == harness.Codex {
+		return e.codexTurn(ctx, t)
+	}
 	stream := turnStream(e.Dir, t.Session)
 	if err := os.MkdirAll(filepath.Dir(stream), 0o750); err != nil {
 		return TurnResult{}, err

@@ -475,6 +475,20 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	if err := seam.Refused(seam.Kind(p.HarnessName), seam.TaskSession); err != nil {
 		return p, err
 	}
+	// The mode its entry's pods would run Codex in (decision 9), refused at
+	// its making with the reason, rather than in each pod it would start
+	// (the pod holds it too). A template that does not say its entry's
+	// mode is left to the pod.
+	if k := seam.Kind(p.HarnessName); k == seam.Codex && env["AGENT_EFFECTIVE_MODE"] != "" {
+		pod := seam.PodFromEnv(func(name string) string { return env[name] })
+		// A deny rule is held by the managed hook from root's file of the
+		// entry's rules (slice B5), which is in its pods and not here:
+		// whether it reads is the pod's to say.
+		pod.DenyRules = false
+		if _, err := seam.SessionMode(k, asked, pod); err != nil {
+			return p, err
+		}
+	}
 	// The tier asked and the tier that answered (ADR 0106).
 	if len(tiers) > 0 {
 		if p.TierAsked = t.TierAsked; p.TierAsked == "" && t.Model == "" {

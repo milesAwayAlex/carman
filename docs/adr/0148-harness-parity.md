@@ -504,7 +504,7 @@ the end of `codex exec`. What it settled on the way:
   marked delivered and handed to nobody, as on the first harness: a
   take that can be asked again is not built for either.
 - **Not yet, each its slice's:** the gate on background work at `Stop`
-  and compaction counted (B3b), the learned id (B3a), the rest of the
+  and compaction counted (B3b), the rest of the
   table at a terminal (C2). The hook takes a session for headless unless
   its start says otherwise (`DISPATCHER_SESSION_KIND`): it does not infer
   a terminal or a person's machine as the first harness's does, so a Codex
@@ -561,6 +561,101 @@ builds on it.
   the seam, busy and idle from the hooks as today.
 - **A routine as a session** (ADR 0103) and **registered commands** are
   the supervisor's own and need nothing.
+
+Slice B3a built the headless rows (start, resume, the stream, the learned
+id and its recovery, limits by their code, cut turns) and tried them on
+Codex 0.177.4 against the stand-in (recorded in
+`internal/harness/testdata`; `check-session-runner.sh`, Codex column).
+What it found and settled on the way:
+
+- **The forms.** A turn is the seam's headless turn, shared with B4
+  (`harness.CodexExec`, `ReadCodexExec`): `codex exec --json ... [resume
+  ID] -`, the prompt on standard input, Codex in UTC so that its words of
+  a reset read; the resumed turn names the same thread in its first
+  event, and the process's directory is the session's. The session reads
+  the id from that event as it comes (`harness.CodexThreadStarted`), and
+  B4's reading of the whole stream at the turn's end.
+- **The conversation's file** is `CODEX_HOME/sessions/YYYY/MM/DD/
+  rollout-TIME-ID.jsonl` (the date the local clock's), its first line a
+  `session_meta` naming the id. `CODEX_HOME` of a task's session is on
+  its volume (`/session/codex`, given by the runner's Job; B3b carries it
+  through an archive and a hand-over). A Codex the session's commands
+  start keeps its conversations there too, and a volume that passed to
+  the session that took a task over holds the conversation of the
+  session before it. Codex names the id (`thread.started`) before it
+  writes the file, which it does at the turn's first record, after the
+  hooks: an id with no file is no conversation a turn can go on in. So
+  the id, once Codex has named it and its file is there, is first marked
+  on the volume (`CODEX_HOME/carman-session-SESSION`, written at once) and
+  then reported, queued ahead of the turn's end; a pod whose record keeps
+  none reads its session's mark (where its file is there), and failing
+  that takes the conversation
+  that began first, by its first line, of those `codex exec` began (not a
+  subagent's), that no other session's mark names and that began after
+  the hand-over this session took its task with. A conversation kept on
+  record and gone from the volume (a volume lost) is not gone on in: the
+  turn fails at once and says so, and the task escalates after its tries
+  (a session has one conversation; a person decides). A resumed turn
+  whose stream names another conversation is stopped and fails, saying
+  so. A session's turn is given the task's brief while its conversation
+  has not begun, in any pod.
+- **How a turn failed is not in the stream.** `turn.failed` carries the
+  error's words only; Codex's code is in the conversation's file, in the
+  turn's `task_complete` (`codex_error_info`): `usage_limit_exceeded` for
+  the plan's `usage_limit_reached`, `other` for a stream cut, and so on,
+  beside the standing Codex read last (`token_count`'s `rate_limits`),
+  whose window at 100% gives a reset. The supervisor reads both there;
+  where the file says no code it reads Codex's words (B4's
+  `CodexLimit`). The reset is the words' (the backend's for this
+  refusal, said in UTC since Codex is started so), else the standing's;
+  no wake is held more than eight days (`LimitHeldAtMost`). A failed
+  turn's reason on record is Codex's words and code, before any answer.
+  Codex's `usage_limit_exceeded` also stands for a quota spent and a plan
+  with no usage, which name no window: a turn refused by that code with
+  no reset said waits an hour before each wake (`LimitUnsaid`), not the
+  retries' minutes. Codex tries a cut stream five times itself before the
+  turn fails.
+- **A cut turn's rule** (reversible). A task's session is woken again
+  after a failed turn by ADR 0140's tries (2, 8 and 32 minutes, then its
+  task escalated), as the first harness's failed turns there are; ADR
+  0080's minute that doubles, five times, is the standing session's
+  (C2). The cut is on record (`"cut": true` on the turn's
+  `lifecycle.session.idle`); a refusal for the plan's limit is on the
+  session's record (`turn_limited`, `turn_resets`), which every other
+  failure clears, and holds the wake until the reset. A session's mode
+  (decision 9) is reckoned at its making too, from its entry's job
+  template, so that one its entry's pods may not run is refused with
+  the reason before any pod (the pod holds it again); the flag Codex is
+  started with is on the pod's report. That bypass came by the release
+  of the session's tier is not on record yet. An answer such a turn
+  gives a message is its words, which the message layer reads as a limit
+  with no reset it can parse (ADR 0067's hour).
+- **The list.** A task's session stays on decision 1's list until B3b,
+  which gives what a session needs across a suspension. B3a's check tries
+  it before then with `harness.trying: [task-session]` in its
+  `TRIAL_VALUES`, a trial's release only (after the list's table).
+- **Left to B3b** (found in B3a's review): a follow-up to a session whose
+  archive was forgotten resumes it on an empty volume, and the
+  conversation on record is not there; the dispatcher, which knows when
+  it resumes a session from `forgotten`, should clear `conversation` in
+  that change of the record (the one case where a second conversation is
+  designed). Until then such a follow-up fails at once, saying so. And
+  the meter of slice A5 tells a session's main conversation by Codex's
+  `Session-Id` equal to the dispatcher's session, which on Codex it never
+  is, so a Codex session's `last_request` and prompt size do not move:
+  the conversation on the session's record is what the meter should
+  compare (whichever of A5 and B3b comes last).
+- **Not built here:** a nested Codex's commands still speak as the
+  parent (decision 7): the learned id is now on the session's record,
+  which is where they could be told apart, and nothing tells them apart
+  yet. A routine's run as a session's first turn goes through `cmem
+  routine` (B4's), and its Codex conversation is not the session's: not
+  tried here (B3b, with the list's row); a pod only
+  to compact, for a Codex session, ends with nothing done (B3b); a
+  person's terminal at the session is C3's. The supervisor wakes a
+  session by its own listening between turns, not by the hook's idle, so
+  a turn that goes on after a `Stop` that said idle (decision 7) misses
+  nothing.
 
 ### 9. What an agent may do
 
@@ -780,7 +875,8 @@ the other hooks, the pods of an entry under a deny rule run the managed
 hooks only (`allow_managed_hooks_only`: a hook in a home of the
 session's choosing, trusted by its flag, does not run there: seen). The platform's own start of a Codex
 passes none of these on, whatever its caller's environment holds
-(`child-harness`; the starts slices B3a and B4 add are to do the same),
+(`child-harness`, and a job's and a session's own start, slices B4
+and B3a, through `harness.CodexEnviron`),
 and nothing of the platform's sets them, which `scripts/test.sh` holds:
 the hold is not undone by the platform itself. The hook therefore holds the honest
 path and a model that does not set out to defeat it, which is what the
@@ -836,8 +932,8 @@ seam's (`permit.rules`): a tool it does not name fails the render of an
 entry that names a Codex tier, and in any other pod `child-harness`
 refuses a Codex child with that reason. The session's record is told
 how far a rule on files or fetching is held (`child-harness` says it at
-a child's start; a session's own start says it when slices B3a and B4
-start sessions under rules: `harness.Permit.Notes`).
+a child's start; a job's own start and a session's say it in the run's
+log: `harness.Permit.Notes`).
 
 **How each kind of rule is translated.** Codex has a shell and a patch
 tool where the first harness has tools of its own for reading,
@@ -1047,7 +1143,8 @@ otherwise changes the slice, and this record if a decision rested on it.
 | A message delivered at `PostToolUse`, and at a blocked `Stop` headless; `SessionEnd` at the end of `codex exec`; a hook given Codex's environment, and `shell_environment_policy` keeping a variable from its commands | Seen (B2: `check-trial-messages.sh`, Codex column, against the stand-in) | |
 | `codex exec resume ID -` with the prompt on standard input; `turn.failed` for an error of the API and for the plan's limit, in words with no code; `turn.completed`'s use the conversation's whole; the conversation's file under `sessions/` by its id, with its directory, model and totals; a subagent's use in its own file | Seen (B4: the three checks above, Codex columns, against the stand-in) | |
 | `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B3b, C2 |
-| `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API; a way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3a, B3b, C3 |
+| `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API, its code and the limit's reset in the conversation's file and not the stream | Seen (B3a: `check-session-runner.sh`, Codex column, against the stand-in) | |
+| A way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3b, C3 |
 | The five conditions of decision 9's hook: a deny honoured in bypass; the tools that pass `PreToolUse` and the five that do not; `onFailure: block` for a hook that fails; the hooks pinned on by requirements; a nested Codex under the managed layer. A hook run through the user's shell with the session's environment, which a session can use to silence it. `execpolicy` (requirements' `[rules]`) held with approvals bypassed on a command alone and in a list, not on a line with a redirection | Seen (B5: `scripts/check-codex-permit.sh`, against the stand-in; decision 9 has the answer) | |
 | The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
 
