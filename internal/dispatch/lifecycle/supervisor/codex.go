@@ -312,3 +312,14 @@ func (s *Supervisor) recoverConversation(ctx context.Context) {
 		s.learnConversation(ctx, id, "found again under "+home+": a pod before this one began it")
 	}
 }
+
+// codexEnv is the environment of a Codex process of the session's: the
+// pod's, Codex's own, less what its hooks' shell would read first (harness.CodexEnviron), its CODEX_HOME, and the session
+// named to the dispatcher's hook (DISPATCHER_HOOK_SESSION) and to the
+// commands Codex runs (DISPATCHER_SESSION), in Codex's process only: the
+// image's managed settings keep the hook's name out of its commands, so
+// that a Codex one of them starts is a session of its own (decision 7).
+func (e *Exec) codexEnv(t Turn) []string {
+	return append(harness.CodexEnviron(os.Environ()), "DISPATCHER_SESSION_NAME="+t.Name, "CODEX_HOME="+e.codexHome(),
+		"DISPATCHER_HOOK_SESSION="+t.Session, "DISPATCHER_SESSION="+t.Session)
+}
