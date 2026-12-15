@@ -587,7 +587,11 @@ a routine's prompt says so. What happens outside enters two ways. A
 watch (`dispatcher.watches`) is a job with no model on the dispatcher's
 schedule: `dispatcher source` asks a URL or runs a command, keeps what a
 filter keeps and tells the dispatcher its digest; the dispatcher records
-`watch.changed` when the digest differs from the last it remembers. A
+`watch.changed` when the digest differs from the last it remembers. Its
+`timeout` (2m unless said, at most 20m) bounds the look, and its Job and
+task are sized to it, so a large page on a slow way out is held by
+naming a longer one; a look its timeout cut says how much of the answer
+came and how fast. A
 hook (`dispatcher.hooks`) is a door at `/v1/hooks/NAME`, where a call is
 recorded as `hook.received` only when its body is signed with the hook's
 secret. Neither keeps the source's text: a value from outside is kept,
