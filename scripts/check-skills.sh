@@ -29,15 +29,17 @@
 # With HARNESS=codex (M8; ADR 0148, slice C2), in parts. A prompt typed into
 # a standing session (parts 1, 2 and 5): the desk's entry names a Codex
 # tier, released from auto mode for it, and its sessions are Codex's TUI,
-# with the skills linked into Codex's home. No model is asked: a trial
-# cannot reach one for Codex until the installation's meter for trials
-# knows Codex (ADR 0148, A5), so the session is the stand-in's, and the
+# with the skills linked into Codex's home. No model is asked, as what is
+# tried is the platform's and not the model's: the session is the
+# stand-in's, and the
 # prompt, pasted into its window as a person pastes one, scripts a command
 # that reads the skills' files. What is tried is what the platform gives
 # the session: both skills listed to it and their files read in its turn,
 # each in its conversation (whose file the harness seam names). The files
 # and a headless job (B1; a job on Codex is B4's) and a restricted job (C4)
-# are not yet. TRIAL_MODEL is not used.
+# are not yet. TRIAL_MODEL is not used. The values name the meter beside
+# the proxy, as the trial's release has it, since the definition's publish
+# renders them without the trial's switch, and egress.codex needs it.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude codex
@@ -67,7 +69,10 @@ values="$work/values.yaml" def="$work/definition"
 if [ "$HARNESS" = codex ]; then
     cat > "$values" <<'YAML'
 backup: {enabled: false}
+agent: {modelCredential: proxy}
 egress:
+  enabled: true
+  closedTo: []
   codex: {enabled: true}
 tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}

@@ -121,7 +121,7 @@ with no model (decision 3).
   render that its `strongest` is no tier and no tier's model.
 - While the slices are being built, a start on a Codex tier of a kind not
   yet built is refused at its making, with the reason (`harness codex:
-  jobs' runs, message runs and ladders' rungs are not built yet`), from one list in the seam that
+  sessions of tasks, and queue items' tasks, are not built yet`), from one list in the seam that
   each slice shortens (the list is with the slices). Nothing falls back
   to the first harness silently.
 
@@ -1002,9 +1002,9 @@ otherwise changes the slice, and this record if a decision rested on it.
 | Managed hooks run with no trust asked (from `/etc/codex/hooks.json`, the system layer's; `managed_config.toml` above `-c` and a home's settings); skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; `allow_local = false` in `/etc/codex/requirements.toml` refusing every session, bypass included | Seen (B1: `scripts/check-codex-config.sh`, against the stand-in) | |
 | A message delivered at `PostToolUse`, and at a blocked `Stop` headless; `SessionEnd` at the end of `codex exec`; a hook given Codex's environment, and `shell_environment_policy` keeping a variable from its commands | Seen (B2: `check-trial-messages.sh`, Codex column, against the stand-in) | |
 | `codex exec resume ID -` with the prompt on standard input; `turn.failed` for an error of the API and for the plan's limit, in words with no code; `turn.completed`'s use the conversation's whole; the conversation's file under `sessions/` by its id, with its directory, model and totals; a subagent's use in its own file | Seen (B4: the three checks above, Codex columns, against the stand-in) | |
-| `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B3b, C2 |
+| `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook headless | Source | B3b |
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API, its code and the limit's reset in the conversation's file and not the stream | Seen (B3a: `check-session-runner.sh`, Codex column, against the stand-in) | |
-| A way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3b, C3 |
+| A way to compact headless; Codex's own asking at a terminal with no sandbox | Source | B3b, C3 |
 | The five conditions of decision 9's hook; `execpolicy` with approvals bypassed | Not known | B5 |
 | The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
 
