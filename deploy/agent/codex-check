@@ -55,7 +55,11 @@ say "the pod holds no credential: no key of Codex's in its environment, and its 
 if [ -n "${CODEX_CHECK_CODEX:-}" ]; then
     codex="$CODEX_CHECK_CODEX"
 else
-    codex="$(codex-fetch "$dir/release")" || fail "the pinned release did not come (codex-fetch)"
+    # The image's copy where it is the release pinned (ADR 0148, slice
+    # B1: codex-fetch leaves a directory that holds it as it is), else
+    # fetched here.
+    codex="$(codex-fetch /usr/local/lib/codex/bin 2>/dev/null)" || codex="$(codex-fetch "$dir/release")" ||
+        fail "the pinned release did not come (codex-fetch)"
 fi
 version="$("$codex" --version 2>/dev/null | awk '{print $NF}')"
 [ -n "$version" ] || fail "the release's codex does not run here"

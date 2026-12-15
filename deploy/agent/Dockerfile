@@ -67,6 +67,21 @@ COPY run-routine usage-reading backup-state warm-harness agent-session agent-att
 # account; the egress proxy puts the real one on (egress.codex).
 COPY codex-release /usr/local/lib/codex/release
 COPY codex-placeholder.json /usr/local/lib/codex/auth.json
+# The release itself, laid in at the build and held to its digests (ADR
+# 0148, decision 5): codex, the host it runs the model's commands in and
+# its sandbox's bwrap, beside each other as it looks for them; it does not
+# update itself. Codex is the vendor's open-source release (Apache-2.0),
+# so an image that is published carries it too, whatever HARNESS says.
+# The settings that are the image's and the platform's hooks, as managed
+# configuration, which Codex runs with no trust asked and puts above a
+# home's and a command line's; root's, read-only to the agent.
+COPY codex-managed-config.toml /etc/codex/managed_config.toml
+COPY codex-hooks.json /etc/codex/hooks.json
+RUN chmod 0755 /usr/local/bin/codex-fetch \
+ && CODEX_RELEASE=/usr/local/lib/codex/release CODEX_FETCH_ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" codex-fetch /usr/local/lib/codex/bin \
+ && chmod -R a+rX,go-w /usr/local/lib/codex /etc/codex && chmod 0644 /etc/codex/managed_config.toml /etc/codex/hooks.json \
+ && ln -s /usr/local/lib/codex/bin/codex /usr/local/bin/codex \
+ && codex --version
 COPY agent-env /usr/local/lib/agent-env
 # The wrapper of a tool of the tool cache (ADR 0123), linked by
 # each tool's name at start (agent-env).

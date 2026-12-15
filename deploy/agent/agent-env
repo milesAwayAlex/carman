@@ -81,6 +81,9 @@ unset agent_slot_bin
 # Where the installation's skills are laid out for the harness (agent_skills):
 # what runs a restricted routine reads it from here.
 export AGENT_SKILLS_TREE="${AGENT_SKILLS_TREE:-/tmp/agent-skills}"
+# Codex's home (ADR 0148, decision 5): the platform's directory for it,
+# which each start on Codex is laid out in (agent_codex_home).
+export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 # Go turns cgo off by itself only where its default compiler is missing by
 # name, and a toolchain an installation brings may not: with no C compiler
 # here, a plain go build or go test fails until cgo is off. Off where none
@@ -272,7 +275,9 @@ agent_skills() {
     AGENT_SKILLS_FROM="${AGENT_SKILLS_FROM:-/etc/agent/skills}" python3 - <<'PY' || echo "agent: the installation's skills could not be laid out; the agent goes on without them" >&2
 import os, shutil, sys
 source, tree = os.environ["AGENT_SKILLS_FROM"], os.path.normpath(os.environ["AGENT_SKILLS_TREE"])
-home = os.path.expanduser("~/.claude/skills")
+# Each harness's home reads them: the first harness's, and Codex's
+# (CODEX_HOME/skills; ADR 0148, decision 5).
+homes = [os.path.expanduser("~/.claude/skills"), os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "skills")]
 # What is given: skill -> path in it -> the mounted file.
 given = {}
 for part in ("all", "own"):
@@ -321,27 +326,29 @@ for skill, files in given.items():
 for name in os.listdir(tree):
     if name not in given:
         shutil.rmtree(os.path.join(tree, name), ignore_errors=True)
-# The links in the home: ours are the ones that point into the tree.
+# The links in each home: ours are the ones that point into the tree.
 ours = lambda p: os.path.islink(p) and os.path.dirname(os.path.join(os.path.dirname(p), os.readlink(p))) == tree
-if os.path.isdir(home):
-    for name in os.listdir(home):
-        p = os.path.join(home, name)
-        if ours(p) and name not in given:
-            os.unlink(p)
-if given:
-    os.makedirs(home, exist_ok=True)
 linked = []
-for skill in sorted(given):
-    p = os.path.join(home, skill)
-    if os.path.lexists(p) and not ours(p):
-        print("agent: the installation's skill %s is not given here: the home has a skill of its own by that name (%s)" % (skill, p), file=sys.stderr)
-        continue
-    linked.append(skill)
-    if os.path.lexists(p):
-        if os.readlink(p) == os.path.join(tree, skill):
+for home in homes:
+    if os.path.isdir(home):
+        for name in os.listdir(home):
+            p = os.path.join(home, name)
+            if ours(p) and name not in given:
+                os.unlink(p)
+    if given:
+        os.makedirs(home, exist_ok=True)
+    for skill in sorted(given):
+        p = os.path.join(home, skill)
+        if os.path.lexists(p) and not ours(p):
+            print("agent: the installation's skill %s is not given here: the home has a skill of its own by that name (%s)" % (skill, p), file=sys.stderr)
             continue
-        os.unlink(p)
-    os.symlink(os.path.join(tree, skill), p)
+        if skill not in linked:
+            linked.append(skill)
+        if os.path.lexists(p):
+            if os.readlink(p) == os.path.join(tree, skill):
+                continue
+            os.unlink(p)
+        os.symlink(os.path.join(tree, skill), p)
 if linked:
     print("agent: skills of the installation: " + " ".join(linked))
 PY
@@ -395,6 +402,21 @@ if removed or runs:
     kept = f"; {len(runs)} of harnesses that run here are left" if runs else ""
     print(f"agent: {removed} record(s) of harnesses that no longer run removed from ~/.claude/sessions{kept}")
 PY
+}
+
+# A start on Codex's files in CODEX_HOME (ADR 0148, decision 5): its
+# config.toml from the entry (a repository's CLAUDE.md read by Codex's
+# fallback names; the MCP servers of the same JSON the first harness is
+# given), the image's placeholder sign-in, and the home's own instructions
+# (~/.claude/CLAUDE.md) linked as its AGENTS.md. What is the image's
+# (the hooks, the harness's own memory, analytics and update check off) is
+# in /etc/codex. ARGS go to dispatcher harness codex-home (--model,
+# --effort). Where the image has no Codex, nothing.
+agent_codex_home() {
+    command -v codex >/dev/null 2>&1 && command -v dispatcher >/dev/null 2>&1 || return 0
+    mkdir -p "$CODEX_HOME" &&
+        dispatcher harness codex-home --home "$CODEX_HOME" --mcp "${CMEM_ROUTINE_MCP_CONFIG:-/etc/agent/mcp/mcp.json}" "$@" ||
+        { echo "agent: Codex's home could not be laid out; a start on Codex goes without its configuration" >&2; return 1; }
 }
 
 agent_setup() {
@@ -486,6 +508,8 @@ agent_setup() {
     agent_harness_state
     # The installation's skills, where it gives this agent any.
     agent_skills
+    # Codex's home, for a start on a Codex tier (ADR 0148).
+    agent_codex_home || true
     # Plugins the agent was given: skills, subagents and MCP servers that come
     # as one package. Fetched now, so the agent has each as it is today; where
     # the home outlives the pod, what is there already is brought up to date.

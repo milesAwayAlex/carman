@@ -1,0 +1,307 @@
+package harness
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Codex's configuration, written at each start for a start on Codex from
+// the same entry the first harness's settings are written from (ADR 0148,
+// decision 5, slice B1). What does not change with the entry is the
+// image's, laid in /etc/codex (deploy/agent/codex-managed-config.toml,
+// codex-hooks.json): the hooks, run there with no trust asked, and the
+// harness's own memory, analytics, update check and plugins off, above
+// what a home or a command line says. What is written here, in the
+// start's CODEX_HOME:
+//
+//   - config.toml: the model and effort where given (a start may give them
+//     on its command line instead), a repository's CLAUDE.md read through
+//     Codex's fallback file names, and the entry's MCP servers from the
+//     same JSON the first harness is given (/etc/agent/mcp/mcp.json);
+//   - auth.json: the image's placeholder sign-in, which names no account
+//     (the egress proxy puts the real one on: decision 2);
+//   - AGENTS.md: a link to the home's own instruction file
+//     (~/.claude/CLAUDE.md) where there is one, given beside a
+//     repository's; never over a file of the home's own.
+//
+// CODEX_HOME is the platform's directory for Codex (~/.codex unless a
+// start names another): config.toml is written whole each time, and what
+// a person wrote in it is not kept.
+
+// CodexHome is what a start on Codex is given in its CODEX_HOME.
+type CodexHome struct {
+	// Dir is CODEX_HOME.
+	Dir string
+	// Model and Effort, where the start gives them here; empty for none.
+	Model, Effort string
+	// MCP is the JSON of the entry's MCP servers, as the first harness
+	// takes it ({"mcpServers": {NAME: {...}}}); nil for none.
+	MCP []byte
+	// Placeholder is the image's sign-in that names no account.
+	Placeholder string
+	// Instructions is the home's own instruction file (~/.claude/CLAUDE.md).
+	Instructions string
+}
+
+// CodexWritten says what Write did, for the start's log.
+type CodexWritten struct {
+	// Servers are the MCP servers written, by name.
+	Servers []string
+	// Skipped are the MCP servers not written, each with why.
+	Skipped []string
+	// Instructions says whether AGENTS.md links to the home's own.
+	Instructions bool
+}
+
+// mcpServer is one server as the first harness takes it.
+type mcpServer struct {
+	Type    string            `json:"type"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+}
+
+// A server's name as Codex takes it in a table's key and a tool's name.
+var codexServerName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// codexServers turns the first harness's MCP JSON into Codex's
+// [mcp_servers] tables: a server over HTTP (streamable) by its url and
+// headers, one over standard input by its command, arguments and
+// environment. A server Codex cannot take (another transport, a name it
+// cannot key, no url or command) is skipped and said, never half written.
+func codexServers(raw []byte) (toml string, written, skipped []string, err error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return "", nil, nil, nil
+	}
+	var doc struct {
+		Servers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", nil, nil, fmt.Errorf("the MCP servers' JSON does not read: %v", err)
+	}
+	names := make([]string, 0, len(doc.Servers))
+	for n := range doc.Servers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		table, why := codexServer(name, doc.Servers[name])
+		if why != "" {
+			skipped = append(skipped, name+": "+why)
+			continue
+		}
+		b.WriteString(table)
+		written = append(written, name)
+	}
+	return b.String(), written, skipped, nil
+}
+
+// codexServer is one server's table, or why Codex cannot take it.
+func codexServer(name string, raw json.RawMessage) (table, why string) {
+	var s mcpServer
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", fmt.Sprintf("does not read (%v)", err)
+	}
+	if !codexServerName.MatchString(name) {
+		return "", "Codex takes a server's name of letters, digits, _ and - only"
+	}
+	kind := s.Type
+	if kind == "" {
+		kind = map[bool]string{true: "stdio", false: "http"}[s.Command != ""]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n[mcp_servers.%s]\n", name)
+	switch kind {
+	case "http":
+		if s.URL == "" {
+			return "", "a server over HTTP with no url"
+		}
+		fmt.Fprintf(&b, "url = %s\n", tomlString(s.URL))
+		if len(s.Headers) > 0 {
+			fmt.Fprintf(&b, "http_headers = %s\n", tomlTable(s.Headers))
+		}
+	case "stdio":
+		if s.Command == "" {
+			return "", "a server over standard input with no command"
+		}
+		fmt.Fprintf(&b, "command = %s\n", tomlString(s.Command))
+		if len(s.Args) > 0 {
+			fmt.Fprintf(&b, "args = %s\n", tomlArray(s.Args))
+		}
+		if len(s.Env) > 0 {
+			fmt.Fprintf(&b, "env = %s\n", tomlTable(s.Env))
+		}
+	default:
+		return "", fmt.Sprintf("Codex has no transport %q (it takes http and stdio)", kind)
+	}
+	return b.String(), ""
+}
+
+// tomlString is a TOML basic string.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func tomlArray(xs []string) string {
+	q := make([]string, len(xs))
+	for i, x := range xs {
+		q[i] = tomlString(x)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// tomlTable is an inline table, its keys quoted and sorted.
+func tomlTable(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = tomlString(k) + " = " + tomlString(m[k])
+	}
+	return "{ " + strings.Join(parts, ", ") + " }"
+}
+
+// ConfigTOML is the start's config.toml.
+func (h CodexHome) ConfigTOML() (string, CodexWritten, error) {
+	var w CodexWritten
+	if h.Effort != "" && !Codex.TakesEffort(h.Effort) {
+		return "", w, fmt.Errorf("effort %q is not one Codex takes: %s", h.Effort, strings.Join(Efforts[Codex], ", "))
+	}
+	var b strings.Builder
+	b.WriteString("# Written by the platform at each start on Codex (ADR 0148, decision 5);\n" +
+		"# what is written here by hand is not kept. The image's settings are in\n" +
+		"# /etc/codex, above these.\n")
+	if h.Model != "" {
+		fmt.Fprintf(&b, "model = %s\n", tomlString(h.Model))
+	}
+	if h.Effort != "" {
+		fmt.Fprintf(&b, "model_reasoning_effort = %s\n", tomlString(h.Effort))
+	}
+	// A repository's instructions for the first harness, read where it has
+	// no AGENTS.md of its own.
+	b.WriteString("project_doc_fallback_filenames = [\"CLAUDE.md\"]\n")
+	servers, written, skipped, err := codexServers(h.MCP)
+	if err != nil {
+		return "", w, err
+	}
+	b.WriteString(servers)
+	w.Servers, w.Skipped = written, skipped
+	return b.String(), w, nil
+}
+
+// Write lays the start's files in CODEX_HOME, each whole or not at all.
+func (h CodexHome) Write() (CodexWritten, error) {
+	if h.Dir == "" {
+		return CodexWritten{}, errors.New("no CODEX_HOME")
+	}
+	config, w, err := h.ConfigTOML()
+	if err != nil {
+		return w, err
+	}
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		return w, err
+	}
+	if err := writeWhole(filepath.Join(h.Dir, "config.toml"), []byte(config), 0o600); err != nil {
+		return w, err
+	}
+	if h.Placeholder != "" {
+		held, err := os.ReadFile(h.Placeholder)
+		if err != nil {
+			return w, fmt.Errorf("the placeholder sign-in: %v", err)
+		}
+		if have, err := os.ReadFile(filepath.Join(h.Dir, "auth.json")); err != nil || !bytes.Equal(have, held) {
+			if err := writeWhole(filepath.Join(h.Dir, "auth.json"), held, 0o600); err != nil {
+				return w, err
+			}
+		}
+	}
+	w.Instructions, err = h.linkInstructions()
+	return w, err
+}
+
+// linkInstructions makes AGENTS.md in CODEX_HOME a link to the home's own
+// instruction file, where it has one; a link of ours to a file that is
+// gone is taken away; a file of the home's own there is left.
+func (h CodexHome) linkInstructions() (bool, error) {
+	at := filepath.Join(h.Dir, "AGENTS.md")
+	fi, err := os.Lstat(at)
+	switch {
+	case err == nil && fi.Mode()&fs.ModeSymlink == 0:
+		return false, nil // the home's own
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	ours := err == nil
+	has := false
+	if h.Instructions != "" {
+		if st, err := os.Stat(h.Instructions); err == nil && st.Mode().IsRegular() {
+			has = true
+		}
+	}
+	if !has {
+		if ours {
+			if target, _ := os.Readlink(at); target == h.Instructions || h.Instructions == "" {
+				return false, os.Remove(at)
+			}
+		}
+		return false, nil
+	}
+	if ours {
+		if target, _ := os.Readlink(at); target == h.Instructions {
+			return true, nil
+		}
+	}
+	tmp := at + ".agent." + strconv.Itoa(os.Getpid())
+	_ = os.Remove(tmp)
+	if err := os.Symlink(h.Instructions, tmp); err != nil {
+		return false, err
+	}
+	return true, os.Rename(tmp, at)
+}
+
+func writeWhole(path string, data []byte, mode os.FileMode) error {
+	tmp := path + ".agent." + strconv.Itoa(os.Getpid())
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

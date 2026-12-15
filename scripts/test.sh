@@ -400,6 +400,19 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
     rm -r "$home/from"
     [ -z "$(lay)" ] && [ "$(ls "$home/.claude/skills" | tr '\n' ' ')" = "mine theirs " ] && [ -z "$(ls "$home/tree")" ] ||
         { echo "with no skill given, agent_skills leaves some of its own in the home or takes the user's: $(ls -la "$home/.claude/skills")" >&2; rm -rf "$home"; exit 1; }
+    # M8: the same skills linked into Codex's home (CODEX_HOME/skills; ADR
+    # 0148, decision 5), a skill of that home's own by the name staying.
+    mkdir -p "$home/from/all" "$home/codex/skills/telling" && echo "codex's own" > "$home/codex/skills/telling/SKILL.md"
+    echo telling > "$home/from/all/telling__SKILL.md"; echo posting > "$home/from/all/posting__SKILL.md"
+    said="$(HOME="$home" CODEX_HOME="$home/codex" AGENT_SKILLS_FROM="$home/from" AGENT_SKILLS_TREE="$home/tree" sh -c '. deploy/agent/agent-env && agent_skills' 2>"$home/err")"
+    [ "$said" = "agent: skills of the installation: posting telling" ] && [ "$(readlink "$home/codex/skills/posting")" = "$home/tree/posting" ] &&
+        [ "$(cat "$home/codex/skills/telling/SKILL.md")" = "codex's own" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/telling" ] &&
+        grep -q "skill telling is not given here: the home has a skill of its own by that name ($home/codex/skills/telling)" "$home/err" ||
+        { echo "agent_skills does not link the installation's skills into Codex's home, or took the place of one of its own: $said $(ls -la "$home/codex/skills"; cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    rm -r "$home/from"
+    HOME="$home" CODEX_HOME="$home/codex" AGENT_SKILLS_TREE="$home/tree" sh -c '. deploy/agent/agent-env && agent_skills' 2>/dev/null
+    [ "$(ls "$home/codex/skills" | tr '\n' ' ')" = "telling " ] ||
+        { echo "with no skill given, agent_skills leaves its links in Codex's home: $(ls -la "$home/codex/skills")" >&2; rm -rf "$home"; exit 1; }
     HOME="$home" AGENT_INTERACTIVE=1 AGENT_SKILLS_TREE="$home/tree" AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings' &&
         python3 -c 'import json,sys; a=json.load(open(sys.argv[1]+"/.claude/settings.json"))["permissions"]["allow"]; sys.exit(not ("Read(~/.claude/skills/**)" in a and "Read(/%s/tree/**)" % sys.argv[1] in a))' "$home" ||
         { echo "agent_harness_settings does not allow a session the files beside a skill" >&2; rm -rf "$home"; exit 1; }
@@ -2294,6 +2307,45 @@ for case in "auto:--dangerously-skip-permissions:2" "auto:--allow-dangerously-sk
     # shellcheck disable=SC2086
     PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=p CMEM_ROUTINE_PERMISSION_MODE="$mode" sh deploy/agent/child-harness cheap 'x' $args >/dev/null 2>&1 && got=0 || got=$?
     [ "$got" = "$want" ] || { echo "child-harness in a pod in ${mode:-no mode}, given $args: exit $got, not $want" >&2; rm -rf "$child"; exit 1; }
+done
+# M8: child-harness takes a tier (ADR 0148, decisions 1 and 9, slice B1):
+# a tier of the first harness gives its model and its effort, before the
+# caller's flags; a Codex tier starts codex exec in bypass, with the
+# tier's model and effort, Codex's home laid out first, from a pod whose
+# entry's effective mode is bypass under no deny rule, or in auto
+# releasing the tier; refused (exit 2, with the reason) from a standing pod
+# in auto, a restricted pod, one under a deny rule, and one that does not
+# say its mode; a model named directly is the first harness's as before.
+CGO_ENABLED=0 go build -o "$child/dispatcher" ./cmd/dispatcher
+printf '#!/bin/sh\necho "claude $*"\n' > "$child/claude"
+printf '#!/bin/sh\necho "codex $*|$CODEX_HOME|$CMEM_HOOK|${DISPATCHER_SESSION:-}"\n' > "$child/codex"
+chmod +x "$child/claude" "$child/codex"
+echo '{"auth_mode":"chatgpt"}' > "$child/auth.json"
+tiers='{"work":{"model":"claude-x","effort":"high"},"work-codex":{"model":"gpt-x","effort":"low","harness":"codex"}}'
+ch() { env -i PATH="$child:$PATH" HOME="$child/home" CODEX_PLACEHOLDER="$child/auth.json" AGENT_MODEL_PLACEHOLDER=p AGENT_TIERS="$tiers" "$@"; }
+mkdir -p "$child/home"
+seen="$(ch AGENT_EFFECTIVE_MODE=bypassPermissions sh deploy/agent/child-harness work 'x' --effort low)"
+[ "$seen" = "claude -p x --model claude-x --effort high --effort low" ] || { echo "child-harness on a tier of the first harness: $seen" >&2; rm -rf "$child"; exit 1; }
+seen="$(ch AGENT_EFFECTIVE_MODE=bypassPermissions sh deploy/agent/child-harness claude-y 'x')"
+[ "$seen" = "claude -p x --model claude-y" ] || { echo "child-harness on a model named directly: $seen" >&2; rm -rf "$child"; exit 1; }
+want="codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-x -c model_reasoning_effort=\"low\" --json -- say ok|$child/home/.codex|off|"
+for pod in "AGENT_EFFECTIVE_MODE=bypassPermissions CMEM_ROUTINE_TOOLS=all" "AGENT_EFFECTIVE_MODE=auto AGENT_INTERACTIVE=1 AGENT_MODE_RELEASED=work-codex"; do
+    # shellcheck disable=SC2086
+    seen="$(ch $pod DISPATCHER_SESSION=parent sh -c 'sh deploy/agent/child-harness work-codex "say ok" --json' 2>&1)"
+    [ "$seen" = "$want" ] && [ -f "$child/home/.codex/config.toml" ] || { echo "child-harness on a Codex tier from a pod with $pod: $seen" >&2; rm -rf "$child"; exit 1; }
+done
+grep -q '^project_doc_fallback_filenames = \["CLAUDE.md"\]' "$child/home/.codex/config.toml" || { echo "child-harness on a Codex tier: Codex's home not laid out: $(cat "$child/home/.codex/config.toml")" >&2; rm -rf "$child"; exit 1; }
+for case in "AGENT_EFFECTIVE_MODE=auto AGENT_INTERACTIVE=1:auto mode needs Codex's sandbox" \
+    "AGENT_EFFECTIVE_MODE=auto AGENT_INTERACTIVE=1 AGENT_MODE_RELEASED=hard-codex:auto mode needs Codex's sandbox" \
+    "AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory:a restricted agent" \
+    "AGENT_EFFECTIVE_MODE=bypassPermissions AGENT_DENIED_TOOLS=WebFetch:an entry under a deny rule" \
+    "AGENT_EFFECTIVE_MODE=bypassPermissions AGENT_PERMISSIONS={\"deny\":[\"Bash(git_push)\"]}:an entry under a deny rule" \
+    "AGENT_EFFECTIVE_MODE=acceptEdits CMEM_ROUTINE_TOOLS=all:a mode that asks a person" \
+    "CMEM_ROUTINE_TOOLS=all:does not say its entry's effective mode"; do
+    # shellcheck disable=SC2086
+    said="$(ch ${case%%:*} sh deploy/agent/child-harness work-codex x 2>&1)" && rc=0 || rc=$?
+    [ "$rc" = 2 ] && grep -qF "${case#*:}" <<<"$said" && ! grep -q '^codex ' <<<"$said" ||
+        { echo "child-harness on a Codex tier from a pod with ${case%%:*}: exit $rc, said: $said" >&2; rm -rf "$child"; exit 1; }
 done
 rm -rf "$child"
 # agent-resume's flags (ADR 0117): from cmem routine --flags, or, where

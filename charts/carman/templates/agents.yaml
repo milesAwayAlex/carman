@@ -20,8 +20,8 @@ with the agent's own beside it; an agent's own variable wins. */ -}}
 mode, the installation's rules): rendered after it, a variable of these
 names would take its place unchecked (ADR 0061, ADR 0084, ADR
 0126). */ -}}
-{{- range list "AGENT_PERMISSIONS" "AGENT_DENIED_TOOLS" "AGENT_INTERACTIVE" "AGENT_PERMISSION_MODE" "CMEM_ROUTINE_TOOLS" "CMEM_ROUTINE_PERMISSION_MODE" "CMEM_ROUTINE_RUN" "CMEM_ROUTINE_COMMANDS" "CMEM_ROUTINE_MEMORY" }}
-{{- if hasKey $env . }}{{ fail (printf "agent %s: env (its own or agent.env) sets %s, which the chart sets from what the agent may do (tools, permissionMode, interactive, agent.permissions, agent.deniedTools); say it there" (toString $.agent.name) .) }}{{ end }}
+{{- range list "AGENT_PERMISSIONS" "AGENT_DENIED_TOOLS" "AGENT_INTERACTIVE" "AGENT_PERMISSION_MODE" "AGENT_EFFECTIVE_MODE" "AGENT_MODE_RELEASED" "CMEM_ROUTINE_TOOLS" "CMEM_ROUTINE_PERMISSION_MODE" "CMEM_ROUTINE_RUN" "CMEM_ROUTINE_COMMANDS" "CMEM_ROUTINE_MEMORY" }}
+{{- if hasKey $env . }}{{ fail (printf "agent %s: env (its own or agent.env) sets %s, which the chart sets from what the agent may do (tools, permissionMode, permissionModeFor, interactive, agent.permissions, agent.deniedTools); say it there" (toString $.agent.name) .) }}{{ end }}
 {{- end }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}
@@ -203,6 +203,16 @@ containers:
       # The harness's permission rules of the installation and its own:
       # allow and deny, or deny only where its tools are named.
       {{- . | trim | nindent 6 }}
+      {{- end }}
+      # The mode that counts for this entry (ADR 0148, decision 9): its
+      # own, else the chart's default; and the tiers its permissionModeFor
+      # releases to bypass. What a harness it starts of its own
+      # (child-harness) on a Codex tier is held to.
+      - name: AGENT_EFFECTIVE_MODE
+        value: {{ include "agent.effectiveMode" . | quote }}
+      {{- with (.permissionModeFor | default dict) }}
+      - name: AGENT_MODE_RELEASED
+        value: {{ keys . | sortAlpha | join " " | quote }}
       {{- end }}
       {{- with (include "agent.noModelFallback" $root) }}
       # The harness changes no session's model by itself: it says so and stops.

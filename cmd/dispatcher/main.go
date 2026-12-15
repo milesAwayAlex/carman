@@ -98,6 +98,9 @@ func main() {
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "dispatcher:", err)
+		if e, ok := errors.AsType[*exitError](err); ok {
+			os.Exit(e.code)
+		}
 		os.Exit(1)
 	}
 }
@@ -208,6 +211,12 @@ dispatcher run --list                     the registered commands that run
 dispatcher attach SESSION                 in such a pod: open the session at this terminal (what agent-view runs there
                                           for carman go), waiting while a turn of it runs
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
+dispatcher harness child NAME             for child-harness: the harness, model and effort a child on NAME (a tier, or a
+                                          model on the first harness) runs with, one a line; exit 2 and why where this
+                                          pod may not start it (ADR 0148, decision 9)
+dispatcher harness codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE]
+                                          lay a start on Codex's config.toml (MCP servers from the first harness's
+                                          JSON), placeholder sign-in and instructions in its CODEX_HOME (decision 5)
 dispatcher stand-in                       a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
                                           no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME] [--standing]" sends it one message through the proxy
 dispatcher ready [--for 20s] [-- COMMAND ARG...]   first in a pod: wait until the dispatcher, the memory and the proxy
@@ -350,6 +359,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "stand-in" {
 		return standInCmd(ctx, args[1:])
+	}
+	if args[0] == "harness" {
+		return harnessCmd(args[1:], os.Getenv, os.Stdout, os.Stderr)
 	}
 	if args[0] == "slot" {
 		return slotCmd(ctx, args[1:])

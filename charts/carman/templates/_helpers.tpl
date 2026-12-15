@@ -258,10 +258,7 @@ else the tier hard) is a tier or a tier's model. */ -}}
 {{- /* The effective mode (decision 9): its own, else auto for a standing
 or attended agent, bypass for a job with tools: all, dontAsk for a
 restricted job; and what it makes on Codex (internal/harness ModeStart). */}}
-{{- $mode := "bypassPermissions" }}
-{{- if or $a.interactive (eq $life "attended") }}{{ $mode = toString ($a.permissionMode | default "auto") }}
-{{- else if $restricted }}{{ $mode = "dontAsk" }}
-{{- else }}{{ $mode = toString ($a.permissionMode | default "bypassPermissions") }}{{ end }}
+{{- $mode := include "agent.effectiveMode" $a }}
 {{- $released := eq (toString (index $release (toString $name) | default "")) "bypassPermissions" }}
 {{- if and (eq $mode "auto") (not $released) }}{{ $starts = append $starts "auto" }}
 {{- else if not (or (eq $mode "bypassPermissions") (eq $mode "auto") (and (eq $mode "dontAsk") $restricted)) }}{{ $starts = append $starts "asks-person" }}{{ end }}
@@ -302,6 +299,18 @@ brackets after a name, and a date of eight digits, left out. */}}
 {{- fail (printf "agent %s: hardChildren and addsHardItems bound the strongest model's work, and the installation names no strongest (dispatcher.queue.strongest, or a tier hard; ADR 0148, decision 1)" (toString $a.name)) }}
 {{- end }}{{ end }}
 {{- end }}
+{{- end -}}
+
+{{- /* An entry's effective mode (ADR 0148, decision 9; internal/harness
+Effective): its own, else auto for a standing or attended agent, dontAsk
+for a restricted job (whose own mode the chart refuses), bypass for a job
+with tools: all. The render's check and the pod's AGENT_EFFECTIVE_MODE
+are this one reckoning. */ -}}
+{{- define "agent.effectiveMode" -}}
+{{- $restricted := and (not .interactive) (ne (toString (.tools | default "memory")) "all") }}
+{{- if or .interactive (eq (toString (.lifecycle | default "")) "attended") }}{{ toString (.permissionMode | default "auto") }}
+{{- else if $restricted }}dontAsk
+{{- else }}{{ toString (.permissionMode | default "bypassPermissions") }}{{ end }}
 {{- end -}}
 
 {{- /* The refusal of a start (dict "seam" SEAM "starts" LIST "who"
