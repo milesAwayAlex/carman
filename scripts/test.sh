@@ -2549,6 +2549,10 @@ echo claude > "$fake/which" && rm -f "$fake/seen"
 (cd "$fake" && PATH="$fake/bin:$PATH" sh "$fake/agent-resume" --message m2 >/dev/null 2>&1) || true
 grep -q '^cmem turn --which$' "$fake/seen" && grep -q '^dispatcher take --message m2' "$fake/seen" && ! grep -q '^cmem turn --message' "$fake/seen" ||
     { echo "agent-resume does not run a message on the first harness itself: $(tr '\n' ';' < "$fake/seen")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/which" && rm -f "$fake/seen"
+(cd "$fake" && PATH="$fake/bin:$PATH" AGENT_TIERS='{"work-codex":{"model":"gpt-5.6-luna","harness":"codex"}}' sh "$fake/agent-resume" --message m3 >/dev/null 2>&1) || true
+grep -q '^cmem turn --message m3$' "$fake/seen" && ! grep -q '^claude' "$fake/seen" ||
+    { echo "agent-resume runs a message on the first harness where cmem turn --which said nothing and the tiers name Codex: $(tr '\n' ';' < "$fake/seen")" >&2; rm -rf "$fake"; exit 1; }
 rm -rf "$fake"
 # A deploy publishes the definition's routines and commands (ADR
 # 0086) and its skills (ADR 0089): the deploy

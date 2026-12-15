@@ -1020,8 +1020,10 @@ func (c *command) routine(args []string) (err error) {
 		// The harness and effort of the attempt that answered last (ADR
 		// 0148): a ladder may cross harnesses.
 		used.HarnessName = string(c.rung.kind)
-		if c.rung.kind != harness.Claude && c.rung.effort != "" {
-			used.Effort = c.rung.effort
+		if c.rung.kind != harness.Codex {
+			used.Effort = c.runEffort()
+		} else {
+			used.Effort = orDefault(c.rung.effort, Unknown)
 		}
 		fmt.Fprintf(c.stdout, "%s\n", strings.TrimSpace(a.report))
 		if w := switched(model, a.ran); w != "" {

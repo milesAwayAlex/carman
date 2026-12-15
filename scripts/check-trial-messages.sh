@@ -169,7 +169,8 @@ step "the answer reached asker: $(sed -n 's/.*\("how":"[a-z]*"\).*/\1/p' <<<"$ba
 # so the two would answer each other for ever: the dispatcher ends an
 # exchange at its sixth answer.
 for _ in $(seq 60); do owner status | grep -q '^running: 0' && break; sleep 3; done
-between="$(events message.sent | grep '"to":"session/' | grep -cE '"agent":"(asker|answerer)"' || true)"
+since="$(awk '{print $1; exit}' <<<"$asked")"
+between="$(events message.sent | awk -v n="$since" '$1 > n' | grep '"to":"session/' | grep -cE '"agent":"(asker|answerer)"' || true)"
 [ "$between" -le 6 ] || die "the two agents' exchange went on to $between answers"
 step "left to answer each other, the two stopped after $between answers: the dispatcher ends an exchange at six"
 

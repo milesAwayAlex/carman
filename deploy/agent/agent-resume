@@ -228,12 +228,20 @@ EOF
     # conversation's, or its entry's (cmem turn --which). On another than
     # the first, or refused there, the run is cmem turn's: it takes the
     # message, runs the turn, records its use and answers, or answers why
-    # it was refused; nothing falls back to the first harness.
-    case "$(cmem turn --which ${id:+--session "$id"} 2>/dev/null || true)" in
-    codex | refused)
-        . /usr/local/lib/agent-env
-        agent_setup || echo "agent-resume: set-up did not finish; see above" >&2
-        exec cmem turn --message "$msg" ${id:+--session "$id"}
+    # it was refused; nothing falls back to the first harness. Where the
+    # question has no answer and the entry's tiers name Codex, the run is
+    # cmem turn's too: it answers or fails, on no harness it was not given.
+    which="$(cmem turn --which ${id:+--session "$id"} 2>/dev/null || true)"
+    case "$which" in
+    claude) ;;
+    *)
+        case "$which ${AGENT_TIERS:-}" in
+        refused* | *codex*)
+            . /usr/local/lib/agent-env
+            agent_setup || echo "agent-resume: set-up did not finish; see above" >&2
+            exec cmem turn --message "$msg" ${id:+--session "$id"}
+            ;;
+        esac
         ;;
     esac
     if [ -n "$id" ]; then

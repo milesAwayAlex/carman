@@ -95,6 +95,22 @@ func TestM8CodexExecStreamsAreRead(t *testing.T) {
 	if limit, at := CodexLimit("You've hit your usage limit.", now); !limit || !at.IsZero() {
 		t.Fatalf("a limit with no time: %v %v", limit, at)
 	}
+	// A month said in full, as a later release may.
+	if _, at := CodexLimit("You've hit your usage limit. ... or try again at December 17th, 2026 12:04 AM.", now); !at.Equal(time.Date(2026, 12, 17, 0, 4, 0, 0, time.UTC)) {
+		t.Fatalf("a month in full: %v", at)
+	}
+	// A count that is not a whole number, or an error said as a string,
+	// leaves the line read.
+	odd := ReadCodexExec([]byte(`{"type":"thread.started","thread_id":"01a2784c-1e6a-7dc0-8351-3607ab0fadef"}
+{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}
+{"type":"turn.completed","usage":{"input_tokens":10,"cost":0.01,"details":{"x":1},"output_tokens":2}}`), now)
+	if odd.Failed || odd.Completed != 1 || odd.Total["input_tokens"] != 10 || odd.Total["output_tokens"] != 2 || len(odd.Total) != 2 {
+		t.Fatalf("a count not whole: %+v", odd)
+	}
+	worded := ReadCodexExec([]byte(`{"type":"turn.failed","error":"You've hit your usage limit. Try again at 7:04 AM."}`), now)
+	if !worded.Failed || !worded.Limit || !worded.Reset.Equal(time.Date(2026, 12, 15, 7, 4, 0, 0, time.UTC)) {
+		t.Fatalf("an error said as a string: %+v", worded)
+	}
 	// A time of day passed is tomorrow's.
 	if _, at := CodexLimit("You've hit your usage limit. ... or try again at 5:30 AM.", now); !at.Equal(time.Date(2026, 12, 16, 5, 30, 0, 0, time.UTC)) {
 		t.Fatalf("a time passed: %v", at)

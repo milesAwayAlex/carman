@@ -227,7 +227,7 @@ func (c *command) codexMessageRun(msg, session string, p turnPlan) error {
 	}
 	// Refused: the message is taken and answered with why, so that its
 	// sender is told; nothing starts on the first harness instead.
-	if p.refused != nil {
+	refuse := func(refused error) error {
 		var text string
 		if err := c.retried(func() (err error) {
 			text, err = c.dispatcherCmd(id, "", "take", "--message", msg, "--how", "start")
@@ -239,11 +239,14 @@ func (c *command) codexMessageRun(msg, session string, p turnPlan) error {
 			fmt.Fprintf(c.stdout, "cmem turn: message %s was taken already; nothing to do\n", msg)
 			return nil
 		}
-		why := fmt.Sprintf("Not done: the run for this message was not started. %v", p.refused)
+		why := fmt.Sprintf("Not done: the run for this message was not started. %v", refused)
 		if err := c.retried(func() error { _, err := c.dispatcherCmd(id, why, "answer", msg, "-", "--failed"); return err }); err != nil {
 			return fmt.Errorf("the refusal could not be sent as the answer: %v", err)
 		}
-		return p.refused
+		return refused
+	}
+	if p.refused != nil {
+		return refuse(p.refused)
 	}
 	home := codexHome(c.getenv)
 	set, _ := modeltier.Parse(c.getenv("AGENT_TIERS"))
@@ -266,6 +269,11 @@ func (c *command) codexMessageRun(msg, session string, p turnPlan) error {
 		host, _ := os.Hostname()
 		_ = lock.Truncate(0)
 		_, _ = lock.WriteAt([]byte(fmt.Sprintf("pod %s, as %s, for message %s, since %s\n", host, orUnknown(c.getenv("AGENT_NAME")), msg, time.Now().UTC().Format("2006-01-02 15:04 UTC"))), 0)
+	}
+	if p.keptDir != "" && p.thread == "" && !p.other && session != "" {
+		if b, err := os.ReadFile(filepath.Join(p.keptDir, session+".thread")); err == nil {
+			p.thread = strings.TrimSpace(string(b))
+		}
 	}
 	// The conversation it goes on in, where one is kept.
 	var conv harness.CodexConversation
@@ -317,10 +325,15 @@ func (c *command) codexMessageRun(msg, session string, p turnPlan) error {
 			}
 		}
 	}
-	if scope != "" && scopeFile != "" {
-		if err := os.WriteFile(scopeFile, []byte(scope+"\n"), 0o640); err != nil {
-			fmt.Fprintln(c.stderr, "cmem turn: the conversation's scope could not be kept beside it")
-		}
+	resume := ""
+	if conv.File != "" {
+		resume = p.thread
+	}
+	// The start, made before the message is taken: one that cannot be
+	// made is answered as refused, not left taken.
+	args, err := harness.CodexExec{Model: model, Effort: effort, Resume: resume}.Args()
+	if err != nil {
+		return refuse(fmt.Errorf("its start on Codex could not be made: %v", err))
 	}
 	// The message, taken: from now it is this session's.
 	var text string
@@ -335,16 +348,13 @@ func (c *command) codexMessageRun(msg, session string, p turnPlan) error {
 		return nil
 	}
 	text = strings.TrimRight(text, "\n")
+	if scope != "" && scopeFile != "" {
+		if err := writeAtomic(scopeFile, []byte(scope+"\n")); err != nil {
+			fmt.Fprintln(c.stderr, "cmem turn: the conversation's scope could not be kept beside it")
+		}
+	}
 	if unkept != "" {
 		text = "(This message is for an earlier conversation of yours that is not here: " + unkept + ". You have nothing of what you said or did in it; the message is all there is to go on. Where the message alone does not say what to do, for example a yes or a go-ahead to something you cannot see, do not guess and do not act: answer by asking its sender to say it in full.)\n\n" + text
-	}
-	resume := ""
-	if conv.File != "" {
-		resume = p.thread
-	}
-	args, err := harness.CodexExec{Model: model, Effort: effort, Resume: resume}.Args()
-	if err != nil {
-		return err
 	}
 	dir := conv.Dir
 	if st, err := os.Stat(dir); dir == "" || err != nil || !st.IsDir() {
@@ -393,7 +403,10 @@ func (c *command) codexMessageRun(msg, session string, p turnPlan) error {
 			}
 		}
 	}
-	_, _ = io.Copy(io.Discard, pipe)
+	if err := sc.Err(); err != nil {
+		fmt.Fprintf(c.stderr, "cmem turn: Codex's stream was read only in part: %v\n", err)
+	}
+	_, _ = io.Copy(&out, pipe)
 	runErr := cmd.Wait()
 	t := harness.ReadCodexExec(out.Bytes(), time.Now())
 	failed := runErr != nil || t.Failed

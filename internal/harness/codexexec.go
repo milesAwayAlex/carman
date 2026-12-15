@@ -116,14 +116,12 @@ func ReadCodexExec(out []byte, now time.Time) CodexTurn {
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
 		var e struct {
-			Type     string           `json:"type"`
-			ThreadID string           `json:"thread_id"`
-			Usage    map[string]int64 `json:"usage"`
-			Message  string           `json:"message"`
-			Error    struct {
-				Message string `json:"message"`
-			} `json:"error"`
-			Item struct {
+			Type     string     `json:"type"`
+			ThreadID string     `json:"thread_id"`
+			Usage    counts     `json:"usage"`
+			Message  string     `json:"message"`
+			Error    errorWords `json:"error"`
+			Item     struct {
 				Type      string   `json:"type"`
 				Text      string   `json:"text"`
 				Tool      string   `json:"tool"`
@@ -182,7 +180,7 @@ func ReadCodexExec(out []byte, now time.Time) CodexTurn {
 // usage_limit_reached), and codexReset the time it says it resets.
 var (
 	codexLimitWords = regexp.MustCompile(`(?i)hit your usage limit`)
-	codexReset      = regexp.MustCompile(`(?i)try again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d{2}) ?([AP]M)`)
+	codexReset      = regexp.MustCompile(`(?i)try again at (?:([A-Z][a-z]{2})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d{2}) ?([AP]M)`)
 )
 
 // CodexLimit says whether Codex's words are its refusal for the plan's
@@ -286,7 +284,7 @@ func FindCodexConversation(home, id string) (CodexConversation, error) {
 				Cwd   string `json:"cwd"`
 				Model string `json:"model"`
 				Info  *struct {
-					Total map[string]int64 `json:"total_token_usage"`
+					Total counts `json:"total_token_usage"`
 				} `json:"info"`
 			} `json:"payload"`
 		}
@@ -305,4 +303,41 @@ func FindCodexConversation(home, id string) (CodexConversation, error) {
 		}
 	}
 	return c, sc.Err()
+}
+
+// counts is a use's counts as Codex writes them: what is not a whole
+// number (a later release's cost, an object of details) is left out, not
+// the line it is on.
+type counts map[string]int64
+
+func (c *counts) UnmarshalJSON(b []byte) error {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil {
+		*c = nil
+		return nil
+	}
+	out := counts{}
+	for k, v := range m {
+		var n int64
+		if json.Unmarshal(v, &n) == nil {
+			out[k] = n
+		}
+	}
+	*c = out
+	return nil
+}
+
+// errorWords is an error's words, as an object's message or as a string.
+type errorWords struct{ Message string }
+
+func (e *errorWords) UnmarshalJSON(b []byte) error {
+	var o struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(b, &o) == nil {
+		e.Message = o.Message
+	} else {
+		_ = json.Unmarshal(b, &e.Message)
+	}
+	return nil
 }

@@ -94,8 +94,9 @@ esac
 // harness codex, the tier) and sends its last words as the answer; the
 // next message to the session goes on in that conversation, its use the
 // conversation's growth alone, in the conversation's directory and with
-// its scope; one refused is answered with why and starts nothing; and a
-// session whose conversation is open elsewhere is left to it.
+// its scope; one refused, or whose start cannot be made, is answered with
+// why and starts nothing; and a session whose conversation is open
+// elsewhere is left to it.
 func TestM8AMessageRunOnCodex(t *testing.T) {
 	turnWait = 0
 	var emitted []runUsage
@@ -184,6 +185,18 @@ func TestM8AMessageRunOnCodex(t *testing.T) {
 		t.Fatalf("refused: exit %d, %s codex calls, answered %q", code, c, answer)
 	}
 	delete(env, "AGENT_DENIED_TOOLS")
+
+	// A start that cannot be made (an effort Codex does not take) is
+	// answered as refused, not left taken with no answer.
+	env["TASK_EFFORT"] = "maximal"
+	_, _, code = (shell{t, env}).run("", "turn", "--message", "m5")
+	answer, _ = os.ReadFile(filepath.Join(disp, "answer.m5"))
+	calls, _ = os.ReadFile(filepath.Join(disp, "calls"))
+	if c, _ := os.ReadFile(filepath.Join(codex, "calls")); code == 0 || strings.TrimSpace(string(c)) != "2" ||
+		!strings.Contains(string(answer), "could not be made") || !strings.Contains(string(calls), "answer m5 - --failed") {
+		t.Fatalf("a start not made: exit %d, %s codex calls, answered %q", code, c, answer)
+	}
+	delete(env, "TASK_EFFORT")
 
 	// Open elsewhere: left to it, the message not taken.
 	lock, err := os.OpenFile(filepath.Join(kept, "codex", session+".lock"), os.O_RDWR, 0o640)
