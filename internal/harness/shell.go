@@ -214,6 +214,8 @@ var shellOps = []string{
 	"<", ">", "|", "&", ";", "(", ")",
 }
 
+var shellFd = regexp.MustCompile(`^([0-9]+-?|-)$`)
+
 func isRedirOp(op string) bool {
 	switch op {
 	case "<<<", "<<-", "&>>", "<<", ">>", "<&", ">&", "<>", ">|", "&>", "<", ">":
@@ -257,6 +259,11 @@ func (p *shellParser) lex() (shellTok, error) {
 	// A process substitution is a word.
 	if !(p.at("<(") || p.at(">(")) {
 		for _, op := range shellOps {
+			// &> and &>> are bash's; to dash they are & and then > (a
+			// command in the background, and a new one).
+			if p.posix && (op == "&>" || op == "&>>") {
+				continue
+			}
 			if p.at(op) {
 				p.pos += len(op)
 				return shellTok{kind: tokOp, op: op}, nil
@@ -1345,7 +1352,9 @@ func (p *shellParser) simple(t shellTok) error {
 				// A descriptor's copy (2>&1, <&-) is no file; >&FILE is.
 				// >&-word closes the descriptor, and word is the command's.
 				w := target.word
-				number := w.Text != "" && !w.Dynamic && strings.Trim(w.Text, "0123456789-") == ""
+				// A descriptor (3, 3- to move it) or - to close: 1-2 is a
+				// file, and -1 closes, the 1 a word of the command's.
+				number := !w.Dynamic && shellFd.MatchString(w.Text)
 				switch {
 				case number:
 				case strings.HasPrefix(w.Text, "-") && !named && shellAssign.MatchString(strings.TrimPrefix(w.raw, "-")):

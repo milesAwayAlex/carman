@@ -693,6 +693,12 @@ func heldCd(c ShellCommand, home string) (string, string) {
 // ~/x, ~name/x, $HOME/x, $PWD/x, ~+/x), the home made whole; false where
 // it works out anything else. A ~ that is quoted is itself.
 func heldText(w ShellWord, home string) (string, bool) {
+	// bash takes ~ for the home after the = of a word that reads as an
+	// assignment, and after a : in it, an argument as well (dash does not):
+	// held as worked out, quoted or not.
+	if strings.Contains(w.raw, "=~") || strings.Contains(w.raw, ":~") {
+		return "", false
+	}
 	pw := plainPath(w)
 	if pw.Dynamic {
 		return "", false
@@ -896,7 +902,7 @@ func (p *Permit) LimitsText() string {
 	}
 	fmt.Fprintf(&b, "- In the shell you may run these commands, with any arguments: `%s`.\n", strings.Join(cmds, "`, `"))
 	if len(h.read) > 0 {
-		fmt.Fprintf(&b, "- You may read the files under %s, in the shell with %s (sed only as sed -n 'A,Bp'), naming each path plainly: whole, or from the call's working directory.\n", strings.Join(h.read, " and "), heldProgramNames())
+		fmt.Fprintf(&b, "- You may read the files under %s, in the shell with %s (sed only with scripts that print lines by number, sed -n 'A,Bp'), naming each path plainly: whole, or from the call's working directory.\n", strings.Join(h.read, " and "), heldProgramNames())
 	}
 	if len(h.write) > 0 {
 		fmt.Fprintf(&b, "- You may write the files under %s, with apply_patch.\n", strings.Join(h.write, " and "))
@@ -905,7 +911,7 @@ func (p *Permit) LimitsText() string {
 		fmt.Fprintf(&b, "- You may call these tools: %s.\n", strings.Join(h.given.MCP, ", "))
 	}
 	b.WriteString("Anything else is refused.\n\n")
-	b.WriteString("A shell call may join these with ;, &&, ||, new lines and pipes, and may use cd, pwd, echo, printf, true and false. It may not hold anything the shell works out (a variable but $HOME at a path's beginning, $(...), a pattern such as *, braces), NAME=value, a loop, a function, a case, [[ ]] or (( )), a command named by a path, or a redirection to a file outside the directories above (/dev/null aside); a here document's end word is quoted (<<'EOF'). A relative path is held from the call's directory and from every directory a cd of the line names, so name paths whole.\n\n")
+	b.WriteString("A shell call may join these with ;, &&, ||, new lines and pipes, and may use cd, pwd, echo, printf, true, false, :, basename and dirname. It may not hold anything the shell works out (a variable but $HOME at a path's beginning, $(...), a pattern such as *, braces), NAME=value, a loop, a function, a case, [[ ]] or (( )), a command named by a path, or a redirection to a file outside the directories above (/dev/null aside); a here document's end word is quoted (<<'EOF'). A relative path is held from the call's directory and from every directory a cd of the line names, so name paths whole.\n\n")
 	b.WriteString("A refusal is about that one call. It does not take a tool away: your next call, kept to these rules, runs. Do not look for a way round a refusal. If you cannot do something with what you have, say so in what you report.\n")
 	return b.String()
 }

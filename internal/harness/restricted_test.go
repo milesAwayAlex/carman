@@ -132,6 +132,13 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 			`until false; do cd ..; done`, `select x in a; do cd ..; done`, `((PWD=1))`, `[[ CDPATH=1 -eq 1 ]]`,
 			`case ${CDPATH:=/} in *) ;; esac; cd etc; cat passwd`, `case x in x) cat a.md;; esac`, `for f in a.md; do cat a.md; done`,
 		},
+		// The second review of C4 (work tier): &> is & and > to dash; a
+		// descriptor is digits (1-2 is a file, -1 closes and 1 is a word);
+		// bash takes ~ after NAME= and : in an argument.
+		"a line dash or bash reads otherwise than it looks": {
+			`echo &>/dev/null cat /etc/passwd`, `true &>>/dev/null python3 -c 1`, `cat a.md &>/dev/null rm a.md`,
+			`echo planted >&1-2`, `cat a.md >&12-3`, `cd ` + outside + `; cat >&-1`, `cd ` + outside + ` && grep -h x >&-12-3`, `cat a=~/x`, `grep -h . a=~/x`, `cat x:~/y`,
+		},
 		"a line that cannot be read, or is read otherwise by sh": {
 			`cat 'a.md`, `cmem recall x <<`, `[[ x ]] && cat a.md`,
 		},
@@ -154,7 +161,8 @@ func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
 		`grep -rn --include='*.md' foo ` + read, `rg -n foo ` + read, `rg --files ` + read, `rg -n -g '*.md' foo`, `find ` + read + ` -name '*.md'`,
 		`find . -type f -maxdepth 2 -print`, `find sub -name 'b*' -o -name 'c*'`, `sort a.md | uniq -c`, `cut -d: -f1 a.md`, `stat a.md`,
 		`tr a-z A-Z < a.md`, `cd ` + read + ` && ls sub`, `pwd`, `echo done`, `printf '%s\n' a b`, `true && echo ok`, `basename a.md`,
-		`cmem recall x | sort | uniq -c | sort -rn | head`, `cat a.md | wc -l`, `cat - < a.md`, `cmem note -- -x`,
+		`cmem recall x 2>&1 >&2`, `cmem recall x 3>&1 1>&2 2>&3-`, `cmem recall x >&-`, `cat a.md &>/dev/null`,
+				`cmem recall x | sort | uniq -c | sort -rn | head`, `cat a.md | wc -l`, `cat - < a.md`, `cmem note -- -x`,
 	}
 	for _, line := range allowed {
 		if why := p.Decide("Bash", bash(line), read, home); why != "" {

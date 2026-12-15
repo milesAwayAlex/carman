@@ -1175,6 +1175,14 @@ flag. What it names:
   name, a case's word and a test's arithmetic set a variable (`PWD`,
   `CDPATH`, `PATH`, `HOME`) with no `NAME=value`, and a loop or a function
   runs a `cd` more often than it is written (its first hard review).
+  In the dash reading `&>` is `&` and then `>`, a command in the
+  background and a new one; a descriptor after `>&` or `<&` is digits
+  (`1-2` is a file, and `-1` closes one and gives the command the word
+  `1`); a word with `=~` or `:~`, which bash may take for the home, is
+  worked out (its second review). A deny rule's hold (B5) reads a line as
+  bash alone, but for a script a shell is given: `echo &>/dev/null git
+  push`, run by sh, is a contrivance that hold does not see, within the
+  honest path it is said to hold.
 - *Reading*: the known reading programs (`cat`, `head`, `tail`, `wc`,
   `nl`, `ls`, `grep`, `rg`, `sort`, `uniq`, `cut`, `tr`, `stat`, `find`
   without its acting tests, `sed` only as `sed -n 'A,Bp'`), each flag
