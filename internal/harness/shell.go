@@ -904,48 +904,109 @@ func (p *shellParser) command() error {
 	return p.simple(t)
 }
 
+// The place in a [[ ]] test's term, as bash's own reader of a test goes
+// through it (parse.y, cond_term): where a term may begin (a word, !, a
+// bracket); after a word that may be an operator on one word (-n); after a
+// first word; after an operator; with the term whole.
+const (
+	condStart = iota
+	condUnary
+	condLeft
+	condRight
+	condDone
+)
+
+// condOne is a word that may be an operator on one word, to this bash or
+// another: which letters are, differs between them.
+var condOne = regexp.MustCompile(`^-.$`)
+
 // cond skips a [[ ]] test after its opening word, to the ]] that closes
 // it, running the substitutions in it. Inside one bash reads a pattern's
 // brackets and bars as the word's own (the regular expression after =~,
-// blanks inside its brackets included), which the reader of commands would
-// take for operators: so it is read here, character by character. A # is a
-// comment's only where bash takes it for one and nothing rests on the
-// difference: inside the regular expression it is the word's, and anywhere
-// else at a word's beginning it is refused.
+// blanks inside its brackets included; a pattern's group, @(a|b)), which
+// the reader of commands would take for operators: so it is read here,
+// word by word as bash's reader of a test takes them. =~ is the operator
+// where it stands after a term's first word, and there only. What this
+// reader is not sure bash reads the same is refused: a # where a word
+// begins outside the regular expression, =~ after a word that may be an
+// operator on one word, a bracket where no group may begin, a blank
+// inside a pattern's group, a line carried on next to a word.
 func (p *shellParser) cond() error {
 	var skip strings.Builder
 	// regex: in the word after =~; depth its open brackets; first: at its beginning.
 	regex, depth, first := false, 0, false
-	// words: the words of the expression so far, since its beginning or
-	// the last && || ( ; unary: its first is an operator on one word (-n).
-	// =~ is the operator only as the second word after a plain first.
-	words, unary := 0, false
+	state, inWord, wordAt := condStart, false, 0
+	// endWord: a word ended before here.
+	endWord := func() {
+		if !inWord {
+			return
+		}
+		inWord = false
+		text := string(p.src[wordAt:p.pos])
+		switch state {
+		case condStart:
+			switch {
+			case text == "!":
+			case condOne.MatchString(text):
+				state = condUnary
+			default:
+				state = condLeft
+			}
+		case condLeft:
+			state = condRight
+		case condUnary, condRight:
+			state = condDone
+		}
+	}
+	after := func(n int) bool { return p.pos+n >= len(p.src) || isShellMeta(p.src[p.pos+n]) }
 	for {
 		if p.eof() {
 			return errors.New("[[ is not closed")
 		}
 		c := p.src[p.pos]
-		before := p.pos == 0 || isShellMeta(p.src[p.pos-1])
-		after := func(n int) bool { return p.pos+n >= len(p.src) || isShellMeta(p.src[p.pos+n]) }
-		if regex && !first && depth == 0 && (c == ' ' || c == '\t' || c == '\n') {
-			regex = false
-		}
-		if regex && first && c != ' ' && c != '\t' {
-			if c == '#' || c == '\n' || (p.at("]]") && after(2)) {
-				return errors.New("a [[ ]] whose =~ has no plain word after it is not parsed")
+		if regex {
+			if !first && depth == 0 && (c == ' ' || c == '\t' || c == '\n') {
+				regex, state = false, condDone
+				continue
 			}
-			first = false
-		}
-		operator := !regex && before && p.at("=~") && after(2) && words == 1 && !unary
-		if !regex && !operator {
-			switch {
-			case c == '(' || c == '&' || c == '|':
-				words = 0
-			case before && !isShellMeta(c) && !(c == '!' && after(1)) && !(p.at("]]") && after(2)):
-				words++
-				if words == 1 {
-					unary = c == '-' && p.pos+1 < len(p.src) && isNameStart(p.src[p.pos+1]) && after(2)
+			if first && c != ' ' && c != '\t' {
+				if c == '#' || c == '\n' || (p.at("]]") && after(2)) {
+					return errors.New("a [[ ]] whose =~ has no plain word after it is not parsed")
 				}
+				first = false
+			}
+			if c == '\\' && p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n' {
+				return errors.New("a line carried on in the word after =~ is not parsed")
+			}
+		} else if !inWord {
+			// Where a word may begin.
+			switch {
+			case p.at("]]") && after(2):
+				p.pos += 2
+				return nil
+			case c == '#':
+				return errors.New("a # where a word begins inside [[ ]] is not parsed: quote it, or put the comment outside")
+			case p.at("=~") && after(2) && state == condUnary:
+				return errors.New("=~ after a word that may be an operator on one word inside [[ ]] is not parsed")
+			case p.at("=~") && after(2) && state == condLeft:
+				regex, depth, first = true, 0, true
+				p.pos += 2
+				continue
+			case c == '\\' && p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n':
+				// A line carried on between words is a blank.
+				if n := p.pos + 2; n < len(p.src) && p.src[n] != ' ' && p.src[n] != '\t' && p.src[n] != '\n' {
+					return errors.New("a line carried on next to a word inside [[ ]] is not parsed")
+				}
+				p.pos += 2
+				continue
+			}
+		} else if c == '\\' && p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n' {
+			return errors.New("a line carried on next to a word inside [[ ]] is not parsed")
+		}
+		// word: what is here is a word's, or its beginning.
+		word := func() {
+			if !regex && !inWord {
+				inWord, wordAt = true, p.pos
 			}
 		}
 		switch {
@@ -955,21 +1016,113 @@ func (p *shellParser) cond() error {
 		case regex && c == ')' && depth > 0:
 			depth--
 			p.pos++
-		case !regex && before && p.at("]]") && after(2):
-			p.pos += 2
-			return nil
-		case operator:
-			regex, depth, first = true, 0, true
-			words = 0
-			p.pos += 2
-		case !regex && c == '#' && before:
-			return errors.New("a # where a word begins inside [[ ]] is not parsed: quote it, or put the comment outside")
 		case c == '\n':
+			endWord()
 			p.pos++
 			if err := p.heredocBodies(); err != nil {
 				return err
 			}
 		case c == '\\':
+			word()
+			p.pos += 2
+		case c == '\'':
+			word()
+			p.pos++
+			for !p.eof() && p.src[p.pos] != '\'' {
+				p.pos++
+			}
+			if p.eof() {
+				return errors.New("a quote ' is not closed")
+			}
+			p.pos++
+		case c == '"':
+			word()
+			p.pos++
+			if _, err := p.dquote(&skip, nil); err != nil {
+				return err
+			}
+		case c == '$':
+			word()
+			if _, err := p.dollar(&skip, false); err != nil {
+				return err
+			}
+		case c == '`':
+			word()
+			p.pos++
+			if err := p.backtick(); err != nil {
+				return err
+			}
+		case (c == '<' || c == '>') && p.pos+1 < len(p.src) && p.src[p.pos+1] == '(' && !regex:
+			// A process substitution is a word's.
+			word()
+			p.pos += 2
+			if err := p.nested(ctxParen); err != nil {
+				return err
+			}
+		case regex:
+			p.pos++
+		case c == '(' && inWord && strings.ContainsRune("?*+@!", p.src[p.pos-1]):
+			// A pattern's group, @(a|b): the word's own, to its bracket.
+			if err := p.condGroup(&skip); err != nil {
+				return err
+			}
+		case c == '(':
+			endWord()
+			if state != condStart {
+				return errors.New("a bracket inside [[ ]] where no group may begin is not parsed")
+			}
+			p.pos++
+		case c == ')':
+			endWord()
+			state = condDone
+			p.pos++
+		case p.at("&&") || p.at("||"):
+			endWord()
+			state = condStart
+			p.pos += 2
+		case c == '<' || c == '>':
+			endWord()
+			if state == condLeft {
+				state = condRight
+			}
+			p.pos++
+		case isShellMeta(c):
+			endWord()
+			p.pos++
+		default:
+			word()
+			p.pos++
+		}
+	}
+}
+
+// condGroup skips a pattern's group inside a [[ ]] test, from its opening
+// bracket to the one that closes it. A blank inside one is refused: bash
+// reads the group so only where it takes patterns, and with no blank in
+// it the test ends at the same place either way.
+func (p *shellParser) condGroup(skip *strings.Builder) error {
+	depth := 0
+	for {
+		if p.eof() {
+			return errors.New("a pattern's group inside [[ ]] is not closed")
+		}
+		c := p.src[p.pos]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n':
+			return errors.New("a blank inside a pattern's group inside [[ ]] is not parsed: quote it")
+		case c == '(':
+			depth++
+			p.pos++
+		case c == ')':
+			depth--
+			p.pos++
+			if depth == 0 {
+				return nil
+			}
+		case c == '\\':
+			if p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n' {
+				return errors.New("a line carried on inside a pattern's group inside [[ ]] is not parsed")
+			}
 			p.pos += 2
 		case c == '\'':
 			p.pos++
@@ -982,21 +1135,16 @@ func (p *shellParser) cond() error {
 			p.pos++
 		case c == '"':
 			p.pos++
-			if _, err := p.dquote(&skip, nil); err != nil {
+			if _, err := p.dquote(skip, nil); err != nil {
 				return err
 			}
 		case c == '$':
-			if _, err := p.dollar(&skip, false); err != nil {
+			if _, err := p.dollar(skip, false); err != nil {
 				return err
 			}
 		case c == '`':
 			p.pos++
 			if err := p.backtick(); err != nil {
-				return err
-			}
-		case (c == '<' || c == '>') && p.pos+1 < len(p.src) && p.src[p.pos+1] == '(' && !regex:
-			p.pos += 2
-			if err := p.nested(ctxParen); err != nil {
 				return err
 			}
 		default:

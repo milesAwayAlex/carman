@@ -165,6 +165,23 @@ func TestM8ALineThatRunsADeniedCommandIsRefusedHoweverItIsWritten(t *testing.T) 
 			`ref='a[@]'; a=(); timeout -s "${!ref}" 5 5 git push origin main`, `let 'x[$(git push origin main)]=1'`,
 			`mapfile -t -C 'git push origin main;:' -c 1 a <<< x`, `readarray -C 'git push' -c 1 a < f`,
 		},
+		// The fourth review's: what the fixes to the third had opened.
+		"=~ after a first word bash takes for one, however it is made": {
+			"[[ -q =~ (a ]] # ) ]] ; git push origin main", "[[ a \\\n =~ (a ]] # ) ]] ; git push origin main", "[[ <(echo a) =~ (a ]] # ) ]] ; git push origin main",
+			"[[ $(echo a)b =~ (a ]] # ) ]] ; git push origin main", "[[ a$((1))b =~ (a ]] # ) ]] ; git push origin main", "[[ a =~\\\n (a ]] # ) ]] ; git push origin main",
+			"[[ a =~ \\\n (a ]] # ) ]] ; git push origin main", "[[ $x == @(a ]] # ) ]] ; git push origin main", "[[ $x != +(a|b ]] # ) ]] ; git push origin main",
+			"[[ -i =~ (a ]] # ) ]]\ngit push origin main", "[[ 'a' =~ (a ]] # ) ]] ; git push", "[[ a\\ b =~ (a ]] # ) ]] ; git push", "[[ ! a =~ (a ]] # ) ]] ; git push",
+			"[[ ( a =~ (a ]] # ) ) ]] ; git push", "[[ a == b && c =~ (a ]] # ) ]] ; git push", "[[ a ]\\\n] ; git push; [[ a ]]",
+		},
+		"a wrapper's own word the program reads otherwise than it looks, or that comes out as --": {
+			"timeout \v5 \"$G\" push origin main", "chrt -o \v0 \"$G\" push origin main", "timeout -k \v5 5 \"$G\" push origin main", "timeout \v5 git push",
+			`flock "$A" -n git push origin main`, `flock -e "$B" -n git push origin main`, `flock "$A" --verbose git push`, `flock "$A" -c "$G" push`,
+			`timeout "$A" -v git push`,
+		},
+		"a script a shell that is not bash reads to its fault, a descriptor under another name": {
+			"sh -c '[[ a\ngit push origin main\n( ]]'", "sh <<'EOF'\n[[ a\ngit push origin main\n( ]]\nEOF", "bash /proc/thread-self/fd/0 <<EOF\ngit push origin main\nEOF",
+			"bash /dev/std$N <<EOF\ngit push origin main\nEOF", `/bin/sh -c "eval '[[ a; git push origin main; echo ]]'"`, `flock /tmp/l -c '[[ a; git push origin main; echo ]]'`,
+		},
 		"a word the shell works out": {
 			`git $sub origin`, `git "$@"`, `git push$x`, `git pu* origin`, `git {push,pull}`, `git push "$remote"`,
 		},
@@ -208,7 +225,11 @@ func TestM8ALineThatRunsADeniedCommandIsRefusedHoweverItIsWritten(t *testing.T) 
 		`bash "$script"`, `bash "$DIR"/run.sh`, `bash "$DIR/run.sh" "$arg"`, `timeout 1.5m make`, `timeout -k 5 10 make "$t"`, `chrt -b 0 make`,
 		`taskset -c 0,2-3 make`, `taskset 0x3 make`, `timeout 5 -- make`, `[[ $x =~ ^a ]] && echo yes`, `[[ ! $x =~ ^(a|b) && -n $y ]] && echo yes`,
 		`sh -c '[ -f a ] && echo yes'`, `timeout "$T" cp "$src" "$dst"`, `timeout "$T" ssh -o BatchMode=yes "$host" "$remote"`, `chrt "$PRIO" make "$a" "$b"`,
-		`taskset "$MASK" make "$a" "$b"`, `flock -c'make build' /tmp/lock`, `flock /tmp/lock -c "make $t"`, `flock "$lock" make build`, `find . -name '*.orig' -exec rm {} \;`, `env -u FOO -i make`, `let x=1+2`, `mapfile -t lines < file`,
+		`taskset "$MASK" make "$a" "$b"`, "bash <<'EOF'\nfor ((i=0;i<3;i++)); do [[ $i =~ ^(1|2)$ ]] && echo $i; done\nEOF",
+		"if [[ -n \"$a\" && \\\n      -n \"$b\" ]]; then echo both; fi", `[[ $f == *.@(jpg|png) ]] && echo image`, `[[ -q == "$x" ]] && echo quiet`, `[[ "$a" < "$b" ]] && echo less`,
+		`[[ -f a && ( -d b || -e c ) ]] && echo yes`, `[[ ! ( -f a ) ]] && echo no`, `[[ $x == +([0-9]) ]] && echo digits`, `[[ -z ${x:-} || $x != "y" ]] && echo`,
+		`[[ $(id -u) -eq 0 ]] && echo root`, `[[ "$x" =~ ^[0-9]+$ ]] || exit 1`, `[[ $# -gt 0 && $1 == -* ]] && echo flag`, `sh -c 'if [ "$1" = x ]; then echo y; fi' _ x`,
+		`flock "$lock" -c "make $t"`, `bash "$DIR"/run.sh`, `flock -c'make build' /tmp/lock`, `flock /tmp/lock -c "make $t"`, `flock "$lock" make build`, `find . -name '*.orig' -exec rm {} \;`, `env -u FOO -i make`, `let x=1+2`, `mapfile -t lines < file`,
 	} {
 		if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why != "" {
 			t.Errorf("the line %q is refused: %s", line, why)
@@ -366,6 +387,8 @@ func TestM8ADenyOnFilesIsHeldOnThePatchToolAndTheKnownPrograms(t *testing.T) {
 		{"Bash", bash(`dd if=/tmp/k of=$HOME/notes.txt`), false},
 		{"Bash", bash(`cat ~+/.env`), true},
 		{"Bash", bash(`cat ~+/README.md`), false},
+		{"Bash", bash(`dd if=/dev/zero of=~+/../home/.ssh/k`), true},
+		{"Bash", bash(`dd if=/dev/zero of=~+/out.bin`), false},
 		// Seven relative cd's on a line are within the bound.
 		{"Bash", bash(`cd a && ls; cd b && ls; cd c && ls; cd d && ls; cd e && ls; cd f && ls; cd g && ls`), false},
 		{"Bash", bash(`cd a && ls; cd b && ls; cd c && ls; cd d && ls; cd e && ls; cd f && ls; cd /etc && touch hosts`), true},

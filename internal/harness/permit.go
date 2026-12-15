@@ -532,7 +532,7 @@ func (p *Permit) shellDenied(input json.RawMessage, dir, home string) string {
 			for _, w := range c.Words[1:] {
 				// --file=PATH, of=PATH and the like: the path after the =.
 				if i := strings.Index(w.Text, "="); i > 0 {
-					after := ShellWord{Text: w.Text[i+1:]}
+					after := ShellWord{Text: tildePath(w.Text[i+1:])}
 					if j := strings.Index(w.raw, "="); w.Dynamic && j > 0 {
 						after = ShellWord{Text: w.Text[i+1:], Dynamic: true, raw: w.raw[j+1:]}
 					}
@@ -619,7 +619,7 @@ func (s wrapperSpec) takesWord() bool { return s.short != "" || len(s.long) > 0 
 // programs' own readers take them (blanks and a sign first, any base,
 // infinity): wider than what they go on with, never narrower.
 const (
-	numberLike = `^\s*[+-]?([0-9]|[.,][0-9]|(?i:inf|nan))`
+	numberLike = `^[\s\v]*[+-]?([0-9]|[.,][0-9]|(?i:inf|nan))`
 	signalLike = `^(?i:sig)?(?i:hup|int|quit|ill|trap|abrt|iot|bus|fpe|kill|usr[12]|segv|pipe|alrm|term|stkflt|chld|cld|cont|stop|tstp|ttin|ttou|urg|xcpu|xfsz|vtalrm|prof|winch|io|poll|pwr|sys|unused|emt|info|lost|exit|rtmin|rtmax)([+-][0-9]+)?$`
 )
 
@@ -661,7 +661,7 @@ var wrappers = map[string]wrapperSpec{
 		longPlain: []string{"--all-tasks", "--max", "--pid", "--reset-on-fork", "--verbose", "--batch", "--deadline",
 			"--fifo", "--idle", "--other", "--rr"}, ownLike: regexp.MustCompile(numberLike), valueLike: regexp.MustCompile(numberLike)},
 	"taskset": {plain: "acp", own: 1, longPlain: []string{"--all-tasks", "--cpu-list", "--pid"},
-		ownLike: regexp.MustCompile(`^\s*(0[xX])?[0-9a-fA-F,:-]+\s*$`)},
+		ownLike: regexp.MustCompile(`^[\s\v]*(0[xX])?[0-9a-fA-F,:-]+[\s\v]*$`)},
 	"setpriv": {plain: "d", long: []string{"--ruid", "--euid", "--reuid", "--rgid", "--egid", "--regid", "--groups",
 		"--inh-caps", "--ambient-caps", "--bounding-set", "--securebits", "--pdeathsig", "--selinux-label",
 		"--apparmor-profile", "--landlock-access", "--landlock-rule", "--seccomp-filter", "--ptracer"},
@@ -724,6 +724,10 @@ var (
 	// posixShells are those that may read a script otherwise than bash
 	// ([[ a command's name, (( two brackets): /bin/sh is dash in the image.
 	posixShells = words("sh dash ash")
+	// bashReads are those whose string bash itself reads, or a shell that
+	// reads as bash does here: any other program hands its string to the
+	// system's shell.
+	bashReads = words("bash rbash zsh ksh eval trap mapfile readarray")
 	// shellLong are bash's long flags, which it takes with one - or two,
 	// and how many words each takes.
 	shellLong = map[string]int{"rcfile": 1, "init-file": 1, "norc": 0, "noprofile": 0, "login": 0, "posix": 0,
@@ -731,8 +735,10 @@ var (
 		"pretty-print": 0}
 	// stdinFile names a descriptor of the shell's own as a script's file:
 	// its standard input, or one a here document of the line was opened on.
-	stdinFile   = regexp.MustCompile(`^(/dev/stdin|/dev/fd/[0-9]+|/proc/(self|[0-9]+)/fd/[0-9]+)$`)
-	assignment  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	stdinFile  = regexp.MustCompile(`^/(dev|proc)(/|$)`)
+	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	// plainWord is a word of printing ASCII characters alone.
+	plainWord   = regexp.MustCompile(`^[!-~]+$`)
 	commandLike = regexp.MustCompile(`^[A-Za-z0-9_./+@:-]*[A-Za-z][A-Za-z0-9_./+@:-]*$`)
 )
 
@@ -758,6 +764,10 @@ type unwrapper struct {
 	// whether as sure: a command is taken once.
 	visited map[*ShellWord]bool
 	work    int
+	// posix: inside a script a shell that may not be bash reads; and
+	// stdinPosix: such a shell reads its script from standard input.
+	posix      int
+	stdinPosix bool
 }
 
 // unwrapCommands is the commands of a line and those they run.
@@ -777,7 +787,7 @@ func unwrapCommands(cmds []ShellCommand, named bool, depth int) ([]ShellCommand,
 			return nil, errors.New("what a shell reads as its script from a here string cannot be told")
 		}
 		for _, text := range in.texts {
-			if err := u.script(text, depth+1, true); err != nil {
+			if err := u.script(text, depth+1, u.stdinPosix); err != nil {
 				return nil, err
 			}
 		}
@@ -790,27 +800,27 @@ func (u *unwrapper) script(text string, depth int, posix bool) error {
 		return errors.New("nested too deep to parse")
 	}
 	inner, err := ParseShell(text)
-	if posix {
+	if posix || u.posix > 0 {
 		// The shell it is given to may not be bash: the commands of its
-		// other reading are taken as well; where one reading does not
-		// parse, that shell runs nothing of it.
+		// other reading are held as well. Where one reading does not
+		// parse, the shell that reads it so still runs what stands
+		// before the fault: the script cannot be told.
+		u.posix++
+		defer func() { u.posix-- }()
 		other, perr := parseShell(text, true)
 		switch {
-		case err != nil && perr == nil:
-			inner, err = other, nil
-		case err == nil && perr == nil:
+		case perr == nil:
 			inner = append(inner, other...)
+		case err == nil:
+			err = fmt.Errorf("a shell that is not bash would not read the script as bash does (%v)", perr)
 		}
-	}
-	if err != nil {
-		return err
 	}
 	for _, c := range inner {
-		if err := u.command(c, depth, true); err != nil {
-			return err
+		if cerr := u.command(c, depth, true); cerr != nil && err == nil {
+			err = cerr
 		}
 	}
-	return nil
+	return err
 }
 
 // scriptWord parses a word that is a script (sh -c's, eval's, trap's). A
@@ -828,7 +838,7 @@ func (u *unwrapper) scriptWord(w ShellWord, who string, depth int, sure bool) er
 		}
 		text = quoted
 	}
-	err := u.script(text, depth+1, posixShells[who])
+	err := u.script(text, depth+1, !bashReads[who])
 	if err != nil && !sure {
 		return nil
 	}
@@ -985,6 +995,7 @@ func (u *unwrapper) command(c ShellCommand, depth int, sure bool) error {
 	case name == "source" || name == ".":
 		if len(rest) > 0 && !rest[0].Dynamic && stdinFile.MatchString(path.Clean(rest[0].Text)) {
 			u.stdinShell = true
+			u.stdinPosix = u.stdinPosix || u.posix > 0
 		}
 	case name == "find":
 		// -exec COMMAND ; and the like: the command begins right after,
@@ -1163,9 +1174,12 @@ flags:
 	}
 	// Standard input is the script: said (-s), or no script named in a
 	// way the flags could be read, or a descriptor of its own named.
-	file := i < len(rest) && !rest[i].Dynamic && stdinFile.MatchString(path.Clean(rest[i].Text))
+	// (Any file under /dev or /proc is taken for one, by what is written
+	// of its name where the shell works out the rest.)
+	file := i < len(rest) && stdinFile.MatchString(path.Clean(rest[i].Text))
 	if !quiet && (stdin || unsure || i >= len(rest) || (!sawC && file)) {
 		u.stdinShell = true
+		u.stdinPosix = u.stdinPosix || posixShells[name] || u.posix > 0
 	}
 	for j, w := range rest {
 		if j == script || w.Dynamic || w.Text == "" || w.Text[0] == '-' || w.Text[0] == '+' {
@@ -1206,7 +1220,7 @@ func (u *unwrapper) wrapper(name string, c ShellCommand, depth int, sure bool) e
 	spec := wrappers[name]
 	strict := u.named && sure
 	// uncertain: where the command begins is not known; mismatch: a word
-	// of the program's own is none it goes on with.
+	// of the program's own is plainly none it goes on with.
 	uncertain, mismatch := false, false
 	several := func(w ShellWord) error {
 		uncertain = true
@@ -1388,11 +1402,12 @@ scan:
 					u.out = append(u.out, ShellCommand{Words: []ShellWord{{Text: "cd"}, *dir}})
 				}
 			}
-		case own > 0 && !w.Dynamic && spec.ownLike != nil && !spec.ownLike.MatchString(w.Text):
+		case own > 0 && !w.Dynamic && spec.ownLike != nil && !spec.ownLike.MatchString(w.Text) && plainWord.MatchString(w.Text):
 			// Not a word the program goes on with (no duration, no
-			// priority): it runs nothing read this way. Held all the same
-			// as a place a command could begin, with every plain word
-			// after it.
+			// priority; a word with a character that is not a plain one
+			// is not judged): it runs nothing read this way. Held all the
+			// same as a place a command could begin, with every plain
+			// word after it.
 			mismatch = true
 			break scan
 		case own > 0:
@@ -1413,6 +1428,17 @@ scan:
 					}
 					if err := again(i, next); err != nil {
 						return err
+					}
+				}
+				// As --: the word after it is then the program's own
+				// whatever it looks like, and the command begins after
+				// that. (One word alone after flock's -c is no command
+				// with words: the reading above takes it as a script.)
+				if next := i + 1; flags && next+1 < len(rest) && strings.HasPrefix(rest[next].Text, "-") {
+					if cmd := rest[next+1:]; name != "flock" || len(cmd) > 1 {
+						if err := u.command(ShellCommand{Words: cmd, input: c.input}, depth+1, sure); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -1600,6 +1626,22 @@ func wildMeet(a, b []rune) bool {
 // The beginning of a word that is the home or the working directory as a
 // variable, or a user's home: $HOME, "$HOME, ${PWD}, ~name.
 var homeVar = regexp.MustCompile(`^(?:(")?\$(?:(HOME|PWD)\b|\{(HOME|PWD)\})|~([A-Za-z_][A-Za-z0-9_.-]*)|~(\+))`)
+
+// tildePath is a plain path that begins ~+ or ~name, as bash makes it
+// after the = of a word: the working directory's, that user's home's.
+func tildePath(text string) string {
+	m := homeVar.FindStringSubmatch(text)
+	switch {
+	case m == nil:
+	case m[5] != "":
+		return "." + text[len(m[0]):]
+	case m[4] != "":
+		if u, err := user.Lookup(m[4]); err == nil && u.HomeDir != "" {
+			return u.HomeDir + text[len(m[0]):]
+		}
+	}
+	return text
+}
 
 // plainPath is a word as a path where the shell works out only the home
 // or the working directory at its beginning ($HOME/x, "$HOME"/x,

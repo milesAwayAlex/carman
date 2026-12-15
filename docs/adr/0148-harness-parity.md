@@ -792,10 +792,12 @@ exec` in bypass against the stand-in):
    taking the word after it where that word is one such a flag would
    take (a signal, a number); a short flag with its value glued on
    (`"-s$SIG"`) also with that value empty, the flag taking the next
-   word. An own word written plainly that the program does not go on
-   with (`timeout git push`: no duration) is held as a place the command
-   could begin, with the plain words after it, and one `--` after the
-   own words is passed over. `env -S` is refused however it is spelt,
+   word; an own word also as `--`, the word after it then the program's
+   own whatever it looks like (`flock "$LOCK" -n git push`). An own word
+   written plainly, in printing characters, that the program does not
+   go on with (`timeout git push`: no duration) is held as a place the
+   command could begin, with the plain words after it, and one `--`
+   after the own words is passed over. `env -S` is refused however it is spelt,
    and so is the string `flock` gives a shell where the shell works it
    out. A shell's script is found by its flags as bash reads them (a
    long flag behind one dash only before the first short one) and,
@@ -812,7 +814,10 @@ exec` in bypass against the stand-in):
    string a wrapper hands to a shell, the script is read as bash reads
    it and as a shell that knows no `[[ ]]` and no `(( ))` reads it
    (`/bin/sh` is dash in the image), and the commands of both readings
-   are held. What `xargs` reads, and what `find -exec` puts for `{}`,
+   are held; a script only one of the two can read is refused, since
+   the other shell runs what stands before its fault. A shell whose
+   script's file is anything under `/dev` or `/proc` is taken to read
+   the line's here documents. What `xargs` reads, and what `find -exec` puts for `{}`,
    stands for any word where it is put into the command, and for
    `xargs` for words added at its end; a replaced text the shell works
    out is refused. A here document whose body would begin inside a
@@ -825,11 +830,13 @@ exec` in bypass against the stand-in):
    substitution (`. <(...)`, `bash < <(...)`), text a pipe gives
    `xargs` to put into a script, what a program runs itself, a shell
    under a name the table does not have (`/proc/self/exe -c`, a copy of
-   bash), a string a builtin evaluates other than those named (an
-   array's index in `read`, `printf -v` or `declare`), where dash reads
+   bash), a descriptor of the shell's named from a directory a `cd`
+   went to or wholly by a variable, a string a builtin evaluates other
+   than those named (an array's index in `read`, `printf -v` or
+   `declare`), where dash reads
    a line otherwise than bash beyond the two forms above, and a command
    the rule's own words do not match (`git -C DIR push` under `Bash(git
-   push *)`). Three independent reviews each ran several hundred
+   push *)`). Four independent reviews each ran several hundred
    thousand lines made by rule through the hook and through bash with a
    `git` that records a push. What the first found
    (a cluster of a shell's flags before `-c`, a wrapper's long flags, a
@@ -845,9 +852,20 @@ exec` in bypass against the stand-in):
    wrapper's own word) and the rest older (a here document pending
    across a substitution, `env -S` in a cluster, find's `{}`, a path
    after `=` that begins with `$HOME`, an MCP listing's key in another
-   case). A `[[ ]]` test is read by a reader of its own: `=~` is its
-   operator only as the second word after a plain first, and a `#`
-   where a word begins inside one is refused.
+   case), and what the fourth found, three of them opened by the fixes
+   to the third (`=~` after a first word made of a substitution, a
+   flag-like word or a line carried on; a vertical tab before a
+   duration; a lock's file that comes out as `--`). A `[[ ]]` test is
+   read by a reader of its own, word by word through the places of a
+   term as bash's reader of a test goes through them: `=~` is the
+   operator where it stands after a term's first word, and there only;
+   a pattern's group (`@(a|b)`) is its word's. What that reader is not
+   sure bash reads the same is refused: a `#` where a word begins, `=~`
+   after a word that may be an operator on one word (`-n`, and any `-x`),
+   a bracket where no group may begin, a blank inside a pattern's
+   group, a line carried on next to a word. A random run of 450,000
+   tests against bash finds none that hides a command, and 915 in
+   150,000 on the reader before it.
 4. *It fails closed where Codex lets it.* Codex's default is to let a
    call through when a hook fails; with `onFailure: block` on the hook
    (the image's hooks file) a hook that ends badly, is killed or runs
@@ -905,7 +923,7 @@ narrows the limit above for those rules and is not relied on.
 paths as they are written (from the call's directory and each a `cd` of
 the line names, with `~`, `~name`, `~+`, `$HOME` and `$PWD` at a path's
 beginning however quoted, also after the `=` of `of=PATH` or
-`--file=PATH`, links followed in the path and in the rule, a
+`--file=PATH` (`~+` and `~name` there too), links followed in the path and in the rule, a
 directory a rule names the files of; a line with more directories than
 are held is refused; Codex's patch program named on a line of the
 shell, `apply_patch`, is held to the rules on writing by the files its
