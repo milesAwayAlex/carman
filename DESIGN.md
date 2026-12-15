@@ -604,8 +604,8 @@ before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
-A design and a plan of slices; slices A1, A2 (the matrix's runner), B1
-and B2 are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
+A design and a plan of slices; slices A1, A2 (the matrix's runner), B1,
+B2 and B4 are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
 hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
@@ -757,7 +757,48 @@ background work, compaction counted and a session at a terminal are
 later slices'. `scripts/check-trial-messages.sh CONTEXT` with
 `HARNESS=codex` tries it in a trial: a turn against the stand-in in
 which a message sent during it and one waiting at its end are both in
-the conversation Codex kept; its part for message runs is B4's.
+the conversation Codex kept.
+
+Built (slice B4): jobs on Codex. `cmem routine` reads its ladder as the
+entry wrote it (`CMEM_ROUTINE_LADDER`, which the chart gives beside the
+models where a rung is a Codex tier): a rung on a Codex tier is an
+attempt of `codex exec` in bypass (`internal/harness` `CodexExec`: the
+tier's model and effort, the prompt on standard input, `TZ=UTC`), its
+last answer the attempt's report, a refused turn a failed rung after
+which the ladder goes on, across harnesses as it likes. Every rung is
+asked of the seam before the first attempt (`harness.JobMode`, as
+`child-harness` is: a deny rule until B5, a restricted routine until C7,
+auto not released until A7, a session's routine until B3a and B3b), and
+a refused one refuses the run. A run for a message (`agent-resume
+--message`) asks `cmem turn --which` first: the tier's harness it was
+asked for (a queue item's), the first harness for a model named, else
+its conversation's, else its entry's tier's; on Codex, or refused there,
+`cmem turn --message` takes the message as the session, runs the turn
+with the session named to the hook (`DISPATCHER_HOOK_SESSION`), records
+its use and answers (with why, where refused); the first harness's run
+is as it was. A job's conversations on Codex are kept beside the first
+harness's, in `codex/` of the job's kept conversations (Codex's own
+files by a link from its home, and for each dispatcher session the
+conversation Codex made for it, `ID.thread`, written as soon as Codex
+names it, with `ID.lock` and `ID.scope`), so that an answer to a message
+run goes on in its conversation; a conversation is not continued on the
+other harness: a run asked for there begins a new one, told so. What a
+run on Codex used is read from `codex exec --json` and Codex's files:
+its last turn's count is the conversation's whole (`total_token_usage`,
+not the turn's), so a run's own is that less what the conversation's file
+held before it, and its subagents' conversations are added (`basis:
+whole`); cut short, what the file had counted (`stream`). The plan's
+limit reaches the stream only in Codex's words ("try again at 7:04
+AM."), read as the limit and its reset by `cmem routine`, `cmem turn`
+and the dispatcher (ADR 0067). Codex says no dollars: the run's cost is
+nothing, and the task's budget at the meter is its bound. A queue item
+on a Codex tier is refused only where its agent's runs are tasks. Not
+yet: a task's session on Codex (B3a, B3b), a restricted job (C4, C7), and
+`check-trial-agents.sh` and the stream's Codex arm, which need the
+installation's meter for trials to know Codex (A5). `check-trial-messages.sh`,
+`check-run-report.sh` and `check-queue.sh` (an item runs) with
+`HARNESS=codex` try it in a trial whose plan's host is the trial meter's,
+in front of the stand-in.
 
 ### Triggers (ADR 0063, proposed)
 

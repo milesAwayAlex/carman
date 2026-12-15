@@ -12,7 +12,8 @@ Built so far:
 - `internal/server`: the HTTP API, with a bearer token per role.
 - `internal/cli` and `cmd/cmem`: the `cmem` binary, both service and client,
   including the Claude Code hook (`cmem hook claude-code`), the Codex hook
-  (`cmem hook codex`; ADR 0148, proposed) and the import of
+  (`cmem hook codex`; ADR 0148, proposed), a message run on Codex
+  (`cmem turn`) and the import of
   Claude Code's built-in memories (`cmem import`).
 - `routines/consolidate.md`: the prompt a harness runs, with the consolidation
   credential, to tidy memory. `scripts/consolidate.sh` runs it in Claude Code.
@@ -676,6 +677,15 @@ Built so far:
   a blocked `Stop`; a start names the session in
   `DISPATCHER_HOOK_SESSION`, which Codex's commands are not given
   (`scripts/check-trial-messages.sh CONTEXT` with `HARNESS=codex`).
+  Jobs (slice B4): a routine's rung on a Codex tier is a `codex exec`
+  attempt (`cmem routine`, its ladder as written in
+  `CMEM_ROUTINE_LADDER`; every rung asked of the seam first), a run for a
+  message on Codex is `cmem turn`'s (`agent-resume` asks `cmem turn
+  --which`), its conversation kept in `codex/` of the job's kept
+  conversations; a run's use is its conversation's growth by Codex's
+  files, the plan's limit known by Codex's words; a queue item on a Codex
+  tier runs where its agent's runs are not tasks
+  (`check-run-report.sh`, `check-queue.sh` with `HARNESS=codex`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again
