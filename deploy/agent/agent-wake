@@ -62,10 +62,15 @@ if [ -n "$looking" ]; then
 fi
 
 # The line the cursor is on is the harness's prompt, with nothing typed.
+# What an empty prompt looks like is the harness's, and the seam's to say
+# (ADR 0148, decision 4): the line is given to it with its escapes, since
+# a harness may show a placeholder there that only its style tells from
+# typed text.
 [ "$(t display-message -p -t "$pane" '#{pane_in_mode}')" = 0 ] || { echo "agent-wake: the window is in tmux's copy mode" >&2; exit 5; }
+command -v dispatcher >/dev/null 2>&1 || { echo "agent-wake: no dispatcher here to say what an empty prompt looks like" >&2; exit 5; }
 y="$(t display-message -p -t "$pane" '#{cursor_y}')"
-now="$(t capture-pane -p -t "$pane" -S "$y" -E "$y" | LC_ALL=C sed "s/$(printf '\302\240')/ /g; s/[[:space:]]*\$//")"
-[ "$now" = "❯" ] || { echo "agent-wake: the window is not at an empty prompt" >&2; exit 5; }
+t capture-pane -p -e -t "$pane" -S "$y" -E "$y" | dispatcher harness empty-prompt "$pid" >/dev/null 2>&1 ||
+    { echo "agent-wake: the window is not at an empty prompt" >&2; exit 5; }
 
 t send-keys -t "$pane" -l "$line"
 sleep 0.3

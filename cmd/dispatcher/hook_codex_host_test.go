@@ -166,7 +166,8 @@ func TestR2CodexHostOnAPersonsMachineIsASessionOfTheirPlace(t *testing.T) {
 	}
 
 	reg, takes, said = start("interactive")
-	if reg["kind"] != "interactive" || reg["state"] != "idle" || reg["name"] != "work" {
+	// Busy: Codex runs SessionStart inside the first prompt's turn (C2).
+	if reg["kind"] != "interactive" || reg["state"] != "busy" || reg["name"] != "work" {
 		t.Errorf("a start at a terminal registered as %v", reg)
 	}
 	if len(takes) != 0 {

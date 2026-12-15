@@ -35,6 +35,16 @@
 # The node directories of section 1 cannot be tried here: the sandbox
 # refuses hostPath volumes (ADR 0112).
 #
+# With HARNESS=codex (M8; ADR 0148, slice C2), parts 5 and 6: the desk's
+# entry names a Codex tier, released from auto mode for it, and its two
+# sessions are Codex's TUI, which have no listener: a message for one is
+# delivered by the line the pod's watcher types into its window, and a
+# session closed has no hook to say so (the watcher sees its process
+# gone). The lead stays on the first harness, as its task sessions on
+# Codex are B3a's and B3b's: parts 1 to 4 run as they do there, to
+# make the tasks parts 5 and 6 need, and with part 7 are not yet; parts 8
+# (B5) and 9 (A7) are not run.
+#
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-lead-tasks.sh CONTEXT [--keep]
 #   TRIAL_MODEL=URL TRIAL_AGENT_BASE=IMAGE scripts/check-lead-tasks.sh CONTEXT model [--keep]
 #
@@ -70,11 +80,7 @@ set -euo pipefail
 case " $* " in
 *" model "*) harness_side claude 'auto mode'\''s classifier on the model (A7)' ;;
 *)
-    harness_side claude \
-        'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' \
-        'parts 5 and 6, the standing session (C2)' \
-        'part 8, a nested harness held to the entry'\''s mode, for a lead on Codex (B3a, B4)' \
-        'part 9, auto mode (A7)'
+    harness_side claude codex
     ;;
 esac
 cd "$(dirname "$0")/.."
@@ -115,12 +121,21 @@ agents:
 $sessions
 EOF
 else
+    if [ "$HARNESS" = codex ]; then
+        desk_model='work-codex
+    permissionModeFor: {work-codex: bypassPermissions}'
+        tiers='tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}'
+    else
+        desk_model=claude-haiku-5-5 tiers=""
+    fi
     cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
+$tiers
 agents:
   - name: desk
     interactive: true
-    model: claude-haiku-5-5
+    model: $desk_model
     storage: 1Gi
     addsItems: 3
     addsBudget: 50000000
@@ -531,16 +546,23 @@ in_pod() { "${kube[@]}" exec "$pod" -- sh -c "$1"; }
 for _ in $(seq 90); do in_pod 'test -e /tmp/agent-session-ready' 2>/dev/null && break; sleep 2; done
 in_pod 'test -e /tmp/agent-session-ready' || die "the desk's sessions were not ready; its log: $("${kube[@]}" logs "$pod" --tail=20 2>&1)"
 peer() { owner peers 2>/dev/null | grep -E "^desk/$1 " || true; }
-sid_of() {  # NAME: the session's whole id, once it is idle and listening
+sid_of() {  # NAME: the session's whole id, once it is idle and listening (on Codex, which never listens, idle)
     local line short
     for _ in $(seq 60); do
         line="$(peer "$1")"
-        grep -qF idle <<<"$line" && ! grep -qF 'not listening' <<<"$line" && break
+        grep -qF idle <<<"$line" && { [ "$HARNESS" = codex ] || ! grep -qF 'not listening' <<<"$line"; } && break
         sleep 2
     done
     short="$(grep -oE 'session/[0-9a-f-]+' <<<"$line" | head -1 | cut -d/ -f2)"
     [ -n "$short" ] || die "peers names no session desk/$1: $line"
-    in_pod "ls /tmp/agent-harness | grep -- '^$short' | head -1"
+    if [ "$HARNESS" = codex ]; then
+        # Codex's ids begin with their time, so two made in the same
+        # moments share the start peers gives: the pod's record of which
+        # conversation the name is in, which the session's hook writes.
+        in_pod 'cat "$HOME/.config/agent/codex-sessions/'"$1"'"'
+    else
+        in_pod "ls /tmp/agent-harness | grep -xE -- '$short[0-9a-f-]*' | head -1"
+    fi
 }
 in_pod 'agent-open told "$HOME/work" && agent-open closed "$HOME/work"' >/dev/null
 told="$(sid_of told)" closed="$(sid_of closed)"
@@ -700,6 +722,15 @@ has "$inbox" "A word for the desk by name."
 created="$(events lifecycle.task.created)"
 ! grep -qF '"agent":"desk"' <<<"$created" || die "a message to the desk made a task"
 step "a message to the desk by name ($id) is in its standing session's inbox, and made no task"
+if [ "$HARNESS" = codex ]; then
+    harness_part 'parts 5 and 6, the standing session (C2)' pass
+    harness_part 'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' 'not yet'
+    harness_part 'part 8, a nested harness held to the entry'\''s mode, for a lead on Codex (B3a, B4)' 'not yet'
+    harness_part 'part 9, auto mode (A7)' 'not yet'
+    echo "check-lead-tasks: the desk's sessions on Codex were told of their tasks and reached by name, in the trial $name"
+    harness_end
+    exit 0
+fi
 
 # 7. The lead's pods: its env, nothing of the desk's; the meter counts them.
 specs="$("${kube[@]}" get pods -l "$lbl,agent=lead" -o json)"

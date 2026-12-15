@@ -42,11 +42,18 @@ import (
 //   - SessionEnd says it has ended, within the three seconds Codex gives a
 //     hook there.
 //
-// What it does not do yet, each the slice's that builds it: a standing session's
-// terminal, its wake, its cut turns and whether a person is at it (C2,
-// C3). Nothing is read from Codex's conversation file: the model that
+// What it does not do yet, each the slice's that builds it: whether a
+// person is in fact at a terminal (C3). At a terminal (slice C2: a standing session's
+// TUI, which agent-open starts with DISPATCHER_SESSION_KIND=interactive)
+// it registers at SessionStart, which Codex runs at the first turn, takes
+// nothing there, and records the harness's process for the pod's watcher
+// and the conversation the named session is in for agent-open; its wake is
+// the watcher's typed line, and a turn cut by an error is read by the
+// watcher from the conversation (attend, cutCodex), since no hook runs
+// then. Nothing else is read from Codex's conversation file: the model that
 // answered is the meter's (decision 3), and the wakes a turn arms for
-// itself are the first harness's tools, which are not looked for on Codex. A Codex started for a trial or a side job (CMEM_HOOK=off,
+// itself are the first harness's tools, which are not looked for on Codex.
+// A Codex started for a trial or a side job (CMEM_HOOK=off,
 // as child-harness starts it) is not a session to message, as on the first
 // harness. Like that hook, it never fails the harness: without a
 // dispatcher, it says nothing.
@@ -148,13 +155,55 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	defer cancel()
 	c.HTTP = &http.Client{}
 	session, nested := codexSession(in.SessionID, os.Getenv)
-	// Headless unless its start says otherwise: a session at a terminal on
-	// Codex is slice C2's, and whether a person is at one C3's.
+	// Headless unless its start says otherwise (agent-open says
+	// interactive for a standing session's TUI, slice C2). The Codex that
+	// runs this hook is read from its command line: `codex exec` is
+	// headless whatever its environment says, and a nested Codex (one a
+	// command of another started) too, so that neither, started in a
+	// standing session's window or by its commands, is taken for that
+	// session. Neither has the window's name: a nested Codex never, and
+	// `codex exec` only where its start named the session it is
+	// (DISPATCHER_HOOK_SESSION, as the platform's headless starts do).
 	kind := or(os.Getenv("DISPATCHER_SESSION_KIND"), "headless")
 	name := sessionName(place, in.Cwd)
+	proc, found := findHarnessProc(os.Getppid())
+	found = found && proc.kind == harness.Codex
+	// A thread Codex's TUI runs for itself beside the session, to make its
+	// title (seen on 0.177.4: a turn on a thread of its own, made as the
+	// session's first prompt is, which keeps no conversation and so has
+	// no transcript_path): it asks for no hooks, but the image's managed
+	// settings keep them on. It is no session: nothing is registered,
+	// recorded or handed to it, so that it takes neither the window's
+	// name nor a message.
+	if found && proc.terminal && strings.TrimSpace(in.TranscriptPath) == "" {
+		return nil
+	}
+	// A thread it runs beside the session with a conversation of its own
+	// (Codex 0.177.4): a /review (a sub-agent's, which runs no
+	// SessionStart, but runs UserPromptSubmit and PostToolUse with the
+	// session's id and no agent_id), or a side chat kept beside the
+	// conversation (its own id, and a SessionStart of its own). Its
+	// conversation's session_meta says so: it is no session either, and
+	// takes neither the window's name nor what waits for the session. A
+	// thread spawned as a sub-agent runs SubagentStart, not SessionStart,
+	// and has an agent_id (above).
+	if found && proc.terminal && harness.CodexAside(in.TranscriptPath) != "" {
+		return nil
+	}
+	headless := found && !proc.terminal
+	if nested || headless {
+		kind = "headless"
+	}
+	if nested || headless && strings.TrimSpace(os.Getenv(codexHookSession)) == "" {
+		name = ""
+	}
+	// Whether a person is at its terminal, as the first harness says it
+	// of its own command line at a terminal (its entrypoint cli): Codex's
+	// TUI at a terminal is that. Whether one is there in fact is C3's.
+	att := kind == "interactive" && found && proc.terminal
 	present := func(state string) error {
 		return c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: state,
-			Name: name, Kind: kind, Cwd: in.Cwd}, nil)
+			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd}, nil)
 	}
 	take := func(how string) (message.Taken, error) {
 		var t message.Taken
@@ -168,10 +217,28 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	}
 	switch in.Event {
 	case "SessionStart":
-		state := message.Busy
-		if kind == "interactive" {
-			state = message.Idle
+		if kind == "interactive" && found {
+			// Which process is this session's harness, and that it is
+			// Codex's, for the pod's watcher (ADR 0053): to know when it
+			// has gone, that its only wake is a typed line, and to read
+			// its turns cut at a terminal.
+			if place != "" || os.Getenv("AGENT_INTERACTIVE") != "" {
+				writeHarnessRecord(session, proc)
+			}
+			// Which conversation the named session is in, for agent-open
+			// to go on with it: Codex has no name to find it by.
+			if name != "" && os.Getenv("AGENT_INTERACTIVE") != "" {
+				if home, err := os.UserHomeDir(); err == nil {
+					if err := harness.KeepCodexSession(home, name, session); err != nil {
+						fmt.Fprintf(os.Stderr, "dispatcher: which conversation session %s is in could not be kept: %v\n", name, err)
+					}
+				}
+			}
 		}
+		// Busy at a terminal too: Codex runs SessionStart at the first
+		// turn, not at its start (seen on 0.177.4), just before the
+		// turn's prompt.
+		state := message.Busy
 		if in.Source == "compact" {
 			state = ""
 		}
@@ -184,7 +251,7 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 			Context string `json:"context"`
 		}
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: state,
-			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
+			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
 			Task: task, Attempt: attempt, Resumed: in.Source == "resume", Model: in.Model}, &registered); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil

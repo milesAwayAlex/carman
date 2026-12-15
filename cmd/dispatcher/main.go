@@ -388,7 +388,7 @@ func run(ctx context.Context, args []string) error {
 		return standInCmd(ctx, args[1:])
 	}
 	if args[0] == "harness" {
-		return harnessCmd(args[1:], os.Getenv, os.Stdout, os.Stderr)
+		return harnessCmd(args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr)
 	}
 	if args[0] == "slot" {
 		return slotCmd(ctx, args[1:])
