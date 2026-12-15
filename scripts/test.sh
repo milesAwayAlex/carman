@@ -1817,6 +1817,18 @@ if command -v helm >/dev/null; then
         { echo "a sandbox in the installation's own namespace renders: $same" >&2; exit 1; }
     "${sandbox[@]}" --set agent.sandbox.trial=true --set-json 'agent.sandbox.api.addresses=["192.0.2.1/32"]' |
         grep -F 'name: trial-reaches-the-api' >/dev/null || { echo "the sandbox's trial account cannot reach the API" >&2; exit 1; }
+    # M8, ADR 0148 E2: a pod labelled closed-to-world reaches nothing
+    # outside the cluster directly. The way out is a policy of its own that
+    # does not select it (policies only add); the sandbox's own policy has
+    # no way out; with the internet off there is none.
+    open="$("${sandbox[@]}" --set agent.sandbox.internet=true)"
+    world="$(awk '/^kind: NetworkPolicy/ {p = ""} {p = p $0 "\n"} /^  name: to-the-world$/ {w = 1} w && /^---/ {print p; w = 0} END {if (w) print p}' <<<"$open")"
+    among="$(awk '/^  name: among-themselves$/ {a = 1} a && /^---/ {a = 0} a' <<<"$open")"
+    grep -qF '{key: closed-to-world, operator: DoesNotExist}' <<<"$world" && grep -qF 'cidr: 0.0.0.0/0' <<<"$world" ||
+        { echo "the sandbox's way to the internet does not leave out the pods labelled closed-to-world: $world" >&2; exit 1; }
+    [ -n "$among" ] && ! grep -qF 'ipBlock' <<<"$among" || { echo "the sandbox's own policy still lets every pod out: $among" >&2; exit 1; }
+    [ "$(grep -c 'cidr: 0.0.0.0/0' <<<"$open")" = 1 ] || { echo "more than one way to the internet in the sandbox" >&2; exit 1; }
+    ! "${sandbox[@]}" | grep -qF 'to-the-world' || { echo "a way to the internet in a sandbox that has none" >&2; exit 1; }
     # An agent has the installation's definition only where its entry says so (ADR 0056).
     agents=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --show-only templates/agents.yaml)
     ! "${agents[@]}" --set-json 'agents=[{"name":"a","interactive":true}]' | grep -F 'mountPath: /etc/installation' >/dev/null ||
@@ -2631,6 +2643,51 @@ if command -v python3 >/dev/null; then
         [ "$(echo '  3  t  message.limited  {"message":"m","resets":"0001-01-01T00:00:00Z"}' | python3 bench/stream/limit.py)" = wait-unknown ] &&
         [ "$(echo '  3  t  message.delivered  {}' | python3 bench/stream/limit.py)" = none ] ||
         { echo "bench/stream/limit.py does not tell a run stopped at the plan's limit from one that was not" >&2; exit 1; }
+fi
+# M8, ADR 0148 E2: the tiers' runner reads the run part alone. From
+# made-up records, `select` writes the two parts apart; `run --dry-run`
+# cuts and frames what each case is given, refuses a score part and a
+# --score, and nothing it gives holds a word of the score part.
+if command -v python3 >/dev/null; then
+    bt="$(mktemp -d)"
+    (
+        set -e
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
+        at() { GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" "${@:2}"; }
+        git init -q -b main "$bt/src" && cd "$bt/src"
+        mkdir scripts && printf '#!/bin/sh\ntrue\n' > scripts/test.sh && chmod +x scripts/test.sh
+        seq 30 > a.txt && git add -A && at 2030-01-01T00:00:00Z git commit -qm start
+        git checkout -q -b slice/feat && seq 31 > a.txt && at 2030-01-01T01:00:00Z git commit -qam feat
+        sed -i.x 's/^5$/five/' a.txt && rm -f a.txt.x && at 2030-01-01T03:00:00Z git commit -qam "fix five"
+        git checkout -q main && at 2030-01-01T04:00:00Z git merge -q --no-ff -m "Merge slice/feat: feat" slice/feat
+        git branch -q -D slice/feat
+        git init -q -b main "$bt/lib" && mkdir -p "$bt/lib/entries/2030/01"
+        printf -- '---\nid: e1\ntype: entry\ncreated: 2030-01-01T00:10:00Z\nkind: fact\n---\nNOTE-BEFORE\n' > "$bt/lib/entries/2030/01/e1.md"
+        git -C "$bt/lib" add -A && at 2030-01-01T00:10:00Z git -C "$bt/lib" commit -qm e1
+        printf -- '---\nid: e2\ntype: entry\ncreated: 2030-01-01T05:00:00Z\nkind: fact\n---\nNOTE-AFTER\n' > "$bt/lib/entries/2030/01/e2.md"
+        git -C "$bt/lib" add -A && at 2030-01-01T05:00:00Z git -C "$bt/lib" commit -qm e2
+        cat > "$bt/records.json" <<'JSON'
+[{"id": "t2030-0101-0130aaaa", "title": "Review: slice/feat", "brief": "Review slice/feat of code.example/team/app for its promise. BRIEF-WORDS", "done": "findings", "state": "done", "settled": "collected", "tier_asked": "scoped", "budget": 1000000, "created": "2030-01-01T01:30:00Z", "finished": "2030-01-01T02:00:00Z", "scope": "repo:code.example/team/app",
+  "result": {"first": "1 must-fix", "report": "## Must-fix\n\n1. **SCORE-ONLY-FAULT** `a.txt:5` is wrong.\n"}}]
+JSON
+        cd "$OLDPWD"
+        scripts/bench-tiers.sh select --records "$bt/records.json" --repo "code.example/team/app=$bt/src" --run "$bt/run" --score "$bt/score" >/dev/null
+        [ -f "$bt/run/cases/t2030-0101-0130aaaa.json" ] && grep -q SCORE-ONLY-FAULT "$bt/score/cases/t2030-0101-0130aaaa.json" ||
+            { echo "bench-tiers select did not write the case's two parts" >&2; exit 1; }
+        dry=(scripts/bench-tiers.sh run nowhere --case t2030-0101-0130aaaa --arm ref --tier scoped=claude-sonnet-5-5:medium
+            --library "$bt/lib" --repo "code.example/team/app=$bt/src" --dry-run)
+        ! "${dry[@]}" --cases "$bt/score" --out "$bt/no" >/dev/null 2>&1 || { echo "bench-tiers run took the score part as its cases" >&2; exit 1; }
+        ! "${dry[@]}" --cases "$bt/run" --score "$bt/score" --out "$bt/no" >/dev/null 2>&1 || { echo "bench-tiers run was told where the score part is" >&2; exit 1; }
+        chmod 000 "$bt/score"
+        "${dry[@]}" --cases "$bt/run" --out "$bt/out" >/dev/null || { chmod 700 "$bt/score"; echo "bench-tiers run --dry-run failed" >&2; exit 1; }
+        chmod 700 "$bt/score"
+        g="$bt/out/ref/t2030-0101-0130aaaa/given"
+        grep -q BRIEF-WORDS "$g/prompt.md" && grep -q NOTE-BEFORE -r "$g/library" || { echo "bench-tiers run does not give a case its brief and its library" >&2; exit 1; }
+        ! grep -rq -e SCORE-ONLY-FAULT -e NOTE-AFTER "$bt/out" || { echo "what a run is given holds the score part or a later note" >&2; exit 1; }
+        [ "$(git -C "$g/repo" for-each-ref --format='%(refname)' | tr '\n' ' ')" = "refs/heads/main refs/heads/slice/feat " ] &&
+            ! git -C "$g/repo" log --all --format=%s | grep -q "fix five" || { echo "the case's mirror holds more than its commit" >&2; exit 1; }
+    ) || { rm -rf "$bt"; exit 1; }
+    rm -rf "$bt"
 fi
 # agent-open --reopen (ADR 0053), against a fake tmux and real processes: a
 # name not remembered is refused, a window that is gone is made, the shell a

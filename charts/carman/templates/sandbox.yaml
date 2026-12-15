@@ -238,9 +238,26 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
-    {{- if .internet }}
-    # Out to the world directly, with no credential of anyone's, and to
-    # nothing private: the same addresses are closed here as to the proxy.
+{{- if .internet }}
+---
+# Out to the world directly, with no credential of anyone's, and to
+# nothing private: the same addresses are closed here as to the proxy. Not
+# for a pod labelled closed-to-world, which reaches only what the policy
+# above lets it: its neighbours, the installation's services and the names
+# (a run of the tiers' evaluation, whose answer must not be looked up;
+# ADR 0148, E2). Policies only add, so the rule is in a policy of its own
+# that does not select such a pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-the-world
+  namespace: {{ .namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: closed-to-world, operator: DoesNotExist}
+  policyTypes: ["Egress"]
+  egress:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -248,6 +265,6 @@ spec:
             except:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-    {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

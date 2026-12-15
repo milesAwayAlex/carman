@@ -3,8 +3,11 @@
 A trial's pods fetch from it what a hosting service would serve (a
 plugin marketplace, which the harness clones shallow, as plain HTTP's
 "dumb" transport cannot). Every request is answered by git http-backend.
+Read-only, unless --push: then a push is taken too, where the repository
+allows it (http.receivepack), as a run of the tiers' evaluation pushes its
+result to its mirror (ADR 0148, E2).
 
-    python3 -I scripts/git-http-stand-in.py ROOT PORT
+    python3 -I scripts/git-http-stand-in.py ROOT PORT [--push]
 """
 
 import http.server
@@ -13,6 +16,7 @@ import subprocess
 import sys
 
 ROOT, PORT = sys.argv[1], int(sys.argv[2])
+PUSH = sys.argv[3:] == ["--push"]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -24,7 +28,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def backend(self):
         path, _, query = self.path.partition("?")
-        if path.endswith("/git-receive-pack") or "service=git-receive-pack" in query:
+        if not PUSH and (path.endswith("/git-receive-pack") or "service=git-receive-pack" in query):
             self.send_error(403, "read-only")
             return
         length = int(self.headers.get("Content-Length") or 0)
