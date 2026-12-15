@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // M8 (ADR 0148, E2): the set is drawn from the dispatcher's records by
@@ -258,5 +259,35 @@ func TestM8AnswerKeysAndSettling(t *testing.T) {
 		if got := containsKey(text, "3") && containsKey(text, "internal/x"); got != want {
 			t.Errorf("%q holds the answer: %v, want %v", text, got, want)
 		}
+	}
+}
+
+// Main as it stood, where main moves by fast-forwards to merge branches
+// that take main in: a slice's commits are not main before main reached
+// them, whatever their dates.
+func TestM8MainAsItStoodAcrossFastForwards(t *testing.T) {
+	f := newRepo(t)
+	m0 := f.commit(at(0), "m0", map[string]string{"a": "0\n"})
+	f.git(at(1), "checkout", "-q", "-b", "slice/merge-x")
+	s1 := f.commit(at(1), "s1", map[string]string{"s": "1\n"})
+	f.git(at(2), "checkout", "-q", "main")
+	m1 := f.commit(at(2), "m1", map[string]string{"a": "1\n"})
+	f.git(at(3), "checkout", "-q", "slice/merge-x")
+	f.git(at(3), "merge", "-q", "--no-ff", "-m", "Merge origin/main into slice/merge-x", "main")
+	s2 := f.commit(at(4), "s2", map[string]string{"s": "2\n"})
+	// Main fast-forwarded to the merge branch at hour 6.
+	f.git(at(6), "checkout", "-q", "main")
+	f.git(at(6), "merge", "-q", "--ff-only", "slice/merge-x")
+	r, err := openRepo("code.example/team/app", f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for h, want := range map[int]string{0: m0, 2: m1, 3: m1, 5: m1} {
+		if got := r.mainAt(at(h).Add(30 * time.Minute)); got != want {
+			t.Errorf("main at %d:30 is %.8s, want %.8s (s1 %.8s, s2 %.8s)", h, got, want, s1, s2)
+		}
+	}
+	if got := r.lastBefore(r.main, at(5)); got != s2 {
+		t.Logf("the first-parent rule would give %.8s", got)
 	}
 }
