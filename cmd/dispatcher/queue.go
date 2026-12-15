@@ -104,6 +104,17 @@ func parseQueue(raw string, tiers modeltier.Set) (queueConfig, bool, error) {
 	return c, true, nil
 }
 
+// strongestOf is the strongest model: DISPATCHER_STRONGEST (a tier's
+// name, or a model's), else the queue's strongest, as a chart before ADR
+// 0148 gave it.
+func strongestOf(raw string, tiers modeltier.Set, qc queueConfig) string {
+	if raw = strings.TrimSpace(raw); raw != "" {
+		model, _, _ := tiers.Resolve(raw)
+		return model
+	}
+	return qc.Strongest
+}
+
 type queueStore interface {
 	Claim(ctx context.Context, e dispatch.Event) (bool, error)
 	Last(ctx context.Context, typ string, n int) ([]dispatch.Record, error)

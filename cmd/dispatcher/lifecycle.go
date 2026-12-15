@@ -109,7 +109,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	s.Strongest = strongest
 	s.Strong = func(model string) bool {
 		model = strings.TrimPrefix(model, "-")
-		return message.SameModel(model, strongest) || strings.Contains(strings.ToLower(model), "fable")
+		return message.SameModel(model, strongest)
 	}
 	if messages != nil {
 		// The lifecycle's messages name no event behind them yet (ADR 0096).

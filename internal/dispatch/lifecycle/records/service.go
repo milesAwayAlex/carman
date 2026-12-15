@@ -12,6 +12,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 	"carman/internal/scopetag"
 )
@@ -471,6 +472,31 @@ func (s *Service) tierOf(in *NewTask) (string, error) {
 	return tier, nil
 }
 
+// harnessNamed is a task's harness where it names a tier or a model: the
+// tier's, the first harness for a model named directly; nothing where it
+// names neither, and takes its agent's own, which its session's start
+// says (its profile's harness_name, from the entry's tier).
+func harnessNamed(k harness.Kind, tier, model string) string {
+	if tier == "" && model == "" {
+		return ""
+	}
+	return string(k)
+}
+
+// refusedOn says why a task of the agent on harness k is not made: its
+// sessions, or an attended agent's, are a kind of start not built on k
+// (ADR 0148, decision 1); nil where they are.
+func (s *Service) refusedOn(k harness.Kind, agent string) error {
+	starts := []harness.Start{harness.TaskSession}
+	if _, ok := s.Attended[agent]; ok {
+		starts = append(starts, harness.Attended)
+	}
+	if err := harness.Refused(k, starts...); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return nil
+}
+
 // tierOfModel is the tier whose model a model is (the first by name), or
 // nothing.
 func (s *Service) tierOfModel(model string) string {
@@ -739,6 +765,12 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	if terr != nil {
 		return Task{}, terr
 	}
+	// The harness is its tier's (ADR 0148, decision 1), and a kind of
+	// start not built on it is refused here, at its making.
+	kind := s.Tiers.Harness(tierAsked)
+	if err := s.refusedOn(kind, in.Agent); err != nil {
+		return Task{}, err
+	}
 	if in.Decide {
 		switch {
 		case s.Strongest == "":
@@ -753,6 +785,11 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		in.Model = s.Strongest
 		if tierAsked == "" {
 			tierAsked = s.tierOfModel(s.Strongest)
+		}
+		// On the strongest tier's harness, refused where not built.
+		kind = s.Tiers.Harness(tierAsked)
+		if err := s.refusedOn(kind, in.Agent); err != nil {
+			return Task{}, err
 		}
 		if in.Done == "" {
 			in.Done = DecisionDone
@@ -814,7 +851,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		id = newTaskID(now)
 	}
 	t := Task{ID: id, Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
-		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, TierAsked: tierAsked, Budget: in.Budget,
+		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, TierAsked: tierAsked, HarnessName: harnessNamed(kind, tierAsked, in.Model), Budget: in.Budget,
 		Deadline: in.Deadline.UTC(), Follows: in.Follows, Scope: in.Scope, Name: in.Name, Dir: in.Dir, State: Open, Depth: 1, Created: now, Changed: now, Decision: in.Decide}
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
@@ -944,6 +981,14 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 				if t.TierAsked = p.TierAsked; t.TierAsked != "" && t.Effort == "" {
 					t.Effort, effortInherited = p.Effort, true
 				}
+				// And its harness, as it was made: a tier redefined since
+				// changes no work already made.
+				t.HarnessName = p.HarnessName
+				if t.HarnessName != "" {
+					if err := s.refusedOn(harness.Kind(t.HarnessName), t.Agent); err != nil {
+						return err
+					}
+				}
 			}
 			// An agent's session puts a child on the strongest model within
 			// what its task may (HardPerTask, or what the owner raised it
@@ -970,7 +1015,8 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 						if effortInherited {
 							t.Effort = ""
 						}
-						t.TierAsked = ""
+						// Its agent's own: its session's start says.
+						t.TierAsked, t.HarnessName = "", ""
 					} else {
 						t.HardGrant = true
 					}

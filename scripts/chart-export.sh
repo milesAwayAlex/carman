@@ -20,7 +20,7 @@ out="$dir/$name"
 [ ! -e "$out" ] || die "$out already exists; a copy is never written over another"
 
 mkdir -p "$out"
-cp -R charts/carman/templates charts/carman/values.yaml "$out/"
+cp -R charts/carman/templates charts/carman/files charts/carman/values.yaml "$out/"
 version="$(sed -n 's/^version: //p' charts/carman/Chart.yaml)"
 cat > "$out/Chart.yaml" <<CHART
 apiVersion: v2
