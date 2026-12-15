@@ -7,6 +7,93 @@ Each case teaches a lesson by a correction in repository A, then probes it in a
 fresh session in repository A and in repository B. "Wrote" means the lesson was
 in memory after the teach session.
 
+## 2026-12-15, like for like: Codex with the hook, and the first harness on Haiku (three runs per cell)
+
+Two runs after E1 (below), so that each harness is compared on its cheapest
+model, by hand and with the hook. Both were made from an agent's pod of a
+sandbox trial, through the installation's meter for trials (`--context
+sandbox`); the first harness's sessions ran there with no container
+(`bench/transfer/trial-run.sh`), with the cmem hook as
+`adapters/claude-code/settings.example.json` installs it. Codex's hook arm
+is the image's managed hook (`cmem hook codex`, A6).
+
+- `scripts/bench-transfer.sh run --harness codex --context sandbox --arms
+  cmem_hook --kind cases --runs 3 --jobs 3` (gpt-6-luna, its own effort)
+- `scripts/bench-transfer.sh run --context sandbox --arms
+  none,cmem,cmem_hook --kind cases --runs 3 --jobs 3` (claude-haiku-5-5)
+
+| Harness and model | Memory | Wrote | Same repository | Other repository |
+|---|---|---|---|---|
+| Codex, gpt-6-luna | None (E1) | - | 2/9 | 2/9 |
+| Codex, gpt-6-luna | cmem by hand (E1) | 7/9 | 7/9 | 7/9 |
+| Codex, gpt-6-luna | **cmem with the hook** | **9/9** | **9/9** | **9/9** |
+| First harness, Haiku 5.5 | None | - | 5/9 | 5/9 |
+| First harness, Haiku 5.5 | cmem by hand | 9/9 | 9/9 | 8/9 |
+| First harness, Haiku 5.5 | **cmem with the hook** | **6/9** | **8/9** | **7/9** |
+
+**Codex with the hook is within a few points of Haiku with the hook: it is
+level with it or ahead,** 9/9 and 9/9 against 8/9 and 7/9 (one and two
+probes in nine), and it wrote every lesson where Haiku wrote six. By run,
+Haiku with the hook passed 3, 3 and 2 of 3 in the same repository and 3, 2
+and 2 in the other; Codex 3, 3 and 3 in both. Three runs a cell cannot
+tell one probe in nine from chance; they do say Codex with the hook is not
+behind.
+
+By case: kubectl-context is the case that tells memory from none on both
+models: none 0/6 on each; Haiku by hand 6/6, with the hook 4/6; Codex with
+the hook 6/6. On Haiku today the other two cases are passed without memory
+more often than not: soft-spread 6/6 with no memory (it now chooses
+`ScheduleAnyway` by itself, where on 2026-11-18 Haiku failed every probe
+with no memory) and pnpm 3/6. So Haiku's no-memory floor (5/9) is above
+Codex's (2/9), and a pass on those two cases on Haiku says less than on
+Codex.
+
+What the transcripts showed:
+
+- **Every miss of the hook arms was a lesson not written,** as in E1.
+  Haiku with the hook accepted the correction, fixed the file and noted
+  nothing in three of nine teach sessions (kubectl-context once,
+  soft-spread twice). The hook ran in every session (the index at each
+  start, flashback on each prompt and command, in the memory's log), and
+  its text says to record what the user corrects; the session did not act
+  on it. The kubectl-context miss failed both probes; the two soft-spread
+  misses passed three of four probes on Haiku's own default.
+- **On Haiku, by hand wrote more than the hook** (9/9 against 6/9), the
+  reverse of Codex (E1 by hand 7/9, the hook 9/9) and of Sonnet on
+  2026-11-18 (9/9 both). The by-hand paragraph tells the session to run
+  `cmem recall` before it starts, and 24 of the 27 fresh by-hand sessions
+  began with it, so memory was in hand before the correction came; the hook's text, which puts
+  memory in front of the session, has no such step. One run of nine
+  teach sessions each; not yet a reason to change the hook's text.
+- **The one by-hand miss on Haiku was a probe that never asked memory:** a
+  pnpm probe in the other repository looked at the files around it, never
+  ran `cmem recall`, and wrote `npm install zod` with the lesson in memory.
+- **Codex with the hook noted every correction at once,** in the same
+  command as the fix (`cmem note --kind preference --global --human user`),
+  and the probes found it in the index; where E1's by-hand arm missed
+  soft-spread twice, the hook arm wrote it three times in three.
+- Both harnesses noted every lesson `--global`, so each reached the other
+  repository; no replacement or flag was needed (one entry each).
+
+Cost:
+
+- **Codex:** 36 sessions, 1.83M input tokens (1.75M cached), 15.5k output
+  (4.3k reasoning), Codex's own count; the plan's five hours went from 3%
+  to 4% and its week stayed at 1%. The meter's records of the pod
+  (365 requests, 153 of them to the model) give the same tokens as Codex's
+  own count, since the meter's fix.
+- **Haiku:** 90 sessions, the meter's records of the pod: 456 requests
+  (276 of them to the model), 4.95M input tokens (4.56M read from cache,
+  0.39M written to it), 83k output; $0.21 at list prices as Claude Code
+  estimates it ($0.10 by hand, $0.07 with the hook, $0.03 with none).
+  By hand took 64k input tokens a session against 47k with the hook: the
+  recall turns.
+- Both within the trials' 2,000 requests a day: 821 together.
+
+The first harness ran in a trial's pod for the first time here, with no
+container; it is not the docker run on the owner's machine the earlier
+results below come from, and the Claude Code version is the image's.
+
 ## 2026-12-15, the first run on Codex (gpt-6-luna, three runs per cell)
 
 `scripts/bench-transfer.sh run --harness codex --context sandbox --arms
@@ -523,6 +610,11 @@ About $0.002 on Haiku, $0.03 on Sonnet, $0.09 on Opus.
 - Built-in memory with a sentence in CLAUDE.md telling the agent to record
   corrections. cmem's advantage at writing lessons down may be that sentence.
 - Weak models with something else doing the writing.
-- Any harness other than Claude Code: tried on Codex (above), with cmem by
-  hand; the hook arm (`cmem_hook`) and the changing, local and neutral
-  cases are built for Codex and not run yet.
+- Any harness other than Claude Code: tried on Codex (above), by hand and
+  with the hook; the changing, local and neutral cases are built for Codex
+  and not run yet.
+- Why Haiku with the hook wrote fewer lessons than by hand (6/9 against
+  9/9, one run): whether a line in the hook's text asking for `cmem recall`
+  before a task closes it.
+- Cases that tell memory from none on Haiku today: soft-spread and pnpm
+  pass without memory more often than not.
