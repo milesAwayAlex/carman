@@ -1137,11 +1137,13 @@ if command -v helm >/dev/null; then
     [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/codex\/requirements.toml$/ { print name }' <<<"$codexed" | sort | tr '\n' ' ')" = "agent-desk agent-jobdont agent-lead " ] &&
         grep -A8 'name: agent-codex-requirements$' <<<"$codexed" | grep -qx '    allow_local = false' ||
         { echo "the chart does not refuse Codex in the pods of entries not in bypass (and only there): $(awk '/^---/ { name = "" } /^  name: / { name = $2 } /requirements.toml$/ { print name }' <<<"$codexed")" >&2; exit 1; }
+    # (Each read whole: a reader that stops at its first match ends the
+    # writer before it with SIGPIPE, which pipefail takes as a failure.)
     for want in desk:auto free:auto lead:auto plain:bypassPermissions held:dontAsk; do
-        grep -A400 "^  name: agent-${want%%:*}$" <<<"$codexed" | grep -m1 -A1 'name: AGENT_EFFECTIVE_MODE$' | grep -q "value: \"${want#*:}\"" ||
+        grep -A400 "^  name: agent-${want%%:*}$" <<<"$codexed" | grep -A1 'name: AGENT_EFFECTIVE_MODE$' | sed -n 2p | grep -q "value: \"${want#*:}\"" ||
             { echo "agent ${want%%:*}'s pods do not say its effective mode is ${want#*:}" >&2; exit 1; }
     done
-    grep -A400 '^  name: agent-free$' <<<"$codexed" | grep -m1 -A1 'name: AGENT_MODE_RELEASED$' | grep -q 'value: "work"' ||
+    grep -A400 '^  name: agent-free$' <<<"$codexed" | grep -A1 'name: AGENT_MODE_RELEASED$' | sed -n 2p | grep -q 'value: "work"' ||
         { echo "an entry's pods do not say the tiers its permissionModeFor releases" >&2; exit 1; }
     ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"}]' | grep -q 'agent-codex-requirements' ||
         { echo "the chart makes Codex's requirements where no entry needs them" >&2; exit 1; }
