@@ -831,8 +831,9 @@ last answer the attempt's report, a refused turn a failed rung after
 which the ladder goes on, across harnesses as it likes. Every rung is
 asked of the seam before the first attempt (`harness.JobMode`, as
 `child-harness` is: a deny rule until B5, a restricted routine until C7,
-auto not released until A7, a session's routine until B3a and B3b), and
-a refused one refuses the run. A run for a message (`agent-resume
+auto not released until A7), and a refused one refuses the run; a
+routine run as a session's first turn has every rung on the session's
+harness (B3b). A run for a message (`agent-resume
 --message`) asks `cmem turn --which` first: the tier's harness it was
 asked for (a queue item's), the first harness for a model named, else
 its conversation's, else its entry's tier's; on Codex, or refused there,
@@ -855,8 +856,8 @@ limit reaches the stream only in Codex's words ("try again at 7:04
 AM."), read as the limit and its reset by `cmem routine`, `cmem turn`
 and the dispatcher (ADR 0067). Codex says no dollars: the run's cost is
 nothing, and the task's budget at the meter is its bound. A queue item
-on a Codex tier is refused only where its agent's runs are tasks. Not
-yet: a task's session on Codex (B3a, B3b), a restricted job (C4, C7), and
+on a Codex tier runs, its agent's runs jobs or tasks. Not
+yet: a restricted job (C4, C7), and
 `check-trial-agents.sh` and the stream's Codex arm, which need the
 installation's meter for trials to know Codex (A5). `check-trial-messages.sh`,
 `check-run-report.sh` and `check-queue.sh` (an item runs) with
@@ -895,20 +896,47 @@ said, and cleared by any other failure); any other is an error of the model's
 API, a cut turn, on record as `"cut": true` and woken again as every
 failed turn of a lifecycle session is (ADR 0140's tries). The session
 is named to the dispatcher's hook and its commands in Codex's process
-alone. Not yet, each its slice's: the gate on background work and
-compaction counted, a pod only to compact (none for a Codex session:
-its pod ends), `CODEX_HOME` through an archive's reduction and a
-hand-over, and a routine's run as a session's first turn, which goes
-through B4's `cmem routine` untried (B3b); a person's terminal
-at the session (C3). Until B3b the list still refuses a task's session
-on Codex; a trial's release tries it before then with `harness.trying`.
+alone. A person's terminal at the session is C3's.
 `scripts/check-session-runner.sh CONTEXT` with `HARNESS=codex` tries it
 in a trial, Codex asking the stand-in through the trial's proxy and
 meter (slice A5): the id learned and kept, a registered command whose
 exit wakes the session in its pod and resumes the conversation, a new
 pod that resumes it by the id kept and answers, and a turn whose every
-answer the stand-in cuts recorded as cut and woken again; its part on a
-background process is B3b's.
+answer the stand-in cuts recorded as cut and woken again.
+
+Built (slice B3b): the rest of a task's session on Codex across its
+life, and the list no longer refuses one (a task's session, a queue
+item's task, a decision child on a Codex tier start). Codex's
+compactions are counted from its `PostCompact` hook, for the session its
+start named, and the hand-over comes at the second; a pod only to compact
+runs `codex app-server` (`thread/compact/start`, `internal/harness`
+`CodexCompact`) in the session's `CODEX_HOME`, directory and
+environment. The meter says a Codex answer by its thread (`Thread-Id`;
+`Session-Id` is the root thread's, shared by its subagents): a record
+says, by session, each thread's last answer and prompt
+(`conversations`, at most eight), and the lifecycle takes as main the
+one on the session's record, so `last_request` and the prompt's size
+move as on the first harness. The gate at `Stop` knows a command Codex
+left running by `CODEX_TOOL_CALL_ID` in its environment, and a subagent
+in flight by the conversation's file; refused once, ended at the second,
+the subagents ending with `codex exec`. The cold copy keeps Codex's home
+with the volume, and `sessions.coldExclude` may not name a directory
+that holds a harness's conversations; the archive keeps, of a Codex home
+on the volume (`codex/`, a home's `.codex`), its conversations and the
+sessions' marks only, from which Codex resumes. A follow-up from
+`forgotten` clears the session's conversation, and its first turn begins
+another. An earlier Codex session's conversation, in a task's history,
+is the file its mark under `codex/` names. A routine run as a Codex
+session's first turn is the session's one conversation (`cmem routine`
+marks it, the supervisor learns it after the run). A session whose
+bypass came by its entry's release of its tier says so
+(`released_tier`). An attended agent's session with `workFrom` reads the
+standing agent's Codex conversations at
+`/var/lib/agent/standing/codex-sessions` (read-only). Tried by the Codex
+columns of `check-session-life.sh`, `check-session-runner.sh` (a
+background process at a turn's end), `check-session-schedule.sh`,
+`check-session-tier.sh` and `check-session-tier-trial.sh`; a task moved
+across harnesses is C1's.
 
 ### Triggers (ADR 0063, proposed)
 

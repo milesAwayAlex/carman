@@ -713,10 +713,21 @@ Built so far:
   on the session's record as Codex names it (`conversation`), found again
   from the conversation file by a pod that ended before keeping it, and
   resumed by every later pod; a failed turn says by Codex's code whether
-  the plan's limit refused it (held until its reset) or it was cut; until
-  B3b the list still refuses such a session, and a trial's release tries it
-  with `harness.trying` (`scripts/check-session-runner.sh CONTEXT` with
-  `HARNESS=codex`).
+  the plan's limit refused it (held until its reset) or it was cut
+  (`scripts/check-session-runner.sh CONTEXT` with `HARNESS=codex`).
+  Slice B3b: the list starts such a session; the hook counts Codex's
+  compactions (`PostCompact`) and asks the gate at `Stop` (a command
+  Codex left running, known by `CODEX_TOOL_CALL_ID`, refused once and
+  ended at the second); a pod only to compact runs `codex app-server`;
+  the meter tells a Codex answer by `Thread-Id` (`Session-Id` is the root
+  thread's, shared by its subagents) and the lifecycle takes the
+  session's own conversation as main; the cold copy keeps `CODEX_HOME`
+  whole and the archive its conversations and marks alone; a follow-up
+  from `forgotten` begins another conversation; a routine as the
+  session's first turn is its one conversation (`harness.WriteCodexMark`,
+  `CMEM_ROUTINE_SESSION_HARNESS`). `scripts/check-session-life.sh`,
+  `check-session-tier.sh`, `check-session-tier-trial.sh` and
+  `check-session-schedule.sh` with `HARNESS=codex`.
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again
