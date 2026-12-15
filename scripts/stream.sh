@@ -39,6 +39,9 @@
 # when two are of the same arm, and no more at once than the namespace's
 # quota of pods holds (an arm is five while a task runs).
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'an arm on a Codex tier of its trial (B4)'
 
 cd "$(dirname "$0")/.."
 die() { echo "stream: $*" >&2; exit 1; }

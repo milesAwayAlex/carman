@@ -26,6 +26,11 @@
 # image. It spends a little of the account: some tens of requests to the
 # cheapest model.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the files and a headless job (B1)' \
+    'a prompt typed into a standing session (C2)' \
+    'a restricted job (C4)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-skills: $*" >&2; exit 1; }

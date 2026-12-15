@@ -68,18 +68,26 @@
 # takes nobody to (egress.closedTo, a JSON list; none unless said), as the
 # proxy itself refuses them: a trial makes no network policy.
 #
-# TRIAL_CODEX=1, with TRIAL_PROXY and TRIAL_AGENT_BASE: the trial of another
-# harness under its plan (ADR 0147). The agent image gets the Codex
-# CLI of the one release deploy/agent/codex-release names, fetched and held
-# to the digests there, and what a run of it needs (deploy/codex-trial); and
-# the renewal `codex` beside the trial's proxy is given the secret
-# TRIAL_CODEX_AUTH (codex-trial-auth unless said) to start from: a person's
-# sign-in, put there by that person, which no agent's pod mounts. The secret
-# is that one trial's from then on (the label codex-trial=NAME; `up` refuses
-# one that is another's, and mounts only one it has labelled, so a sign-in
-# put there after `up` is taken by the next `up`), and goes with it.
-# ADR 0147 records what the trial showed; scripts/check-codex.sh is the
-# check of the installation's side (ADR 0148), not of a trial.
+# TRIAL_HARNESS=claude|codex: the harness the trial's agents run (ADR 0148;
+# claude, the first harness, unless said; a check passes on its HARNESS).
+# With codex, which needs TRIAL_AGENT_BASE: the agent image gets, beside the
+# first harness, the Codex CLI of the one release deploy/agent/codex-release
+# names, fetched and held to the digests there, and what a run of it needs
+# (deploy/codex-trial). The trial's tiers naming the harness, and the
+# stand-in answering in its API's shapes, come with the slices that build
+# them (ADR 0148: A1, A4). TRIAL_CODEX, which this replaces, is refused.
+#
+# TRIAL_CODEX_SIGNIN=1, with TRIAL_HARNESS=codex and TRIAL_PROXY: the trial
+# of Codex under a person's plan (ADR 0147). The renewal `codex` beside the
+# trial's proxy is given the secret TRIAL_CODEX_AUTH (codex-trial-auth
+# unless said) to start from: a person's sign-in, put there by that person,
+# which no agent's pod mounts. The secret is that one trial's from then on
+# (the label codex-trial=NAME; `up` refuses one that is another's, and
+# mounts only one it has labelled, so a sign-in put there after `up` is
+# taken by the next `up`), and goes with it. Only this switch reads, labels
+# or mounts the secret: a trial that is only on Codex never takes a
+# sign-in. ADR 0147 records what the trial showed; scripts/check-codex.sh is
+# the check of the installation's side (ADR 0148), not of a trial.
 #
 # TRIAL_VALUES=FILE: values on top of the trial's own (deploy/values/trial.yaml),
 # for a trial of something they leave off.
@@ -111,13 +119,17 @@ die() { echo "trial: $*" >&2; exit 1; }
 
 context="${1:-}" action="${2:-}"
 [ -n "$context" ] && [ -n "$action" ] || die "say: scripts/trial.sh CONTEXT up|check|deploy|down|list|name"
+[ -z "${TRIAL_CODEX:-}" ] || die "TRIAL_CODEX is now TRIAL_HARNESS=codex (ADR 0148)"
+harness="${TRIAL_HARNESS:-claude}"
+case "$harness" in claude | codex) ;; *) die "TRIAL_HARNESS=$harness: say claude or codex" ;; esac
 # A name of the session's own: its agent's and session's, else the user's
-# and the checkout's; short, so the chart's names still fit with it.
+# and the checkout's. The whole of the session's name goes in: sessions of
+# tasks made in the same minute share its first characters. A name too long
+# for the chart's names to fit with it is cut, with a digest of the whole.
 default_name() {
     local who what
     if [ -n "${AGENT_NAME:-}" ]; then
         who="$AGENT_NAME" what="${DISPATCHER_SESSION_NAME:-${DISPATCHER_SESSION:-${CLAUDE_CODE_SESSION_ID:-}}}"
-        what="${what:0:8}"
     else
         who="$(id -un)" what="$(pwd -P | shasum -a 256 | cut -c1-6)"
     fi
@@ -240,7 +252,7 @@ build_agent_image() {
     # Codex's pinned release and the placeholder sign-in (ADR 0148), from
     # this checkout whatever TRIAL_SOURCE is, as the agent image has them.
     mkdir -p "$dir/lib/codex" && cp deploy/agent/codex-release "$dir/lib/codex/release" && cp deploy/agent/codex-placeholder.json "$dir/lib/codex/auth.json"
-    if [ -n "${TRIAL_CODEX:-}" ]; then
+    if [ "$harness" = codex ]; then
         # Codex looks for its sandbox's helper beside itself. From this
         # checkout whatever TRIAL_SOURCE is: an older one has none of it.
         # The release's host for the model's tool calls (its "code mode"):
@@ -644,8 +656,11 @@ if not installation:
 '
     ;;
 up)
-    if [ -n "${TRIAL_CODEX:-}" ]; then
-        [ -n "${TRIAL_PROXY:-}" ] && [ -n "${TRIAL_AGENT_BASE:-}" ] || die "TRIAL_CODEX needs TRIAL_PROXY=1, whose proxy holds the sign-in, and TRIAL_AGENT_BASE, the image Codex is laid over"
+    if [ "$harness" = codex ]; then
+        [ -n "${TRIAL_AGENT_BASE:-}" ] || die "TRIAL_HARNESS=codex needs TRIAL_AGENT_BASE, the image Codex is laid over"
+    fi
+    if [ -n "${TRIAL_CODEX_SIGNIN:-}" ]; then
+        [ "$harness" = codex ] && [ -n "${TRIAL_PROXY:-}" ] || die "TRIAL_CODEX_SIGNIN needs TRIAL_HARNESS=codex and TRIAL_PROXY=1, whose proxy holds the sign-in"
         # The sign-in a person put there is one trial's, and goes with it: a
         # second trial on it would be a second refresher. The label is its
         # own, so that `list`, which reads what carries `trial`, never reads it.
@@ -828,7 +843,7 @@ down)
         "${kube[@]}" label persistentvolumeclaim "$claim" "$label" >/dev/null || true
     done
     "${kube[@]}" delete "$kinds" -l "$label" --wait=true --timeout=120s >/dev/null
-    # A sign-in the trial was given (TRIAL_CODEX) goes with it.
+    # A sign-in the trial was given (TRIAL_CODEX_SIGNIN) goes with it.
     "${kube[@]}" delete secrets -l "codex-$label" --ignore-not-found >/dev/null 2>&1 || true
     left="$("${kube[@]}" get "$kinds" -l "$label" -o name 2>/dev/null)"
     [ -z "$left" ] || die "still there: $(echo $left)"

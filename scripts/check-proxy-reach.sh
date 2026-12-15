@@ -21,6 +21,9 @@
 # a public name that resolves to 127.0.0.1 (localtest.me; set it empty to
 # leave that step out).
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the raw request in the second API'\''s shape at the second route (A5)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-proxy-reach: $*" >&2; exit 1; }

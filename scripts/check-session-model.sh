@@ -19,6 +19,9 @@
 # TRIAL_AGENT_BASE is an image with the harness. Nothing is asked of a
 # model and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the tier a standing agent'\''s sessions start on, the model read through the seam (C2)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-session-model: $*" >&2; exit 1; }

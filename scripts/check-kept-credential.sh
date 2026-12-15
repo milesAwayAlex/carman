@@ -22,6 +22,8 @@
 # JSON. Take a trial that is up down first: its proxy's certificate names
 # the hosts it started with.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 
 cd "$(dirname "$0")/.."
 die() { echo "check-kept-credential: $*" >&2; exit 1; }

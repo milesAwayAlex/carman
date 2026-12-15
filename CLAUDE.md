@@ -622,12 +622,13 @@ Built so far:
   second provider (A5).
 
 - Codex under a ChatGPT plan, in a trial (ADR 0147,
-  proposed): `TRIAL_CODEX=1` with `TRIAL_PROXY=1` lays one pinned release of
+  proposed): `TRIAL_HARNESS=codex` lays one pinned release of
   the Codex CLI (`deploy/agent/codex-release`, held to its digests: the
   binary, its host for the model's commands and its `bwrap`) over the
-  trial's agent image; the trial's proxy holds a person's sign-in (a secret
-  that person made, mounted only by the renewal `codex-credential`, the one
-  refresher) and the pod a placeholder that names no account; `egress.watched` makes the proxy cap
+  trial's agent image; with `TRIAL_CODEX_SIGNIN=1` and `TRIAL_PROXY=1`
+  the trial's proxy holds a person's sign-in (a secret that person made,
+  read and mounted only under that switch, by the renewal
+  `codex-credential`, the one refresher) and the pod a placeholder that names no account; `egress.watched` makes the proxy cap
   and record a host the meter does not know (closed but for the paths
   named; the counted ones draw on a bucket filled again over a period, an
   upgrade to a WebSocket there is refused, so Codex falls back to HTTP; the
@@ -658,6 +659,15 @@ Built so far:
   hand with a few calls more, to say which the sandbox needs. It fails
   where the answer no longer holds (the sandbox starts in a pod as the
   platform makes it); `--no-cluster` is its part in `scripts/test.sh`.
+- The check matrix of ADR 0148 (proposed): `scripts/check-parity.sh
+  CONTEXT [claude|codex|both]` runs every row (a check, or a benchmark with
+  `--bench`) for each harness and prints the table (`pass`, `fail`, `not
+  yet`, `part`, `inconclusive`, `n/a` with the record's reason,
+  `skipped`); both harnesses are equal when it ends well for `both`. Each
+  row's script sources `scripts/harness.sh`, takes `HARNESS` (claude
+  unless set) and says first which harnesses its side is built for (as
+  yet the first harness's, but for the checks of Codex alone); a new `scripts/check-*.sh` needs a row
+  and that line, which `scripts/test.sh` holds it to.
 
 - Triggers (ADR 0063, proposed): `dispatcher.rules` start a task of a
   class when an event of a kind is in the log (`internal/dispatch/trigger`):

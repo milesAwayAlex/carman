@@ -9,6 +9,8 @@
 # refused is answered, the turn is not answered, or Codex changed its
 # sign-in.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-codex-pod: $*" >&2; exit 1; }

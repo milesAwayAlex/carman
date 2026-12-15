@@ -6,8 +6,11 @@
 # into a restic repository in a directory, restores the copies elsewhere and
 # compares. Needs restic and python3; with helm, the commands are the chart's own.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'a made-up Codex home: its conversations copied and restored, its sign-in and caches not (C2)'
 cd "$(dirname "$0")/.."
-command -v restic >/dev/null || { echo "check-backup-copy: restic is not here; skipped" >&2; exit 0; }
+command -v restic >/dev/null || harness_skip "restic is not here"
 
 t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT

@@ -28,6 +28,8 @@
 #       cluster of more than one node the claim is ReadWriteOnce, so the
 #       pods wait for the node the first one took.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 
 cd "$(dirname "$0")/.."
 die() { echo "check-tool-cache: $*" >&2; exit 1; }

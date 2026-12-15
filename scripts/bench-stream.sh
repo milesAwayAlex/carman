@@ -15,6 +15,8 @@
 # reference in CARMAN_BENCH_TOKEN_REF, in that order. It is never printed or
 # written to disk, and reaches containers by name only.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only claude
 
 cd "$(dirname "$0")/.."
 repo="$PWD"

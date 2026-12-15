@@ -19,6 +19,9 @@
 # TRIAL_AGENT_BASE is an image with the harness. Nothing is asked of a
 # model and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'a standing session'\''s cut turn inferred from Codex'\''s events (C2)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-cut: $*" >&2; exit 1; }

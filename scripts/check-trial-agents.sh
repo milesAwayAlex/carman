@@ -14,6 +14,11 @@
 # image. What the meter recorded is in the installation's own log, which its
 # owner reads: scripts/deploy.sh CONTEXT dispatch log --type model.usage.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'two agents writing to each other, the meter for trials refusing strays and models not allowed (A5, B4)' \
+    'a routine of an agent held to one command, started by a rule (C4)' \
+    'a job with every tool refused a command its installation denies (B5)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-agents: $*" >&2; exit 1; }

@@ -31,6 +31,8 @@
 # spent. That it lapses after an hour is not waited for here: the tests
 # of the meter and of the dispatcher check it.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only claude
 
 cd "$(dirname "$0")/.."
 die() { echo "check-proof: $*" >&2; exit 1; }

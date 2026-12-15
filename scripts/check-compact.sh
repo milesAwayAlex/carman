@@ -28,6 +28,8 @@
 # TRIAL_AGENT_BASE is an image with the harness. Nothing is asked of a
 # model and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only claude
 
 cd "$(dirname "$0")/.."
 die() { echo "check-compact: $*" >&2; exit 1; }

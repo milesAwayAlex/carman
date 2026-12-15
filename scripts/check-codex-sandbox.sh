@@ -24,6 +24,8 @@
 # cluster does not let a trial try (a pod it refuses, a profile it gives
 # unasked) is said and is no failure.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-codex-sandbox: $*" >&2; exit 1; }
@@ -145,7 +147,7 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 
 # The trial names a secret that is not there: it is given no sign-in, and
 # takes none that another trial holds.
-TRIAL_CODEX=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_CODEX_AUTH="${pre}no-sign-in" TRIAL_VALUES=deploy/codex-trial/sandbox-values.yaml scripts/trial.sh "$context" up | tail -1
+TRIAL_HARNESS=codex TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES=deploy/codex-trial/sandbox-values.yaml scripts/trial.sh "$context" up | tail -1
 
 "${kube[@]}" delete pods -l "trial=$name,codex-sandbox" --ignore-not-found --wait=true --timeout=120s >/dev/null
 made="$("${kube[@]}" get "cronjob/${pre}agent-codex" -o json | pods "$pre")"

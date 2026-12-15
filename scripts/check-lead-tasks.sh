@@ -66,6 +66,17 @@
 # what the stand-in saw and the result are kept in
 # .local/trial-keep/NAME-lead-TIME, which the trial's end leaves.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+case " $* " in
+*" model "*) harness_side claude 'auto mode'\''s classifier on the model (A7)' ;;
+*)
+    harness_side claude \
+        'parts 1 to 4 and 7 (B3a, B3b, B4)' \
+        'parts 5 and 6, the standing session (C2)' \
+        'part 8, a nested harness held to the entry'\''s mode (B5)' \
+        'part 9, auto mode (A7)'
+    ;;
+esac
 cd "$(dirname "$0")/.."
 die() { echo "check-lead-tasks: $*" >&2; exit 1; }
 context="${1:-}" part=stand-in keep=""

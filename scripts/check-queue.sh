@@ -15,6 +15,10 @@
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-queue.sh CONTEXT    stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down                            afterwards
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'an item on a Codex tier runs and ends (B4)' \
+    'an item held on its own provider'\''s windows, each way (C6)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-queue: $*" >&2; exit 1; }

@@ -22,6 +22,8 @@
 # A sign-in has one refresher: never one an installation's proxy renews.
 # Without that secret there is nothing to check, and this says so and ends well.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-codex-hook: $*" >&2; exit 1; }
@@ -36,14 +38,13 @@ auth="${TRIAL_CODEX_AUTH:-codex-trial-auth}"
 
 there="$("${kube[@]}" get secret "$auth" --ignore-not-found -o 'jsonpath={.metadata.name}/{.metadata.labels.codex-trial}')" || die "the cluster did not say whether the secret $auth is in $namespace"
 if [ -z "$there" ]; then
-    echo "check-codex-hook: skipped: no sign-in to try with (no secret $auth in $namespace); the head of this script says how one is put there"
-    exit 0
+    harness_skip "no sign-in to try with (no secret $auth in $namespace); the head of this script says how one is put there"
 fi
 whose="${there#*/}"
 [ -z "$whose" ] || [ "$whose" = "$name" ] || die "the sign-in in the secret $auth is the trial $whose's; a sign-in has one refresher, so this trial ($name) does not take it"
 [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an agent image for Codex to be laid over"
 
-TRIAL_CODEX=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_HOSTS=chatgpt.com TRIAL_VALUES=deploy/codex-trial/values.yaml scripts/trial.sh "$context" up | tail -1
+TRIAL_HARNESS=codex TRIAL_CODEX_SIGNIN=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_HOSTS=chatgpt.com TRIAL_VALUES=deploy/codex-trial/values.yaml scripts/trial.sh "$context" up | tail -1
 "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=240s >/dev/null
 "${kube[@]}" rollout status "statefulset/${pre}cmem" --timeout=240s >/dev/null
 for _ in $(seq 60); do

@@ -22,6 +22,10 @@
 # the right (sandbox.yaml): the trial says its volumes are made elsewhere,
 # and this check makes each session's, as the one running it may.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'start, resume in a new pod, the id learned and kept, a registered command (B3a)' \
+    'a background process at the end of a turn refused (B3b)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-session-runner: $*" >&2; exit 1; }

@@ -31,15 +31,8 @@
 # It ends 0 when every part passes, 1 when one fails, and 3 (not yet) when
 # none fails and one is not built.
 set -euo pipefail
-if [ -f "$(dirname "$0")/harness.sh" ]; then
-    . "$(dirname "$0")/harness.sh"
-    harness_side claude codex
-else
-    # Until the parity runner's helper (ADR 0148, slice A2) is in: its
-    # functions this check uses, as it has them.
-    harness_part() { echo "$(basename "$0"): ${HARNESS:-claude}: part $1: $2${3:+ ($3)}"; [ "$2" != 'not yet' ] || harness_bad_part=1; }
-    harness_end() { [ -z "${harness_bad_part:-}" ] || exit 3; }
-fi
+. "$(dirname "$0")/harness.sh"
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-stand-in: $*" >&2; exit 1; }
@@ -62,13 +55,11 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 # here. One agent, so that the trial makes the image with the harness.
 values="$(mktemp)"
 printf 'agents:\n  - name: compare\n    takesMessages: true\n    tools: all\n    models: [claude-haiku-5-5]\n' > "$values"
-# The second harness is laid into the trial's agent image by the switch of
-# ADR 0147's trial (TRIAL_CODEX), until scripts/trial.sh takes
-# TRIAL_HARNESS (slice A2). The stand-in needs no sign-in: the trial is
-# pointed at a secret of its own that is not there, so that it takes none,
-# and never one another trial holds.
+# The second harness is laid into the trial's agent image by TRIAL_HARNESS
+# (ADR 0148). The stand-in needs no sign-in, and a trial on Codex takes none
+# unless told to (TRIAL_CODEX_SIGNIN).
 codex=()
-[ "$harness" = claude ] || codex=(TRIAL_CODEX=1 TRIAL_HARNESS=codex "TRIAL_CODEX_AUTH=$name-no-sign-in")
+[ "$harness" = claude ] || codex=(TRIAL_HARNESS=codex)
 env ${codex[@]+"${codex[@]}"} TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null

@@ -38,6 +38,8 @@
 # or taken over from a renewal that holds one (ADR 0147, "The sign-in after
 # the trial"); never put in two places that renew.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-codex: $*" >&2; exit 1; }

@@ -28,6 +28,8 @@
 #
 # No model is asked and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only claude
 
 cd "$(dirname "$0")/.."
 die() { echo "check-switch: $*" >&2; exit 1; }

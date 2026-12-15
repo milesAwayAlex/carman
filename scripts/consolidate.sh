@@ -8,6 +8,9 @@
 #   cmem consolidate log            what the run changed
 #   cmem consolidate revert RUN WHY undo all of it (needs the same credential)
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'a harness argument (C7)'
 
 cd "$(dirname "$0")/.."
 die() { echo "consolidate: $*" >&2; exit 1; }

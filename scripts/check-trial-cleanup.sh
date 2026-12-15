@@ -14,6 +14,8 @@
 # and nothing else; `down NAME` takes what the gone trial left. Where an
 # installation runs, list names none of its volumes.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-cleanup: $*" >&2; exit 1; }
 

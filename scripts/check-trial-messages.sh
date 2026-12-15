@@ -21,6 +21,10 @@
 #
 # TRIAL_AGENT_BASE is an image with the harness. Nothing is asked of a model.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'delivery between tool calls and at the end of a turn (B2)' \
+    'message runs (B4)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-messages: $*" >&2; exit 1; }

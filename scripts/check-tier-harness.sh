@@ -18,6 +18,8 @@
 # the end unless --keep. As the other lifecycle checks do, the trial's
 # volumes are made here (sessions.volume.madeElsewhere) and deleted here.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-tier-harness: $*" >&2; exit 1; }
