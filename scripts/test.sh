@@ -854,6 +854,11 @@ if command -v helm >/dev/null; then
         { echo "egress.codex does not give the renewal what it tells of a failure with" >&2; exit 1; }
     cxoff="$("${codex[@]}" --set egress.codex.enabled=true --set dispatcher.enabled=false --show-only templates/egress.yaml)"
     ! grep -q 'DISPATCHER_\|app: dispatcher' <<<"$cxoff" || { echo "egress.codex with no dispatcher gives the renewal a way to it" >&2; exit 1; }
+    # Nor does a renewal of the installation's own that is called codex, with egress.codex off.
+    own="$("${codex[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"codex"}]' --set-json 'egress.renewals=[{"key":"codex","command":["true"]}]' --show-only templates/egress.yaml)"
+    grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$own" &&
+        ! sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$own" | grep -q 'app: dispatcher' ||
+        { echo "a renewal named codex with egress.codex off is given the agent role's token" >&2; exit 1; }
     grep -q 'token_bucket: {max_tokens: 50, tokens_per_fill: 50, fill_interval: 86400s}' <<<"$cx" && grep -q 'match: {path_separated_prefix: "/backend-api/codex/responses", headers: \[{name: ":method", string_match: {exact: POST}}\]}' <<<"$cx" &&
         grep -q 'match: {path_separated_prefix: "/backend-api/codex/models", headers: \[{name: ":method", string_match: {exact: GET}}\]}' <<<"$cx" && [ "$(grep -c 'path_separated_prefix: "/backend-api/' <<<"$cx")" = 2 ] &&
         grep -q 'stream_idle_timeout: 900s' <<<"$(sed -n '/stat_prefix: answer_codex/,/route_config:/p' <<<"$cx")" &&

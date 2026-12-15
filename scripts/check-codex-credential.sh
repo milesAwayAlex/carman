@@ -70,7 +70,7 @@ jwt = lambda c: ".".join([part({"alg": "none"}), part(c), "sig"])
 print(json.dumps({"auth_mode": "chatgpt", "tokens": {"id_token": jwt({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-1", "chatgpt_plan_type": "plus"}}),
     "access_token": jwt({"exp": int(time.time()) + int(sys.argv[1]), "iat": int(time.time()) + int(sys.argv[3]), "n": 0, "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}), "refresh_token": sys.argv[2]}}))' "$1" "$2" "${3:-0}" > "$dir/seed/auth.json"
 }
-run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_ACCOUNT_NAME=team-a CODEX_RENEW_MARGIN="${MARGIN:-600}" CODEX_REFRESH_URL="http://127.0.0.1:$port/oauth/token" python3 -I deploy/agent/codex-credential "$@"; }
+run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_ACCOUNT_NAME=team-a CODEX_RENEW_MARGIN="${MARGIN:-600}" CODEX_REFRESH_URL="${URL:-http://127.0.0.1:$port/oauth/token}" python3 -I deploy/agent/codex-credential "$@"; }
 n_of() { python3 -I -c 'import base64, json, sys; p = sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))["n"])' "${1#Bearer }"; }
 next_answer() { python3 -I -c 'import sys, urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/" % sys.argv[1], data=sys.argv[2].encode(), method="PUT"))' "$port" "$1"; }
 asked() { python3 -I -c 'import json, sys, urllib.request; print(len(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["asked"]))' "$port"; }
@@ -192,9 +192,12 @@ chmod +x "$dir/bin/dispatcher"
 told() { DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN=stand-in run "$@"; }
 emitted() { [ -e "$dir/emitted" ] && wc -l < "$dir/emitted" | tr -d ' ' || echo 0; }
 tries() { [ -e "$dir/emit-tries" ] && wc -l < "$dir/emit-tries" | tr -d ' ' || echo 0; }
-shift_state() {  # KEY SECONDS: a time in the row of failures, moved back
+shift_state() {  # KEY SECONDS: a time in the row of failures moved back (since: the row's and each kind's first)
     python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); r = s["failing"]
-r[sys.argv[2]] = r.get(sys.argv[2], 0) - int(sys.argv[3]); json.dump(s, open(p, "w"))' "$dir/store/state.json" "$1" "$2"
+r[sys.argv[2]] = r.get(sys.argv[2], 0) - int(sys.argv[3])
+for k in r["kinds"].values():
+    k["first"] -= int(sys.argv[3]) if sys.argv[2] == "since" else 0
+json.dump(s, open(p, "w"))' "$dir/store/state.json" "$1" "$2"
 }
 rm -rf "$dir/store"; seed 300 refresh-gone -3300
 was="$(asked)"
@@ -227,6 +230,9 @@ told token >/dev/null 2>&1 && die "a refused renewal asked again handed on a tok
 rm -rf "$dir/store" "$dir/emitted" "$dir/emit-tries"; seed 300 refresh-gone -3300; touch "$dir/dispatcher-down"
 out="$(told token 2>&1)" && die "a refused renewal handed on a token: $out"
 grep -q "could not be told" <<<"$out" && [ "$(emitted)" = 0 ] && [ "$(tries)" = 1 ] || die "a dispatcher that did not take it was said as: $out"
+# Where the kept token serves, it is said all the same: on standard error (renew-credential's log) and in status.
+out="$(told token 2>&1)" && grep -q "could not be told" <<<"$out" || true
+grep -q '"tell_failed": "20[^"]* ended: dispatcher: connection refused"' <<<"$(told status)" || die "status does not say the owner was not told: $(told status)"
 rm "$dir/dispatcher-down"
 told token >/dev/null 2>&1 || true
 [ "$(tries)" = 1 ] || die "the dispatcher was asked again at once"
@@ -234,6 +240,13 @@ shift_state tell_after 601
 told token >/dev/null 2>&1 || true
 told token >/dev/null 2>&1 || true
 [ "$(emitted)" = 1 ] && [ "$(tries)" = 2 ] || die "after the wait it was not told, or told twice: $(tries) tries"
+grep -q '"tell_failed": ""' <<<"$(told status)" || die "status still says the owner was not told: $(told status)"
+
+# A 401 that says no more is told at once, as most likely the sign-in (denied).
+rm -rf "$dir/store" "$dir/emitted"; seed 300 "$(good)" -3300
+next_answer '[401, {}]'
+told token >/dev/null 2>&1 && die "a refused renewal handed on a token"
+[ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"denied\\", \\"said\\": \\"status 401\\"' "$dir/emitted" || die "a 401 with no code was told as: $(cat "$dir/emitted" 2>/dev/null)"
 
 # A service that does not answer: not told while it is young, told once when
 # it has kept on, and the row ends with a renewal that gets through.
@@ -245,6 +258,14 @@ told token >/dev/null || die "the kept token was not handed on while it waits"
 shift_state since 21601
 for _ in 1 2; do told token 2>/dev/null >/dev/null || die "the kept token was not handed on while it waits"; done
 [ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"unanswered\\", \\"said\\": \\"status 503\\"' "$dir/emitted" || die "a failure that kept on was not told once: $(cat "$dir/emitted" 2>/dev/null)"
+# Another kind in the old row is not told at its first time: it has not kept on. Its
+# code, shaped as no OAuth code is (a token's shape), is said nowhere.
+python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["retry_after"] = 0; json.dump(s, open(p, "w"))' "$dir/store/state.json"
+next_answer '[400, {"error": "eyJTokenShaped_Code9"}]'
+told token >/dev/null 2>&1 && die "a refused renewal handed on a token"
+[ "$(emitted)" = 1 ] || die "a new kind in an old row was told at its first time: $(cat "$dir/emitted")"
+! grep -rq 'TokenShaped' "$dir/store/state.json" <(told status) || die "a code shaped as a token was kept"
+grep -q '"kinds": \["refused", "unanswered"\]' <<<"$(told status)" || die "the new kind is not in the row: $(told status)"
 python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["retry_after"] = 0; json.dump(s, open(p, "w"))' "$dir/store/state.json"
 [ "$(n_of "$(told token)")" -ge 1 ] && grep -q '"failing": null' <<<"$(told status)" || die "a renewal that got through did not end the row: $(told status)"
 # Half the margin left: a failure is told at once, as a refusal of the renewal.
@@ -253,5 +274,10 @@ next_answer '[403, {"error": "unsupported_country"}]'
 told token >/dev/null 2>&1 && die "a refused renewal handed on a token"
 [ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"refused\\", \\"said\\": \\"status 403 unsupported_country\\"' "$dir/emitted" ||
     die "a failure with half the margin left was not told: $(cat "$dir/emitted" 2>/dev/null)"
+# A service not reached, half the margin left: told at once, by the error's name.
+rm -rf "$dir/store" "$dir/emitted"; seed 200 "$(good)" -3400
+URL=http://127.0.0.1:1/oauth/token told token >/dev/null 2>&1 && die "a renewal that did not get through handed on a token"
+[ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"unreachable\\", \\"said\\": \\"URLError\\"' "$dir/emitted" ||
+    die "a service not reached was told as: $(cat "$dir/emitted" 2>/dev/null)"
 harness_part refusal pass
 echo "ok: Codex's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"

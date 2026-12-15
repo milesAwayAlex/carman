@@ -582,14 +582,18 @@ renewal's standing, the secret held to its container, the turn's use in
 the proxy's log equal to what Codex said); `scripts/check-codex-pod.sh`
 tries the alarm against a stand-in, with no cluster. A renewal that
 fails tells the owner itself, before the token runs out: the renewal's
-container has the dispatcher's address and the agent role's token (which
-adds events and nothing more), and records `renewal.failed` (the kind,
+container has the dispatcher's address and the agent role's shared token
+(the one dispatched jobs and the dreamer carry to record their use; it
+adds events of types the dispatcher does not keep to itself, and reaches
+the agent role's other routes, most of which act only for a pod's own
+token), and records `renewal.failed` (the kind,
 the service's status and code, since when, when the token runs out;
 nothing of the token or account), which the dispatcher's notices compose
 as for a run's use. Once for each kind in a row of failures, which a
 renewal that gets through or a new sign-in ends: a refusal of the sign-in
-itself at once, as gone for good and needing a new sign-in; a refusal of
-the renewal, no answer or no way to the service once the row has kept on
+itself at once, as gone for good and needing a new sign-in (a 401 that
+says no more at once too, as most likely that); a refusal of the
+renewal, no answer or no way to the service once that kind has kept on
 six hours (`CODEX_RENEW_TELL_AFTER`) or half the margin is left. The
 event's ID is the row's and the kind's, so the log keeps one however often
 it is sent. The trial's live

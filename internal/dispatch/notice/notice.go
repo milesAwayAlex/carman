@@ -68,7 +68,7 @@ const TypeRenewalFailed = "renewal.failed"
 // the token it has runs out. Nothing of the account.
 type RenewalFailed struct {
 	Key     string    `json:"key"`
-	Kind    string    `json:"kind"` // ended, refused, unanswered, unreachable
+	Kind    string    `json:"kind"` // ended, denied, refused, unanswered, unreachable
 	Said    string    `json:"said"`
 	Since   time.Time `json:"since"`
 	Expires time.Time `json:"expires"`
@@ -78,7 +78,7 @@ type RenewalFailed struct {
 // may carry into a notice: a key of the proxy's, and a status with a code.
 var (
 	renewalKey  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
-	renewalSaid = regexp.MustCompile(`^(status [0-9]{3}( [A-Za-z0-9_.-]{1,64})?|[A-Za-z]{1,40})$`)
+	renewalSaid = regexp.MustCompile(`^(status [0-9]{3}( [a-z][a-z_]{0,47})?|[A-Za-z]{1,40})$`)
 )
 
 // TypeColdFailed is a session's copy to the store that failed (ADR
@@ -1216,7 +1216,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if no.Title == "" {
 			return no, false
 		}
-		if d.Kind == "ended" {
+		if d.Kind == "ended" || d.Kind == "denied" {
 			no.Importance = "high"
 		}
 	case owners.TypeOrphan:
@@ -1252,7 +1252,7 @@ func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) 
 	standing := n.kubectl("logs deploy/egress -c " + container)
 	if d.Key == "codex" {
 		what = "the Codex sign-in the egress proxy holds"
-		signIn = "A person must sign in again: codex login on their own machine, under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names; the renewal takes it within a minute."
+		signIn = "A person must sign in again: codex login on their own machine, under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names; the renewal takes it within a few minutes."
 		standing = n.kubectl("exec deploy/egress -c "+container+" -- codex-credential status") + "; its log: " + standing
 	}
 	// The renewal's word, held to the shapes it is said in: a status with a
@@ -1282,6 +1282,20 @@ func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) 
 		}
 		text = fmt.Sprintf("At %s the service refused to renew %s%s: it no longer takes the sign-in's refresh token, so the sign-in is gone for good and is not tried again. "+
 			"%s %s Its standing: %s.", at(d.Since), what, said, then, signIn, standing)
+	case "denied":
+		// A 401 with no code: most likely the sign-in, but an edge or a
+		// proxy between answers so too.
+		title = "The renewal of " + what + " was refused: most likely a person must sign in again"
+		then := runs + ", and the agents' requests that need it are refused from then on."
+		if ran {
+			then = "The token it has ran out at " + at(d.Expires) + ": the agents' requests that need it are refused."
+		}
+		ask := ""
+		if d.Key == "codex" {
+			ask = " To try once more first: " + n.kubectl("exec deploy/egress -c "+container+" -- codex-credential refresh") + "."
+		}
+		text = fmt.Sprintf("At %s the service refused to renew %s%s, saying no more: most likely the sign-in has ended, though an edge or a proxy between may have answered. "+
+			"It is not tried again unless a person asks. %s%s %s Its standing: %s.", at(d.Since), what, said, then, ask, signIn, standing)
 	case "refused", "unanswered", "unreachable":
 		how := map[string]string{
 			"refused":     "the service refused the renewal" + said + ", though not the sign-in itself",
@@ -1293,7 +1307,7 @@ func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) 
 			then = "The token it has ran out at " + at(d.Expires) + ": the agents' requests that need it are refused until a renewal gets through."
 		}
 		title = "The renewal of " + what + " keeps failing"
-		text = fmt.Sprintf("The renewal of %s has failed since %s: %s. It is tried again every ten minutes; this is told once. %s Its standing: %s.",
+		text = fmt.Sprintf("The renewal of %s has failed since %s: %s. It is tried again after a wait; this is told once. %s Its standing: %s.",
 			what, at(d.Since), how, then, standing)
 	}
 	return title, text

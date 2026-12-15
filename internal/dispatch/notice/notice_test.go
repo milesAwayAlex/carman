@@ -709,7 +709,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		disk.TypeUnread:   disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
 		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
 		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
-		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "unreachable", Said: "status 400 " + huge[:64], Since: at, Expires: at.Add(1000 * time.Hour)},
+		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -792,6 +792,18 @@ func TestR10_ARefusedRenewalIsTold(t *testing.T) {
 	d.Expires = told.Add(5 * time.Hour)
 	if no, _ = compose(d); !strings.Contains(no.Text, "5h00 from now") {
 		t.Errorf("hours left: %q", no.Text)
+	}
+	// A code that is not lowercase words (a token's shape, an opaque id) is not said.
+	d.Said = "status 400 " + strings.Repeat("Ab3_", 16)
+	if no, _ = compose(d); strings.Contains(no.Text, "Ab3_") || strings.Contains(no.Text, "status 400") {
+		t.Errorf("a code shaped as no OAuth code is: %q", no.Text)
+	}
+	// A 401 with no code: most likely the sign-in, said as such, with the ask to try once more.
+	d.Kind, d.Said, d.Expires = "denied", "status 401", told.Add(30*time.Hour)
+	if no, ok = compose(d); !ok || no.Importance != "high" || !strings.Contains(no.Title, "most likely a person must sign in again") ||
+		!strings.Contains(no.Text, "(status 401), saying no more") || !strings.Contains(no.Text, "-- codex-credential refresh") ||
+		!strings.Contains(no.Text, "codex login") || strings.Contains(no.Text, "gone for good") {
+		t.Errorf("a 401 with no code: %v %q / %q", ok, no.Title, no.Text)
 	}
 	// A kind it does not know, or a key that is not one of the proxy's, is none.
 	for _, bad := range []RenewalFailed{{Key: "codex", Kind: "odd", Since: told, Expires: told}, {Key: "Not A Key", Kind: "ended", Since: told, Expires: told}, {Key: "codex", Kind: "ended"}} {
