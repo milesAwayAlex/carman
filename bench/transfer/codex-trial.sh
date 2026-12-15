@@ -68,6 +68,7 @@ spec = template["spec"]["template"]["spec"]
 spec["restartPolicy"] = "Never"
 spec["activeDeadlineSeconds"] = 43200
 spec["automountServiceAccountToken"] = False
+spec["enableServiceLinks"] = False
 for c in spec.get("containers", []) + spec.get("initContainers", []):
     c["env"] = [e for e in c.get("env", []) if not e["name"].startswith(("CMEM_", "DISPATCHER_", "AGENT_", "KUBE"))]
     c.pop("envFrom", None)

@@ -184,10 +184,24 @@ def main() -> int:
         refused = run("run", "--harness", "codex", "--arms", "none", "--cases", "kubectl-context")
         check(refused.returncode != 0 and "allow_local" in refused.stderr, f"a pod that holds Codex was not refused: {refused.stderr}")
 
-    # Every command the image's managed hooks run has its switch in the arms,
-    # so that an arm with no hooks has none (codex_arm.MANAGED_COMMANDS).
+    # What a real stream says of its use (the pilot's, 2026-12-15, Codex
+    # 0.177.4: one turn.completed and the token_count beside it): the output
+    # holds the reasoning (total = input + output), so dollars() prices the
+    # output alone; and the plan's windows are read from it.
     sys.path.insert(0, str(HERE))
     import codex_arm
+    recorded = (HERE / "testdata" / "codex-pilot-usage.jsonl").read_text()
+    seen = codex_arm.read_stream(recorded)
+    info = json.loads(recorded.splitlines()[1])["payload"]["info"]
+    t = info["total_token_usage"]
+    check(seen["total"] == {k: t[k] for k in codex_arm.USAGE} and not seen["failed"], f"the pilot's stream reads as {seen}")
+    check(info["last_usage_includes_reasoning"] is True and t["total_tokens"] == t["input_tokens"] + t["output_tokens"]
+          and t["output_tokens"] >= t["reasoning_output_tokens"], "the pilot's output does not hold its reasoning")
+    reading = codex_arm.plan_reading(HERE / "testdata" / "codex-pilot-usage.jsonl")
+    check(reading is not None and set(reading) == {"five_hours", "week"}, f"the pilot's plan reading is {reading}")
+
+    # Every command the image's managed hooks run has its switch in the arms,
+    # so that an arm with no hooks has none (codex_arm.MANAGED_COMMANDS).
     image = json.loads((HERE.parent.parent / "deploy" / "agent" / "codex-hooks.json").read_text())
     commands = {h["command"] for groups in image["hooks"].values() for g in groups for h in g["hooks"]}
     check(commands <= set(codex_arm.MANAGED_COMMANDS),

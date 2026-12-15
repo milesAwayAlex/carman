@@ -276,8 +276,11 @@ def dollars(model: str, use: dict) -> float | None:
     """What a session's use costs at the price given for its model, or
     None where none is given. Cached input at the cache-read price, as the
     meter records the second provider's use (no cache write). The output
-    holds the reasoning: the pilot's real streams (2026-12-15) say
-    last_usage_includes_reasoning true, output 866 of which reasoning 351."""
+    holds the reasoning: the pilot's real stream (Codex 0.177.4, 2026-12-15;
+    testdata/codex-pilot-usage.jsonl) says last_usage_includes_reasoning
+    true, and its total is input and output, the reasoning among the output.
+    (A recording against the stand-in, internal/harness/testdata, says false:
+    the stand-in's, not the backend's.)"""
     price = prices().get(model)
     if price is None:
         return None
