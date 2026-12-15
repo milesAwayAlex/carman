@@ -21,11 +21,22 @@
 # A trial's dispatcher may make no volumes until the installation gives it
 # the right (sandbox.yaml): the trial says its volumes are made elsewhere,
 # and this check makes each session's, as the one running it may.
+#
+# With HARNESS=codex (ADR 0148, slice B3a), in parts: the session on a
+# Codex tier of the trial (harness.trying lets the trial start a task's
+# session on Codex before slice B3b has finished it), its Codex asking the
+# stand-in through the trial's proxy and meter (slice A5). Its first turn
+# begins a conversation whose id Codex chooses, kept on the session's
+# record as Codex names it; a registered command holds the pod and its exit
+# wakes the session there, a turn that resumes that conversation; a
+# message after the pod ended starts another, which resumes it, by the id
+# kept, and answers; a second task's first turn, whose every answer the
+# stand-in cuts, is recorded failed and cut, and the dispatcher wakes the
+# session again, whose next turn goes on. Not yet: a background process
+# refused at the end of a turn (the gate, slice B3b).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'start, resume in a new pod, the id learned and kept, a registered command (B3a)' \
-    'a background process at the end of a turn refused (B3b)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-session-runner: $*" >&2; exit 1; }
@@ -35,12 +46,30 @@ context="${1:-}"
 step() { echo "ok: $*"; }
 
 values="$(mktemp)"
-cat > "$values" <<'YAML'
+if [ "$HARNESS" = codex ]; then
+    # The trial's Codex tier, of the stand-in's model; a task's session on
+    # it is tried here before the list lets one start (harness.trying).
+    cat > "$values" <<'YAML'
+tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+harness:
+  trying: [task-session]
+agents:
+  - name: worker
+    lifecycle: sessions
+    tools: all
+    models: [work-codex]
+YAML
+else
+    cat > "$values" <<'YAML'
 agents:
   - name: worker
     lifecycle: sessions
     tools: all
     models: [claude-haiku-5-5]
+YAML
+fi
+cat >> "$values" <<'YAML'
 sessions:
   grace: 20s
   volume: {size: 1Gi, madeElsewhere: true}
@@ -74,25 +103,43 @@ count() { events "$1" | grep -F -- "$2" | grep -cF -- "${3:-}" || true; }
 # The owner's message to the agent: a task, whose brief scripts the
 # stand-in: a command registered to run beside the session, then a shell
 # left in the background at the turn's end.
-owner send worker 'Build it.
-stand-in: use Bash {"command":"echo begun > /session/work/mark && dispatcher run --detach --timeout 2m -- sh -c \"sleep 25; echo built; exit 3\""}
-stand-in: use Bash {"command":"sleep 600","run_in_background":true}' >/dev/null
-started="$(await lifecycle.session.started)"
-session="$(awk '{print $4}' <<<"$started")"
-[ -n "$session" ] || die "no session in $started"
+brief='Build it.
+stand-in: use Bash {"command":"echo begun > /session/work/mark && dispatcher run --detach --timeout 2m -- sh -c \"sleep 25; echo built; exit 3\""}'
+# The shell left behind at the turn's end: the gate's part, not yet on
+# Codex (B3b).
+[ "$HARNESS" = codex ] || brief="$brief"'
+stand-in: use Bash {"command":"sleep 600","run_in_background":true}'
+before="$(events lifecycle.session.started | awk '{print $4}' | sort -u)"
+owner send worker "$brief" >/dev/null
+# The session the message made: one not there before (a trial up again
+# keeps its log).
+new_session() {
+    local s
+    for _ in $(seq 90); do
+        s="$(events lifecycle.session.started | awk '{print $4}' | sort -u | comm -13 <(printf '%s\n' "$before") - | head -1)"
+        [ -n "$s" ] && { echo "$s"; return 0; }
+        sleep 2
+    done
+    die "no session started; the log has:
+$(owner log --last 40 | cut -c1-300)"
+}
+session="$(new_session)"
 step "the message made a task, and its session $session"
 
 # Its volume, made here as the trial says.
-"${kube[@]}" apply -f - >/dev/null <<YAML
+volume() {
+    "${kube[@]}" apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: session-$session
+  name: session-$1
   labels: {trial: "$name"}
 spec:
   accessModes: ["ReadWriteOnce"]
   resources: {requests: {storage: 1Gi}}
 YAML
+}
+volume "$session"
 await lifecycle.session.pod "$session" >/dev/null
 pod="$("${kube[@]}" get pods -l "session=$session,trial=$name" -o 'jsonpath={.items[0].metadata.name}')"
 cmd="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.containers[0].command}')"
@@ -100,6 +147,67 @@ grep -qF 'supervise' <<<"$cmd" || die "the session's pod does not run the superv
 "${kube[@]}" get pod "$pod" -o 'jsonpath={.spec.volumes[*].persistentVolumeClaim.claimName}' | grep -qF "session-$session" ||
     die "the session's pod does not mount its volume"
 step "its pod $pod runs the supervisor on the volume session-$session"
+
+if [ "$HARNESS" = codex ]; then
+    part='start, resume in a new pod, the id learned and kept, a registered command (B3a)'
+    fail_part() { harness_part "$part" fail "$1"; die "$1"; }
+    turn="$(await lifecycle.session.turn "$session")"
+    grep -qF '"resume":true' <<<"$turn" && fail_part "the first turn resumed a conversation: $turn"
+    learned="$(await lifecycle.session.conversation "$session")"
+    conversation="$(sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' <<<"$learned")"
+    [ -n "$conversation" ] && [ "$conversation" != "$session" ] || fail_part "no conversation of Codex's own kept on the session's record: $learned"
+    await lifecycle.session.command.registered "$session" >/dev/null
+    step "Codex began the conversation $conversation, kept on the session's record, and registered a command (dispatcher run)"
+    await lifecycle.session.held "$session" >/dev/null
+    exited="$(await lifecycle.session.command.exited "$session")"
+    grep -qF '"code":3' <<<"$exited" || fail_part "the command's exit is not on record with its code: $exited"
+    for _ in $(seq 30); do [ "$(count lifecycle.session.turn "$session")" -ge 2 ] && break; sleep 2; done
+    [ "$(count lifecycle.session.turn "$session")" -ge 2 ] || fail_part "the command's exit did not wake the session"
+    [ "$(count lifecycle.session.pod "$session")" = 1 ] || fail_part "the command's exit started another pod"
+    events lifecycle.session.turn | grep -F "$session" | tail -1 | grep -qF '"resume":true' || fail_part "the turn the command's exit woke did not resume the conversation"
+    step "the command's exit (code 3) woke the session in the same pod, which resumed the conversation"
+    await lifecycle.session.hot "$session" 'within the grace' >/dev/null
+    for _ in $(seq 30); do
+        phase="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' 2>/dev/null || echo gone)"
+        [ "$phase" = Succeeded ] || [ "$phase" = gone ] && break
+        sleep 2
+    done
+    [ "$phase" = Succeeded ] || [ "$phase" = gone ] || fail_part "the pod did not end after the grace: $phase"
+    step "the pod ended after the grace and the session is hot"
+    sent="$(owner send "session/$session" 'Are you there?')"
+    for _ in $(seq 60); do [ "$(count lifecycle.session.pod "$session")" -ge 2 ] && break; sleep 2; done
+    [ "$(count lifecycle.session.pod "$session")" -ge 2 ] || fail_part "the message did not start a pod for the session"
+    for _ in $(seq 60); do [ "$(count lifecycle.session.turn "$session" '"resume":true')" -ge 2 ] && break; sleep 2; done
+    [ "$(count lifecycle.session.turn "$session" '"resume":true')" -ge 2 ] || fail_part "the new pod did not resume the conversation"
+    id="$(sed -n 's/^\([0-9]\{4\}-[0-9]\{4\}-[0-9a-f]*\).*/\1/p' <<<"$sent" | head -1)"
+    [ -z "$id" ] || await message.sent "\"answers\":\"$id\"" >/dev/null
+    [ "$(count lifecycle.session.conversation "$session")" = 1 ] || fail_part "the session's conversation was kept more than once: $(events lifecycle.session.conversation | grep -F "$session")"
+    for _ in $(seq 60); do [ "$(count lifecycle.session.hot "$session")" -ge 2 ] && break; sleep 2; done
+    [ "$(count lifecycle.session.hot "$session")" -ge 2 ] || fail_part "the session did not go hot again"
+    step "a message woke it in a new pod, which resumed the conversation $conversation by the id kept, answered, and went hot again"
+    harness_part "$part" pass
+
+    part='a turn the stand-in fails, recorded as cut and woken again (B3a)'
+    before="$(events lifecycle.session.started | awk '{print $4}' | sort -u)"
+    owner send worker 'Try it.
+stand-in: cut 6' >/dev/null
+    cut="$(new_session)"
+    volume "$cut"
+    failed="$(await lifecycle.session.idle "$cut" '"failed":true')"
+    grep -qF '"cut":true' <<<"$failed" || fail_part "the turn the stand-in cut is not recorded as cut: $failed"
+    grep -qF '"limited":true' <<<"$failed" && fail_part "the turn the stand-in cut is recorded as refused for the plan's limit: $failed"
+    step "the first turn of session $cut, every answer of which the stand-in cut, is recorded failed and cut"
+    for _ in $(seq 150); do events lifecycle.session.revived | grep -qF "$cut" && break; sleep 2; done
+    events lifecycle.session.revived | grep -qF "$cut" || fail_part "the dispatcher did not wake the session whose turn was cut"
+    for _ in $(seq 90); do events lifecycle.session.idle | grep -F "$cut" | tail -1 | grep -vqF '"failed":true' && break; sleep 2; done
+    events lifecycle.session.idle | grep -F "$cut" | tail -1 | grep -vqF '"failed":true' || fail_part "the turn after the wake did not end well"
+    step "the dispatcher woke it again, and its next turn went on"
+    harness_part "$part" pass
+    harness_part 'a background process at the end of a turn refused (B3b)' 'not yet'
+    echo "a lifecycle session on Codex lived apart from its pods, in the trial $name. Take it down with: scripts/trial.sh $context down"
+    harness_end
+    exit 0
+fi
 
 turn="$(await lifecycle.session.turn "$session")"
 grep -qF '"resume":true' <<<"$turn" && die "the first turn resumed a conversation: $turn"

@@ -278,7 +278,12 @@ type Session struct {
 	Tier     string  `json:"tier"`
 	Activity string  `json:"activity"`
 	Profile  Profile `json:"profile"`
-	Volume   string  `json:"volume,omitempty"`
+	// Conversation is its harness's id for its conversation where the
+	// harness chose it (Codex: ADR 0148, decision 8), kept as first seen
+	// and never changed; empty where it is the session's own id (the first
+	// harness's) or not yet known.
+	Conversation string `json:"conversation,omitempty"`
+	Volume       string `json:"volume,omitempty"`
 	// Pod is the pod that runs it now, as its runner last heard; empty
 	// when none does. Only that pod reports on it.
 	Pod string `json:"pod,omitempty"`
@@ -307,8 +312,14 @@ type Session struct {
 	// that or for a start that did not come, the last at RetriedAt.
 	TurnFailed time.Time `json:"turn_failed,omitzero"`
 	TurnError  string    `json:"turn_error,omitempty"`
-	Retries    int       `json:"retries,omitempty"`
-	RetriedAt  time.Time `json:"retried_at,omitzero"`
+	// TurnLimited: that turn was refused for the plan's usage limit, as
+	// its harness said by a code (Codex's; ADR 0148, decision 8), and
+	// TurnResets when the limit resets, zero where not said. The first
+	// harness says it in words, read from TurnError (ADR 0067).
+	TurnLimited bool      `json:"turn_limited,omitempty"`
+	TurnResets  time.Time `json:"turn_resets,omitzero"`
+	Retries     int       `json:"retries,omitempty"`
+	RetriedAt   time.Time `json:"retried_at,omitzero"`
 	// TurnPod is the pod its failed turn ran in, while TurnFailed is set:
 	// the pod whose end (PodEnds) its wake tells of (ADR 0140).
 	TurnPod string `json:"turn_pod,omitempty"`

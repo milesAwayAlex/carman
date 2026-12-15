@@ -8,6 +8,7 @@ import (
 
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 )
 
 // A person going into the session (ADR 0104):
@@ -85,6 +86,12 @@ func (s *Supervisor) attachAsked(session string) Response {
 	}
 	if _, ok := s.Harness.(Interactive); !ok {
 		return Response{Error: "this pod's harness does not run at a terminal"}
+	}
+	if s.kind() == harness.Codex {
+		// A session on Codex at a person's terminal is slice C3's.
+		if err := harness.Refused(harness.Codex, harness.Attended); err != nil {
+			return Response{Error: err.Error()}
+		}
 	}
 	if why := s.endedWhy(); why != "" {
 		return Response{Error: "the session has ended (" + why + ")"}
@@ -207,7 +214,7 @@ func (s *Supervisor) isBusy() bool {
 func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 	ih := s.Harness.(Interactive)
 	p := s.reply.Profile
-	t := Turn{Session: s.Session, Resume: s.Transcript() != "", Model: p.Model, Effort: p.Effort, Flags: s.flags,
+	t := Turn{Session: s.Session, Resume: s.begun(), Model: p.Model, Effort: p.Effort, Flags: s.flags,
 		Cwd: s.cwd(), Name: s.reply.Task.SessionName()}
 	s.gate.reset()
 	pid, err := ih.Open(ctx, t)

@@ -19,6 +19,7 @@ import (
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/lifecycle/supervisor"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 )
 
 // supervise is the first process of a lifecycle session's pod (ADR
@@ -100,7 +101,8 @@ func supervise(ctx context.Context) error {
 	}
 	defer unlock()
 	s := &supervisor.Supervisor{Config: cfg, D: pd,
-		Harness: &supervisor.Exec{AgentEnv: or(os.Getenv("AGENT_ENV"), "/usr/local/lib/agent-env"), Dir: cfg.Dir, Out: log}, Log: log}
+		Harness: &supervisor.Exec{AgentEnv: or(os.Getenv("AGENT_ENV"), "/usr/local/lib/agent-env"), Dir: cfg.Dir, Out: log,
+			Kind: harness.Kind(cfg.Profile.HarnessName)}, Log: log}
 	go reap(ctx)
 	// The caches its sessions share (sessions.cache) held to a size, now
 	// and every so often while the pod runs (ADR 0124).
