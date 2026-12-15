@@ -4,13 +4,14 @@
 # scored by each case's own check, and the report the rule reads.
 #
 #   scripts/bench-tiers.sh select --records FILE|dispatcher --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S]
+#           [--branches RE] [--review RE] [--exclude RE]
 #       the set and its reserve: the run part to DIR of --run, the score part to DIR of --score, apart
 #   scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID[,ID...] --arm NAME --tier KIND=MODEL[:EFFORT][@HARNESS]...
 #           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--prices FILE] [--note TEXT] [--open] [--keep] [--dry-run]
 #       one arm through the cases named, one at a time, each in a trial of its own
 #   scripts/bench-tiers.sh score --runs DIR --score DIR [--repo ...] [--judge FAMILY=COMMAND --judge FAMILY=COMMAND]
-#           [--readings FILE] --out FILE
-#   scripts/bench-tiers.sh report --scores FILE --arms FILE [--margin KIND=POINTS]... [--factors FILE] --out DIR
+#           [--readings FILE] [--reserve] [--run-checks-here] --out FILE
+#   scripts/bench-tiers.sh report --scores FILE --arms FILE --selection FILE [--margin KIND=POINTS]... [--factors FILE] --out DIR
 #
 # `run` reads the run part only (--cases: the brief, the done criterion,
 # the commit, the budget) and refuses a directory that holds anything of
@@ -229,8 +230,9 @@ if [ ${#idlist[@]} -gt 1 ] || { [ -z "${BENCH_TIERS_CASE:-}" ] && [ -z "$dry" ] 
     exit 0
 fi
 arm_of() {  # KIND: the arm on that kind's tier, for the run's record
-    python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "harness": sys.argv[2], "model": sys.argv[3], "effort": sys.argv[4]}))' \
-        "$arm" "$harness" "${tier_model[$1]}" "${tier_effort[$1]}"
+    python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "harness": sys.argv[2], "model": sys.argv[3], "effort": sys.argv[4],
+    "models": sorted(set(sys.argv[5:]))}))' \
+        "$arm" "$harness" "${tier_model[$1]}" "${tier_effort[$1]}" "${tier_model[check]}" "${tier_model[scoped]}" "${tier_model[work]}" "${tier_model[hard]}"
 }
 field() { python3 -c 'import json, sys; v = json.load(open(sys.argv[1])).get(sys.argv[2], ""); print(v if isinstance(v, str) else json.dumps(v))' "$1" "$2"; }
 

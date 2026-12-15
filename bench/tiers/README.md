@@ -78,7 +78,8 @@ is, refuses a cases directory that holds any of it, and
 ## A run
 
 `scripts/bench-tiers.sh run CONTEXT --cases RUN-PART --case ID,... --arm
-NAME --tier KIND=MODEL:EFFORT[@codex] --library LIBRARY --repo
+NAME --tier KIND=MODEL:EFFORT[@codex] (all four kinds, so that a child
+on another tier runs on the arm's models too) --library LIBRARY --repo
 HOST/OWNER/NAME=CLONE` brings up a trial for each case, one after
 another (`TRIAL_PROXY`, `TRIAL_MODEL`, `TRIAL_CLOSED`,
 `TRIAL_PROXY_CLOSED`, `TRIAL_HARNESS`), makes the tiers of the arm its
@@ -86,15 +87,27 @@ values' `tiers:`, gives the case to its lifecycle agent as a real task
 (the case's brief framed the same for every arm, its done criterion and
 its budget, on the tier of its kind) and takes the trial down. A trial
 is a case's alone because its dispatcher holds every task made in it,
-and an agent may list them. One bench trial is up in the namespace at a
-time, and a run waits for the namespace's quota: a pod closed to the
-world still reaches the namespace's other pods (another trial's mirror,
-which takes pushes, and its memory). A probe from the trial, straight
-out to the code host and to an address by number and through the proxy,
-must find it closed, or the run stops; `--open` lets it go on with
-direct egress open (where the installation has not deployed the
-sandbox's `to-the-world` yet), and the run's record and the report say
-so. `--bound` holds the trial at its meter to so many weighted tokens a
+and an agent may list them. Every pod of the trial is labelled
+`closed-to-world`, which the sandbox's policies let reach only the pods
+so labelled, the names and the meter's port for trials (not the
+namespace's other pods, not the installation's namespaces); the label is
+checked on every pod of the trial after it is up and while the case
+runs, and a pod without it is said in the run's record, which then
+decides nothing. One bench trial is up in the namespace at a time (one
+closed trial still reaches another's pods), and a run waits for the
+namespace's quota. A probe from a pod made from the agent's own
+template, straight out to the code host and to addresses by number (v4
+and v6), through the trial's proxy (refused, not merely unreachable) and
+through every other trial's proxy in the namespace, must find it closed,
+or the run stops; where another trial's proxy makes the tunnel, the case
+is tried again in a new trial every 30 minutes for a day. `--open` lets
+it go on with direct egress open or the closed pods' policy
+(`closed-among-themselves`) not deployed, and the run's record and the
+report say so. A run the plan's limit stopped (the session of any task
+of its tree idle and `limited`) is cancelled, its trial taken down, and
+the case made again in a new trial after the reset, so the retry reads
+nothing of the first attempt; a run the meter refused is written as
+`refused.json`, not scored. `--bound` holds the trial at its meter to so many weighted tokens a
 day; a task the wait outlives (`--deadline`) is cancelled. `--prices`
 gives list prices for models the table does not hold (the second
 provider's). `--dry-run` makes what each case is given and stops.
@@ -112,9 +125,11 @@ is the library at its last commit before the task was made, with any
 note whose own time is later taken out.
 
 **The Go modules.** Where the repository has a `go.mod`, its modules at
-the case's commit are fetched here and served beside the mirror
-(`GOPROXY`), since the trial reaches no module proxy. Other ecosystems'
-packages are not served.
+the case's commit are fetched here into a cache of the case's own (from
+the runner's, kept between cases, before the network) and served beside
+the mirror (`GOPROXY`), since the trial reaches no module proxy: what
+that commit builds with, and no list of a module's versions. Other
+ecosystems' packages are not served.
 
 Each run's record (`run.json`) has its result, the trial's task state,
 weighted tokens, tokens and list-price dollars by model and kind, wall
@@ -205,14 +220,13 @@ work and hard get the same numbers as a recommendation.
 - **Server tools are seen, not stopped.** The meter records a request's
   `server_tool_use`; a run with any is listed as open. Refusing such a
   request at the trial's proxy is the meter's, not this slice's.
-- **The probe runs from the trial's mirror pod**, which carries the same
-  label as the session pods (`closed-to-world`, from `TRIAL_CLOSED`); it
-  tries the code host and one address by number over IPv4. The
-  namespace's DNS stays reachable.
-- **The Go module cache is the runner's**, kept between cases, so a
-  case's module proxy may serve versions another case's commit needed:
-  dependencies' released versions, not anything of the case's own
-  repository.
+- **The namespace's DNS stays reachable**, and one closed trial reaches
+  another's pods (hence one bench trial at a time). The trial's
+  dispatcher and meter reach the cluster's API with the trial's own
+  account (`reaches-the-api`), as every trial's do.
+- **Until the installation deploys `closed-among-themselves`**, a closed
+  pod reaches the namespace's other pods: the run needs `--open` and
+  says so, and waits while another trial's proxy is open to it.
 - **Pushes**: the mirror's stand-in reads a request by its length, so the
   agents' git is given `http.postBuffer` of 500 MiB, which keeps a push
   from being sent in chunks.
