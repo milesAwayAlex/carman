@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -42,8 +43,7 @@ import (
 // terminal, its wake, its cut turns and whether a person is at it (C2,
 // C3). Nothing is read from Codex's conversation file: the model that
 // answered is the meter's (decision 3), and the wakes a turn arms for
-// itself are the first harness's tools, which Codex has none of (the seam
-// assumes none). A Codex started for a trial or a side job (CMEM_HOOK=off,
+// itself are the first harness's tools, which are not looked for on Codex. A Codex started for a trial or a side job (CMEM_HOOK=off,
 // as child-harness starts it) is not a session to message, as on the first
 // harness. Like that hook, it never fails the harness: without a
 // dispatcher, it says nothing.
@@ -71,6 +71,15 @@ func codexSession(id string, getenv func(string) string) (session string, nested
 		return id, nested
 	}
 	return given, false
+}
+
+// codexIdleFile marks a session its Stop said idle, for its next tool
+// call to say busy, beside its harness's records.
+func codexIdleFile(session string) string {
+	if session == "" || strings.ContainsAny(session, "/.") {
+		return ""
+	}
+	return filepath.Join(harnessDir(), session+".codex-idle")
 }
 
 // codexStopWhole is the most of a blocked Stop's reason Codex is sure to
@@ -195,6 +204,9 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		}
 		say(strings.TrimSpace(fmt.Sprintf(intro, me) + codexChildNote() + conversation + "\n\n" + t.Text))
 	case "UserPromptSubmit":
+		if f := codexIdleFile(session); f != "" {
+			_ = os.Remove(f)
+		}
 		// The take first: what it hands is what must not run out of time.
 		t, _ := take("prompt")
 		say(t.Text)
@@ -202,6 +214,13 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	case "PostToolUse":
 		t, _ := take("tool")
 		say(t.Text)
+		// Busy again after a Stop it said idle at, which another hook's
+		// blocked Stop (the memory's) made go on: once, at the first call.
+		if f := codexIdleFile(session); f != "" {
+			if os.Remove(f) == nil {
+				_ = present(message.Busy)
+			}
+		}
 	case "Stop":
 		t, err := take("stop")
 		if err == nil && len(t.Messages) > 0 {
@@ -221,6 +240,9 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 			return nil
 		}
 		_ = present(message.Idle)
+		if f := codexIdleFile(session); f != "" && os.MkdirAll(filepath.Dir(f), 0o700) == nil {
+			_ = os.WriteFile(f, nil, 0o600)
+		}
 	case "SessionEnd":
 		// A supervised harness ends at every turn's end and its pod goes
 		// on: the supervisor says when the session has no pod.

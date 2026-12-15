@@ -719,12 +719,16 @@ Codex, in the image's managed hooks beside the memory's: at
 (`PostToolUse`, no matcher) it hands what came during the turn as added
 context, at `Stop` it hands what waits as a blocked `Stop`, whose reason
 Codex makes the next prompt of the same turn (and with nothing waiting
-the session is idle), and at `SessionEnd` the session has ended (idle,
+the session is idle, and busy again at its next tool call if another
+hook's blocked `Stop` made the turn go on), and at `SessionEnd` the
+session has ended (idle,
 where a supervisor keeps its pod). Codex chooses its conversation's id,
 so a start names the dispatcher's session in `DISPATCHER_HOOK_SESSION`,
 which Codex hands its hooks and, by the managed
-`shell_environment_policy`, not its commands; a Codex one of them starts
-(its parent's `CODEX_THREAD_ID`, not its own) is a session of its own.
+`shell_environment_policy`, not its commands; the hook of a Codex one of
+them starts (its parent's `CODEX_THREAD_ID`, not its own) registers a
+session of its own, though its commands still speak as the parent's
+session (`DISPATCHER_SESSION`), until the learned id (B3a).
 A start that names none is a session under Codex's id, which its
 commands read from `CODEX_THREAD_ID`. Codex's own subagents (their
 prompts and tool calls) are handed nothing. What the hook adds is never

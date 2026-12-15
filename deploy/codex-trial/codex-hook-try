@@ -50,7 +50,8 @@ export CODEX_HOME="$base/codex-home" PATH="$base/bin:$PATH"
 agent_codex_home >/dev/null || fail "agent_codex_home did not finish"
 
 # The stand-in, and the door in front of it: before it passes on the
-# second request for a turn (the one after the tool call), it sends the
+# first request that carries the tool call's output (a function's, or in
+# code mode a custom tool's), whose answer ends the turn, it sends the
 # session the message that waits at the turn's end.
 port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 stand="$(port)" door="$(port)"
@@ -59,14 +60,14 @@ stand_pid=$!
 python3 -I - "$door" "$stand" "$base/requests.jsonl" "$session" "$end" <<'PY' 2>"$base/door.log" &
 import http.client, http.server, json, subprocess, sys, threading
 port, up, keep, session, end = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
-turns, lock = [0], threading.Lock()
+told, lock = [False], threading.Lock()
 class Door(http.server.BaseHTTPRequestHandler):
     def _go(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.command == "POST" and self.path.rstrip("/").endswith("/responses"):
             with lock:
-                turns[0] += 1
-                if turns[0] == 2:
+                if not told[0] and b"_call_output\"" in body:
+                    told[0] = True
                     sent = subprocess.run(["dispatcher", "send", "session/" + session, end],
                                           capture_output=True, text=True, timeout=30,
                                           env={k: v for k, v in __import__("os").environ.items()

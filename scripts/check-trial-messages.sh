@@ -28,8 +28,7 @@
 # (deploy/codex-trial/codex-hook-try): a message sent during the turn must
 # be handed after a tool call and one waiting at its end as a blocked Stop,
 # both in the conversation Codex kept, and the dispatcher must have them
-# delivered so (how tool, how stop) and the session registered, idle and
-# ended. Message runs on Codex (agent-resume) are slice B4's: not yet.
+# delivered so (how tool, how stop) and the session registered and ended. Message runs on Codex (agent-resume) are slice B4's: not yet.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude codex
@@ -42,6 +41,7 @@ context="${1:-}"
 step() { echo "ok: $*"; }
 
 if [ "$HARNESS" = codex ]; then
+    harness_part 'message runs (B4)' 'not yet'
     part='delivery between tool calls and at the end of a turn (B2)'
     fail_part() { harness_part "$part" fail "$1"; die "$1"; }
     name="$(scripts/trial.sh "$context" name)"
@@ -87,7 +87,6 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": s
     done
     step "the session was registered by its start's name for it, not Codex's id, and ended at SessionEnd"
     harness_part "$part" pass
-    harness_part 'message runs (B4)' 'not yet'
     echo "a turn on Codex in the trial $name had a message handed between tool calls and one at its end. Take it down with: scripts/trial.sh $context down"
     harness_end
     exit 0

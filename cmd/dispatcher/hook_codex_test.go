@@ -63,6 +63,7 @@ func (d *codexDispatcher) serve(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	t.Setenv("AGENT_NAME", "worker")
+	t.Setenv("DISPATCHER_HARNESS_DIR", t.TempDir())
 	t.Setenv("DISPATCHER_SESSION_NAME", "")
 }
 
@@ -477,5 +478,57 @@ func TestR2ALongMessageAtCodexsStopSaysWhereItIsWhole(t *testing.T) {
 	json.Unmarshal([]byte(runCodexHook(t, codexTurn(t)[3])), &block)
 	if strings.Contains(block.Reason, "--body") {
 		t.Errorf("a short reason says how to read it whole: %q", block.Reason)
+	}
+}
+
+// TestR2ACodexTurnThatGoesOnAfterStopIsBusyAgain: Codex runs every Stop
+// hook at once and goes on if any blocks; when the memory's blocks and the
+// dispatcher's had nothing, the session was said idle, and its first tool
+// call after says busy again (once). A turn's prompt starts afresh.
+func TestR2ACodexTurnThatGoesOnAfterStopIsBusyAgain(t *testing.T) {
+	d := &codexDispatcher{hand: map[string]string{}}
+	d.serve(t)
+	t.Setenv(codexHookSession, "sess-1")
+	turn := codexTurn(t)
+	states := func(from int) (out []any) {
+		for _, c := range d.since(from) {
+			if c.Path == "/v1/sessions" {
+				out = append(out, c.Body["state"])
+			}
+		}
+		return out
+	}
+	runCodexHook(t, turn[4]) // Stop, nothing waiting: idle
+	n := d.count()
+	runCodexHook(t, turn[2]) // the turn goes on: a tool call
+	runCodexHook(t, turn[2])
+	if got := states(n); len(got) != 1 || got[0] != message.Busy {
+		t.Errorf("the tool calls after an idle Stop said %v, not busy once", got)
+	}
+	runCodexHook(t, turn[4])
+	runCodexHook(t, turn[1]) // a new turn
+	n = d.count()
+	runCodexHook(t, turn[2])
+	if got := states(n); len(got) != 0 {
+		t.Errorf("a tool call of a turn its prompt began said %v", got)
+	}
+}
+
+// TestR2ACodexSessionStartAfterACompactionKeepsItsState: Codex's
+// SessionStart after a compaction tells the dispatcher it compacted and
+// leaves its state as it was, as the first harness's does (counting it is
+// slice B3b's).
+func TestR2ACodexSessionStartAfterACompactionKeepsItsState(t *testing.T) {
+	d := &codexDispatcher{hand: map[string]string{}}
+	d.serve(t)
+	t.Setenv(codexHookSession, "sess-1")
+	var in map[string]any
+	json.Unmarshal(codexTurn(t)[0], &in)
+	in["source"] = "compact"
+	b, _ := json.Marshal(in)
+	runCodexHook(t, b)
+	reg := d.since(0)[0].Body
+	if _, has := reg["state"]; (has && reg["state"] != "") || reg["compacted"] != message.CompactStart {
+		t.Errorf("after a compaction registered %v", reg)
 	}
 }
