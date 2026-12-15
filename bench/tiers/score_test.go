@@ -95,8 +95,10 @@ func TestM8ScoreFaultsAndBlindJudging(t *testing.T) {
 	result := "Review by arm-x on claude-opus-5-5 (Claude Code):\n\n## Must-fix\n\n1. `a.go:7` is wrong around five.\n\n2. `a.go:28` leaks; the harness codex would see it.\n\n## Nits\n\n3. `a.go:29` style.\n"
 	js, seen := judges(t, "yes", "no")
 	s := sw.score(t, Run{Case: id, Arm: "arm-x", Harness: "claude", Model: "claude-opus-5-5", State: "done", Result: result, Weighted: 10}, js)
-	if len(s.Found) != 1 || len(s.Missed) != 0 || s.Success == nil || !*s.Success {
-		t.Errorf("the known fault was found: %+v", s)
+	// The known fault was found, but the judges differ on the other claim:
+	// the run is open until a reading settles it (review S1).
+	if len(s.Found) != 1 || len(s.Missed) != 0 || s.Success != nil {
+		t.Errorf("the known fault was found, the judges differ: %+v", s)
 	}
 	// The other claim (not the nit) was judged, and the judges differed.
 	if len(s.Others) != 1 || s.Others[0].Agreed != "" || len(s.Disagreements) != 1 || !strings.Contains(s.Others[0].What, "no known fault") {
@@ -115,8 +117,20 @@ func TestM8ScoreFaultsAndBlindJudging(t *testing.T) {
 	}
 	js2, _ := judges(t, "yes", "yes")
 	s2 := sw.score(t, Run{Case: id, Arm: "arm-x", State: "done", Result: result, Weighted: 10}, js2)
-	if s2.Others[0].Agreed != "yes" || len(s2.Disagreements) != 0 {
+	if s2.Others[0].Agreed != "yes" || len(s2.Disagreements) != 0 || s2.Success == nil || !*s2.Success {
 		t.Errorf("both judges said yes: %+v", s2.Others)
+	}
+	// No judges: a claim that matches no known fault is not judged, and the
+	// run is not counted a success (review M4).
+	unjudged := sw.score(t, Run{Case: id, Arm: "arm-x", State: "done", Result: result, Weighted: 10}, nil)
+	if len(unjudged.Found) != 1 || unjudged.Success != nil || len(unjudged.Disagreements) != 1 {
+		t.Errorf("claims not judged: %+v", unjudged)
+	}
+	read, err := scoreRun(Run{Case: id, Arm: "arm-x", State: "done", Result: result, Weighted: 10}, filepath.Join(sw.runDir, "arm-x", id),
+		scoreConfig{ScoreDir: sw.scoreDir, Work: t.TempDir(), Repos: map[string]string{"code.example/team/app": sw.w.f.dir},
+			Readings: map[string]Reading{id + "/arm-x/": {Success: true, Why: "the other claim is a fault too"}}})
+	if err != nil || read.Success == nil || !*read.Success {
+		t.Errorf("a reading settles it: %+v %v", read, err)
 	}
 	missed := sw.score(t, Run{Case: id, Arm: "arm-x", State: "done", Result: "## Must-fix\n1. `a.go:25` is wrong.\n", Weighted: 10}, nil)
 	if len(missed.Found) != 0 || *missed.Success || !missed.Failed {
