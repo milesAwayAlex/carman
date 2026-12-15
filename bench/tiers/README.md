@@ -45,14 +45,14 @@ own claim:
 
 | Scorer | A task that | Its score part |
 |---|---|---|
-| `faults` | is a review (its title says so) of one branch served | the must-fix and should-fix findings of its report, each citing a file and line, that a later commit of that branch (before it ended) changed the lines of (give or take three) |
-| `tests` | made a branch (its result or its brief names it) that had commits of its own when it finished | that commit, the test files it changed, and the repository's check (`scripts/test.sh`, else `make test`) |
+| `faults` | is a review (its title says so) of one branch served | the must-fix and should-fix findings of its report, each citing a file and line, that a later commit of that branch (before it ended) changed the lines of (give or take three), with that commit |
+| `tests` | made a branch its brief names (so a run is told where its result goes) that had commits of its own when it finished | that commit, the test files it changed, and the repository's check (`scripts/test.sh`, else `make test`) |
 | `decision` | was a decision (`--decide`) that a later task's brief names | its decision and what those later tasks were and said |
-| `answer` | is none of these, a later task's brief naming it | its first line's parts in backticks, its numbers and paths |
+| `answer` | is none of these, a later task's brief naming it and carrying part of its answer | its first line's parts in backticks, its numbers (whole, dates and times left out) and paths |
 
 By kind, at most 12 check, 12 scoped, 8 work and 6 hard (forty at most),
 drawn by a seeded shuffle; the next two of each kind are the reserve,
-kept apart for stage 0. `tiers select` writes the run part (the brief,
+kept apart for stage 0 (`select` says where a kind has too few for it). `tiers select` writes the run part (the brief,
 the done criterion, the commit, the budget, the kind and tier, the
 records named) and the score part (and why each task is in or out,
 `verdicts.json`) to the two directories it is given, which must be
@@ -70,13 +70,30 @@ is, refuses a cases directory that holds any of it, and
 
 `scripts/bench-tiers.sh run CONTEXT --cases RUN-PART --case ID,... --arm
 NAME --tier KIND=MODEL:EFFORT[@codex] --library LIBRARY --repo
-HOST/OWNER/NAME=CLONE` brings up a trial (`TRIAL_PROXY`, `TRIAL_MODEL`,
-`TRIAL_CLOSED`, `TRIAL_PROXY_CLOSED`, `TRIAL_HARNESS`), makes the tiers
-of the arm its values' `tiers:`, and gives each case, one after another,
-to its lifecycle agent as a real task: the case's brief framed the same
-for every arm, its done criterion and its budget, on the tier of its
-kind. `--bound` holds the trial at its meter to so many weighted tokens
-a day. `--dry-run` makes what each case is given and stops.
+HOST/OWNER/NAME=CLONE` brings up a trial for each case, one after
+another (`TRIAL_PROXY`, `TRIAL_MODEL`, `TRIAL_CLOSED`,
+`TRIAL_PROXY_CLOSED`, `TRIAL_HARNESS`), makes the tiers of the arm its
+values' `tiers:`, gives the case to its lifecycle agent as a real task
+(the case's brief framed the same for every arm, its done criterion and
+its budget, on the tier of its kind) and takes the trial down. A trial
+is a case's alone because its dispatcher holds every task made in it,
+and an agent may list them. One bench trial is up in the namespace at a
+time, and a run waits for the namespace's quota: a pod closed to the
+world still reaches the namespace's other pods (another trial's mirror,
+which takes pushes, and its memory). A probe from the trial, straight
+out to the code host and to an address by number and through the proxy,
+must find it closed, or the run stops; `--open` lets it go on with
+direct egress open (where the installation has not deployed the
+sandbox's `to-the-world` yet), and the run's record and the report say
+so. `--bound` holds the trial at its meter to so many weighted tokens a
+day; a task the wait outlives (`--deadline`) is cancelled. `--prices`
+gives list prices for models the table does not hold (the second
+provider's). `--dry-run` makes what each case is given and stops.
+
+What a run can still reach: the trial's proxy passes the model's API,
+and the harness's own search is off by its configuration, not by the
+proxy, so an agent that calls the model's API itself with a search tool
+is not stopped; and the namespace's DNS.
 
 **The library.** A git repository: the installation's library. Getting a
 kept copy is the caller's: on the owner's machine,
@@ -103,27 +120,40 @@ given.
 
 `tiers score` reads the score part and the runs: the answer matched;
 the known faults found (at least half of them, a claim matching a fault
-when it names its file and a line within ten), what else was claimed
-judged; the repository's check on the run's branch, then again with the
-reference's test files laid over it; the budget kept. Success needs the
+when a place it names is the fault's file and a line within ten, a span
+of more than twenty lines naming none, one claim to one fault; a
+table's rows and every place an item names are read), what else was
+claimed judged, and no more claims both judges call no fault than faults
+found; the reference's check on the run's branch, then again with the
+reference's test files laid over it; the budget kept. The check is the
+reference's own (a run that changed its check is checked as the case
+was), runs with none of the scorer's environment but its tools' paths
+and Go's caches, in a process group its timeout ends, and writes nothing
+through a link in the run's tree. It is still the run's code, run where
+the scorer runs: run `tiers score` where nothing else is to be read (a
+pod of its own, with the score part and the runs only). Success needs the
 budget kept. Decisions, and claims that match no known fault, go to two
 judges (`--judge FAMILY=COMMAND`, two families), with the arm's name,
 harness and model and every harness and family word taken out; a verdict
 counts only where both say it, and where they differ the run is listed
-for the evaluating session, whose reading (`--readings`, with its
-reasons) settles it. **The judges are a seam**: a command that reads a
+for the evaluating session, whose reading (`--readings`, keyed
+CASE/ARM/TASK for the one run, with its reasons) settles it. **The judges are a seam**: a command that reads a
 question as JSON and prints `{"verdict": "yes"|"no", "reason": ...}`.
 Nothing here wires one to a model yet; the tests use made-up judges.
 
-`tiers report` sets each arm against its kind's reference: success rate,
+`tiers report` sets each arm in the arms file (a score of any other is
+refused) against its kind's reference: success rate,
 the paired difference (each case's mean over its runs) with a 90%
 interval from resampling the cases, list-price dollars for a successful
 task with its interval, points of the windows only where a factor of
 medium or high confidence is given (`--factors`; else "not known"),
-median wall time. The rule, as the ADR writes it: eligible where the
+median wall time, whether the screen would drop it (fewer successes than
+half the reference's), and the runs a probe did not find closed. The
+rule, as the ADR writes it: eligible where the
 interval's lower end is above minus the margin (`--margin`, 15 points
 unless said) and done was claimed on a failed check in no more runs than
-the reference's plus one; among the eligible the least cost, arms whose
+the reference's plus one; among the eligible the least cost (in dollars; in points where every
+eligible arm has a factor of medium or high confidence), arms whose
 cost intervals overlap tied, the tie to the lower effort and then the
 smaller model (`size` in the arms file). Check and scoped are decided;
 work and hard get the same numbers as a recommendation.

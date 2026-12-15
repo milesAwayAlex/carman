@@ -104,16 +104,23 @@ func TestM8LibraryCutAtTheTaskStart(t *testing.T) {
 	if !reflect.DeepEqual(have, []string{p1}) {
 		t.Errorf("the cut library holds %v, want only %s", have, p1)
 	}
-	// Its history ends at the cut: nothing written after is in it.
-	if _, err := git(out, "cat-file", "-e", commit); err != nil {
-		t.Errorf("the commit cut at is not there")
+	// One commit, no history: nothing written after is in it, not even
+	// the note taken out.
+	if want, _ := git(lib.dir, "rev-list", "-1", "--before="+at(2).Add(30*time.Minute).Format(time.RFC3339), "HEAD"); commit != want {
+		t.Errorf("cut at %s, want %s", commit, want)
 	}
 	log, _ := git(out, "log", "--all", "--format=%s")
-	if strings.Contains(log, "later") || strings.Contains(log, "addition") {
-		t.Errorf("the cut library's history goes past the cut: %s", log)
+	if strings.Count(log, "\n") != 0 || !strings.Contains(log, "as it stood") {
+		t.Errorf("the cut library has a history: %s", log)
 	}
-	if out, _ := exec.Command("git", "-C", out, "rev-list", "--all", "--objects").Output(); strings.Contains(string(out), "replaces-early") {
-		t.Errorf("an object written after the cut is in the copy")
+	objs, _ := exec.Command("git", "-C", out, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").Output()
+	skewed, _ := git(lib.dir, "rev-parse", "HEAD:"+p2)
+	if strings.Contains(string(objs), skewed) {
+		t.Errorf("the note taken out is still in the copy's objects")
+	}
+	// A note of a day alone, on the cut's own day: taken for later.
+	if d, ok := createdOfText(t, "---\ncreated: "+at(2).Format("2006-01-02")+"\n---\n"); !ok || !d.After(at(2).Add(30*time.Minute)) {
+		t.Errorf("a day alone read as %v", d)
 	}
 	// A time before anything was written: an empty library.
 	empty := filepath.Join(t.TempDir(), "empty")
@@ -123,4 +130,10 @@ func TestM8LibraryCutAtTheTaskStart(t *testing.T) {
 	if err := cutMirror(RunCase{}, lib.dir, out); err == nil {
 		t.Errorf("a cut over another was allowed")
 	}
+}
+
+func createdOfText(t *testing.T, text string) (time.Time, bool) {
+	p := filepath.Join(t.TempDir(), "n.md")
+	os.WriteFile(p, []byte(text), 0o644)
+	return createdOf(p)
 }

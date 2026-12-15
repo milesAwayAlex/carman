@@ -303,7 +303,7 @@ func uniq(xs []string) []string {
 // review, a build, or else a lookup. Each is admitted only where the
 // records settle the result beyond the original's own claim.
 func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (ScoreCase, string) {
-	sc := ScoreCase{ID: t.ID, Kind: run.Kind, Budget: t.Budget, Repository: run.Repository}
+	sc := ScoreCase{ID: t.ID, Kind: run.Kind, Budget: t.Budget, Repository: run.Repository, Commit: run.Commit}
 	switch {
 	case t.Decision:
 		var outcomes []string
@@ -340,7 +340,7 @@ func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (Score
 		if len(faults) == 0 {
 			return sc, "a review with no known fault (no finding a later commit of the branch fixed)"
 		}
-		sc.Scorer, sc.Faults, sc.Reviewed = "faults", faults, branch
+		sc.Scorer, sc.Faults, sc.Reviewed, sc.ReviewedAt = "faults", faults, branch, run.Refs[branch]
 		return sc, ""
 	}
 	// A build: the branch it was to make, as the task finished; one its
@@ -443,7 +443,7 @@ var (
 	reBacktick = regexp.MustCompile("`([^`\n]{1,80})`")
 	reNumber   = regexp.MustCompile(`\b\d+(?:\.\d+)?\b`)
 	// Times and dates say when, not what: not keys.
-	reWhen = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?\b|\b\d{1,2}:\d{2}(?::\d{2})?\b`)
+	reWhen     = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?\b|\b\d{1,2}:\d{2}(?::\d{2})?\b`)
 	rePathLike = regexp.MustCompile(`\b[\w.-]+/[\w./-]*\w\b|\b[\w-]+\.(?:go|py|sh|md|yaml|yml|json|toml)\b`)
 )
 
@@ -568,7 +568,24 @@ func hunksTouch(diff string, lo, hi int) bool {
 // Finding is one finding a review reports.
 type Finding struct {
 	Fault
-	Text string `json:"text"`
+	Text string  `json:"text"`
+	Locs []Fault `json:"-"` // every place it cites, for a run's claims
+}
+
+// allRefs are every FILE:LINE[-END] and "FILE ... line N" a block cites.
+func allRefs(block string) []Fault {
+	var out []Fault
+	for _, re := range []*regexp.Regexp{reFileLine, reLineWord} {
+		for _, m := range re.FindAllStringSubmatch(block, -1) {
+			line, _ := strconv.Atoi(m[2])
+			end := 0
+			if m[3] != "" {
+				end, _ = strconv.Atoi(m[3])
+			}
+			out = append(out, Fault{File: m[1], Line: line, End: end})
+		}
+	}
+	return out
 }
 
 var (

@@ -56,6 +56,13 @@ func (f *fixture) commit(when time.Time, msg string, files map[string]string) st
 			continue
 		}
 		os.MkdirAll(filepath.Dir(full), 0o755)
+		if target, ok := strings.CutPrefix(c, "->"); ok {
+			os.Remove(full)
+			if err := os.Symlink(target, full); err != nil {
+				f.t.Fatal(err)
+			}
+			continue
+		}
 		mode := os.FileMode(0o644)
 		if strings.HasSuffix(p, ".sh") {
 			mode = 0o755

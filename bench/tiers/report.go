@@ -53,8 +53,12 @@ type Row struct {
 	MedianWall float64 `json:"median_wall_seconds"`
 	DoneFailed int     `json:"claimed_done_on_failed_check"`
 	RefFailed  int     `json:"reference_claimed_done_on_failed_check"`
+	Successes  int     `json:"successes"`           // on the cases paired with the reference
+	RefSucc    int     `json:"reference_successes"` // the reference's on the same cases
+	Screen     string  `json:"screen,omitempty"`    // stage 1's drop rule: fewer than half the reference's successes
 	Eligible   bool    `json:"eligible"`
 	Why        string  `json:"why,omitempty"`
+	factor     Factor
 	arm        Arm
 }
 
@@ -69,7 +73,12 @@ type KindReport struct {
 	Tied          []string `json:"tied,omitempty"`
 	Verdict       string   `json:"verdict"`
 	Disagreements []string `json:"disagreements,omitempty"`
+	Open          []string `json:"open,omitempty"` // runs a probe did not find closed
+	RankedBy      string   `json:"ranked_by,omitempty"`
 }
+
+// closedAll is what a probe from a trial closed to the world says.
+const closedAll = "proxy closed, direct egress closed"
 
 var effortOrder = map[string]int{"minimal": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
 
@@ -103,8 +112,11 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 			}
 		}
 		for _, s := range ks {
+			if s.Run.Closed != closedAll {
+				kr.Open = append(kr.Open, fmt.Sprintf("%s by %s: %s", s.Case, s.Arm, or(s.Run.Closed, "not probed")))
+			}
 			if s.Success == nil {
-				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s", s.Case, s.Arm, strings.Join(s.Disagreements, "; ")))
+				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s (a reading of it: %q in --readings)", s.Case, s.Arm, strings.Join(s.Disagreements, "; "), readingKey(s.Run)))
 			} else if s.Reading != "" {
 				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: read as %v: %s", s.Case, s.Arm, *s.Success, s.Reading))
 			} else if len(s.Disagreements) > 0 {
@@ -132,8 +144,11 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 		ref := byArm[kr.Reference]
 		for _, n := range names {
 			row := rowFor(n, byArm[n], ref, cfg, k)
-			row.arm = arms[n]
+			row.arm, row.factor = arms[n], cfg.Factors[n]
 			row.Reference = n == kr.Reference
+			if !row.Reference && row.Cases > 0 && 2*row.Successes < row.RefSucc {
+				row.Screen = fmt.Sprintf("dropped at the screen: %d successes, under half the reference's %d", row.Successes, row.RefSucc)
+			}
 			kr.Rows = append(kr.Rows, row)
 		}
 		decide(&kr, cfg)
@@ -186,6 +201,10 @@ func rowFor(name string, mine, ref map[string][]Score, cfg reportConfig, kind st
 			}
 		}
 		p.r /= float64(len(ref[c]))
+		for _, s := range ref[c] {
+			row.RefSucc += int(b2f(*s.Success))
+		}
+		row.Successes += int(p.succ)
 		per = append(per, p)
 	}
 	if len(per) == 0 {
@@ -267,6 +286,8 @@ func decide(kr *KindReport, cfg reportConfig) {
 		}
 		switch {
 		case r.Cases == 0:
+		case math.IsInf(r.PerSuccess, 1):
+			r.Why = "no success: no cost for a successful task"
 		case r.DiffLo <= -kr.Margin:
 			r.Why = fmt.Sprintf("the interval's lower end, %.1f points, is not above minus the margin (%.0f)", r.DiffLo, -kr.Margin)
 		case r.DoneFailed > r.RefFailed+1:
@@ -275,7 +296,7 @@ func decide(kr *KindReport, cfg reportConfig) {
 			r.Eligible = true
 			eligible = append(eligible, *r)
 		}
-		if r.Cases > 0 && (best < 0 || r.DiffLo > kr.Rows[best].DiffLo) {
+		if r.Cases > 0 && r.DiffLo <= -kr.Margin && (best < 0 || r.DiffLo > kr.Rows[best].DiffLo) {
 			best = i
 		}
 	}
@@ -287,9 +308,24 @@ func decide(kr *KindReport, cfg reportConfig) {
 		kr.Verdict = "no arm is eligible: none is proposed, and the tier stays as the installation had it"
 		if best >= 0 {
 			r := kr.Rows[best]
-			kr.Verdict += fmt.Sprintf("; the nearest, %s, was %.1f points short (lower end %.1f against %.0f)", r.Arm, -kr.Margin-r.DiffLo, r.DiffLo, -kr.Margin)
+			kr.Verdict += fmt.Sprintf("; on the interval the nearest, %s, was %.1f points short (lower end %.1f against %.0f)", r.Arm, -kr.Margin-r.DiffLo, r.DiffLo, -kr.Margin)
 		}
 		return
+	}
+	// By points where every eligible arm has a factor of medium or high
+	// confidence (a model whose dollars a point differ gets its own, and
+	// the ranking is then by points); else by list-price dollars.
+	byPoints := true
+	for _, r := range eligible {
+		byPoints = byPoints && r.factor.FiveHour > 0 && (r.factor.Confidence == "medium" || r.factor.Confidence == "high")
+	}
+	kr.RankedBy = "list-price dollars for a successful task"
+	if byPoints {
+		kr.RankedBy = "points of the five-hour window for a successful task"
+		for i := range eligible {
+			f := eligible[i].factor.FiveHour
+			eligible[i].PerSuccess, eligible[i].PerLo, eligible[i].PerHi = eligible[i].PerSuccess/f, eligible[i].PerLo/f, eligible[i].PerHi/f
+		}
 	}
 	sort.SliceStable(eligible, func(i, j int) bool { return eligible[i].PerSuccess < eligible[j].PerSuccess })
 	cheapest := eligible[0]
@@ -312,7 +348,7 @@ func decide(kr *KindReport, cfg reportConfig) {
 			kr.Tied = append(kr.Tied, r.Arm)
 		}
 	}
-	kr.Verdict = fmt.Sprintf("%s (%s)", kr.Chosen, what)
+	kr.Verdict = fmt.Sprintf("%s (%s; ranked by %s)", kr.Chosen, what, kr.RankedBy)
 	if len(tied) > 1 {
 		kr.Verdict += fmt.Sprintf("; tied on cost with %s, the tie to the lower effort, then the smaller model", strings.Join(kr.Tied[1:], ", "))
 	}
@@ -370,11 +406,20 @@ func markdown(krs []KindReport) string {
 			elig := "-"
 			if !r.Reference {
 				elig = map[bool]string{true: "yes", false: "no: " + r.Why}[r.Eligible]
+				if r.Screen != "" {
+					elig += "; " + r.Screen
+				}
 			}
 			fmt.Fprintf(&b, "| %s | %d | %d | %.0f%% | %s | %s (%s to %s) | %s | %.0fs | %d (reference %d) | %s |\n",
 				r.Arm, r.Runs, r.Cases, 100*r.Rate, diff, money(r.PerSuccess), money(r.PerLo), money(r.PerHi), r.Points, r.MedianWall, r.DoneFailed, r.RefFailed, elig)
 		}
 		fmt.Fprintf(&b, "\n%s\n", kr.Verdict)
+		if len(kr.Open) > 0 {
+			b.WriteString("\nRuns whose trial a probe did not find closed to the world (what they read may not be what the case held):\n\n")
+			for _, o := range kr.Open {
+				fmt.Fprintf(&b, "- %s\n", o)
+			}
+		}
 		if len(kr.Disagreements) > 0 {
 			b.WriteString("\nWhere the judges differed (the evaluating session's reading, where it gave one):\n\n")
 			for _, d := range kr.Disagreements {

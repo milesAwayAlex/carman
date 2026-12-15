@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // M8 (ADR 0148, E2): each run is scored by its case's own check, and by
@@ -138,8 +139,8 @@ func TestM8ScoreDecisionJudgedBlind(t *testing.T) {
 		t.Errorf("the judges differed and it was counted: %+v", differ)
 	}
 	// The evaluating session's reading settles it, with its reasons.
-	s, err := scoreRun(Run{Case: id, Arm: "a", State: "done", Result: "go left", Weighted: 1}, t.TempDir(),
-		scoreConfig{ScoreDir: sw.scoreDir, Judges: split, Readings: map[string]Reading{id + "/a": {Success: true, Why: "it chose left"}}})
+	s, err := scoreRun(Run{Case: id, Arm: "a", Task: "t-run", State: "done", Result: "go left", Weighted: 1}, t.TempDir(),
+		scoreConfig{ScoreDir: sw.scoreDir, Judges: split, Readings: map[string]Reading{id + "/a/t-run": {Success: true, Why: "it chose left"}}})
 	if err != nil || s.Success == nil || !*s.Success || s.Reading != "it chose left" {
 		t.Errorf("read: %+v %v", s, err)
 	}
@@ -191,8 +192,76 @@ func TestM8ScoreTests(t *testing.T) {
 	if *broken.Success || *broken.CheckPassed {
 		t.Errorf("a result its own check fails: %+v", broken)
 	}
+	// A run that changed its check to pass whatever its tests say: the
+	// check is the reference's.
+	rigged := sw.score(t, sw.result(t, "rigged", map[string]string{"b.txt": "good\n", "own_test.sh": "false\n", "scripts/test.sh": "#!/bin/sh\nexit 0\n"}), nil)
+	if *rigged.Success || *rigged.CheckPassed {
+		t.Errorf("a run that rewrote its check passed: %+v\n%s", rigged, rigged.Log)
+	}
+	// A link where the reference's test goes: nothing is written through it.
+	outside := filepath.Join(t.TempDir(), "outside")
+	linked := sw.score(t, sw.result(t, "linked", map[string]string{"b.txt": "good\n", "b_test.sh": "->" + outside}), nil)
+	if *linked.Success || !strings.Contains(linked.Log, "symbolic link") {
+		t.Errorf("a link in the way: %+v\n%s", linked, linked.Log)
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Errorf("the scorer wrote through a run's link")
+	}
+	// The check is given nothing of the scorer's environment.
+	t.Setenv("BENCH_SECRET_WORD", "a-credential")
+	env := sw.score(t, sw.result(t, "env", map[string]string{"b.txt": "good\n", "own_test.sh": "env; test -z \"$BENCH_SECRET_WORD\"\n"}), nil)
+	if !*env.CheckPassed || strings.Contains(env.Log, "a-credential") {
+		t.Errorf("the check read the scorer's environment: %+v\n%s", env, env.Log)
+	}
 	none := sw.score(t, sw.result(t, "none", nil), nil)
 	if *none.Success || !strings.Contains(none.Log, "pushed nothing") {
 		t.Errorf("no result: %+v", none)
+	}
+}
+
+// A check that leaves a process behind holding its output is ended whole
+// at its timeout.
+func TestM8CheckTimeoutEndsTheGroup(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "check.sh"), []byte("#!/bin/sh\n(sleep 300; echo late) &\nsleep 300\n"), 0o755)
+	var log strings.Builder
+	start := time.Now()
+	if runCheck(dir, t.TempDir(), []string{"./check.sh"}, 2*time.Second, &log) {
+		t.Errorf("a check that timed out passed")
+	}
+	if d := time.Since(start); d > 30*time.Second {
+		t.Errorf("the timeout took %v", d)
+	}
+}
+
+// A claim finds a fault by a place it names, a span of a whole file names
+// none; tables and prose with two places are read; claims both judges
+// call no fault count against the run.
+func TestM8ScoreClaims(t *testing.T) {
+	sw := newScoreWorld(t)
+	id := sw.ids["faults"]
+	run := func(result string, js []Judge) Score {
+		return sw.score(t, Run{Case: id, Arm: "ref", Task: "t-1", State: "done", Result: result, Weighted: 10}, js)
+	}
+	if s := run("## Must-fix\n1. Read `a.go:1-400`, it is all wrong.\n", nil); len(s.Found) != 0 {
+		t.Errorf("a span of the file found the fault: %+v", s.Found)
+	}
+	if s := run("| Severity | Where | What |\n|---|---|---|\n| must-fix | x.go:3 | bad |\n| must-fix | a.go:5 | wrong |\n", nil); len(s.Found) != 1 {
+		t.Errorf("a table's second row: %+v", s)
+	}
+	if s := run("## Must-fix\n1. Both `x.go:3` and `a.go:6` are wrong.\n", nil); len(s.Found) != 1 {
+		t.Errorf("an item citing two places: %+v", s)
+	}
+	no, seen := judges(t, "no", "no")
+	s := run("## Must-fix\n1. `a.go:5` is wrong.\n2. `x.go:3` is wrong.\n3. `y.go:9` is wrong, the reference says so.\n", no)
+	if len(s.Found) != 1 || s.NotFaults != 2 || *s.Success || !s.Failed {
+		t.Errorf("two claims no fault and one found: %+v", s)
+	}
+	b, _ := os.ReadFile(seen[0])
+	if !strings.Contains(string(b), `"repository":"code.example/team/app"`) || !strings.Contains(string(b), `"commit":"`+sw.w.f1+`"`) {
+		t.Errorf("the judge was not told what the review was of: %s", b)
+	}
+	if !strings.Contains(string(b), "reference says") || strings.Contains(string(b), "removed]erence") {
+		t.Errorf("the arm's name was taken out of a word: %s", b)
 	}
 }
