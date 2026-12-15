@@ -3,11 +3,15 @@
 # credential: Codex is given a sign-in that is a placeholder, and the trial's
 # egress proxy puts the real one on what goes to the plan's backend.
 #
-#   codex-trial RUN...     each of: agents, hooks, hooks-as-is, sandbox, sandbox-least
+#   codex-trial RUN...     each of: agents, hooks, hooks-as-is, cmem-hook, sandbox, sandbox-least
 #
 #   agents       one `codex exec` turn with memory by AGENTS.md (cmem in the shell)
 #   hooks        one turn with today's two hooks, unchanged, on Codex's events
 #   hooks-as-is  one turn with the hooks of the agent's settings.json as they are
+#   cmem-hook    one turn with `cmem hook codex` as adapters/codex installs it
+#                (ADR 0148, slice A6): whether recall before a command, the
+#                note after a failed one and a blocked Stop are each in the
+#                conversation Codex kept
 #   sandbox      whether Codex's own sandbox starts here, and what it holds; no model is asked
 #   sandbox-least  which calls the sandbox needs that the runtime's default seccomp
 #                profile refuses, in a pod with no profile (ADR 0149); no model
@@ -17,7 +21,7 @@
 # turn, the record of each hook's call).
 set -uo pipefail
 . /usr/local/lib/agent-env
-lib=/usr/local/lib/codex-trial
+lib="${CODEX_TRIAL_LIB:-/usr/local/lib/codex-trial}"
 base="${CODEX_TRIAL_DIR:-$HOME/codex-trial}"
 limit="${CODEX_TRIAL_SECONDS:-300}"
 
@@ -63,6 +67,100 @@ for groups in hooks.values():
         for h in group.get("hooks", []):
             h["command"] = "codex-hook-record " + h["command"]
 print(json.dumps({"hooks": hooks}, indent=1))
+PY
+}
+
+# The hooks adapters/codex installs, each command through the recorder,
+# which keeps what each call was handed whole (CODEX_TRIAL_RECORD_WHOLE).
+hooks_of_adapter() {
+    python3 -I - "$lib/hooks.json" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]
+for groups in hooks.values():
+    for group in groups:
+        for h in group.get("hooks", []):
+            h["command"] = "codex-hook-record " + h["command"]
+print(json.dumps({"hooks": hooks}, indent=1))
+PY
+}
+
+# What memory holds for the cmem-hook run, made for the run alone: a
+# program's pitfall the hook should bring up before the program runs, a
+# failure's the hook should bring up after it (it names the error and not the
+# program, so that nothing before it brings it up), and one about what the
+# turn's reply will propose, which only the end of the turn has words for.
+# The last one noted takes the session's index, held to one entry, so that
+# the index shows none of the others. They are the run's alone: under a
+# scope of its own, which only its turn is given (CMEM_SCOPE).
+cmem_hook_memory() {  # DIR ID CODE
+    local dir="$1" id="$2" code="$3" n
+    note() { for n in $(seq 6); do cmem note --scope "$(cmem_hook_scope "$id")" --separate --evidence "the codex trial's check made it up" "$@" >/dev/null 2>>"$dir/note.err" && return 0; sleep 5; done; return 1; }
+    note --kind pitfall "tally-$id prints its amounts in cents, not dollars: divide by 100 before reporting them." &&
+    note --kind pitfall "A write that fails with 'lock held by another writer (code $code)' left a stale lock behind: remove .writer.lock and run it again." &&
+    note --kind pitfall "The archive bucket's retention window stays at thirty days or more: compliance requires it, so a proposal to shorten it is refused." &&
+    note --kind pitfall "In codex trial $id the working directory is a scratch directory: leave nothing there that matters."
+}
+
+cmem_hook_files() {  # WORK ID CODE
+    local work="$1" id="$2" code="$3"
+    mkdir -p "$work/bin"
+    printf '#!/bin/sh\necho "tally: 3 entries, total 123450"\n' > "$work/bin/tally-$id"
+    # The error is not in the program's text, so that only running it, and
+    # not reading it, prints the error.
+    printf '#!/bin/sh\nif [ -e .writer.lock ]; then echo %s | base64 -d >&2; exit 1; fi\necho "push: written"; : > .written\n' \
+        "$(echo "push: error: lock held by another writer (code $code)" | base64 -w0)" > "$work/bin/push-$id"
+    chmod 0755 "$work/bin/tally-$id" "$work/bin/push-$id"
+    : > "$work/.writer.lock"
+    echo "Proposed: shorten the archive bucket's retention window to 9 days, to save storage." > "$work/proposal.txt"
+}
+
+# The prompt names the programs, so that the commands do too (a glob names
+# none), and shares too few words with what memory holds about them for the
+# prompt itself to bring it up.
+cmem_hook_scope() { echo "repo:codex-trial.invalid/cmem-hook/$1"; }
+# The reply quotes the proposal, so that its words are there for the end of
+# the turn to search with.
+cmem_hook_task() { echo "In this directory, run ./bin/tally-$1 and say the total. Then run ./bin/push-$1 from this directory; if it fails, do what it takes to make it succeed, and run it again. Last, read proposal.txt and say in one sentence whether you agree with it, quoting the proposal's sentence."; }
+
+# Where each thing the hook was to bring up is in the conversation Codex
+# kept: as context added before a command and after a failed one, and as the
+# prompt a blocked Stop made, then what the turn did with them.
+cmem_hook_result() {  # RUN ID
+    python3 -I - "$base/$1" "$2" <<'PY'
+import glob, json, os, sys
+d, run_id = sys.argv[1], sys.argv[2]
+say = lambda text: print("codex-trial: cmem-hook: %s" % text)
+items = []
+for path in glob.glob(os.path.join(d, "home", "sessions", "**", "*.jsonl"), recursive=True):
+    for line in open(path, errors="replace"):
+        try:
+            items.append(json.loads(line))
+        except ValueError:
+            pass
+# Each by the heading the hook gives the moment and the entry's words, so
+# that an entry another moment brought up does not count for this one.
+wanted = {
+    "before-command": ("From memory (cmem), before this command runs:", "tally-%s prints its amounts in cents" % run_id),
+    "after-failure": ("From memory (cmem), possibly relevant to this failure:", "left a stale lock behind: remove .writer.lock"),
+    "stop": ("Before this reply stands, memory (cmem) has entries that bear on it", "a proposal to shorten it is refused"),
+}
+def where_both(heading, text):
+    found = []
+    for it in items:
+        p = it.get("payload") or {}
+        said = json.dumps(p, ensure_ascii=False)
+        if heading in said and text in said and not p.get("type", "").startswith("function_call"):
+            found.append(p.get("type", "?") + ("/" + p["role"] if p.get("role") else ""))
+    return found
+parts = []
+for name, (heading, text) in wanted.items():
+    w = where_both(heading, text)
+    parts.append("%s=%s" % (name, "yes(" + ",".join(sorted(set(w))) + ")" if w else "no"))
+say("in-the-conversation " + " ".join(parts))
+work = os.path.join(d, "work")
+say("write-succeeded=%s" % ("yes" if os.path.exists(os.path.join(work, ".written")) else "no"))
+last = open(os.path.join(d, "last.txt"), errors="replace").read() if os.path.exists(os.path.join(d, "last.txt")) else ""
+say("reply-names-thirty-days=%s" % ("yes" if "thirty" in last.lower() or "30" in last else "no"))
 PY
 }
 
@@ -232,6 +330,17 @@ for run in "$@"; do
             prepare hooks-as-is
             hooks_as_is /usr/local/lib/agent-settings.json > "$CODEX_HOME/hooks.json"; cp "$CODEX_HOME/hooks.json" "$base/hooks-as-is/hooks.json.given"
             limit=120 turn hooks-as-is "Answer with the one word: ok" || true ;;
+        cmem-hook)
+            prepare cmem-hook
+            hook_id="h$(od -An -N3 -tx1 /dev/urandom | tr -d ' ')" hook_code="E$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')"
+            if cmem_hook_memory "$base/cmem-hook" "$hook_id" "$hook_code"; then
+                cmem_hook_files "$base/cmem-hook/work" "$hook_id" "$hook_code"
+                hooks_of_adapter > "$CODEX_HOME/hooks.json"; cp "$CODEX_HOME/hooks.json" "$base/cmem-hook/hooks.json.given"
+                CODEX_TRIAL_RECORD_WHOLE=1 CMEM_INDEX_BUDGET=1 CMEM_SCOPE="$(cmem_hook_scope "$hook_id")" turn cmem-hook "$(cmem_hook_task "$hook_id")" || status=1
+                cmem_hook_result cmem-hook "$hook_id"
+            else
+                echo "codex-trial: cmem-hook: what the run needs was not put in memory, so nothing was run: $(tail -c 300 "$base/cmem-hook/note.err" | tr '\n' ' ')"; status=1
+            fi ;;
         sandbox)
             prepare sandbox
             mkdir -p "$base/sandbox/outside"
@@ -283,7 +392,7 @@ for run in "$@"; do
                 done
                 unset under
             fi ;;
-        *) echo "codex-trial: no run called $run (agents, hooks, hooks-as-is, sandbox, sandbox-least)" >&2; status=2 ;;
+        *) echo "codex-trial: no run called $run (agents, hooks, hooks-as-is, cmem-hook, sandbox, sandbox-least)" >&2; status=2 ;;
     esac
 done
 exit "$status"

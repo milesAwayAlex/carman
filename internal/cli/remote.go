@@ -9,8 +9,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/server"
 )
@@ -124,8 +127,9 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, e
 		return 0, false
 	}
 	// A brief is asked of a model by a command on this machine; the service
-	// cannot run it.
-	if name == "hook" && getenv("CMEM_BRIEF_CMD") != "" {
+	// cannot run it. A harness this binary does not know is said here, not
+	// passed over in silence as a hook's error at the service is.
+	if name == "hook" && (getenv("CMEM_BRIEF_CMD") != "" || !slices.Contains([]string{hookClaudeCode, hookCodex}, hookHarness(args))) {
 		return 0, false
 	}
 	req := RemoteRequest{Args: args, Env: map[string]string{}}
@@ -207,7 +211,7 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, e
 		return 1, true
 	}
 	if name == "hook" {
-		relayHook(req.Stdin, out.Stdout, stdout)
+		relayHook(args, req.Stdin, out.Stdout, getenv, stdout)
 		return 0, true
 	}
 	io.WriteString(stdout, out.Stdout)
@@ -222,24 +226,89 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, e
 // a hook's exit code as a verdict. None of that is memory's business, so the
 // only thing taken from the service's answer is the text, and the output is
 // built here. Whatever answers at the service's address can then say things
-// to a session, as memory always could, and can do nothing else to it.
-func relayHook(event, answer string, stdout io.Writer) {
-	var in claudeCodeInput
+// to a session, as memory always could, and can do nothing else to it. On
+// Codex the text at the end of a turn goes in a blocked Stop, which makes
+// the turn go on (writeHookOutput); this binary lets that happen once, as
+// the hook does, whatever the service says.
+func relayHook(args []string, event, answer string, getenv func(string) string, stdout io.Writer) {
+	harness := hookHarness(args)
+	var in hookInput
+	if json.Unmarshal([]byte(event), &in) != nil || in.Event == "" {
+		return
+	}
+	text := hookAnswerText(harness, in.Event, answer)
+	if strings.TrimSpace(text) == "" || harness == hookCodex && in.Event == "Stop" && in.StopHookActive {
+		return
+	}
+	limit := relayedHookLimit
+	if harness == hookCodex {
+		// The index is one text there, as long as its parts together.
+		parts, _ := strconv.Atoi(getenv("CMEM_INDEX_PARTS"))
+		limit *= max(parts, 1)
+	}
+	if harness == hookCodex {
+		// Codex reckons a hook's length in bytes (a token is about four):
+		// cut there, at a character's start.
+		if len(text) > limit {
+			cut := limit
+			for cut > 0 && !utf8.RuneStart(text[cut]) {
+				cut--
+			}
+			text = text[:cut]
+		}
+	} else if runes := []rune(text); len(runes) > limit {
+		text = string(runes[:limit])
+	}
+	writeHookOutput(stdout, harness, in.Event, text)
+}
+
+// hookHarness is the harness a `hook` command line names: its first word
+// that is not a flag (or a flag's value), as hook() reads it.
+func hookHarness(args []string) string {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--part" || a == "-part":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			return a
+		}
+	}
+	return ""
+}
+
+// hookAnswerText is the text of a hook's answer: its added context, or at
+// Codex's Stop the reason of a block, where the hook itself puts it.
+func hookAnswerText(harness, event, answer string) string {
 	var said struct {
 		Output struct {
 			Context string `json:"additionalContext"`
 		} `json:"hookSpecificOutput"`
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
 	}
-	if json.Unmarshal([]byte(event), &in) != nil || in.Event == "" ||
-		json.Unmarshal([]byte(answer), &said) != nil || strings.TrimSpace(said.Output.Context) == "" {
+	if json.Unmarshal([]byte(answer), &said) != nil {
+		return ""
+	}
+	if harness == hookCodex && event == "Stop" && said.Decision == "block" {
+		return said.Reason
+	}
+	return said.Output.Context
+}
+
+// writeHookOutput prints the text a hook adds, in the shape the harness
+// takes for the event. Both take it as a hook's additionalContext, but for
+// Codex at Stop, which refuses that: there a Stop blocked with a reason goes
+// on, in the same turn and headless too, with the reason as the next prompt,
+// and calls Stop again with stop_hook_active set.
+func writeHookOutput(w io.Writer, harness, event, text string) {
+	if harness == hookCodex && event == "Stop" {
+		json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": text})
 		return
 	}
-	text := said.Output.Context
-	if runes := []rune(text); len(runes) > relayedHookLimit {
-		text = string(runes[:relayedHookLimit])
-	}
-	json.NewEncoder(stdout).Encode(map[string]any{
-		"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": text},
+	json.NewEncoder(w).Encode(map[string]any{
+		"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": text},
 	})
 }
 
@@ -250,13 +319,12 @@ const relayedHookLimit = 10000
 // unreachableNotice prints, for a session that is starting, the line that
 // tells the agent its memory is not there.
 func unreachableNotice(event string, cause error, hint string, stdout io.Writer) {
-	var in claudeCodeInput
+	var in hookInput
 	if json.Unmarshal([]byte(event), &in) != nil || in.Event != "SessionStart" || in.Source == "resume" {
 		return
 	}
-	json.NewEncoder(stdout).Encode(map[string]any{
-		"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": unreachableText(cause, hint)},
-	})
+	// Either harness takes it in the same shape at the start of a session.
+	writeHookOutput(stdout, hookClaudeCode, in.Event, unreachableText(cause, hint))
 }
 
 // unreachableText is what a starting session is told. hint is whatever the

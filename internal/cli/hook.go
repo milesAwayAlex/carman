@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,8 +34,9 @@ func (c *command) hook(args []string) error {
 		return err
 	}
 	c.indexPart = *part
-	if c.flags.Arg(0) != "claude-code" {
-		return errors.New("name the harness; the only one so far is claude-code")
+	harness := c.flags.Arg(0)
+	if harness != hookClaudeCode && harness != hookCodex {
+		return errors.New("name the harness: claude-code or codex")
 	}
 	// A session that is not doing ordinary work, such as a consolidation
 	// pass, switches the hook off for itself.
@@ -44,14 +46,25 @@ func (c *command) hook(args []string) error {
 	c.timeout = 3 * time.Second
 	input, err := io.ReadAll(c.stdin)
 	if err == nil {
-		c.claudeCodeHook(input)
+		c.harnessHook(harness, input)
 	}
 	return nil
 }
 
-// claudeCodeInput is the part of Claude Code's hook input that cmem uses.
-// https://code.claude.com/docs/en/hooks
-type claudeCodeInput struct {
+// The harnesses whose hooks cmem answers. Both hand a hook the same fields
+// under the same names; they differ in a few events and shapes, each said
+// where it is handled: how much of the index one hook may add, the event
+// after a failed command, and how a turn is made to go on.
+const (
+	hookClaudeCode = "claude-code"
+	hookCodex      = "codex"
+)
+
+// hookInput is the part of a harness's hook input that cmem uses.
+// Claude Code: https://code.claude.com/docs/en/hooks. Codex hands the same
+// fields (ADR 0147), and on PostToolUse the command's output as
+// tool_response.
+type hookInput struct {
 	SessionID string `json:"session_id"`
 	Cwd       string `json:"cwd"`
 	Event     string `json:"hook_event_name"`
@@ -59,17 +72,18 @@ type claudeCodeInput struct {
 	Source string `json:"source"` // SessionStart: startup, resume, clear, compact or fork
 	Prompt string `json:"prompt"` // UserPromptSubmit
 
-	ToolName    string          `json:"tool_name"`    // PreToolUse, PostToolUseFailure
-	ToolInput   json.RawMessage `json:"tool_input"`   // PreToolUse, PostToolUseFailure
-	Error       string          `json:"error"`        // PostToolUseFailure
-	IsInterrupt bool            `json:"is_interrupt"` // PostToolUseFailure
+	ToolName     string          `json:"tool_name"`     // PreToolUse, PostToolUse, PostToolUseFailure
+	ToolInput    json.RawMessage `json:"tool_input"`    // PreToolUse, PostToolUse, PostToolUseFailure
+	ToolResponse json.RawMessage `json:"tool_response"` // PostToolUse
+	Error        string          `json:"error"`         // PostToolUseFailure
+	IsInterrupt  bool            `json:"is_interrupt"`  // PostToolUseFailure
 
 	StopHookActive       bool   `json:"stop_hook_active"`       // Stop
 	LastAssistantMessage string `json:"last_assistant_message"` // Stop
 }
 
-func (c *command) claudeCodeHook(raw []byte) {
-	var in claudeCodeInput
+func (c *command) harnessHook(harness string, raw []byte) {
+	var in hookInput
 	if json.Unmarshal(raw, &in) != nil {
 		return
 	}
@@ -102,10 +116,20 @@ func (c *command) claudeCodeHook(raw []byte) {
 		// hook's worth.
 		parts, _ := strconv.Atoi(c.getenv("CMEM_INDEX_PARTS"))
 		parts = max(parts, 1)
+		limit := claudeCodeHookLimit
+		if harness == hookCodex {
+			// Codex keeps all of what a hook adds when that hook's entry
+			// says `"additionalContextLimit": 0` (adapters/codex); without
+			// it, past some 10,000 characters it keeps a preview and puts
+			// the rest in a file. So the index is one text there, as long
+			// as the parts would be together, and one part's length where
+			// CMEM_INDEX_PARTS is unset, which fits either way.
+			limit, parts = parts*claudeCodeHookLimit, 1
+		}
 		var resp server.IndexResponse
 		// No session is named, so the service does not yet record anything as
 		// shown: only what fits is shown, and that is recorded below.
-		req := server.IndexRequest{Scope: scope, Budget: parts * claudeCodeHookLimit}
+		req := server.IndexRequest{Scope: scope, Budget: parts * limit}
 		// CMEM_INDEX_BUDGET asks for less than would fit.
 		if budget, _ := strconv.Atoi(c.getenv("CMEM_INDEX_BUDGET")); budget > 0 {
 			req.Budget = min(budget, req.Budget)
@@ -123,7 +147,7 @@ func (c *command) claudeCodeHook(raw []byte) {
 		case c.getenv("CMEM_NOTE_SCOPE") == "ask":
 			help = strings.Replace(indexHelp, indexHelpWhere, indexHelpAsk, 1)
 		}
-		texts, shown := indexParts(resp, scope, parts, claudeCodeHookLimit, help)
+		texts, shown := indexParts(resp, scope, parts, limit, help)
 		if c.indexPart < 1 || c.indexPart > len(texts) {
 			return
 		}
@@ -161,6 +185,19 @@ func (c *command) claudeCodeHook(raw []byte) {
 		context = flashback("pre-tool", "From memory (cmem), before this command runs:",
 			input.Command, programNames(input.Command)...)
 
+	case "PostToolUse":
+		// Codex has no event for a failed tool call: a command that failed
+		// is told from what it printed (codexFailure). Claude Code has
+		// PostToolUseFailure, and this hook is not listed here for it.
+		if harness != hookCodex || in.ToolName != "Bash" {
+			return
+		}
+		key, failed := codexFailure(in.ToolInput, in.ToolResponse)
+		if !failed {
+			return
+		}
+		context = flashback("tool-failure", "From memory (cmem), possibly relevant to this failure:", key)
+
 	case "PostToolUseFailure":
 		if in.IsInterrupt {
 			return
@@ -184,9 +221,85 @@ func (c *command) claudeCodeHook(raw []byte) {
 	if context == "" {
 		return
 	}
-	json.NewEncoder(c.stdout).Encode(map[string]any{
-		"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": context},
-	})
+	writeHookOutput(c.stdout, harness, in.Event, context)
+}
+
+// failureWords are what programs print when a command fails; failureNone
+// are the same words saying that nothing failed, taken out first.
+var (
+	failureWords = regexp.MustCompile(`(?i)\b(error|errors|fatal|failed|failure|panic|traceback|exception|denied|refused|forbidden|unauthorized|not found|no such|cannot|can't|couldn't|could not|unable to|invalid|timed out|unknown (command|flag|option)|usage:|exit (status|code) [1-9])`)
+	printedEntry = regexp.MustCompile(`^\d{8}-\d{6}-[a-z0-9]{4}  `)
+	entryListEnd = regexp.MustCompile(`^(\d+ shown|These are the parts|None of the|Nothing in memory)`)
+	failureNone  = regexp.MustCompile(`(?i)\b(0|no|zero|without) (errors?|failures?|failed)\b`)
+)
+
+// codexFailure says whether a command Codex ran failed, and the words to
+// search memory with: the command and the lines of its output that say how
+// it failed. Codex hands PostToolUse its shell's output as the model is
+// shown it, a string with no exit code (as of the release ADR 0147 pins),
+// so a command counts as failed when its output says so in the words
+// programs use. One that fails and prints nothing is not caught; there is
+// then nothing beside the command to search with, and the command was
+// searched before it ran. Should a later release hand an object with an
+// exit code, that code decides.
+func codexFailure(toolInput, toolResponse json.RawMessage) (key string, failed bool) {
+	var input struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(toolInput, &input) != nil || input.Command == "" {
+		return "", false
+	}
+	var output string
+	if json.Unmarshal(toolResponse, &output) != nil {
+		var result struct {
+			ExitCode  *int   `json:"exit_code"`
+			Output    string `json:"output"`
+			Stdout    string `json:"stdout"`
+			Stderr    string `json:"stderr"`
+			Aggregate string `json:"aggregated_output"`
+		}
+		if json.Unmarshal(toolResponse, &result) != nil || result.ExitCode == nil || *result.ExitCode == 0 {
+			return "", false
+		}
+		output = strings.Join([]string{result.Output, result.Aggregate, result.Stderr, result.Stdout}, "\n")
+		failed = true
+	}
+	const most, width = 10, 300
+	var said []string
+	inEntry := false
+	for _, line := range strings.Split(output, "\n") {
+		// An entry cmem printed (its line with the ID, and the indented lines
+		// under it) is memory's own words, which say "fails" and "refused"
+		// as often as anything; searched with, they bring up what the agent
+		// has just read. Seen in a real turn: `cmem recall` printed an
+		// entry, and the hook took it for a failure and showed it again.
+		// An entry's text may run over several lines, the first alone
+		// indented, so the entry runs to the line that ends it: its sources
+		// (`cmem get`), the list's footer (`cmem recall`), or the next entry.
+		if printedEntry.MatchString(line) {
+			inEntry = true
+			continue
+		}
+		if inEntry {
+			if strings.HasPrefix(line, "    sources: ") || entryListEnd.MatchString(line) {
+				inEntry = false
+			}
+			continue
+		}
+		if !failureWords.MatchString(failureNone.ReplaceAllString(line, "")) {
+			continue
+		}
+		if len(line) > width {
+			line = line[:width]
+		}
+		if said = append(said, strings.TrimSpace(line)); len(said) == most {
+			break
+		}
+	}
+	if !failed && len(said) == 0 {
+		return "", false
+	}
+	return input.Command + "\n" + strings.Join(said, "\n"), true
 }
 
 // claudeCodeHookLimit is how much text one hook may add to the context and
@@ -275,7 +388,7 @@ const briefLimit = 5
 //
 // asked is false when no model was consulted (no command, nothing unseen, or
 // the command failed), and the caller should fall back to matching by words.
-func (c *command) brief(in claudeCodeInput, scope []string) (text string, asked bool) {
+func (c *command) brief(in hookInput, scope []string) (text string, asked bool) {
 	run := c.getenv("CMEM_BRIEF_CMD")
 	if run == "" || strings.TrimSpace(in.Prompt) == "" {
 		return "", false
