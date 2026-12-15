@@ -23,7 +23,7 @@ func TestR10NoticesAreListedWithWhoRaisedThem(t *testing.T) {
 	at := time.Date(2026, 12, 5, 9, 7, 0, 0, time.UTC)
 	exit := 0
 	called, _ := json.Marshal(notice.Called{Title: "A pull request waits", By: "agent/builder", Session: "0123456789ab", Task: "message/m-1", Exit: &exit,
-		Way: "sightline", FirstFailed: "HTTP 503 from slack.com or the proxy:\nupstream connect error"})
+		Way: "second-bot", FirstFailed: "HTTP 503 from slack.com or the proxy:\nupstream connect error"})
 	sent, _ := json.Marshal(notice.Given{Notice: notice.Notice{Title: "A message from dispatcher"}, About: message.TypeSent, RaisedBy: "dispatcher",
 		Because: &message.Cause{Event: "meter/model.binding/7", Type: "model.binding", Source: "meter/agent-egress-0"}})
 	byType := map[string][]api.Record{
@@ -56,7 +56,7 @@ func TestR10NoticesAreListedWithWhoRaisedThem(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 ||
-		lines[0] != "2026-12-05 08:07  called    by agent/builder, session 01234567, task message/m-1 (notify-owner, exit 0, by sightline, the first way failed: HTTP 503 from slack.com or the proxy: upstream connect error): A pull request waits" ||
+		lines[0] != "2026-12-05 08:07  called    by agent/builder, session 01234567, task message/m-1 (notify-owner, exit 0, by second-bot, the first way failed: HTTP 503 from slack.com or the proxy: upstream connect error): A pull request waits" ||
 		lines[1] != "2026-12-05 09:07  sent      raised by dispatcher, on model.binding from meter/agent-egress-0 (meter/model.binding/7): A message from dispatcher" {
 		t.Errorf("listed:\n%s", out.String())
 	}

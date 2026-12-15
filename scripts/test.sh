@@ -168,11 +168,11 @@ rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_DISPATCHER_EXIT=1 || rc=$?
 rm -f "$fake/recorded" "$fake/asked"; wrap TASK_ID=notice/message.sent/m1 || true
 [ "$(cat "$fake/recorded" 2>/dev/null)" = " notice --exit 3 --urgency today --importance high A title Some words" ] && [ ! -e "$fake/asked" ] ||
     { echo "deploy/agent/notify-owner: the dispatcher's own notice task is not recorded, or is taken to a maker: '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
-printf '#!/bin/sh\n[ -n "$NOTIFY_OWNER_RESULT" ] && printf "way=sightline\\nfirst_failed=HTTP 503 from slack.com: --upstream connect error\\n" > "$NOTIFY_OWNER_RESULT"\necho sent\n' > "$fake/fellback" && chmod +x "$fake/fellback"
+printf '#!/bin/sh\n[ -n "$NOTIFY_OWNER_RESULT" ] && printf "way=second-bot\\nfirst_failed=HTTP 503 from slack.com: --upstream connect error\\n" > "$NOTIFY_OWNER_RESULT"\necho sent\n' > "$fake/fellback" && chmod +x "$fake/fellback"
 rm -f "$fake/recorded"; rc=0
 out="$(env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/fellback" DISPATCHER_URL=http://dispatcher.invalid TASK_ID=notice/job.ended/j1 deploy/agent/notify-owner --urgency now "A title" "Some words" 2>/dev/null)" || rc=$?
 [ "$rc" = 0 ] && [ "$out" = sent ] &&
-    [ "$(cat "$fake/recorded" 2>/dev/null)" = " notice --exit 0 --way=sightline --first-failed=HTTP 503 from slack.com: --upstream connect error --urgency now A title Some words" ] ||
+    [ "$(cat "$fake/recorded" 2>/dev/null)" = " notice --exit 0 --way=second-bot --first-failed=HTTP 503 from slack.com: --upstream connect error --urgency now A title Some words" ] ||
     { echo "deploy/agent/notify-owner: the way a notice went is not recorded: exit $rc, printed '$out', recorded '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
 # A session of a task another session made (ADR 0138): the
 # dispatcher, asked first with the words as given, sends the notice to the
