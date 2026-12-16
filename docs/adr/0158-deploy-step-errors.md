@@ -1,4 +1,4 @@
-# new-deploy-step-errors: A failed deploy says which step failed
+# 0158: A failed deploy says which step failed
 
 Status: Proposed (2026-12-16). Adds to ADR 0019 (the deploy script) and
 ADR 0030 (the chart); changes no accepted decision.

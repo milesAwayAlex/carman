@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# How scripts/deploy.sh says which step failed (ADR new-deploy-step-errors).
+# How scripts/deploy.sh says which step failed (ADR 0158).
 # Sourced, not run; works in bash 3.2 (a Mac's).
 #
 #   run_step NAME COMMAND...   runs the command as the step NAME; if it fails

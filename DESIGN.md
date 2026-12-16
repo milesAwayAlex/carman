@@ -2939,7 +2939,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   `http://cmem.carman.svc:8377`.
 - A deploy that fails says which step it was, with the command's exit code
   and a hint when it was the network; the registry sign-in alone is tried
-  again, a bounded few times (ADR new-deploy-step-errors, proposed).
+  again, a bounded few times (ADR 0158, proposed).
 - On a shared, managed cluster (ADR 0033, built in the chart, not yet run
   there): published images, every pod under the restricted standard, the
   namespace closed to others, tokens made in the cluster, and workers
