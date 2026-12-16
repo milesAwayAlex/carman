@@ -222,3 +222,48 @@ func TestR10_TheHoldIsToldAfterAnHourToo(t *testing.T) {
 		t.Fatalf("the last line within the hour: %+v; %+v", ls, ha)
 	}
 }
+
+// TestR10_AWaitingLineThatBecomesTheLastIsToldAtOnce (ADR 0124): the
+// lines changed in the values while one waits, so that it is now the
+// last, tell it at the next reading under it; a crossing withheld has an
+// ID of its own, so a crossing told later at the same count is kept.
+func TestR10_AWaitingLineThatBecomesTheLastIsToldAtOnce(t *testing.T) {
+	ctx := context.Background()
+	log := &fakeLog{}
+	r := &inodeReader{free: 24 * gib}
+	c := &clock{time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)}
+	if err := (&Watch{Log: log, Reader: r, Below: []uint64{25 * gib, 15 * gib}, After: time.Hour, Now: c.now}).Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(5 * time.Minute)
+	if err := (&Watch{Log: log, Reader: r, Below: []uint64{25 * gib}, After: time.Hour, Now: c.now}).Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ls := lows(t, log); len(ls) != 1 || !ls[0].Last || ls[0].Withheld != "" {
+		t.Fatalf("the waiting line, now the last: %+v", ls)
+	}
+
+	// Withheld, its mark lost (the pass stopped before it), then under
+	// the line again for the hour: both are kept.
+	log = &fakeLog{}
+	lines := []uint64{25 * gib, 15 * gib}
+	w := &Watch{Log: log, Reader: r, Below: lines, After: time.Hour, Now: c.now}
+	r.free = 24 * gib
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mark := log.mark
+	c.t, r.free = c.t.Add(10*time.Minute), 26*gib
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	log.mark = mark
+	c.t, r.free = c.t.Add(time.Hour), 24*gib
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ls := lows(t, log)
+	if len(ls) != 2 || ls[0].Withheld == "" || ls[1].Withheld != "" {
+		t.Fatalf("withheld, then told: %+v", ls)
+	}
+}

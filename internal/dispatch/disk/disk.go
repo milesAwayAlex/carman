@@ -709,6 +709,11 @@ func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64,
 	}
 	emitLow := func(d Low) (string, error) {
 		id := fmt.Sprintf("%s/%s/%s%d/%d", TypeLow, r.Node, kind, d.Below, *m.crossings+1)
+		if d.Withheld != "" {
+			// An ID of its own: a pass that stopped before its mark, and
+			// a crossing told after it at the same count, keep both.
+			id += "/withheld"
+		}
 		if err := emit(id, TypeLow, r.Node, d); err != nil {
 			return "", err
 		}
@@ -740,9 +745,14 @@ func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64,
 		if len(back) > 0 {
 			b := slices.MinFunc(back, func(a, b Waiting) int { return cmp.Compare(a.Line, b.Line) })
 			d := b.Lowest
-			d.Since, d.After, d.Back, d.At = b.Since, w.After.String(), f.Available, now
-			d.Withheld = fmt.Sprintf("it came back above the line within %s (dispatcher.disk.after): under it from %s, back at %s",
-				w.After, b.Since.UTC().Format("15:04"), now.UTC().Format("15:04 UTC"))
+			d.Since, d.After, d.At = b.Since, w.After.String(), now
+			if !inodes {
+				d.Back = f.Available
+			}
+			// Not "within After": the first reading above the line may
+			// come after a time the watch did not read.
+			d.Withheld = fmt.Sprintf("it came back above the line before a reading found it under it for %s (dispatcher.disk.after): under it from %s UTC, above it at the reading of %s",
+				w.After, b.Since.UTC().Format("2006-01-02 15:04"), now.UTC().Format("2006-01-02 15:04 UTC"))
 			if _, err := emitLow(d); err != nil {
 				return "", err
 			}
@@ -782,10 +792,11 @@ func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64,
 		}
 	}
 	// The lines it has stayed under for After: told now, one event for
-	// the lowest.
+	// the lowest. A line that waits and is now the last (the lines were
+	// changed in the values) is told at once, as the last is.
 	var ripe []Waiting
 	*m.waiting = slices.DeleteFunc(*m.waiting, func(wt Waiting) bool {
-		if free < wt.Line && now.Sub(wt.Since) >= w.After {
+		if free < wt.Line && (now.Sub(wt.Since) >= w.After || wt.Line == lines[len(lines)-1]) {
 			ripe = append(ripe, wt)
 			return true
 		}

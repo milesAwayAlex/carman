@@ -283,8 +283,8 @@ func (w *Watch) holdEvents(st *state, start *Held, release *Released, ms []measu
 		st.Hold = start
 	case release != nil:
 		if h := st.Hold; h != nil && h.Waiting {
-			h.Withheld = fmt.Sprintf("it ended within %s (dispatcher.disk.after): held from %s, released at %s",
-				w.After, h.Since.UTC().Format("15:04"), now.UTC().Format("15:04 UTC"))
+			h.Withheld = fmt.Sprintf("it was released before a reading found it still held after %s (dispatcher.disk.after): held from %s UTC, released at the reading of %s",
+				w.After, h.Since.UTC().Format("2006-01-02 15:04"), now.UTC().Format("2006-01-02 15:04 UTC"))
 			if err := after(*h); err != nil {
 				return err
 			}

@@ -60,6 +60,10 @@ it was told.
   New work waits unannounced for that hour; what runs is let finish, and
   a disk that keeps filling passes the last line, which is told at once,
   with the hold.
+- A hold whose line is under a line already told (lines 25Gi and 15Gi,
+  the hold at 20Gi) still waits: the owner knows the disk is low, but not
+  that new work is held. Reversible, if that proves wrong, by telling such
+  a hold at once.
 - One more event type (`disk.held.after`) among those the notices read.
 
 ## Checks
