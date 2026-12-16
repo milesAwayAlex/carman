@@ -653,7 +653,7 @@ Built so far:
   the dispatcher's log (`renewal.failed`, by the proxy's pod's token for
   its renewals, mounted in the renewal's container alone; the dispatcher
   takes it from nobody else but the owner, and records a refusal as
-  `renewal.refused`, ADR new-renewal-identity; the notice composed
+  `renewal.refused`, ADR 0150; the notice composed
   there): once for each kind in a row of failures, a refusal of
   the sign-in at once as one that needs a new sign-in, the others once
   they have kept on six hours or half the margin is left, each with the
@@ -807,7 +807,7 @@ Built so far:
   run beside (`scripts/clean-env.sh`), so a check run by hand in a pod
   reaches none of it; a check of an installation by design names
   `CONTEXT` and says `harness_installation 'WHY'` next, to have the
-  environment back (ADR new-renewal-identity).
+  environment back (ADR 0150).
 
 - Triggers (ADR 0063, proposed): `dispatcher.rules` start a task of a
   class when an event of a kind is in the log (`internal/dispatch/trigger`):

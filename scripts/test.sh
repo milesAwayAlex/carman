@@ -1014,7 +1014,7 @@ if command -v helm >/dev/null; then
     # A renewal that fails is told through the dispatcher's log: the
     # renewal's container alone has the dispatcher's address and the pod's
     # token for its renewals (audience dispatcher-renewal, ADR
-    # new-renewal-identity), and not the agent role's shared token nor the
+    # 0150), and not the agent role's shared token nor the
     # meter's; the proxy's pod may reach the dispatcher; with no
     # dispatcher, neither (ADR 0148).
     pol="$(sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$cx")"
@@ -2008,7 +2008,7 @@ for f in scripts/check-*.sh scripts/bench-transfer.sh scripts/stream.sh scripts/
     [ "$got" = "$want" ] || ptfail "$s, asked first (PARITY_PROBE) as claude, codex and unsaid, ended $got; its row's kind, ${kind%% *}, wants $want"
 done
 [ ! -e "$pt/touched" ] || ptfail "a check asked first touched something: $(cat "$pt/touched")"
-# R10 (ADR new-renewal-identity): a check run by hand reaches nothing of the
+# R10 (ADR 0150): a check run by hand reaches nothing of the
 # installation it is run beside. Every check sources scripts/harness.sh
 # before anything else, which takes out of the environment what names the
 # installation (scripts/clean-env.sh) and puts the stand-in for
@@ -2246,7 +2246,7 @@ rm -rf "$cs"
 # against a stand-in for the sign-in service. R10: run as by hand in an
 # agent's pod (the installation's dispatcher and its shared token named,
 # its client on PATH), it tells that dispatcher nothing (ADR
-# new-renewal-identity: on 2026-12-15 its refusals reached the owner as
+# 0150: on 2026-12-15 its refusals reached the owner as
 # the real sign-in's).
 if command -v python3 >/dev/null; then
     inpod="$(mktemp -d)"

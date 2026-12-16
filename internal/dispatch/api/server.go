@@ -63,7 +63,7 @@ const (
 	RoleMeter Role = "meter"
 	// RoleRenewal is a container of the egress proxy's pod that renews a
 	// credential, by the pod's token for its renewals (ADR
-	// new-renewal-identity). It may only emit renewal.failed, which is
+	// 0150). It may only emit renewal.failed, which is
 	// taken from nobody else but the owner.
 	RoleRenewal Role = "renewal"
 )
@@ -71,7 +71,7 @@ const (
 // RenewalPrefix is the prefix of the types of the renewals beside the
 // egress proxy: renewal.failed, the renewal's alone to emit (and the
 // owner's), and renewal.refused, the dispatcher's record of one it
-// refused (ADR new-renewal-identity).
+// refused (ADR 0150).
 const (
 	RenewalPrefix      = "renewal."
 	TypeRenewalRefused = "renewal.refused"
@@ -245,7 +245,7 @@ func (s *Server) readingJob(role Role, c message.Caller) bool {
 }
 
 // renewalRefused records a renewal.* event refused from a caller that is
-// not the renewal (ADR new-renewal-identity): who sent it, and what it
+// not the renewal (ADR 0150): who sent it, and what it
 // said, for whoever reads the log; nobody is told. A record that cannot be
 // written is logged, and the refusal stands.
 func (s *Server) renewalRefused(r *http.Request, role Role, e dispatch.Event) {
@@ -549,7 +549,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	// in again): it is taken from the renewal beside the egress proxy, by
 	// that pod's token for its renewals, and from the owner; from anyone
 	// else (an agent's pod with the shared token or its own, the meter)
-	// it is refused and the refusal recorded (ADR new-renewal-identity).
+	// it is refused and the refusal recorded (ADR 0150).
 	// The renewal says nothing else.
 	if role == RoleRenewal && e.Type != notice.TypeRenewalFailed {
 		return nil, fmt.Errorf("%w: the renewal emits only events of type %s", errForbidden, notice.TypeRenewalFailed)

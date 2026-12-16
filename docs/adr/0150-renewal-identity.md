@@ -1,4 +1,4 @@
-# new-renewal-identity: Only the renewal beside the proxy raises a renewal that failed; a check reaches nothing of the installation
+# 0150: Only the renewal beside the proxy raises a renewal that failed; a check reaches nothing of the installation
 
 Status: Proposed (2026-12-15). Amends ADR 0148 where the renewal of
 Codex's sign-in tells of a failure with the agent role's shared token,

@@ -24,7 +24,7 @@
 #   harness_skip WHY                        what the check needs is not here: said, recorded,
 #                                           and it ends well (exit 0), as the check did before
 #
-# What it is run beside is not the check's (ADR new-renewal-identity): sourced,
+# What it is run beside is not the check's (ADR 0150): sourced,
 # this takes out of the environment what names the installation (the real
 # dispatcher, memory, cluster and proxy, and their tokens:
 # scripts/clean-env.sh, as scripts/test.sh does for all it runs), and puts

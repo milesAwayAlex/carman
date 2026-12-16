@@ -586,7 +586,7 @@ tries the alarm against a stand-in, with no cluster. A renewal that
 fails tells the owner itself, before the token runs out: the renewal's
 container has the dispatcher's address and the proxy's pod's token for
 its renewals (audience `dispatcher-renewal`, mounted there alone; ADR
-new-renewal-identity), which the dispatcher takes from the meter's pod
+0150), which the dispatcher takes from the meter's pod
 alone and only for `renewal.failed`; from anyone else (an agent's pod,
 the agents' shared token, the meter) `renewal.failed` is refused and the
 refusal recorded (`renewal.refused`, nobody told). It records
@@ -746,7 +746,7 @@ and puts a stand-in for `notify-owner` first on the path, so that a check
 run by hand in an agent's pod reaches none of it; a check of an
 installation by design (it names `CONTEXT`), a benchmark on the owner's
 account and `consolidate.sh` say `harness_installation` and have the
-environment back (ADR new-renewal-identity). Each says, before it touches
+environment back (ADR 0150). Each says, before it touches
 anything, which harnesses its side is built for, naming on the others
 each of its parts with the slice that builds it; the runner asks each
 that first, so a side not built costs nothing and is `not yet` with its
