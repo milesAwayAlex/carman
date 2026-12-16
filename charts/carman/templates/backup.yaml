@@ -32,7 +32,7 @@ spec:
       # One try a night: a failure tells the owner, once.
       backoffLimit: 0
       activeDeadlineSeconds: {{ .Values.backup.deadlineSeconds }}
-      ttlSecondsAfterFinished: {{ .Values.agent.keepFinishedSeconds }}
+      ttlSecondsAfterFinished: {{ int64 .Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           labels:

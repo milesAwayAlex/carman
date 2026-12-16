@@ -26,14 +26,17 @@ spec:
   startingDeadlineSeconds: {{ .catchUpSeconds }}
   concurrencyPolicy: Forbid
   # Each run's last line says what it found; these are what is kept of them
-  # here (a managed cluster's logging keeps them longer).
+  # here, for agent.keepFinishedSeconds (a managed cluster's logging keeps
+  # them longer). A finished run's pod keeps the agent image of its day on
+  # the node, so it is kept no longer than any other run's (ADR
+  # 0158).
   successfulJobsHistoryLimit: 30
   failedJobsHistoryLimit: 5
   jobTemplate:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ .deadlineSeconds }}
-      ttlSecondsAfterFinished: 1209600
+      ttlSecondsAfterFinished: {{ int64 $.Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           labels:

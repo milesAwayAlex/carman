@@ -117,6 +117,14 @@ type Starter struct {
 	// profile on the Job of a wake. An error means the attempt did not
 	// start.
 	Amend func(ctx context.Context, a dispatch.Attempt, job map[string]any) error
+	// KeepFinished, when more than 0, is how long in seconds the
+	// installation keeps a finished run (agent.keepFinishedSeconds): every
+	// Job the dispatcher makes is removed by the cluster that long after
+	// it ends, or sooner where its template says so. A Job of the
+	// dispatcher's has no owner, so no CronJob's history limit prunes it;
+	// its pod keeps its image on the node for as long as it is kept (ADR
+	// 0158).
+	KeepFinished int64
 }
 
 var _ dispatch.Starter = (*Starter)(nil)
@@ -388,7 +396,32 @@ func (s *Starter) job(ctx context.Context, a dispatch.Attempt, name string) (map
 			return nil, err
 		}
 	}
+	s.HoldFinished(spec)
 	return job, nil
+}
+
+// HoldFinished gives a Job's spec the installation's time to keep a
+// finished run (KeepFinished) where it has none or a longer one, and
+// leaves a shorter one as it is.
+func (s *Starter) HoldFinished(spec map[string]any) {
+	if s == nil || s.KeepFinished <= 0 || spec == nil {
+		return
+	}
+	switch ttl := spec["ttlSecondsAfterFinished"].(type) {
+	case float64:
+		if ttl >= 0 && ttl <= float64(s.KeepFinished) {
+			return
+		}
+	case int64:
+		if ttl >= 0 && ttl <= s.KeepFinished {
+			return
+		}
+	case int:
+		if ttl >= 0 && int64(ttl) <= s.KeepFinished {
+			return
+		}
+	}
+	spec["ttlSecondsAfterFinished"] = s.KeepFinished
 }
 
 // Template is the job template of the CronJob a class names, as the
