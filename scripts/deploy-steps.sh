@@ -12,6 +12,10 @@
 #                              a failure there (set -e) is reported at exit as
 #                              "deploy: step NAME failed (exit N)"
 #
+# A step that passes names nothing after it: a failure outside any step says
+# nothing of one. The command of a step runs where errexit is off (it is
+# called in a || list), so a function given to a step ends at its first
+# failing command by `|| return`, not by set -e.
 # A step's stderr is kept and shown when it ends (stdout goes through as it
 # is). deploy_steps_report is the script's EXIT trap.
 deploy_step=""
@@ -38,6 +42,8 @@ try_step() {
             echo "deploy: its output reads as a network failure (a DNS or connection error): check this machine's network and DNS, then deploy again" >&2
         fi
         deploy_step_reported=1
+    else
+        deploy_step=""
     fi
     rm -f "$errf"
     return "$rc"

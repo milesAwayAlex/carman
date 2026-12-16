@@ -3126,12 +3126,19 @@ steps="$(mktemp -d)"
     ( run_step "other step" sh -c 'echo "permission denied" >&2; exit 4' ) 2>"$steps/plain" && rc=0 || rc=$?
     [ "$rc" = 4 ] && grep -qF 'step other step failed (exit 4)' "$steps/plain" && ! grep -qi 'network' "$steps/plain" ||
         { echo "a step that failed for another reason says it was the network, or not its exit code: rc=$rc: $(cat "$steps/plain")" >&2; exit 1; }
-    ( step "plain step"; false ) 2>"$steps/set" && rc=0 || rc=$?
     ( set -e; trap deploy_steps_report EXIT; step "plain step"; sh -c 'exit 3' ) 2>"$steps/set" && rc=0 || rc=$?
     [ "$rc" = 3 ] && grep -qF 'stopped in step plain step (exit 3)' "$steps/set" ||
         { echo "a plain command's failure does not name the step it was in: rc=$rc: $(cat "$steps/set")" >&2; exit 1; }
+    # A step that passed is not the one a later failure is put to.
+    ( set -e; trap deploy_steps_report EXIT; run_step "done step" true; sh -c 'exit 3' ) 2>"$steps/after" && rc=0 || rc=$?
+    [ "$rc" = 3 ] && ! grep -q 'done step' "$steps/after" ||
+        { echo "a failure after a step that passed is put to that step: rc=$rc: $(cat "$steps/after")" >&2; exit 1; }
+    # A secret in a step's command is not shown where the step has a name of its own.
+    ( CARMAN_REGISTRY_AUTH='echo tok-SECRET >&2; exit 2'; registry_auth_command() { bash -c "$CARMAN_REGISTRY_AUTH"; }; run_step "registry auth" registry_auth_command ) 2>"$steps/sec" && rc=0 || rc=$?
+    [ "$rc" = 2 ] && grep -qF 'step registry auth failed (exit 2): registry_auth_command' "$steps/sec" ||
+        { echo "a step does not say its command by the name given: rc=$rc: $(cat "$steps/sec")" >&2; exit 1; }
 ) || { rm -rf "$steps"; exit 1; }
-deploy() { env CARMAN_REGISTRY=registry.invalid CARMAN_REGISTRY_AUTH_WAIT=0 "$@" scripts/deploy.sh none 2>"$steps/err" >/dev/null; }
+deploy() { env CARMAN_REGISTRY=registry.invalid CARMAN_REGISTRY_AUTH_WAIT=0 CARMAN_REGISTRY_AUTH_TRIES=3 "$@" scripts/deploy.sh none 2>"$steps/err" >/dev/null; }
 rc=0; deploy CARMAN_REGISTRY_AUTH='echo "dial tcp: lookup auth.invalid: no such host" >&2; exit 7' || rc=$?
 [ "$rc" = 7 ] && grep -qF 'step registry auth failed (exit 7)' "$steps/err" && grep -qi 'network failure' "$steps/err" &&
     [ "$(grep -c 'step registry auth failed' "$steps/err")" = 3 ] && grep -qF 'gave up after 3 tries' "$steps/err" ||
@@ -3139,9 +3146,9 @@ rc=0; deploy CARMAN_REGISTRY_AUTH='echo "dial tcp: lookup auth.invalid: no such 
 rc=0; deploy CARMAN_REGISTRY_AUTH_TRIES=2 CARMAN_REGISTRY_AUTH="echo bad >&2; exit 5" || rc=$?
 [ "$rc" = 5 ] && [ "$(grep -c 'step registry auth failed' "$steps/err")" = 2 ] && ! grep -qi 'network failure' "$steps/err" ||
     { echo "the registry-auth step's tries are not bounded by CARMAN_REGISTRY_AUTH_TRIES, or a refusal is called the network: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
-# One that passes on the second try goes on (to the next step, which fails here: the images are not built).
-rc=0; deploy CARMAN_REGISTRY_AUTH="[ -e $steps/once ] || { touch $steps/once; echo 'connection refused' >&2; exit 1; }" CARMAN_IMAGE=x CARMAN_AGENT_IMAGE=x DISPATCHER_IMAGE=x PATH="$steps/none:$PATH" || rc=$?
-grep -q 'try 1 of 3 failed' "$steps/err" && ! grep -q 'gave up' "$steps/err" && ! grep -q 'try 2 of 3 failed' "$steps/err" ||
+# One that passes on the second try goes on, to the push (the registry is not there), which is named.
+rc=0; deploy CARMAN_REGISTRY_AUTH="[ -e $steps/once ] || { touch $steps/once; echo 'connection refused' >&2; exit 1; }" CARMAN_IMAGE=x CARMAN_AGENT_IMAGE=x DISPATCHER_IMAGE=x || rc=$?
+[ "$rc" != 0 ] && grep -q 'try 1 of 3 failed' "$steps/err" && ! grep -q 'gave up' "$steps/err" && ! grep -q 'try 2 of 3 failed' "$steps/err" && grep -q 'step push failed' "$steps/err" ||
     { echo "the registry-auth step is not tried again after a failure, or is after a pass: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
 rm -rf "$steps"
 # A deploy publishes the definition's routines and commands (ADR

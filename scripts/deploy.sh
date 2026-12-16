@@ -103,7 +103,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-die() { echo "deploy: $*" >&2; exit 1; }
+die() { echo "deploy: $*" >&2; deploy_step_reported=1; exit 1; }
 . scripts/egress-certs.sh
 . scripts/deploy-steps.sh
 trap deploy_steps_report EXIT
@@ -185,12 +185,14 @@ publish() {
 # machine in to the registry (for one that needs a token: the cloud's login
 # command, say). It is tried CARMAN_REGISTRY_AUTH_TRIES times (3), CARMAN_REGISTRY_AUTH_WAIT
 # seconds apart (10): a passing outage of the network ends in that time.
+# (Named, so that a failure shows its name and not the command's text, which may hold a token.)
+registry_auth_command() { bash -c "$CARMAN_REGISTRY_AUTH"; }
 registry_auth() {
     [ -n "$registry" ] && [ -n "${CARMAN_REGISTRY_AUTH:-}" ] || return 0
     local tries="${CARMAN_REGISTRY_AUTH_TRIES:-3}" wait="${CARMAN_REGISTRY_AUTH_WAIT:-10}" n=1 rc=0
     while :; do
         rc=0
-        try_step "registry auth" bash -c "$CARMAN_REGISTRY_AUTH" >/dev/null || rc=$?
+        try_step "registry auth" registry_auth_command >/dev/null || rc=$?
         [ "$rc" != 0 ] || return 0
         [ "$n" -lt "$tries" ] || { echo "deploy: step registry auth gave up after $n tries" >&2; exit "$rc"; }
         echo "deploy: step registry auth: try $n of $tries failed; again in ${wait}s" >&2
@@ -203,7 +205,7 @@ registry_auth() {
 # the cluster's runtime builds for, which is how the Dockerfiles take it.
 linux_cmem() {
     local arch build=(go build)
-    arch="$(docker info --format '{{.Architecture}}')"
+    arch="$(docker info --format '{{.Architecture}}')" || return
     case "$arch" in aarch64 | arm64) arch=arm64 ;; x86_64 | amd64) arch=amd64 ;; *) die "unknown architecture $arch" ;; esac
     command -v go >/dev/null || build=(nix develop -c go build)
     rm -f "$1"/cmem-*
@@ -1118,7 +1120,6 @@ EOF
     esac
     # What the egress proxy is to hold a credential for, from the values.
     # Images with a registry: a warm image (agent.warm) refuses one without.
-    step render
     egress="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" --set memory.image=registry.invalid/m:0 --set agent.image=registry.invalid/a:0 --set dispatcher.image=registry.invalid/d:0 --show-only templates/egress.yaml)" ||
         die "the egress proxy's settings do not render; see above"
     egress_hosts="$(printf '%s\n' "$egress" | sed -n 's/^  hosts: "\(.*\)"$/\1/p')"
@@ -1180,8 +1181,8 @@ EOF
         if [ "$("${kube[@]}" get cronjob agent-warm -o 'jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="WARM_BASE")].value}' 2>/dev/null || true)" != "$warm_base" ]; then
             docker image inspect "$CARMAN_AGENT_IMAGE" >/dev/null 2>&1 || docker pull -q "$CARMAN_AGENT_IMAGE" >/dev/null ||
                 die "could not get $CARMAN_AGENT_IMAGE to point $warm_ref at it"
-            docker tag "$CARMAN_AGENT_IMAGE" "$warm_ref" && docker push -q "$warm_ref" >/dev/null 2>&1 ||
-                die "could not point $warm_ref at $CARMAN_AGENT_IMAGE"
+            docker tag "$CARMAN_AGENT_IMAGE" "$warm_ref" || die "could not point $warm_ref at $CARMAN_AGENT_IMAGE"
+            run_step push docker push -q "$warm_ref" >/dev/null
             echo "pointed $warm_ref at $CARMAN_AGENT_IMAGE until the warm image is made"
         fi
     fi
@@ -1219,7 +1220,6 @@ EOF
         fi
         run_step "wait for rollout" "${kube[@]}" rollout status deployment/egress --timeout=120s
     fi
-    step ""
     sleep 3 # a port forward to this machine, if there is one, takes a moment
     if answers; then
         echo "the service answers at $url"
@@ -1231,7 +1231,6 @@ EOF
     # back from a change that broke something is to deploy the one before
     # (deploy/RECOVERY.md). A commit is named only when nothing was changed
     # beside it; the installation's own definition has its commit too.
-    step record
     now="$(git rev-parse HEAD 2>/dev/null || echo unknown)$([ -z "$(git status --porcelain 2>/dev/null)" ] || echo " with changes not committed")"
     theirs=""
     [ ! -e "${CARMAN_INSTALLATION:-.local}/.git" ] || theirs="$(git -C "${CARMAN_INSTALLATION:-.local}" rev-parse HEAD 2>/dev/null)$([ -z "$(git -C "${CARMAN_INSTALLATION:-.local}" status --porcelain 2>/dev/null)" ] || echo " with changes not committed")"
