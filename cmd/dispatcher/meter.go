@@ -179,27 +179,15 @@ func meterCmd(ctx context.Context) error {
 			log.Error("no account's credential can be read; the one credential is used and nothing is switched", "error", err)
 			accounts = nil
 		} else {
-			// The account held last and each one's standing, by the log;
-			// without the log, the account a person put there.
 			if du != "" && tf != "" {
 				// Before anything is decided: a switch made at the start
 				// is recorded as any other.
 				accounts.Switched = func(sw meter.Switch) { go sendSwitch(ctx, dispatcher, sw, log) }
-				err := seedAccounts(ctx, accounts, dispatcher, binding, nil, nil, armProof)
-				// Told which account to hold, it does not begin on another:
-				// the network knows a new pod a moment after it starts, so
-				// the log is asked for a little while before any call is
-				// passed on the account the secret names.
-				for try := 0; err != nil && accounts.Manual && try < 15 && ctx.Err() == nil; try++ {
-					time.Sleep(2 * time.Second)
-					err = seedAccounts(ctx, accounts, dispatcher, binding, nil, nil, armProof)
-				}
-				if err != nil {
-					log.Warn("the accounts' standings could not be read from the dispatcher's log; nothing is switched on what is not known", "error", err)
-				}
-			}
-			if v, err := cred.Get(); err == nil {
-				accounts.StartWith(v)
+				beginAccounts(ctx, accounts, cred.Get, func() error {
+					return seedAccounts(ctx, accounts, dispatcher, binding, nil, nil, armProof)
+				}, 2*time.Second, log)
+			} else {
+				beginAccounts(ctx, accounts, cred.Get, nil, 0, log)
 			}
 		}
 	}
@@ -631,8 +619,9 @@ func takeUp(b *meter.Bindings, kept api.KeptBindings, accounts *meter.Accounts) 
 
 // takeUpFrom asks the dispatcher for what the meter before this kept and
 // takes it up. The log's word on which account is held is heard first: a
-// meter that has not heard it holds the first account by name, and the
-// sessions at work would be bound to that one, which they are not on.
+// meter that has not heard it holds the account the secret's token names
+// (or the first by name), and the sessions at work would be bound to that
+// one, which they need not be on.
 func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.Client, error), accounts *meter.Accounts, heard func(context.Context) error) error {
 	if heard != nil {
 		if err := heard(ctx); err != nil {
@@ -660,6 +649,35 @@ func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.
 	}
 	takeUp(b, kept, accounts)
 	return nil
+}
+
+// beginAccounts gives the meter the account it begins on (ADR 0078): the
+// account held last and each one's standing, by the log (seed); without
+// the log, the account a person put there, whose credential is the
+// secret's token. That one is taken first, before anything asks which
+// account is held: asking chooses the first by name when none is, and
+// the log was asked which it holds before the token was looked at, so a
+// meter whose log held nothing began on the first by name and not on the
+// account it was given (check-switch's step 0).
+func beginAccounts(ctx context.Context, accounts *meter.Accounts, token func() (string, error), seed func() error, retry time.Duration, log *slog.Logger) {
+	if v, err := token(); err == nil {
+		accounts.StartWith(v)
+	}
+	if seed == nil {
+		return
+	}
+	err := seed()
+	// Told which account to hold, it does not begin on another: the
+	// network knows a new pod a moment after it starts, so the log is
+	// asked for a little while before any call is passed on the account
+	// the secret names.
+	for try := 0; err != nil && accounts.Manual && try < 15 && ctx.Err() == nil; try++ {
+		time.Sleep(retry)
+		err = seed()
+	}
+	if err != nil {
+		log.Warn("the accounts' standings could not be read from the dispatcher's log; nothing is switched on what is not known", "error", err)
+	}
 }
 
 // seedAccounts gives the meter what the dispatcher's log holds of the

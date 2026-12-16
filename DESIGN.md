@@ -2982,7 +2982,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   Where switched on, the meter holds every account's credential and
   changes the account itself by two rules (the week that ends soonest
   with room; another at the ceiling of a five-hour window, until its
-  reset), reading the account it does not hold once an hour (ADR
+  reset), reading the account it does not hold once an hour; it begins
+  on the account the dispatcher's log names as held, else on the one
+  whose credential is the secret's `token` (ADR
   0078, proposed). Sessions may be bound to accounts (ADR
   0088, proposed): one account for a session
   while its prompt cache lives, acted on only by the agent whose session
