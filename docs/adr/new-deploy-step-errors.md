@@ -19,8 +19,9 @@ pass.
 1. A step has a name a person reads: `registry auth`, `image build`,
    `push`, `render`, `apply`, `wait for rollout`, `record`. A failing step
    ends the script with the command's own exit code and says, last:
-   `deploy: step NAME failed (exit N): COMMAND`. A failure in a plain
-   command of a named stretch says `deploy: stopped in step NAME (exit N)`.
+   `deploy: step NAME failed (exit N): COMMAND`. A step that passes
+   names nothing after it. A step's command shows as written, except the
+   sign-in, which shows by a function's name: its text may hold a token.
    (`scripts/deploy-steps.sh`, sourced by the script.) A step's stderr is
    shown when the step ends, not as it goes; its stdout is not held.
 2. When a failed step's output reads as the network's (a name that did not
@@ -36,6 +37,7 @@ pass.
    outage of half a minute is crossed and a real refusal costs twenty
    seconds. Build, push, apply and rollout are not retried: they change
    things, or take long, and the person is told what failed.
+   A token that runs out during a long build is not signed in again.
 4. `record` only warns, as before, and now says it is that step.
 
 ## Decided where no document said
