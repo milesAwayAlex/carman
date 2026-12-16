@@ -1403,7 +1403,31 @@ flag. What it names:
   (`1-2` is a file, and `-1` closes one and gives the command the word
   `1`); a word with `=~` or `:~`, which bash may take for the home, is
   worked out, a line carried on inside it too (its second and third
-  reviews). Codex finds `sh` by the session's PATH: where that is bash
+  reviews). Its second hard review found lines the shells read
+  otherwise than the hold did; for each the hold takes the safer rule,
+  refusing what it cannot read exactly as bash, bash as sh and dash all
+  read it, rather than modelling each shell: a line carried on right
+  next to an operator with no blank on its other side (the shells take
+  it out before they read the operator: `<<\` and `-E` on the next line
+  is `<<-E`, `(\` and `(` is bash's `((`, and a number then `\` and `>`
+  makes the number a descriptor); a number of more than one digit right
+  before a redirection (a descriptor to bash where an int holds it, a
+  word to dash); a quoted word after `>&` or `<&` (to bash a quoted `-`
+  names a file and a quoted number is a descriptor; dash refuses both).
+  These three are the reader's, so a deny rule's hold refuses them too.
+  The restricted hold alone refuses `time` wherever it stands (a
+  program to dash, to bash after a pipe, and one that runs others), an
+  unquoted `$PWD` (split at blanks and matched as a pattern; `"$PWD"`
+  is not), an unquoted `$HOME` where the home's name holds a blank or a
+  pattern's character, and a `printf` format with a conversion other
+  than those that print (`%s %b %c %d %i %o %u %x %X %e %E %f %F %g %G
+  %a %A %q`, with their flags): bash's `%n` stores a count in the
+  variable its argument names (`PATH`, `HOME`, `CDPATH`, or one the
+  memory's commands read, as `CMEM_ROUTINE_RESULT`), and an escape that
+  makes a `%` (`\045`) makes no conversion. A login shell (`bash -lc`,
+  Codex's own call) reads the home's profiles: a directory for writing
+  that held the home would let the patch tool write one, and the chart
+  gives an entry none today. Codex finds `sh` by the session's PATH: where that is bash
   under the name sh (bash in its POSIX mode, as a home's nix profile
   gives it), it reads a line as bash does but for fewer expansions and
   aliases, which only the image's and the home's profiles could define,
@@ -2186,7 +2210,7 @@ installation with none could send its jobs to Codex.
 | C1 | `across-harnesses` | Decision 12 by hand: `handover --tier`, `task move`, the hand-over the platform makes, the digest | `check-session-life.sh`, its new part, both ways, the first provider's stand-in refusing. Hard-tier review. It completes the fallback for a task already running | B3a, B3b | 2 to 3 days, 12M |
 | C2 | `standing-codex` | Standing sessions: `agent-open` (its `--model` taking a tier), `agent-session`, the watcher's knowledge of the process and the prompt, the typed wake, a cut turn at a terminal, the reopening at a pod's start, the backup | `check-unheard.sh`, `check-timed.sh`, `check-cut.sh`, `check-session-model.sh`, `check-backup-copy.sh`, Codex columns; the standing parts of `check-skills.sh` and `check-lead-tasks.sh` (5 and 6) | B2 | 3 to 4 days, 18M |
 | C3 | `attended-codex` | `carman go` to a task's session and the owner's conversations on a Codex tier; Codex's own asking at a terminal with no sandbox, tried, with a written answer for decision 9's modes that ask a person | `check-session-attach.sh`, `check-attended.sh`, `check-attended-director.sh`, Codex columns but for auto mode | C2, B3a, B3b | 2 to 3 days, 12M |
-| C4 | `permit-restricted` | The hook for entries held to what they are allowed: `tools:` maps and `tools: memory`, file access where the shell is not free (the known reading programs, the patch tool's paths), `child-harness` from such a pod. **Hard tier** | `scripts/test.sh` with the lines that must be refused under a map (`cat` of a path outside, `ls ../..`, an allowed command followed by a read outside, a search outside); `check-improve.sh` and the restricted parts of `check-skills.sh` and `check-trial-agents.sh`, Codex columns | B5, B4 | 2 to 3 days, 12M |
+| C4 | `permit-restricted` | The hook for entries held to what they are allowed: `tools:` maps and `tools: memory`, file access where the shell is not free (the known reading programs, the patch tool's paths), `child-harness` from such a pod. **Hard tier** | `scripts/test.sh` with the lines that must be refused under a map (`cat` of a path outside, `ls ../..`, an allowed command followed by a read outside, a search outside; those of its reviews, the second hard review's: a here document's operator or `((` parted by a line carried on, a descriptor the shells read otherwise, a quoted word after `>&`, `printf`'s `%n`); `check-improve.sh` and the restricted parts of `check-skills.sh` and `check-trial-agents.sh`, Codex columns | B5, B4 | 2 to 3 days, 12M |
 | C5 | `plugins-codex` | Decision 10 | `check-attended.sh`, its plugin part, Codex column | B1, C3 | 1 to 2 days, 8M |
 | C6 | `plan-codex` | Decision 3's planning: readings from the plan's usage path, `plan`, `limits`, the admission rule and the queue's hold per provider | `check-reading.sh` (its first step) and `check-queue.sh` (an item held, each way), Codex columns; `scripts/test.sh` for the arithmetic | A5 | 3 days, 15M |
 | C7 | `restricted-routines-codex` | The dreamer and other restricted routines on a Codex rung; `scripts/consolidate.sh` with a harness | `check-session-schedule.sh` (the dreamer's part), Codex column; `bench-transfer.sh consolidate` on Codex | C4 | 1 to 2 days, 8M |

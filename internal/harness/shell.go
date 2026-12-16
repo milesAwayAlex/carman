@@ -248,7 +248,7 @@ func (p *shellParser) lex() (shellTok, error) {
 		c := p.src[p.pos]
 		// A carriage return is an ordinary character to bash, and so here.
 		if c == ' ' || c == '\t' {
-			afterOp = false
+			afterOp, carried = false, false
 			p.pos++
 			continue
 		}
@@ -833,7 +833,7 @@ func (p *shellParser) heredocBodies() error {
 		if d.quoted {
 			continue
 		}
-		sub := &shellParser{src: []rune(body.String()), depth: p.depth + 1, posix: p.posix}
+		sub := &shellParser{src: []rune(body.String()), depth: p.depth + 1, posix: p.posix, opEnd: -1}
 		if sub.depth > shellMaxDepth {
 			return errors.New("nested too deep to parse")
 		}

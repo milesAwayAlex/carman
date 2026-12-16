@@ -941,7 +941,12 @@ definition and the skills (links followed as the kernel follows them,
 a relative path from every directory the line can be in), the patch
 tool inside directories for writing, the MCP tools it names; a line is
 read as bash and as dash, and anything the shell works out, an
-assignment or a command named by a path refuses it. The hook tells the
+assignment or a command named by a path refuses it, as does what the
+shells read otherwise than one another or than the hold would (a line
+carried on next to an operator, a descriptor of more than one digit, a
+quoted word after `>&`, `time`, an unquoted `$PWD`, a `printf`
+conversion that does not print, such as bash's `%n`, which sets a
+variable: ADR 0148, decision 9). The hook tells the
 session its limits at `SessionStart`. `child-harness` from such a pod
 starts a Codex held alike and gives it no `-c` or other setting. The
 way past the hook a free shell has (the environment of a Codex it
