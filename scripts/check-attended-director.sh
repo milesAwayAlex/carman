@@ -687,7 +687,8 @@ EOF
 )"
 sent="$(as_platform send "session/$conv" "$wake" | awk '{print $1}' | head -1)"
 [ -n "$sent" ] || die "the standing session's message to the conversation was refused"
-await 120 message.delivered "$sent" >/dev/null
+# (a wake pod sets up for two minutes or more on Codex)
+await 300 message.delivered "$sent" >/dev/null
 await 300 lifecycle.session.pod "$conv" >/dev/null
 for _ in $(seq 60); do in_pod 'grep -q SENT "$HOME/work/from-director.txt"' 2>/dev/null && break; sleep 3; done
 said="$(in_pod 'cat "$HOME/work/from-director.txt"; echo "pwd: $(cat "$HOME/work/director-pwd.txt")"')"
@@ -702,7 +703,7 @@ step "a message from platform/told ($sent) woke it headless in /home/agent/work:
 made="$(await 120 lifecycle.task.created "\"parent\":\"$task\"")"
 child="$(awk '{print $4}' <<<"$made")"
 await 300 lifecycle.task.finished "$child" 'CHILD-DONE' >/dev/null
-for _ in $(seq 60); do in_pod 'test -s "$HOME/work/merged.txt"' 2>/dev/null && break; sleep 3; done
+for _ in $(seq 100); do in_pod 'test -s "$HOME/work/merged.txt"' 2>/dev/null && break; sleep 3; done
 in_pod 'test -s "$HOME/work/merged.txt"' || die "the conversation did not merge after its child's end; the log has:
 $(owner log --last 40 | cut -c1-320)"
 csession="$(owner task show "$child" --json | python3 -c 'import json, sys
