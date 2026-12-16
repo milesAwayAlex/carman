@@ -514,8 +514,11 @@ func TestM8_TheStandInSaysTheSkillsCodexListed(t *testing.T) {
 // the shape the plan's backend sends through the meter, as the comparison
 // of check-stand-in.sh saw it (2026-12-16): its events in the backend's
 // order with response.metadata after the text's delta, a message's fields
-// in the backend's order, no sequence number on the delta, and no header of
-// the plan's kind, which the meter takes off.
+// in the backend's order, and no sequence number on the delta. The plan's
+// kind it says in a header, as the backend does, and the comparison does
+// not hold it against the API's, which the meter has taken it off.
+// The expectations are written from that run; only check-stand-in.sh,
+// with a sign-in, sets them beside the backend again.
 func TestM8_TheStandInsCodexTextIsTheBackendsShape(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(tokenFile, []byte("the-trials-own\n"), 0o600)
@@ -527,10 +530,13 @@ func TestM8_TheStandInsCodexTextIsTheBackendsShape(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("a turn: %d %s", resp.StatusCode, raw)
 	}
-	if h := resp.Header.Get("x-codex-plan-type"); h != "" {
-		t.Errorf("the stand-in says the plan's kind, %q, which the meter takes off every answer", h)
+	if resp.Header.Get("x-codex-plan-type") == "" {
+		t.Error("the stand-in does not say the plan's kind, which check-trial-proxy.sh holds the meter takes off")
 	}
 	s := shapeOf(resp, raw)
+	if slices.Contains(s.headers, "x-codex-plan-type") {
+		t.Error("the comparison holds the plan's kind, which the meter takes off the API's answers, against the stand-in's")
+	}
 	want := "response.created response.in_progress response.output_item.added response.content_part.added response.output_text.delta response.metadata response.output_text.done response.content_part.done response.output_item.done response.completed"
 	if got := strings.Join(s.events, " "); got != want {
 		t.Errorf("the events:\n got %s\nwant %s", got, want)
@@ -538,18 +544,20 @@ func TestM8_TheStandInsCodexTextIsTheBackendsShape(t *testing.T) {
 	if slices.Contains(s.fields["response.output_text.delta"], "sequence_number") {
 		t.Error("a text's delta has a sequence number, which the backend's has not")
 	}
-	order := func(event string, fields ...string) {
-		var seen []string
-		for _, f := range s.fields[event] {
-			if slices.Contains(fields, f) {
-				seen = append(seen, f)
-			}
-		}
-		if !slices.Equal(seen, fields) {
-			t.Errorf("%s: the fields in the order %v, the backend's %v", event, seen, fields)
+	// Each event's fields, all of them and in the order the backend's
+	// came (the backend has more, which the stand-in leaves out).
+	exactly := func(event string, fields ...string) {
+		if !slices.Equal(s.fields[event], fields) {
+			t.Errorf("%s: the fields\n got %v\nwant %v", event, s.fields[event], fields)
 		}
 	}
-	order("response.output_item.done", "item.type", "item.id", "item.role", "item.status", "item.content", "item.content[].type", "item.content[].text", "item.content[].annotations")
-	order("response.content_part.added", "part.type", "part.text", "part.annotations")
-	order("response.metadata", "type", "sequence_number", "response_id", "metadata", "metadata.openai_chatgpt_moderation_metadata")
+	item := []string{"item", "item.type", "item.id", "item.role", "item.status", "item.content"}
+	exactly("response.output_item.added", append([]string{"type", "sequence_number", "output_index"}, item...)...)
+	exactly("response.output_item.done", append(append([]string{"type", "sequence_number", "output_index"}, item...), "item.content[].type", "item.content[].text", "item.content[].annotations")...)
+	part := []string{"type", "sequence_number", "item_id", "output_index", "content_index", "part", "part.type", "part.text", "part.annotations"}
+	exactly("response.content_part.added", part...)
+	exactly("response.content_part.done", part...)
+	exactly("response.metadata", "type", "sequence_number", "response_id", "metadata", "metadata.openai_chatgpt_moderation_metadata",
+		"metadata.openai_chatgpt_moderation_metadata.prompt", "metadata.openai_chatgpt_moderation_metadata.generation",
+		"metadata.openai_chatgpt_moderation_metadata.tool_call", "metadata.openai_chatgpt_moderation_metadata.tool_response")
 }

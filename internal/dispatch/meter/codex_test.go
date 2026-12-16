@@ -583,7 +583,7 @@ func TestR10M8CodexStripHeaders(t *testing.T) {
 	}
 	h.Set("X-Codex-Primary-Used-Percent", "1")
 	h.Set("Openai-Model", "gpt-5.5")
-	codexStripHeaders(h)
+	CodexStripHeaders(h)
 	if len(h) != 2 || h.Get("X-Codex-Primary-Used-Percent") == "" || h.Get("Openai-Model") == "" {
 		t.Errorf("%v", h)
 	}

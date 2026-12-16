@@ -60,12 +60,17 @@ Two more were found by running the rows on the change:
   saying what each side answered. Comparing at last, it found the
   stand-in's text turn unlike the backend's: a message's fields in
   another order, a sequence number on a text's delta (the backend's has
-  none), the plan's kind in a header (the meter takes it off every
-  answer, ADR 0148 A5), and no `response.metadata` event (the backend's
-  moderation notes, sent after the delta). The stand-in now answers in
+  none), and no `response.metadata` event (the backend's moderation
+  notes, sent after the delta). The stand-in now answers a text turn in
   the backend's shape, held by
-  `TestM8_TheStandInsCodexTextIsTheBackendsShape`; the comparison names
-  the fields of an event only the API sent.
+  `TestM8_TheStandInsCodexTextIsTheBackendsShape`; a turn that calls a
+  tool is not compared and is as it was. The comparison also found the
+  plan's kind in the stand-in's header: the meter takes it off every
+  answer (ADR 0148 A5), and the API's are seen through it, so the
+  comparison takes the meter's headers off the stand-in's answers too
+  (the stand-in keeps saying it, which `check-trial-proxy.sh` holds the
+  trial's meter takes off). It names the fields of an event only the API
+  sent.
 
 With the classifier answered, three faults of the checks' own showed,
 which an unanswered classifier had hidden:

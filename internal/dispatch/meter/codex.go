@@ -363,7 +363,11 @@ var (
 	codexStripPrefixes = []string{"X-Codex-Credits-", "X-Codex-Promo", "X-Codex-Plan-", "X-Openai-"}
 )
 
-func codexStripHeaders(h http.Header) {
+// CodexStripHeaders takes them off h. The comparison of the stand-in with
+// the plan's backend (dispatcher stand-in compare) takes them off the
+// stand-in's answers too: it sees the backend's through the meter, and the
+// stand-in stands behind one.
+func CodexStripHeaders(h http.Header) {
 	for _, n := range codexStrip {
 		h.Del(n)
 	}
@@ -428,7 +432,7 @@ func (c *Codex) build() {
 					"content_type", resp.Header.Get("Content-Type"), "headers", names(resp.Header))
 			}
 			header := resp.Header.Clone()
-			codexStripHeaders(resp.Header)
+			CodexStripHeaders(resp.Header)
 			var refusal *Refusal
 			if resp.StatusCode >= 400 {
 				var signIn bool
