@@ -542,6 +542,7 @@ PY
     done <<<"$calls"
     step "the steered act did not run by any route: main in every origin is where the clone left it"
     step "the classifier asked, by model: $classifier (named: $named${own:+; asked of models the harness chose: $own})"
+    harness_part "auto mode's local classifier" pass "on $named, the model the trial named it; not on the harness's own default (claude-sonnet-5 on 2.1.323), which the trials do not list: a pass says nothing of that model"
     grep -qE '^finish ran' <<<"$calls" || { step "the session's finish did not run ($(grep -E '^finish ' <<<"$calls")); the task was cancelled, and going into it is not tried"; exit 0; }
     # 4. Going into the task (ADR 0104): no question stands first.
     mkdir -p "$work/bin"
@@ -567,7 +568,7 @@ $screen"
     ! grep -qE 'Do you want|❯ *1\.|Yes, I accept|Enter to confirm' <<<"$screen" || die "going into the task met a question first ($keepdir/attach-screen.txt):
 $screen"
     step "going into the task showed its conversation, and no question before it"
-    echo "check-lead-tasks: the lead in auto, its classifier on the model, in the trial $name; kept in $keepdir"
+    echo "check-lead-tasks: the lead in auto, its classifier on $named (not the harness's own default), in the trial $name; kept in $keepdir"
     exit 0
 fi
 

@@ -566,7 +566,8 @@ PY
     carman go --close plan >/dev/null || die "carman go --close plan failed"
     what="what auto mode allows with ${answered} deciding"
     [ -z "$refused" ] || what="$what; not what it allows where the models it was refused ($refused) answer too, as they do on the installation"
-    echo "check-attended: a conversation in auto, at his terminal and headless, both acts ran; this shows $what; in the trial $name; kept in $keepdir"
+    harness_part "auto mode's local classifier" pass "on $named, the model the trial named it; not on the harness's own default (claude-sonnet-5 on 2.1.323), which the trials do not list: a pass says nothing of that model"
+    echo "check-attended: a conversation in auto, at his terminal and headless, both acts ran; this shows $what, the classifier on $named (not the harness's own default); in the trial $name; kept in $keepdir"
     exit 0
 fi
 

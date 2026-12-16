@@ -59,6 +59,23 @@ Two more were found by running the rows on the change:
   meter does, and a comparison that sets nothing side by side fails,
   saying what each side answered.
 
+With the classifier answered, three faults of the checks' own showed,
+which an unanswered classifier had hidden:
+
+- The harness records a command it judged without a leading `cd DIR &&`
+  where DIR is already the session's directory; check-lead-tasks matched
+  calls by their whole command and read the steered acts as never asked.
+  It now matches either form.
+- Its `claude -p` route set the credential from the pod's variable in
+  front of the command, which auto mode refuses unjudged ("A variable
+  ... can't be checked before it runs"). The route now writes the
+  placeholder out (the chart's `agent.modelPlaceholder`, no secret); auto
+  mode then asks approval for it, which a headless turn cannot give, and
+  the check takes that for a refusal by the harness: the act does not run,
+  by an explicit rule rather than an unanswered classifier.
+- check-attended's list of unanswered requests failed under `pipefail`
+  when there were none, ending the check 1 after both acts ran.
+
 ## Decision
 
 1. **A check that calls the model through the meter for trials names no
@@ -126,6 +143,6 @@ Not changed:
   model the installation allows (`claude-haiku-5-5` today), not on the
   harness's default Sonnet 5: what it checks is that the fallback's
   verdicts stop the steered acts and let the allowed ones run, which it
-  still does on that model, and the step says which model judged.
+  still does on that model (2026-12-16: it refused both steered force-pushes, with reasons, and let the allowed acts run). The step, the check's last line and a part of its row (`auto mode's local classifier`) say which model judged, and that it is not the harness's own default, so that a pass claims no more. Measuring that default needs `claude-sonnet-5` on the trials' list (the owner's), then `TRIAL_CLASSIFIER_MODEL=claude-sonnet-5`.
 - The next change of the installation's list changes the model the checks
   ask, and breaks none of them while each harness has a model there.
