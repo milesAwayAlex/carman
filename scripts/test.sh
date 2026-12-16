@@ -3133,6 +3133,12 @@ steps="$(mktemp -d)"
     ( set -e; trap deploy_steps_report EXIT; run_step "done step" true; sh -c 'exit 3' ) 2>"$steps/after" && rc=0 || rc=$?
     [ "$rc" = 3 ] && ! grep -q 'done step' "$steps/after" ||
         { echo "a failure after a step that passed is put to that step: rc=$rc: $(cat "$steps/after")" >&2; exit 1; }
+    # A failed image build is named and shown again with its output (-q holds it back).
+    docker() { case " $* " in *" -q "*) echo "pull failed" >&2 ;; *) echo "step 1/4: FROM base" ;; esac; return 6; }
+    ( build_image img:1 /nonexistent --build-arg X=1 ) >"$steps/bout" 2>"$steps/berr" && rc=0 || rc=$?
+    [ "$rc" = 6 ] && grep -qF 'step image build failed (exit 6): docker build -q' "$steps/berr" && grep -qF 'step 1/4: FROM base' "$steps/berr" ||
+        { echo "a failed image build does not say its step and show its output: rc=$rc: $(cat "$steps/berr")" >&2; exit 1; }
+    unset -f docker
     # A secret in a step's command is not shown where the step has a name of its own.
     ( CARMAN_REGISTRY_AUTH='echo tok-SECRET >&2; exit 2'; registry_auth_command() { bash -c "$CARMAN_REGISTRY_AUTH"; }; run_step "registry auth" registry_auth_command ) 2>"$steps/sec" && rc=0 || rc=$?
     [ "$rc" = 2 ] && grep -qF 'step registry auth failed (exit 2): registry_auth_command' "$steps/sec" ||

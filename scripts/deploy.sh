@@ -229,7 +229,7 @@ build_dispatcher() {
     run_step "image build" env CGO_ENABLED=0 GOOS=linux GOARCH="$arch" "${build[@]}" -buildvcs=false -trimpath -o "$root/dispatcher-$arch" ./cmd/dispatcher
     cp deploy/dispatcher/Dockerfile "$root/"
     DISPATCHER_IMAGE="${registry}carman-dispatcher:$(cat "$root/dispatcher-$arch" "$root/Dockerfile" | shasum -a 256 | cut -c1-12)"
-    docker image inspect "$DISPATCHER_IMAGE" >/dev/null 2>&1 || run_step "image build" docker build -q --label built-by=deploy -t "$DISPATCHER_IMAGE" "$root" >/dev/null
+    docker image inspect "$DISPATCHER_IMAGE" >/dev/null 2>&1 || build_image "$DISPATCHER_IMAGE" "$root"
     publish "$DISPATCHER_IMAGE"
     echo "built $DISPATCHER_IMAGE" >&2
 }
@@ -775,13 +775,7 @@ build_agent() {
         echo "the base image $CARMAN_AGENT_BASE is gone; making it again" >&2
         $CARMAN_AGENT_BASE_BUILD >/dev/null || die "$CARMAN_AGENT_BASE_BUILD did not make the base image"
     fi
-    # (A build's output is not kept by -q: a failure runs it again to show it.)
-    docker image inspect "$CARMAN_AGENT_IMAGE" >/dev/null 2>&1 || try_step "image build" docker build -q --label built-by=deploy "${base[@]}" -t "$CARMAN_AGENT_IMAGE" "$root" >/dev/null || {
-        rc=$?
-        echo "deploy: the agent image did not build; the build again, with its output:" >&2
-        docker build --label built-by=deploy "${base[@]}" -t "$CARMAN_AGENT_IMAGE" "$root" >&2 || true
-        exit "$rc"
-    }
+    docker image inspect "$CARMAN_AGENT_IMAGE" >/dev/null 2>&1 || build_image "$CARMAN_AGENT_IMAGE" "$root" "${base[@]}"
     publish "$CARMAN_AGENT_IMAGE"
     echo "built $CARMAN_AGENT_IMAGE" >&2
 }
@@ -1094,7 +1088,7 @@ deploy)
         cp deploy/Dockerfile "$root/Dockerfile"
         # A new tag whenever the binary changes, so the cluster rolls it out.
         CARMAN_IMAGE="${registry}carman-cmem:$(cat "$root"/cmem-* "$root/Dockerfile" | shasum -a 256 | cut -c1-12)"
-        run_step "image build" docker build -q --label built-by=deploy -t "$CARMAN_IMAGE" "$root" >/dev/null
+        build_image "$CARMAN_IMAGE" "$root"
         publish "$CARMAN_IMAGE"
         echo "built $CARMAN_IMAGE"
     fi

@@ -55,6 +55,18 @@ run_step() {
     [ "$rc" = 0 ] || exit "$rc"
 }
 
+# build_image TAG CONTEXT [BUILD-ARG...]: docker build, quietly; a failed one
+# is named and then run again with its output, which -q holds back.
+build_image() {
+    local rc=0 tag="$1" dir="$2"
+    shift 2
+    try_step "image build" docker build -q --label built-by=deploy "$@" -t "$tag" "$dir" >/dev/null || rc=$?
+    [ "$rc" = 0 ] && return 0
+    echo "deploy: step image build: the build again, with its output:" >&2
+    docker build --label built-by=deploy "$@" -t "$tag" "$dir" >&2 || true
+    exit "$rc"
+}
+
 # EXIT trap: a failure no run_step reported still names its step, if one was named.
 deploy_steps_report() {
     local rc=$?
