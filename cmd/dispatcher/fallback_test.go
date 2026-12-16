@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +110,40 @@ func TestM8ATiersProviderRefusesOnEveryAccount(t *testing.T) {
 	}
 	if _, ok := refuses(ctx, "nope"); ok {
 		t.Fatal("no tier refused")
+	}
+}
+
+// M8 (slice C8, its trial): an account's readings for the rule are every
+// reading that names it, those taken before the meter moved its hold to it
+// too, and for the account held, those that name none since it was held
+// (where the log's readings name no account).
+func TestM8AnAccountsReadingsOutliveAChangeOfHold(t *testing.T) {
+	rec := func(seq int64, account string) dispatch.Record {
+		data := `{"model":"opus"}`
+		if account != "" {
+			data = `{"model":"opus","account":"` + account + `"}`
+		}
+		return dispatch.Record{Event: dispatch.Event{Type: TypeUsageObserved, Data: []byte(data)}, Seq: seq}
+	}
+	rs := []dispatch.Record{rec(1, "second"), rec(2, "first"), rec(4, "first"), rec(5, ""), rec(6, "second")}
+	changed := []dispatch.Record{{Event: dispatch.Event{Type: TypeModelAccount, Subject: "second"}, Seq: 3}}
+	seqs := func(rs []dispatch.Record) (out []int64) {
+		for _, r := range rs {
+			out = append(out, r.Seq)
+		}
+		return out
+	}
+	if got := seqs(ruleReadings(rs, changed, "second")); !slices.Equal(got, []int64{1, 6}) {
+		t.Errorf("the held account's readings: %v", got)
+	}
+	// A meter's readings that name no account are the held one's since.
+	if got := seqs(ruleReadings([]dispatch.Record{rec(1, ""), rec(4, "")}, changed, "second")); !slices.Equal(got, []int64{4}) {
+		t.Errorf("the held account's readings that name none: %v", got)
+	}
+	if got := seqs(ruleReadings(rs, changed, "first")); !slices.Equal(got, []int64{2, 4}) {
+		t.Errorf("an account not held: %v", got)
+	}
+	if got := seqs(ruleReadings(rs, nil, "second")); !slices.Equal(got, []int64{1, 6}) {
+		t.Errorf("no change of hold: %v", got)
 	}
 }

@@ -1665,7 +1665,8 @@ harnesses in one trial). What it settled on the way, each reversible:
   the one held and those the bindings may place a session of the model on,
   where that is two or more (the meter's switch and bindings send work to
   any of them), else the one held; each refuses by its latest reading of
-  the model (a dated name the same), or a refusal of a window every model
+  the model (a dated name the same; every reading that names the account
+  counts, one taken before the meter moved its hold to it too), or a refusal of a window every model
   shares with no answer of the account after it, until a time to come and
   not answered on extra usage, as the admission rule has it (a model
   answered on extra usage is held by the admission rule and not moved by

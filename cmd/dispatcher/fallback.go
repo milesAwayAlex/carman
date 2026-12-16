@@ -169,3 +169,32 @@ func sessionTier(ctx context.Context, sessions *sessionRunning, task dispatch.Ta
 	}
 	return s.Profile.TierAsked
 }
+
+// ruleReadings are one account's readings for the rule, oldest first:
+// every reading that names it, whenever it was taken (an account's latest
+// reading is its standing, whether or not the meter has held it since),
+// and, for the account held now, those that name none since it was held
+// (a meter's from before readings named their account). With no account
+// named, the readings of the one held, as readingsOn has them.
+// readingsOn itself keeps only those since the hold changed for the held
+// account, so that a refusal read just before the meter moved its hold to
+// an account that refuses was not seen, and the rule took it for one that
+// answers (the trial of slice C8).
+func ruleReadings(rs, changed []dispatch.Record, account string) []dispatch.Record {
+	if account == "" {
+		return sinceAccount(rs, changed)
+	}
+	since := map[int64]bool{}
+	if len(changed) > 0 && changed[len(changed)-1].Subject == account {
+		for _, r := range sinceAccount(rs, changed) {
+			since[r.Seq] = true
+		}
+	}
+	var out []dispatch.Record
+	for _, r := range rs {
+		if accountOf(r) == account || since[r.Seq] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
