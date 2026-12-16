@@ -153,11 +153,14 @@ type shellParser struct {
 	heredocs []shellHeredoc
 	// shapes: see parseShellShapes.
 	shapes []string
+	// opEnd is where the last operator read ends (an opening $(, <( or >(
+	// too): a line carried on right there is joined to it by the shells.
+	opEnd int
 }
 
 // parse reads a whole script, its commands added to the parser's.
 func (p *shellParser) parse(src string, depth int) error {
-	sub := &shellParser{src: []rune(src), depth: depth, posix: p.posix}
+	sub := &shellParser{src: []rune(src), depth: depth, posix: p.posix, opEnd: -1}
 	if depth > shellMaxDepth {
 		return errors.New("nested too deep to parse")
 	}
@@ -224,20 +227,40 @@ func isRedirOp(op string) bool {
 	return false
 }
 
+// errCarriedOnOperator: bash and dash take a line carried on out before
+// they read an operator, so one written next to an operator may lengthen it
+// (<<\ and -E on the next line is <<-E, (\ and ( is ((), and one between a
+// number and a redirection makes the number its descriptor. The hold does
+// not model that: a line carried on with an operator on one side and no
+// blank on the other is refused (ADR 0148, decision 9, C4's second hard
+// review).
+var errCarriedOnOperator = errors.New("a line carried on (a backslash at a line's end) right next to an operator, with no blank on its other side, is not parsed: put a blank before the backslash")
+
+// isOperatorChar: a character that begins or lengthens an operator.
+func isOperatorChar(c rune) bool { return strings.ContainsRune("|&;()<>", c) }
+
 // lex reads the next token.
 func (p *shellParser) lex() (shellTok, error) {
+	// afterOp: right after an operator, with nothing between; carried: a
+	// line carried on there.
+	afterOp, carried := p.pos == p.opEnd, false
 	for !p.eof() {
 		c := p.src[p.pos]
 		// A carriage return is an ordinary character to bash, and so here.
 		if c == ' ' || c == '\t' {
+			afterOp = false
 			p.pos++
 			continue
 		}
 		if c == '\\' && p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n' {
+			carried = carried || afterOp
 			p.pos += 2
 			continue
 		}
 		break
+	}
+	if carried && !p.eof() && p.src[p.pos] != '\n' {
+		return shellTok{}, errCarriedOnOperator
 	}
 	if p.eof() {
 		return shellTok{kind: tokEOF}, nil
@@ -266,6 +289,7 @@ func (p *shellParser) lex() (shellTok, error) {
 			}
 			if p.at(op) {
 				p.pos += len(op)
+				p.opEnd = p.pos
 				return shellTok{kind: tokOp, op: op}, nil
 			}
 		}
@@ -304,6 +328,7 @@ func (p *shellParser) word() (shellTok, error) {
 		if (c == '<' || c == '>') && p.pos+1 < len(p.src) && p.src[p.pos+1] == '(' {
 			// <(list) and >(list)
 			p.pos += 2
+			p.opEnd = p.pos
 			if err := p.nested(ctxParen); err != nil {
 				return t, err
 			}
@@ -316,8 +341,16 @@ func (p *shellParser) word() (shellTok, error) {
 		switch c {
 		case '\\':
 			if p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n' {
-				// A line carried on: bash takes it out before it reads the word.
+				// A line carried on: bash takes it out before it reads the
+				// word, and before an operator, which it may then join.
 				p.pos += 2
+				n := p.pos
+				for n+1 < len(p.src) && p.src[n] == '\\' && p.src[n+1] == '\n' {
+					n += 2
+				}
+				if n < len(p.src) && isOperatorChar(p.src[n]) {
+					return t, errCarriedOnOperator
+				}
 				continue
 			}
 			t.plain = false
@@ -409,7 +442,8 @@ func (p *shellParser) word() (shellTok, error) {
 	t.word.raw = string(p.src[start:p.pos])
 	// NAME=... and NAME+=... (the name unquoted) is an assignment where
 	// one may stand; NAME=( ... ) is an array's, read to its closing bracket.
-	raw := p.src[start:p.pos]
+	// Read with its lines carried on taken out, as the shells read it.
+	raw := []rune(strings.ReplaceAll(t.word.raw, "\\\n", ""))
 	if len(raw) > 0 && isNameStart(raw[0]) {
 		i := 1
 		for i < len(raw) && isNameChar(raw[i]) {
@@ -465,6 +499,12 @@ func (p *shellParser) word() (shellTok, error) {
 			digits = digits && r >= '0' && r <= '9'
 		}
 		if digits {
+			// dash takes one digit for a descriptor, bash a number an int
+			// holds (and a word past it): more than one digit is refused
+			// rather than read either way.
+			if len(raw) > 1 {
+				return t, errors.New("a number of more than one digit right before a redirection is not parsed: the shells differ on whether it is a descriptor")
+			}
 			return p.lex()
 		}
 		if raw[0] == '{' && raw[len(raw)-1] == '}' {
@@ -578,6 +618,7 @@ func (p *shellParser) dollar(b *strings.Builder, quoted bool) (bool, error) {
 		return true, p.arith()
 	case c == '(':
 		p.pos++
+		p.opEnd = p.pos
 		return true, p.nested(ctxParen)
 	case c == '{':
 		p.pos++
@@ -892,6 +933,12 @@ func (p *shellParser) command() error {
 			// What follows is a command, or the end of one: held as it comes.
 			return nil
 		case "time":
+			// A program to dash, and to bash after a pipe or as sh before
+			// -p: a restricted entry's hold refuses it.
+			p.shapes = append(p.shapes, "time")
+			if p.posix {
+				break
+			}
 			n, err := p.peek()
 			if err != nil {
 				return err
@@ -1352,6 +1399,11 @@ func (p *shellParser) simple(t shellTok) error {
 				// A descriptor's copy (2>&1, <&-) is no file; >&FILE is.
 				// >&-word closes the descriptor, and word is the command's.
 				w := target.word
+				if !target.plain && !w.Dynamic {
+					// bash takes a quoted - for a file's name, a quoted
+					// number for a descriptor; dash refuses both.
+					return fmt.Errorf("a quoted word after %s is not parsed: the shells differ on it", t.op)
+				}
 				// A descriptor (3, 3- to move it) or - to close: 1-2 is a
 				// file, and -1 closes, the 1 a word of the command's.
 				number := !w.Dynamic && shellFd.MatchString(w.Text)

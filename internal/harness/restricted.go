@@ -705,6 +705,18 @@ func heldText(w ShellWord, home string) (string, bool) {
 	if raw := strings.ReplaceAll(w.raw, "\\\n", ""); strings.Contains(raw, "=~") || strings.Contains(raw, ":~") {
 		return "", false
 	}
+	// An unquoted $PWD or $HOME is split at blanks and its patterns
+	// matched: $PWD is refused unquoted (the directory a cd goes to may
+	// have any name), $HOME where the home's name holds a blank or a
+	// pattern's character (C4's second hard review).
+	if m := homeVar.FindStringSubmatch(w.raw); m != nil && m[1] == "" {
+		switch {
+		case m[2] == "PWD" || m[3] == "PWD":
+			return "", false
+		case (m[2] == "HOME" || m[3] == "HOME") && strings.ContainsAny(home, " \t\n*?[\\"):
+			return "", false
+		}
+	}
 	pw := plainPath(w)
 	if pw.Dynamic {
 		return "", false
@@ -767,6 +779,15 @@ func (h *restrictedHold) command(c ShellCommand, dirs []string, home string) str
 					return "printf -v, which sets a variable"
 				}
 			}
+			format := args[1:]
+			if len(format) > 0 && format[0] == "--" {
+				format = format[1:]
+			}
+			if len(format) > 0 {
+				if why := heldPrintfFormat(format[0]); why != "" {
+					return why
+				}
+			}
 		}
 		return ""
 	}
@@ -785,6 +806,34 @@ func (h *restrictedHold) command(c ShellCommand, dirs []string, home string) str
 	for _, f := range paths {
 		if why := h.inside(f, dirs, home, h.read); why != "" {
 			return fmt.Sprintf("%s: %s", name, why)
+		}
+	}
+	return ""
+}
+
+// printfConversions are the conversions a restricted entry's printf may
+// use: each prints, and none sets anything (bash's %n stores a count in the
+// variable its argument names, PATH or HOME as well).
+const printfConversions = "sbcdiouxXeEfFgGaAq"
+
+// heldPrintfFormat says why printf's format is refused, or "": a
+// conversion other than those above (%n, bash's %(...)T, %Q, and any it
+// does not know) is, with the flags, width, precision and length bash
+// takes before one. An escape that makes a % (\045) makes no conversion.
+func heldPrintfFormat(format string) string {
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			continue
+		}
+		i++
+		if i < len(format) && format[i] == '%' {
+			continue
+		}
+		for i < len(format) && strings.IndexByte("-+ #0'*.0123456789hjlLtzZ", format[i]) >= 0 {
+			i++
+		}
+		if i >= len(format) || strings.IndexByte(printfConversions, format[i]) < 0 {
+			return fmt.Sprintf("printf's format %q holds a conversion other than %%%s (bash's %%n sets a variable)", format, strings.Join(strings.Split(printfConversions, ""), " %"))
 		}
 	}
 	return ""
