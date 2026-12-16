@@ -3166,6 +3166,10 @@ stand-in: tell results' >"$tools/events.jsonl" 2>"$tools/stderr.txt" </dev/null)
 print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/recorded.jsonl"
     "$child/dispatcher" harness codex-tools "$tools/recorded.jsonl" >/dev/null 2>"$tools/unnamed" ||
         { echo "the seam's table of Codex's tools and the record of the pinned release's ($record): $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1; }
+    # What root's requirements here switch off is read where the turn
+    # could not be had too: a file that does not read fails either way.
+    # The record holds every tool the table's column off names
+    # (internal/harness, TestCodexRecordHoldsWhatIsSwitchedOff).
     off=""
     if [ -e /etc/codex/requirements.toml ]; then
         off="$("$child/dispatcher" harness codex-off /etc/codex/requirements.toml 2>&1)" ||
@@ -3185,7 +3189,6 @@ print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "bod
     for need in exec_command apply_patch; do
         grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
     done
-    grep -qw write_stdin <<<"$recorded" || { echo "$record has no write_stdin, the tool the requirements of an entry under a deny rule switch off: $recorded" >&2; rm -rf "$child"; exit 1; }
     # And a tool it does not name is said: the table is what is held to.
     sed 's/exec_command/made_up_tool/g' "$tools/requests.jsonl" > "$tools/more.jsonl"
     if "$child/dispatcher" harness codex-tools "$tools/more.jsonl" >/dev/null 2>"$tools/unnamed" || ! grep -q 'made_up_tool' "$tools/unnamed"; then

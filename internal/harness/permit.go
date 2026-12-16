@@ -226,7 +226,8 @@ type CodexTool struct {
 	// given), mcp-resource, agent, fetch, plain (no rule is about it); or
 	// none, where it does not run PreToolUse: Why says why that is no
 	// way round the hook, and Off the requirement that switches it off
-	// where it would be.
+	// where it would be, as KEY = VALUE (a dotted key for one in a
+	// table), which CodexSwitchedOff finds in a requirements file.
 	Kind string `json:"kind"`
 	Off  string `json:"off,omitempty"`
 	Why  string `json:"why,omitempty"`
@@ -1991,15 +1992,21 @@ func CodexOffered(request []byte) ([]string, error) {
 // by it (decision 9, condition 2): an entry under a deny rule is given
 // requirements that take some away, which a home or a command line that
 // asks the same does not (seen), so a check that asks the release for its
-// tools takes off what the requirements it runs under switch off. Read are
-// the lines KEY = VALUE, under the table [NAME] they follow, with
-// whitespace and a comment taken out of the value.
+// tools takes off what the requirements it runs under switch off. It
+// reads each line KEY = VALUE as a key of the table [NAME] above it, the
+// value with its whitespace and its comment taken out; a key under an
+// array of tables ([[NAME]]) is none of them.
 func CodexSwitchedOff(requirements []byte) []string {
 	set := map[string]bool{}
 	table := ""
 	for _, line := range strings.Split(string(requirements), "\n") {
 		line = strings.TrimSpace(tomlValue(line))
-		if strings.HasPrefix(line, "[") && !strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]") {
+		if strings.HasPrefix(line, "[[") {
+			// An array of tables: no key under it is one of the table's.
+			table = "[["
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			table = strings.TrimSpace(line[1 : len(line)-1])
 			continue
 		}

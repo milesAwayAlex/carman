@@ -591,6 +591,7 @@ prefix_rules = [
 		{"held", strings.Replace(held, "allowed_web_search_modes", "# allowed_web_search_modes", 1), "write_stdin"},
 		{"dotted", "features.unified_exec=false\n", "write_stdin"},
 		{"another table", "[other]\nunified_exec = false\n", ""},
+		{"an array of tables", "[features]\n[[other]]\nunified_exec = false\n", ""},
 		{"another value", "[features]\nunified_exec = true\n", ""},
 		{"the refusal", "allow_local = false\n", ""},
 		{"a quoted #", "[features]\nx = \"a \\\" # b\" # c\nunified_exec = false # off\n", "write_stdin"},
@@ -604,6 +605,29 @@ prefix_rules = [
 			if _, _, ok := tomlKeyValue(tool.Off); !ok {
 				t.Errorf("%s: its off (%q) is not KEY = VALUE", tool.Name, tool.Off)
 			}
+		}
+	}
+}
+
+// The record of the tools the pinned release offers (testdata), written
+// where no requirement switches one off, holds every tool the table says
+// a requirement switches off: a record written anew where one was would
+// lose it unseen, as the check of the release holds the turn to the
+// record less those tools.
+func TestCodexRecordHoldsWhatIsSwitchedOff(t *testing.T) {
+	raw, err := os.ReadFile("testdata/codex-release-tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := map[string]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "tag ") {
+			recorded[strings.TrimSpace(line)] = true
+		}
+	}
+	for _, tool := range CodexTools() {
+		if tool.Off != "" && !recorded[tool.Name] {
+			t.Errorf("the record has no %s, which a requirement switches off (%s): write it anew where none is", tool.Name, tool.Off)
 		}
 	}
 }

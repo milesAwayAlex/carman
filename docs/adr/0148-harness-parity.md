@@ -1047,10 +1047,10 @@ exec` in bypass against the stand-in):
    line that asks for them back does not get them (seen). The table is
    `permit.codexTools` in the seam's file, whose column `off` names the
    requirement that switches a tool off; `scripts/test.sh` asks the
-   release for its tools and fails on one the table does not name. It
-   holds the table to the record of what the pinned release offers where
-   root's requirements switch nothing off,
-   `internal/harness/testdata/codex-release-tools`, and holds the record
+   release for its tools and fails on one the table does not name. The
+   record `internal/harness/testdata/codex-release-tools` is what the
+   pinned release offers where root's requirements switch nothing off;
+   in every pod the table is held to the whole record, and the record
    to the release wherever it can ask, less the tools the requirements
    it runs under switch off by that column (`dispatcher harness
    codex-off`): the set varies by them, and a home or a command line
