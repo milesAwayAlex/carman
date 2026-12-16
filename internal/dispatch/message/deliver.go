@@ -603,7 +603,9 @@ func (s *Service) endedNow(x *Session) {
 func (s *Service) rerouted(ctx context.Context, session string, err error) error {
 	if err != nil {
 		_, _, merr := s.Store.AmendSession(ctx, session, func(y *Session) {
-			if y.Reroute.IsZero() {
+			// Only the sweep's to try again, which looks at a session
+			// that has ended; one running takes what waits by itself.
+			if y.State == Ended && y.Reroute.IsZero() {
 				y.Reroute = s.now().UTC()
 			}
 		})

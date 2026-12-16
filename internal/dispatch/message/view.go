@@ -704,6 +704,11 @@ func (s *Service) reroute(ctx context.Context, x Session) error {
 		// tried until it can be: nothing is given up unseen.
 		return fmt.Errorf("routing again what waits for session %s: %w", short(x.ID), err)
 	}
+	// Given up only on the end it began at: a new pod of the session,
+	// started and ended meanwhile, has its own time.
+	if now, ok, rerr := s.Store.GetSession(ctx, x.ID); rerr != nil || !ok || now.State != Ended || !now.Reroute.Equal(x.Reroute) {
+		return errors.Join(fmt.Errorf("routing again what waits for session %s: %w", short(x.ID), err), rerr)
+	}
 	return errors.Join(fmt.Errorf("routing again what waits for session %s, given up: %w", short(x.ID), err), s.giveUpRouting(ctx, x.ID, failed, err))
 }
 

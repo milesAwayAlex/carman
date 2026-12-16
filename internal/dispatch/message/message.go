@@ -294,7 +294,8 @@ type Session struct {
 	// that routing has not been done: put on record with its end, so
 	// that a routing that fails (the runner not ready, the database or
 	// the cluster not answering) is tried again by the sweep, for
-	// RerouteFor at most. Zero once done or given up.
+	// RerouteFor at most from the latest word of its end. Zero once done
+	// or given up.
 	Reroute time.Time `json:"reroute,omitzero"`
 }
 
@@ -508,7 +509,8 @@ type Service struct {
 	Place string
 	// JobName is the name of the Job the dispatcher starts for an attempt
 	// of a task: by it a session's pod is known to be a job's of the
-	// dispatcher's own (ADR 0091). Nil: none is.
+	// dispatcher's own (ADR 0091), and a wake whose pod has ended is not
+	// taken as open (openTaskFor). Nil: none is.
 	JobName func(taskID string, number int) string
 	// WaitNotice is how long a message may wait undelivered before its
 	// sender is told why, once (DefaultWaitNotice when zero; below zero,
@@ -1578,6 +1580,8 @@ func (s *Service) waitedForAWake(ctx context.Context, msg string) (bool, error) 
 		return false, err
 	}
 	for _, r := range recs {
+		// Read only for a message with no wake of its own and none open:
+		// a routing that worked since would have made one.
 		if r.ID == TypeWaiting+"/"+msg+"/routing" {
 			return true, nil
 		}

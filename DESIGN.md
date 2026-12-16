@@ -412,9 +412,11 @@ the end on record with that routing still to do (`reroute` on the
 session's record) until it is done: a routing that fails (the session
 runner not ready, the database or the cluster not answering) is tried
 again at each sweep, each message on its own, and after five minutes
-given up on record (`message.waiting`, key `routing`), which its sender
-is told of after the wait (ADR 0075) and the lifecycle's runner takes as a
-lost wake. A wake whose pod is the one that ended (a pod says its session
+given up on record (`message.waiting`, key `routing`): its sender is told
+as of any message that waits (ADR 0075: once, ten minutes after it was
+sent, with the latest reason), the lifecycle's runner takes it as a lost
+wake, and for a session not under the lifecycle it waits for the
+session's next pod (a later message's wake takes it). A wake whose pod is the one that ended (a pod says its session
 has ended while its Job runs on) is not open for a message routed then:
 the message gets a wake of its own, whose pod waits for the ending one's
 volume.
