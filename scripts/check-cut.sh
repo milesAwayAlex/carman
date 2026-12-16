@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A turn cut by an error of the model's API is not left hanging (ADR
+# A turn cut by an error of the model's API is not left hanging (R2; ADR
 # 0080), end to end in a trial with
 # a real harness and no model: a standing agent's pod with one session, in
 # front of the stand-in, which drops the connection in the middle of its
@@ -101,6 +101,8 @@ await_peer() {  # WORDS [NOT-WORDS] [SECONDS]
 cuts() { owner log --type session.cut --last 20 2>/dev/null | grep -c '"cuts"' || true; }
 told() { owner log --type message.sent --last 40 2>/dev/null | grep -F '"from":"dispatcher"' | grep -F 'cut by an error' || true; }
 screen() { in_pod 't() { "$(cat /tmp/agent-tmux)" -S "/tmp/tmux-$(id -u)/default" "$@"; }; t capture-pane -p -t main:=cut' 2>/dev/null | grep -v '^$' | tail -n 12; }
+# What the window shows since the session was last woken by a message.
+answer() { screen | awk '/A message arrived through the dispatcher/ { n = 0; delete l } { l[++n] = $0 } END { for (i = 1; i <= n; i++) print l[i] }'; }
 await_peer "idle" "$quiet" 90 >/dev/null
 
 # 1. Every answer of the turn is cut. On the first harness twenty: more
@@ -152,9 +154,14 @@ if [ "$HARNESS" = codex ]; then
     # Two of the watcher's passes, for a cut it would see.
     sleep 25
 else
-    for _ in $(seq 120); do grep -qF "● ok" <<<"$(screen)" && break; sleep 2; done
-    has "$(screen)" "● ok"
-    await_peer "idle" "not listening" 30 >/dev/null
+    # The answer is read after the wake, not anywhere on the screen: the
+    # stand-in cuts an answer after its first words, and from a release
+    # after 2.1.323 (seen on 2.1.345) the harness keeps and shows what came
+    # of the last cut answer ("● ok" above the API error), so the screen
+    # has it long before this turn ends. The turn ends after the stand-in's last cuts and the harness's
+    # waits between its tries: some minutes.
+    await_peer "idle" "not listening" 180 >/dev/null
+    has "$(answer)" "● ok"
 fi
 [ "$(cuts)" -eq 1 ] || die "the turn after the message was cut too: $(owner log --type session.cut --last 5)"
 step "a minute after the cut the dispatcher told the session to go on ($id); the message woke it and the turn that followed ended well"
