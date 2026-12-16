@@ -3076,7 +3076,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   answers; every other request that asks is refused.
   The harness's calls for who the account is (its profile, the bootstrap
   it asks at each start, its roles in the organization) the meter
-  answers itself and sends none on (ADR new-harness-env, proposed): a
+  answers itself and sends none on (ADR 0156, proposed): a
   403 in the API's own words for a token without the profile's scope,
   the same whatever account or credential it holds, counted as the
   API's refusal was (`side_errors`). Sessions move between accounts at
@@ -3203,7 +3203,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   running a refused request again on another model, and compaction of a
   session answered on usage credits.
 - What every agent's harness is told whatever the installation says (ADR
-  new-harness-env, proposed): in every start the chart makes (a job, a
+  0156, proposed): in every start the chart makes (a job, a
   lifecycle session, a standing pod, the dreamer, and so a child-harness
   from any of them), `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`.
   From Claude Code 2.1.337 a headless turn in auto mode ends as an error

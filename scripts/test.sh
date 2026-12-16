@@ -1508,7 +1508,7 @@ if command -v helm >/dev/null; then
     [ "$("${held[@]}" --set agent.noModelFallback=true --show-only templates/agents.yaml | grep -c 'name: CLAUDE_CODE_NO_MODEL_FALLBACK$')" -ge 2 ] ||
         { echo "not every agent's pod is told not to change a session's model" >&2; exit 1; }
     if "${held[@]}" --set agent.noModelFallback=yes >/dev/null 2>&1; then echo "the chart takes an agent.noModelFallback that is neither true nor false" >&2; exit 1; fi
-    # R7, R10 (ADR new-harness-env): every agent's harness, a job's, a
+    # R7, R10 (ADR 0156): every agent's harness, a job's, a
     # lifecycle session's, a standing pod's, the platform's own jobs' and
     # the dreamer's, keeps a step auto mode could not check a refusal, not
     # a failed turn, whatever the installation says; the account dialog's
@@ -3266,7 +3266,7 @@ printf '#!/bin/sh\necho "$*|$CLAUDE_CODE_OAUTH_TOKEN|$CMEM_HOOK|${CLAUDECODE:-}$
 seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=placeholder CLAUDECODE=1 DISPATCHER_SESSION_NAME=parent sh deploy/agent/child-harness cheap 'say ok' --max-turns 1)"
 [ "$seen" = "-p say ok --model cheap --max-turns 1|placeholder|off|" ] || { echo "child-harness does not start the child as it should: $seen" >&2; exit 1; }
 # What the chart tells every agent's harness reaches the child too (ADR
-# new-harness-env).
+# 0156).
 printf '#!/bin/sh\necho "${CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR:-}"\n' > "$child/claude" && chmod +x "$child/claude"
 seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=p CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1 sh deploy/agent/child-harness cheap x)"
 [ "$seen" = 1 ] || { echo "child-harness does not pass on what the chart tells the pod's harness: '$seen'" >&2; rm -rf "$child"; exit 1; }

@@ -124,7 +124,7 @@ Built so far:
   --tier`, `priority add --tier`); runs, tasks, sessions and items record
   the tier asked and the tier that answered (`tier_asked`,
   `tier_answered`). Every agent's harness is started with
-  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` (ADR new-harness-env,
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` (ADR 0156,
   proposed; an `env` that sets it fails the render):
   from Claude Code 2.1.337 a headless turn in auto mode fails where an
   action got no verdict from auto mode's check; with it the action is
@@ -295,7 +295,7 @@ Built so far:
   for who the account is (profile, bootstrap, roles) itself, with the
   API's 403 for a token without the profile's scope, and sends none on,
   so a session moved between accounts is never seen to move (ADR
-  new-harness-env, proposed). `pod` puts the credential back in the pods.
+  0156, proposed). `pod` puts the credential back in the pods.
 
 - The owner's attention (ADR 0036): an agent tells the owner with the
   installation's `notify-owner` command, and a job's conversation is kept

@@ -1,4 +1,4 @@
-# new-harness-env: What every agent's harness is told, and the account kept from it
+# 0156: What every agent's harness is told, and the account kept from it
 
 Status: Proposed (2026-12-16). Adds to ADR 0117 (lifecycle sessions in
 auto mode), ADR 0088 (sessions bound to accounts at the meter) and ADR

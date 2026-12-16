@@ -11,7 +11,7 @@ import (
 // (which carries the same with a wider scope), and the account's roles in
 // its organization. The meter answers them itself, the same whatever
 // account or credential it holds, and sends none of them on (ADR
-// new-harness-env): the harness's sessions move between the installation's
+// 0156): the harness's sessions move between the installation's
 // accounts at the meter (ADR 0088), and by its release notes a harness that
 // can tell one account from another stops a session that moved (Claude
 // Code 2.1.339, and `claude -p` from 2.1.341); that stop was not seen on

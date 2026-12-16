@@ -188,7 +188,7 @@ on an error that says so. For every agent's harness. */ -}}
 {{- end -}}
 
 {{- /* What every agent's harness is told at each start, whatever the
-installation says (ADR new-harness-env; an env that sets it fails the
+installation says (ADR 0156; an env that sets it fails the
 render, agent.podspec): a job's, a lifecycle session's,
 a standing pod's and the dreamer's; a child-harness has its pod's
 environment. CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG (2.1.339) is not here:

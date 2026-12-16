@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// TestR7MeterAnswersWhoTheAccountIs (ADR new-harness-env): the harness's
+// TestR7MeterAnswersWhoTheAccountIs (ADR 0156): the harness's
 // calls for who the account is (its profile, its bootstrap, its roles) are
 // answered by the meter with the API's refusal of a token without the
 // profile's scope, the same whatever credential the meter holds, and none
