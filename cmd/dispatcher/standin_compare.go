@@ -109,17 +109,19 @@ func fieldPaths(raw []byte) []string {
 	return out
 }
 
-// streamed says whether an answer is a stream: by its Content-Type, or,
-// where it says none, by its first bytes, as the meter reads it (the plan's
-// backend sends no Content-Type on a turn's stream; Codex reads any answer
-// as one).
+// streamed says whether an answer is a stream as the meter reads one: by
+// its first bytes, whatever its Content-Type says (the plan's backend sends
+// none on a turn's stream, or one that is not a stream's; Codex reads any
+// answer as one), and by its Content-Type only where they say nothing.
 func streamed(resp *http.Response, raw []byte) bool {
-	ct := resp.Header.Get("Content-Type")
-	if ct != "" {
-		return strings.HasPrefix(ct, "text/event-stream")
-	}
 	head := bytes.TrimLeft(raw, " \t\r\n")
-	return bytes.HasPrefix(head, []byte("event:")) || bytes.HasPrefix(head, []byte("data:"))
+	switch {
+	case bytes.HasPrefix(head, []byte("event:")) || bytes.HasPrefix(head, []byte("data:")):
+		return true
+	case bytes.HasPrefix(head, []byte("{")) || bytes.HasPrefix(head, []byte("[")):
+		return false
+	}
+	return strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
 }
 
 func shapeOf(resp *http.Response, raw []byte) shape {

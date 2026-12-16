@@ -31,9 +31,13 @@ func TestM8_TheComparisonTellsAStreamWithNoContentType(t *testing.T) {
 	if !streamed(bare, stream) || streamed(bare, []byte(`{"id":"r"}`)) {
 		t.Fatal("an answer with no Content-Type was not told by its first bytes")
 	}
-	said := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}}
-	if streamed(said, stream) {
-		t.Error("an answer whose Content-Type says JSON was taken for a stream")
+	// The first bytes decide, as the meter's (responsesReading): a stream
+	// said to be plain text is a stream, a JSON said to be a stream is one
+	// JSON, and only an answer whose bytes say neither goes by its type.
+	plain := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain; charset=utf-8"}}}
+	sse := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}}
+	if !streamed(plain, stream) || streamed(sse, []byte(`{"id":"r"}`)) || !streamed(sse, []byte(": a comment\n")) || streamed(plain, []byte(": a comment\n")) {
+		t.Error("an answer's Content-Type decided over its first bytes, or its first bytes over a type where they say nothing")
 	}
 	if s := shapeOf(bare, stream); len(s.events) != 1 || s.events[0] != "response.created" {
 		t.Errorf("the stream with no Content-Type has the shape %+v", s)
