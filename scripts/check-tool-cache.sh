@@ -128,8 +128,8 @@ id="tc-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 cleanup() {
     "${k[@]}" delete pod,service,configmap,cronjob,job -l "tool-cache-check=$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     # By name as well: an apply that failed part way has labelled nothing.
-    "${k[@]}" delete pvc,cronjob "$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-    echo "removed: what is labelled tool-cache-check=$id, and the claim and CronJob $id"
+    "${k[@]}" delete pvc,cronjob,configmap "$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    echo "removed: what is labelled tool-cache-check=$id, and the claim, CronJob and ConfigMap $id"
 }
 trap cleanup EXIT
 
@@ -174,7 +174,13 @@ render() {  # [PIN]
             -e "s/serviceAccountName: tool-cache$/serviceAccountName: default/" -e "s/app: tool-cache$/app: $id/" \
             -e "s|value: http://egress:3128$|value: http://$id:8080|" -e 's/^  suspend: false$/  suspend: true/'
 }
-render | "${k[@]}" apply -f - >/dev/null
+# What the run rests on, said where a change of the chart leaves a sed with
+# nothing to match: no account, the default's, the wait on the stand-in.
+rendered="$(render)"
+! grep -qx 'kind: ServiceAccount' <<<"$rendered" && grep -q '^ *serviceAccountName: default$' <<<"$rendered" &&
+    grep -q "^ *value: http://$id:8080$" <<<"$rendered" && grep -q '^  suspend: true$' <<<"$rendered" ||
+    die "the chart's tool-cache.yaml no longer renders as render() expects (account, proxy or suspend): change render()"
+"${k[@]}" apply -f - >/dev/null <<<"$rendered"
 "${k[@]}" label cronjob "$id" "tool-cache-check=$id" --overwrite >/dev/null
 n=0
 run() {  # prints the job's lines; ends as the job ends. Run in $(...), it counts nothing: n=$((n + 1)) first
