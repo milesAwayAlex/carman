@@ -42,8 +42,13 @@ import (
 //   - SessionEnd says it has ended, within the three seconds Codex gives a
 //     hook there.
 //
-// What it does not do yet, each the slice's that builds it: whether a
-// person is in fact at a terminal (C3). At a terminal (slice C2: a standing session's
+// At a person's terminal in a session's pod (slice C3: carman go to a
+// task's session, the owner's conversations), it tells the pod's
+// supervisor when a turn begins and ends, and the conversation Codex chose,
+// as the first harness's hook does; who typed a prompt there is the
+// lifecycle's to know (his attach), as on the first harness, and the
+// supervisor is the watcher there (a cut turn, a message that waits). At
+// a terminal (slice C2: a standing session's
 // TUI, which agent-open starts with DISPATCHER_SESSION_KIND=interactive)
 // it registers at SessionStart, which Codex runs at the first turn, takes
 // nothing there, and records the harness's process for the pod's watcher
@@ -199,7 +204,9 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	}
 	// Whether a person is at its terminal, as the first harness says it
 	// of its own command line at a terminal (its entrypoint cli): Codex's
-	// TUI at a terminal is that. Whether one is there in fact is C3's.
+	// TUI at a terminal is that. Whether one is there in fact is known as
+	// on the first harness: in a session's pod by his attach (ADR 0127's
+	// typist), in a standing pod by the watcher's look at the window.
 	att := kind == "interactive" && found && proc.terminal
 	present := func(state string) error {
 		return c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: state,
@@ -278,6 +285,10 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		// A busy not said (the time gone) is said at the first tool call.
 		t, _ := take("prompt")
 		say(t.Text)
+		// At a person's terminal in a session's pod (slice C3): its
+		// supervisor keeps the pod while the turn runs, and learns the
+		// conversation Codex chose.
+		supervisorTurnIn(session, kind, message.Busy, in.SessionID)
 		if f := codexIdleFile(session); f != "" {
 			if present(message.Busy) == nil {
 				_ = os.Remove(f)
@@ -288,6 +299,7 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	case "PostToolUse":
 		t, _ := take("tool")
 		say(t.Text)
+		supervisorTurnIn(session, kind, message.Busy, in.SessionID)
 		// Busy again after a Stop it said idle at, which another hook's
 		// blocked Stop (the memory's) made go on: once, at the first call.
 		if f := codexIdleFile(session); f != "" {
@@ -335,6 +347,7 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 				fmt.Fprintln(os.Stderr, "dispatcher hook codex: the session's supervisor did not answer the gate in time; the turn ends")
 			}
 		}
+		supervisorTurnIn(session, kind, message.Idle, in.SessionID)
 		_ = present(message.Idle)
 		if f := codexIdleFile(session); f != "" && os.MkdirAll(filepath.Dir(f), 0o700) == nil {
 			_ = os.WriteFile(f, nil, 0o600)

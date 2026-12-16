@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/lifecycle/supervisor"
 	"carman/internal/dispatch/message"
 )
 
@@ -572,5 +573,56 @@ func TestR2ACodexThreadBesideTheSessionIsNoSession(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(home, ".config", "agent", "codex-sessions", "notes")); strings.TrimSpace(string(b)) != id {
 			t.Errorf("%s: not kept as the named session's conversation: %q", what, b)
 		}
+	}
+}
+
+// R6, M8 (ADR 0148, slice C3): Codex's TUI opened at a person's terminal
+// in a session's pod (the supervisor's script: interactive, the session
+// named for the hook, supervised) is registered under the dispatcher's
+// session, at a terminal; at the prompt it tells the pod's supervisor
+// that a turn runs and which conversation Codex chose, and at its Stop the
+// gate is asked first, then the supervisor told the turn has ended, as the
+// first harness's hooks do there. Its SessionEnd leaves the session's
+// state to the supervisor.
+func TestR6TheCodexHookAtAPersonsTerminalInASessionsPod(t *testing.T) {
+	d := &codexDispatcher{hand: map[string]string{}}
+	d.serve(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DISPATCHER_SESSION_KIND", "interactive")
+	t.Setenv("DISPATCHER_SESSION_NAME", "t1")
+	t.Setenv("DISPATCHER_SUPERVISED", "1")
+	t.Setenv("AGENT_INTERACTIVE", "")
+	t.Setenv(codexHookSession, "sess-1")
+	c2Harness(t, "codex --dangerously-bypass-approvals-and-sandbox -C /session/work -m gpt-5.6-luna resume "+tuiID)
+	asked := fakeGate(t, supervisor.Response{}, supervisor.Response{}, supervisor.Response{})
+	turn := codexTUITurn(t)
+
+	n := d.count()
+	runCodexHook(t, turn[0])
+	calls := d.since(n)
+	if len(calls) != 1 || calls[0].Body["session"] != "sess-1" || calls[0].Body["kind"] != "interactive" || calls[0].Body["attended"] != true {
+		t.Fatalf("SessionStart registered %v", calls)
+	}
+	if _, err := os.Stat(filepath.Join(harnessDir(), "sess-1")); err == nil {
+		t.Error("a session's pod has its harness recorded by its supervisor, not the hook")
+	}
+	runCodexHook(t, turn[1])
+	if req := <-asked; req.Op != "turn" || req.Session != "sess-1" || req.State != message.Busy || req.Conversation != tuiID {
+		t.Fatalf("at the prompt the supervisor was told %+v", req)
+	}
+	n = d.count()
+	runCodexHook(t, turn[2])
+	if req := <-asked; req.Op != "gate" || req.Session != "sess-1" {
+		t.Fatalf("at Stop the supervisor was asked first %+v", req)
+	}
+	if req := <-asked; req.Op != "turn" || req.State != message.Idle || req.Conversation != tuiID {
+		t.Fatalf("at Stop the supervisor was told %+v", req)
+	}
+	idle := false
+	for _, c := range d.since(n) {
+		idle = idle || c.Body["state"] == message.Idle
+	}
+	if !idle {
+		t.Errorf("not said idle at Stop: %v", d.since(n))
 	}
 }

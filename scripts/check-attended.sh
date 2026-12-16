@@ -58,16 +58,22 @@
 # requests was answered (it says which were not).
 # The transcripts, what the stand-in saw and the result are kept in
 # .local/trial-keep/NAME-attended-TIME.
+#
+# With HARNESS=codex (ADR 0148, slice C3) the three entries name a Codex
+# tier, aide's released from auto mode for it (permissionModeFor): each of
+# aide's conversations is Codex's TUI at his terminal, in bypass, and its
+# headless turns `codex exec`, on the conversation Codex chose at the first
+# line he typed (kept on the session's record). A new Codex conversation
+# is not registered until a line is typed in it, so the check types once
+# his screen has settled. Not yet on Codex: the plugin part (C5; the entry
+# names no plugin, and part 1 tries the pool and the grace alone); the
+# model part, auto mode (A7: Codex's sandbox does not start in a pod).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
 case " $* " in
 *" model "*) harness_side claude 'auto mode'\''s classifier on the model, at his terminal and in a headless turn (A7)' ;;
-*)
-    harness_side claude \
-        'the owner'\''s conversations on a Codex tier (C3)' \
-        'the plugin part, with a plugin'\''s skills and MCP servers (C5)'
-    ;;
+*) harness_side claude codex ;;
 esac
 cd "$(dirname "$0")/.."
 die() { echo "check-attended: $*" >&2; exit 1; }
@@ -90,8 +96,17 @@ lbl="trial=$name"
 # for any other session); a conversation goes cold once its cache is
 # taken as lapsed (three minutes after its last request) and two minutes
 # have passed with no wake; nothing is compacted before the lapse.
+models="[claude-haiku-5-5]" tiers=""
 if [ "$part" = model ]; then
     mode="permissionMode: auto"
+    plugins=""
+elif [ "$HARNESS" = codex ]; then
+    # aide's mode is auto, which Codex has not (A7): released for its tier.
+    # Its plugins are not carried to Codex yet (C5).
+    models="[work-codex]"
+    tiers="tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}"
+    mode="permissionModeFor: {work-codex: bypassPermissions}"
     plugins=""
 else
     mode=""
@@ -103,11 +118,12 @@ backup:
   repository: rest:http://${pre}session-store:8000/
 agent:
   marketplaces: ["http://${pre}market:8000/market.git"]
+$tiers
 agents:
   - name: aide
     lifecycle: attended
     tools: all
-    models: [claude-haiku-5-5]
+    models: $models
     writtenBy: [news]
     $mode
     $plugins
@@ -115,11 +131,11 @@ agents:
     lifecycle: sessions
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: $models
   - name: lead
     lifecycle: sessions
     tools: all
-    models: [claude-haiku-5-5]
+    models: $models
     writtenBy: [aide]
 sessions:
   grace: 20s
@@ -366,6 +382,20 @@ go_in() {  # WINDOW ARGS...: carman go ARGS at his terminal of that name
     t new-session -d -s "$w" -x 200 -y 50 "$(printf '%q ' "${carman_env[@]}" "$bin/carman" go "$@"); echo CARMAN-GO-ENDED \$?; sleep 3600"
 }
 leave() { t kill-session -t "$1"; }
+ready() {  # WINDOW: his harness is up there, to type into
+    local was="" now
+    if [ "$HARNESS" != codex ]; then sleep 5; return 0; fi
+    # Codex hears nothing before a line is typed: his screen showing
+    # something, and the same for six seconds, is its prompt drawn.
+    for _ in $(seq 60); do
+        now="$(screen "$1" 80)"
+        [ -z "$now" ] || [ "$now" != "$was" ] || return 0
+        was="$now"
+        sleep 6
+    done
+    die "his screen $1 did not settle; it shows:
+$(screen "$1" 30)"
+}
 on_screen() {  # WINDOW SECONDS WORD: waits for the word on his screen
     for _ in $(seq $(($2 / 2))); do screen "$1" 80 | grepq -F -- "$3" && return 0; sleep 2; done
     die "his screen $1 did not show $3 within $2s; it shows:
@@ -529,22 +559,24 @@ pod="$(pod_of "$session")"
 grace="$("${kube[@]}" get pod "$pod" -o json | json '[e.get("value") for c in j["spec"]["containers"] for e in c.get("env", []) if e["name"] == "SESSION_GRACE"][0]')"
 [ "$grace" = 45s ] || die "its pod's grace is $grace, not the attended one"
 step "its wake is in the pool attended; its pod $pod has the attended grace ($grace)"
-logs="$("${kube[@]}" logs "$pod" --all-containers 2>/dev/null || true)"
-grep -qF "agent: plugin trial@trial-market" <<<"$logs" || die "the pod's log does not say the plugin was installed:
+if [ "$HARNESS" != codex ]; then
+    logs="$("${kube[@]}" logs "$pod" --all-containers 2>/dev/null || true)"
+    grep -qF "agent: plugin trial@trial-market" <<<"$logs" || die "the pod's log does not say the plugin was installed:
 $(grep -F 'agent:' <<<"$logs" | tail -10)"
-setup="$(grep -o 'agent: plugins set up in [0-9]*s' <<<"$logs" | tail -1)"
-[ -n "$setup" ] || die "the pod's log does not say how long the plugins took"
-for _ in $(seq 20); do in_pod "$pod" 'test -s /tmp/trial-plugin-started' 2>/dev/null && break; sleep 2; done
-in_pod "$pod" 'test -s /tmp/trial-plugin-started' || die "the plugin's hook did not run in the pod: the harness did not start it"
-missing=""
-for _ in $(seq 20); do
-    missing="$(owner task show "$task" --json | json '" ".join(s.get("missing") or []) if isinstance((s := j["sessions"][0]), dict) else ""')"
-    [ -n "$missing" ] && break
-    sleep 2
-done
-[ "$missing" = absent@trial-market ] || die "the session's record does not say absent@trial-market could not be installed: '$missing'"
-shown="$(screen a 300 | grep -F "could not install" | head -1 | tr -s ' ' | cut -c1-200 || true)"
-step "the plugin was installed (${setup#agent: }) and the harness started it (its SessionStart hook ran); the session's record names the one the marketplace has not ($missing)${shown:+, and he was told: $shown}"
+    setup="$(grep -o 'agent: plugins set up in [0-9]*s' <<<"$logs" | tail -1)"
+    [ -n "$setup" ] || die "the pod's log does not say how long the plugins took"
+    for _ in $(seq 20); do in_pod "$pod" 'test -s /tmp/trial-plugin-started' 2>/dev/null && break; sleep 2; done
+    in_pod "$pod" 'test -s /tmp/trial-plugin-started' || die "the plugin's hook did not run in the pod: the harness did not start it"
+    missing=""
+    for _ in $(seq 20); do
+        missing="$(owner task show "$task" --json | json '" ".join(s.get("missing") or []) if isinstance((s := j["sessions"][0]), dict) else ""')"
+        [ -n "$missing" ] && break
+        sleep 2
+    done
+    [ "$missing" = absent@trial-market ] || die "the session's record does not say absent@trial-market could not be installed: '$missing'"
+    shown="$(screen a 300 | grep -F "could not install" | head -1 | tr -s ' ' | cut -c1-200 || true)"
+    step "the plugin was installed (${setup#agent: }) and the harness started it (its SessionStart hook ran); the session's record names the one the marketplace has not ($missing)${shown:+, and he was told: $shown}"
+fi
 
 # 2. He talks; the turn asks for a timed message; he leaves.
 child_self="$(printf '%s\n' 'set -e' 'dispatcher task finish "$DISPATCHER_SESSION_NAME" done "SELF-CHILD-DONE by its own session"' | use "given a task by the dispatcher")"
@@ -558,14 +590,22 @@ script \
     "SELF-CHILD-DONE" "$(collect "a child of its own")" \
     "PLATFORM-WORDS" "$(printf 'set -e\necho "platform $(date -u +%%FT%%TZ)" >> /session/work/mark\ndispatcher task create "for the lead" --agent lead --done "the lead finishes it" --brief - <<'"'"'BRIEF'"'"'\nThe trial child for the lead, scripted for the stand-in.\n%s\nBRIEF\n' "$child_lead")" \
     "LEAD-CHILD-DONE" "$(collect "for the lead")"
-sleep 5
+ready a
 typed a "AIDE-TALK: keep a mark, and wake yourself in two minutes."
 await 120 lifecycle.session.idle "$session" >/dev/null
 for _ in $(seq 20); do in_pod "$pod" 'grep -q ^talk /session/work/mark' 2>/dev/null && break; sleep 2; done
 in_pod "$pod" 'grep -q ^talk /session/work/mark' || die "the turn he typed did not run"
 await 60 message.timed "$session" >/dev/null
 step "he talked: the turn kept a mark and asked for a timed message"
-closed="$(now)"
+if [ "$HARNESS" = codex ]; then
+    # The conversation Codex began at the line he typed, kept on the
+    # session's record: the one the headless turns below go on in.
+    learned="$(await 60 lifecycle.session.conversation "$session")"
+    conversation="$(sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' <<<"$learned")"
+    [ -n "$conversation" ] && [ "$conversation" != "$session" ] || die "no conversation of Codex's own kept on the record of $session: $learned"
+    step "Codex began the conversation $conversation at the line he typed, kept on the session's record"
+fi
+closed="$(now)" turns="$(count lifecycle.session.turn "$session")"
 leave a
 left="$(await 180 lifecycle.session.left "$session")"
 hot="$(await 180 lifecycle.session.hot "$session")"
@@ -576,14 +616,16 @@ gone "$session" || die "the session is hot and its pod still runs"
 step "he left at $closed; the pod recorded it at $(at "$left"), and ended ${waited}s after he left (the attended grace)"
 
 # 3. The timed message wakes it headless; a child of its own.
-await 180 lifecycle.session.turn "$session" '"resume":true' >/dev/null
-made="$(await 180 lifecycle.task.created "\"parent\":\"$task\"")"
+# Its turn after he left (a wake pod sets up for two minutes or more on
+# Codex): resumed.
+after 300 lifecycle.session.turn "$session" "$turns" | grepq -F '"resume":true' || die "the timed wake's turn did not resume the conversation"
+made="$(await 300 lifecycle.task.created "\"parent\":\"$task\"")"
 self="$(awk '{print $4}' <<<"$made")"
 shown="$(owner task show "$self" --json)"
 budget="$(json 'j.get("budget", 0)' <<<"$shown")" agent="$(json 'j["agent"]' <<<"$shown")"
 [ "$budget" = 20000000 ] && [ "$agent" = aide ] || die "the child of its own: agent $agent, budget $budget (the message budget is 20000000)"
 step "the timed message woke it headless; the turn made the child $self as itself, given the message budget ($budget)"
-cs="$(await 180 lifecycle.session.started "$self")"
+cs="$(await 300 lifecycle.session.started "$self")"
 csession="$(awk '{print $4}' <<<"$cs")"
 await 120 task.submitted "$csession" '"pool":"sessions"' >/dev/null
 await 300 lifecycle.task.finished "$self" 'SELF-CHILD-DONE' >/dev/null
@@ -611,6 +653,12 @@ shown="$(owner task show "$task" --json)"
 [ "$(json 'len(j["sessions"])' <<<"$shown")" = 1 ] && [ "$(json 'len(j.get("handovers") or [])' <<<"$shown")" = 0 ] ||
     die "the conversation is not one session, never handed over: $(cut -c1-400 <<<"$shown")"
 step "the lead finished it; its end woke the conversation, which collected it; the conversation is still its one session"
+if [ "$HARNESS" = codex ]; then
+    kept="$(events lifecycle.session.conversation | grep -F "$session" | sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' | sort -u)"
+    [ "$kept" = "$conversation" ] || die "the session's record keeps another conversation than the one begun at his terminal ($conversation): $kept"
+    events lifecycle.session.turn | grep -F "$session" | tail -1 | grepq -F '"resume":true' || die "the headless turns did not resume the conversation"
+    step "its headless turns went on in the conversation $conversation, the one begun at his terminal"
+fi
 
 # 5. The pool of two: one he left, two he is at; plan asks one to end.
 gone "$session" || die "plan's pod still runs"
@@ -624,6 +672,7 @@ read -r twotask two <<<"$cv"
 await 300 lifecycle.session.attached "$two" >/dev/null
 script "ONE-MARK" "echo ONE-MARK-WRITTEN > /session/work/mark-one && echo kept"
 n="$(count lifecycle.session.idle "$one")"
+ready a
 typed a "ONE-MARK: keep a mark of this conversation."
 after 120 lifecycle.session.idle "$one" "$n" >/dev/null
 in_pod "$(pod_of "$one")" 'grep -qx ONE-MARK-WRITTEN /session/work/mark-one' || die "one's turn left no mark on its volume"
@@ -671,4 +720,12 @@ for c in "$task" "$onetask" "$twotask"; do
     [ "$state" = "done" ] || die "the conversation's task $c is $state after carman go --close"
 done
 step "carman go --close finished the three conversations"
+if [ "$HARNESS" = codex ]; then
+    harness_part 'the owner'\''s conversations on a Codex tier (C3)' pass
+    harness_part 'the plugin part, with a plugin'\''s skills and MCP servers (C5)' 'not yet'
+    harness_part 'model, auto mode'\''s classifier on the model (A7)' 'not yet'
+    echo "check-attended: the owner's conversations with an attended agent on Codex, at his terminal and while he is away, in the trial $name"
+    harness_end
+    exit 0
+fi
 echo "check-attended: the owner's conversations with an attended agent, at his terminal and while he is away, in the trial $name"

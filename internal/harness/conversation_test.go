@@ -236,3 +236,35 @@ func TestM8AStandingSessionOnCodexStartsAsThePodAllows(t *testing.T) {
 		t.Errorf("standing sessions are still on the list: %v", err)
 	}
 }
+
+// M8 (ADR 0148, slice C3): how a Codex conversation's last turn ended: a
+// turn that ended well is ended and not cut; one a person interrupted
+// (turn_aborted, no turn id: keyed by its time) is ended and not cut; one
+// begun since is not ended; a cut is ended with Codex's words.
+func TestM8HowACodexTurnEnded(t *testing.T) {
+	dir := t.TempDir()
+	write := func(lines ...string) string {
+		p := filepath.Join(dir, "c.jsonl")
+		os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+		return p
+	}
+	start := `{"timestamp":"t1","type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}`
+	done := `{"timestamp":"t2","type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}`
+	aborted := `{"timestamp":"t3","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`
+	if k, cut, ok := CodexTurnEnd(write(start, done)); !ok || k != "a" || cut != "" {
+		t.Fatalf("ended well: %q %q %v", k, cut, ok)
+	}
+	if k, cut, ok := CodexTurnEnd(write(start, aborted)); !ok || k != "turn_aborted@t3" || cut != "" {
+		t.Fatalf("interrupted: %q %q %v", k, cut, ok)
+	}
+	if _, _, ok := CodexTurnEnd(write(start, done, start)); ok {
+		t.Fatal("a turn begun since is ended")
+	}
+	if _, _, ok := CodexCut(write(start, aborted)); ok {
+		t.Fatal("an interrupt is a cut")
+	}
+	k, cut, ok := CodexTurnEnd("testdata/codex-cut-turn.jsonl")
+	if ck, words, cok := CodexCut("testdata/codex-cut-turn.jsonl"); !ok || !cok || k != ck || cut != words || cut == "" {
+		t.Fatalf("a cut: %q %q %v", k, cut, ok)
+	}
+}

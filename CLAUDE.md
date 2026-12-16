@@ -813,6 +813,14 @@ Built so far:
   a digest of the last texts of the old conversation, either harness's
   (`harness.LastSaid`); the list's `across` row is gone
   (`check-session-life.sh` with `HARNESS=codex`, its part `across`).
+  A person at a task's session and the owner's conversations on a Codex
+  tier (slice C3): the session's supervisor opens Codex's TUI on the
+  conversation on record in bypass (`harness.CodexTUI`; an attended
+  entry needs its tier released), the hook tells it busy, idle and the
+  conversation Codex chose, and the supervisor reads a cut turn from the
+  conversation and types (or tells a person at the window) for a message
+  that waits (`check-session-attach.sh`, `check-attended.sh`,
+  `check-attended-director.sh` with `HARNESS=codex`).
   The fallback by rule (slice C8): a tier's `else` (`tiers.work.else:
   work-codex`, a tier on the other harness, the owner's word) has the
   dispatcher move a task of it whose turn failed while every account of

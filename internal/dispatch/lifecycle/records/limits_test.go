@@ -637,8 +637,9 @@ func TestM8ATaskOnACodexTierRecordsItsHarness(t *testing.T) {
 			t.Fatalf("%+v: harness %q", in, k.HarnessName)
 		}
 	}
-	if _, err := mk(NewTask{Tier: "work-codex", Agent: "studio"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "harness codex: sessions at the owner's terminal and attended conversations are not built yet") {
-		t.Fatalf("an attended agent's task on a Codex tier: %v", err)
+	// Since slice C3, an attended agent's too.
+	if k, err := mk(NewTask{Tier: "work-codex", Agent: "studio"}); err != nil || k.HarnessName != "codex" {
+		t.Fatalf("an attended agent's task on a Codex tier: %+v %v", k, err)
 	}
 	root := must[Task](t)(mk(NewTask{Tier: "work", Budget: 10_000}))
 	running(t, s, root, "vol-c")

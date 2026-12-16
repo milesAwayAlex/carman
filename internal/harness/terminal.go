@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -166,3 +167,57 @@ func sgrDim(params string, dim bool) bool {
 	}
 	return dim
 }
+
+// CodexTUI is a start of Codex's TUI at a person's terminal for a session
+// of a task (ADR 0148, decision 8, "At a terminal"; slice C3), as agent-open
+// starts one for a standing session (C2): in bypass, the only mode Codex
+// runs in here (decision 9), its directory given and trusted on the
+// command line (Codex asks of a repository's otherwise, whatever the
+// bypass, and a resume from another directory asks which to use), the
+// tier's model and effort above what Codex saved in its home. No prompt:
+// the person lands at its prompt, on the conversation, and Codex runs its
+// hooks (and so registers the session) at the first line he types.
+type CodexTUI struct {
+	// Model and Effort: the tier's (an effort in Codex's words); empty
+	// for Codex's own.
+	Model, Effort string
+	// Dir is the session's directory.
+	Dir string
+	// Resume is the conversation to go on in (Codex's thread id); empty
+	// for a new one, whose id Codex chooses at the first turn.
+	Resume string
+}
+
+// Args are the arguments of `codex` for its TUI.
+func (c CodexTUI) Args() ([]string, error) {
+	if c.Dir == "" || !filepath.IsAbs(c.Dir) {
+		return nil, fmt.Errorf("the session's directory %q is not a path from /", c.Dir)
+	}
+	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(c.Dir)
+	args := []string{"--dangerously-bypass-approvals-and-sandbox", "-C", c.Dir,
+		"-c", fmt.Sprintf(`projects={"%s"={trust_level="trusted"}}`, quoted)}
+	if c.Model != "" {
+		if strings.HasPrefix(c.Model, "-") {
+			return nil, fmt.Errorf("model %q is not a model's name", c.Model)
+		}
+		args = append(args, "-m", c.Model)
+	}
+	if c.Effort != "" {
+		if !Codex.TakesEffort(c.Effort) {
+			return nil, fmt.Errorf("effort %q is not one Codex takes (%s)", c.Effort, strings.Join(Efforts[Codex], ", "))
+		}
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", c.Effort))
+	}
+	if c.Resume != "" {
+		if !codexThreadID.MatchString(c.Resume) {
+			return nil, fmt.Errorf("%q is not a conversation's id of Codex's", c.Resume)
+		}
+		args = append(args, "resume", c.Resume)
+	}
+	return args, nil
+}
+
+// CodexNotPassed are the variables a start of the platform's takes out of
+// the environment it gives Codex (CodexEnviron), for a start through a
+// shell that cannot be given an environment whole (a tmux window's).
+func CodexNotPassed() []string { return append([]string(nil), codexNotPassed...) }

@@ -66,12 +66,22 @@
 # With CHECK_M1_NO_MERGE=1, model-dry's merge is withheld and it fails.
 # --verdict reads a kept result.txt alone (scripts/test.sh tries each way).
 # A failure of the script itself says its line.
+#
+# With HARNESS=codex (ADR 0148, slice C3) the director's entry names a
+# Codex tier (the standing agent and w stay on the first harness): the
+# conversation is Codex's TUI at his terminal, in bypass, its headless
+# turns and its child `codex exec`, on the conversation Codex chose at the
+# line he typed (kept on the session's record). A new Codex conversation is
+# not registered until a line is typed in it, so the check types once his
+# screen has settled. Not yet on Codex: the model parts (model, model-dry,
+# model-dry-auto), M1 in auto mode (A7: Codex's sandbox does not start in
+# a pod).
 set -eEuo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
 case " $* " in
 *" model "* | *" model-dry "* | *" model-dry-auto "*) harness_side claude 'its auto-mode parts (A7)' ;;
-*) harness_side claude 'the directing conversation on a Codex tier (C3)' ;;
+*) harness_side claude codex ;;
 esac
 cd "$(dirname "$0")/.."
 die() { echo "check-attended-director: $*" >&2; exit 1; }
@@ -144,8 +154,16 @@ model=claude-haiku-5-5
 # classifier. The trial drops the Job policy, which workFrom needs
 # rendered (dispatcher.jobPolicy).
 case "$part" in model|model-dry-auto) mode=auto ;; *) mode=bypassPermissions ;; esac
+# On Codex the director's tier is Codex's (its mode bypass, as above).
+dmodels="[$model]" tiers=""
+if [ "$HARNESS" = codex ]; then
+    dmodels="[work-codex]"
+    tiers="tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}"
+fi
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
+$tiers
 # The meter's tallies close soon after a pod's last request, so that the
 # kept log has the last turn's (M1's tokens).
 egress: {model: {idle: 15s}}
@@ -162,7 +180,7 @@ agents:
     lifecycle: attended
     tools: all
     permissionMode: $mode
-    models: [$model]
+    models: $dmodels
     workFrom: platform
     writtenBy: [platform]
     addsItems: 2
@@ -359,7 +377,7 @@ PY
             echo "slice: $(git -C $W/repo rev-parse -q --short --verify slice/m1 2>/dev/null)"
             echo "slice author: $(git -C $W/repo log -1 --format=%an slice/m1 2>/dev/null)"
             cd $W/repo && if go test ./... >/tmp/m1-test.txt 2>&1; then echo "tests on main: pass"; else echo "tests on main: FAIL $(tail -3 /tmp/m1-test.txt | tr "\n" " ")"; fi
-            if git show main:calc.go 2>/dev/null | grepq "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
+            if git show main:calc.go 2>/dev/null | grep -q "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
         cat "$keepdir/classifier.txt"
         owner log --type model.usage --last 1000 | python3 -c 'import json, sys, collections
 n, e, err, tok = collections.Counter(), collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
@@ -481,13 +499,25 @@ in_pod 'mkdir -p "$HOME/work" && cd "$HOME/work" && git init -q -b main repo && 
     die "the standing pod could not make the repository in ~/work"
 # His first turn, typed, then he leaves.
 idles="$(count lifecycle.session.idle "$conv")"
-for _ in $(seq 60); do screen 40 | grepq -F '❯' && break; sleep 2; done
+if [ "$HARNESS" = codex ]; then
+    # Codex hears nothing before a line is typed: his screen showing
+    # something, and the same for six seconds, is its prompt drawn.
+    was=""
+    for _ in $(seq 60); do
+        now="$(screen 40)"
+        [ -z "$now" ] || [ "$now" != "$was" ] || break
+        was="$now"
+        sleep 6
+    done
+else
+    for _ in $(seq 60); do screen 40 | grepq -F '❯' && break; sleep 2; done
+fi
 sleep 5
 t send-keys -t go -l "OPENED: the trial's conversation."; sleep 2; t send-keys -t go Enter
 for i in $(seq 40); do
     [ "$(count lifecycle.session.idle "$conv")" -gt "$idles" ] && break
     # An Enter the harness took before it was ready leaves the text there.
-    [ $((i % 5)) != 0 ] || ! screen 10 | grepq -F "❯ OPENED" || t send-keys -t go Enter
+    [ "$HARNESS" = codex ] || [ $((i % 5)) != 0 ] || ! screen 10 | grepq -F "❯ OPENED" || t send-keys -t go Enter
     sleep 3
 done
 [ "$(count lifecycle.session.idle "$conv")" -gt "$idles" ] || die "his typed turn did not end; his screen:
@@ -498,6 +528,14 @@ await 180 lifecycle.session.left "$conv" >/dev/null
 await 180 lifecycle.session.hot "$conv" >/dev/null
 gone "$conv" || die "the conversation is hot and its pod still runs"
 step "he left at $closed; a grace later the conversation's pod is gone (hot)"
+if [ "$HARNESS" = codex ]; then
+    # The conversation Codex began at the line he typed, kept on the
+    # session's record: the one its headless turns go on in.
+    learned="$(await 60 lifecycle.session.conversation "$conv")"
+    codexconv="$(sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' <<<"$learned")"
+    [ -n "$codexconv" ] && [ "$codexconv" != "$conv" ] || die "no conversation of Codex's own kept on the record of $conv: $learned"
+    step "Codex began the conversation $codexconv at the line he typed, kept on the session's record"
+fi
 
 if [ "$part" != stand-in ]; then
     # M1: the owner's brief, read headless in auto (on the model, or on the
@@ -650,7 +688,8 @@ EOF
 )"
 sent="$(as_platform send "session/$conv" "$wake" | awk '{print $1}' | head -1)"
 [ -n "$sent" ] || die "the standing session's message to the conversation was refused"
-await 120 message.delivered "$sent" >/dev/null
+# (a wake pod sets up for two minutes or more on Codex)
+await 300 message.delivered "$sent" >/dev/null
 await 300 lifecycle.session.pod "$conv" >/dev/null
 for _ in $(seq 60); do in_pod 'grep -q SENT "$HOME/work/from-director.txt"' 2>/dev/null && break; sleep 3; done
 said="$(in_pod 'cat "$HOME/work/from-director.txt"; echo "pwd: $(cat "$HOME/work/director-pwd.txt")"')"
@@ -665,7 +704,7 @@ step "a message from platform/told ($sent) woke it headless in /home/agent/work:
 made="$(await 120 lifecycle.task.created "\"parent\":\"$task\"")"
 child="$(awk '{print $4}' <<<"$made")"
 await 300 lifecycle.task.finished "$child" 'CHILD-DONE' >/dev/null
-for _ in $(seq 60); do in_pod 'test -s "$HOME/work/merged.txt"' 2>/dev/null && break; sleep 3; done
+for _ in $(seq 100); do in_pod 'test -s "$HOME/work/merged.txt"' 2>/dev/null && break; sleep 3; done
 in_pod 'test -s "$HOME/work/merged.txt"' || die "the conversation did not merge after its child's end; the log has:
 $(owner log --last 40 | cut -c1-320)"
 csession="$(owner task show "$child" --json | python3 -c 'import json, sys
@@ -685,7 +724,7 @@ step "its child $child (its Job mounts of $claim only $(cat "$work/child-mounts.
 seen="$(in_pod 'W=$HOME/work; cat $W/from-child.txt
 git -C $W/wt-director log --oneline -2 && echo DIRECTOR-WORKTREE-USABLE
 git -C $W/repo log --merges --format="%s %p" -1
-git -C $W/repo show --stat --format= HEAD^2 | grepq child.txt && echo CHILD-COMMIT-MERGED
+git -C $W/repo show --stat --format= HEAD^2 | grep -q child.txt && echo CHILD-COMMIT-MERGED
 find $W -mindepth 1 ! -user "$(id -u)" -print | head -5 | sed "s/^/NOT-MINE /"')"
 echo "$seen" > "$work/standing-sees.txt"
 for w in "uid $uid" "/home/agent/work rw" "/var/lib/agent/standing/projects ro" DIRECTOR-WORKTREE-USABLE "merge slice/director" CHILD-COMMIT-MERGED; do
@@ -712,4 +751,15 @@ for _ in $(seq 60); do [ "$(count lifecycle.session.hot "$conv")" -ge 2 ] && bre
 [ "$(count lifecycle.session.hot "$conv")" -ge 2 ] || die "the conversation did not go hot after its last turn"
 gone "$conv" || die "the conversation is hot and its pod still runs"
 step "after its last turn the conversation's pod is gone again (hot)"
+if [ "$HARNESS" = codex ]; then
+    kept="$(events lifecycle.session.conversation | grep -F "$conv" | sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' | sort -u)"
+    [ "$kept" = "$codexconv" ] || die "the session's record keeps another conversation than the one begun at his terminal ($codexconv): $kept"
+    events lifecycle.session.turn | grep -F "$conv" | tail -1 | grepq -F '"resume":true' || die "the headless turns did not resume the conversation"
+    step "its headless turns went on in the conversation $codexconv, the one begun at his terminal"
+    harness_part 'the directing conversation on a Codex tier (C3)' pass
+    harness_part 'its auto-mode parts: model, model-dry, model-dry-auto (A7)' 'not yet'
+    echo "check-attended-director: the director as a conversation on Codex in the standing tree, in the trial $name"
+    harness_end
+    exit 0
+fi
 echo "check-attended-director: the director as a conversation in the standing tree, in the trial $name"

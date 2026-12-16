@@ -1612,7 +1612,8 @@ if command -v helm >/dev/null; then
         echo "the chart refuses an entry on a Codex tier for deny rules the managed hook holds" >&2; exit 1
     fi
     # A task's session on a Codex tier is built (B3b): an agent of
-    # sessions renders; an attended one is still refused (C3).
+    # sessions renders; an attended one too (C3), once its tier is
+    # released from auto mode (A7).
     "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]' >/dev/null ||
         { echo "an agent of sessions on a Codex tier is refused" >&2; exit 1; }
     # M8: an agent of sessions runs each routine as a session's first turn,
@@ -1621,7 +1622,9 @@ if command -v helm >/dev/null; then
     # round (a job's ladder crosses freely, B4 below).
     refused "lifecycle: sessions, and its ladder is on two harnesses (claude: claude-haiku-5-5; codex: work-codex)" "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex","claude-haiku-5-5"]}]'
     refused "lifecycle: sessions, and its ladder is on two harnesses (claude: work; codex: work-codex)" "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","model":"work","models":["work-codex"]}]'
-    refused "sessions at the owner's terminal and attended conversations are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
+    refused "auto mode needs Codex's sandbox, which does not start in a pod yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"],"permissionModeFor":{"work-codex":"bypassPermissions"}}]' >/dev/null ||
+        { echo "an attended agent on a Codex tier released from auto mode is refused (C3)" >&2; exit 1; }
     # A trial of a slice tries a kind of start the list refuses
     # (harness.trying): passed at the render, the dispatcher told; every
     # other kind still refused; a word that is no kind of the list refused;
@@ -1633,7 +1636,7 @@ if command -v helm >/dev/null; then
         { echo "harness.trying does not pass the kind it names at a trial's render" >&2; exit 1; }
     grep -A1 'name: DISPATCHER_HARNESS_TRYING$' <<<"$trying" | grepq 'value: "plugins"' || { echo "the dispatcher is not told what harness.trying names" >&2; exit 1; }
     ! grep -q 'name: DISPATCHER_HARNESS_TRYING$' <<<"$plain" || { echo "an installation that tries nothing tells the dispatcher it does" >&2; exit 1; }
-    refused "sessions at the owner's terminal and attended conversations are not built yet" "${tried[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
+    refused "auto mode needs Codex's sandbox, which does not start in a pod yet" "${tried[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
     refused 'harness.trying: "task-session" is no kind of start' --set trial=true --set-json 'harness.trying=["task-session"]'
     refused "harness.trying (plugins) is for a trial's release only" "${cx[@]}" --set-json 'harness.trying=["plugins"]'
     refused "harness.trying (plugins) is for a trial's release only" -f deploy/values/local.yaml --set-json 'harness.trying=["plugins"]' --set trial=true --set trial=false
@@ -3402,8 +3405,13 @@ seen="$(ch AGENT_EFFECTIVE_MODE=bypassPermissions CMEM_ROUTINE_TOOLS=all BASH_EN
 sets="$(grep -rnE 'BASH_ENV|LD_PRELOAD|LD_AUDIT' deploy/agent charts/carman cmd internal --include='*' 2>/dev/null | grep -v -e '_test\.go:' -e '^deploy/agent/child-harness:[0-9]*:    unset BASH_ENV ENV LD_PRELOAD LD_AUDIT$' -e '^internal/harness/codexexec.go:[0-9]*:var codexNotPassed = \[\]string{"BASH_ENV", "ENV", "LD_PRELOAD", "LD_AUDIT"}$' || true)"
 # A job's own start of a Codex (cmem routine, cmem turn) and a session's
 # (the supervisor) take their environment through the one function that
-# leaves them out.
-[ "$(grep -c 'harness.CodexEnviron(os.Environ())' internal/cli/routine.go internal/cli/turn.go internal/dispatch/lifecycle/supervisor/codex.go | tr '\n' ' ')" = "internal/cli/routine.go:1 internal/cli/turn.go:1 internal/dispatch/lifecycle/supervisor/codex.go:1 " ] && ! grep -rn 'harness.CodexEnv\.\.\.' cmd internal >/dev/null ||
+# leaves them out; the start at a person's terminal (slice C3), a script a
+# tmux window runs, which cannot be given an environment whole, unsets what
+# that function leaves out (harness.CodexNotPassed) before it exports the
+# rest (TestM8TheCodexTerminalsScript tries its script).
+[ "$(grep -c 'harness.CodexEnviron(os.Environ())' internal/cli/routine.go internal/cli/turn.go internal/dispatch/lifecycle/supervisor/codex.go | tr '\n' ' ')" = "internal/cli/routine.go:1 internal/cli/turn.go:1 internal/dispatch/lifecycle/supervisor/codex.go:1 " ] &&
+    [ "$(grep -rln 'harness.CodexEnv\.\.\.' cmd internal | tr '\n' ' ')" = "internal/dispatch/lifecycle/supervisor/interactive.go " ] &&
+    grep -qF 'range harness.CodexNotPassed()' internal/dispatch/lifecycle/supervisor/interactive.go ||
     { echo "a start of a Codex of the platform's own does not take its environment through harness.CodexEnviron, which leaves out what the hooks' shell reads first" >&2; rm -rf "$child"; exit 1; }
 [ -z "$sets" ] || { echo "something of the platform's names what a hook's shell reads first, which would silence Codex's managed hook where it is set for a Codex (ADR 0148, decision 9): $sets" >&2; rm -rf "$child"; exit 1; }
 grep -q '^project_doc_fallback_filenames = \["CLAUDE.md"\]' "$child/home/.codex/config.toml" || { echo "child-harness on a Codex tier: Codex's home not laid out: $(cat "$child/home/.codex/config.toml")" >&2; rm -rf "$child"; exit 1; }

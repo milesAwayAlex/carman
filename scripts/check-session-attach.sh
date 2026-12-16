@@ -26,11 +26,21 @@
 # trial's volumes are made elsewhere and makes each volume the dispatcher
 # names. Needs tmux here: carman go runs in a tmux server of its own, as the
 # owner's terminal.
+#
+# With HARNESS=codex (ADR 0148, slice C3) news's entry names a Codex tier:
+# its first turn is a `codex exec` that begins a conversation of Codex's
+# own, kept on the session's record, and carman go opens Codex's TUI on it
+# at his terminal, in bypass, resumed. Codex runs its hooks once a turn
+# begins, so the start at his terminal is recorded (and checked) after the
+# line he types; the rest is as above. The dreamer is on that tier too, its
+# rung a restricted routine (C7: a `codex exec` in bypass under the managed
+# hook, held to its allowance); carman go opens its session in Codex's TUI
+# in bypass, and his line there, the first of its hooks, is what makes the
+# conversation his before its note is written.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
-harness_side claude \
-    'carman go to a task'\''s session at the owner'\''s terminal (C3)'
+harness_side claude codex
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-attach: $*" >&2; exit 1; }
@@ -63,20 +73,29 @@ printf '%s\n' "The trial's distill, scripted for the stand-in: nothing to do." >
 (cd "$work/definition" && git init -q && git add -A && git -c user.name=trial -c user.email=trial@localhost commit -qm definition)
 
 # A grace of 20 s; the dreamer every fourth minute, its first tick soon.
+# On Codex news and the dreamer are on the trial's Codex tier, of the
+# stand-in's model: the dreamer's rung a restricted routine there (C7).
+models=claude-haiku-5-5 tiers=""
+if [ "$HARNESS" = codex ]; then
+    models=work-codex
+    tiers="tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}"
+fi
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
 agents:
   - name: news
     lifecycle: sessions
     tools: all
-    models: [claude-haiku-5-5]
+    models: [$models]
 dreamer:
   lifecycle: sessions
   dispatched: true
   suspend: false
   schedule: "*/4 * * * *"
-  models: [claude-haiku-5-5]
+  models: [$models]
   deadlineSeconds: 900
+$tiers
 sessions:
   grace: 20s
   volume: {size: 1Gi, madeElsewhere: true}
@@ -187,10 +206,19 @@ on_screen() {  # SECONDS WORD: waits for the word on his screen
 $(screen 30)"
 }
 
-# 1. A task, its first turn, suspended.
+# 1. A task, its first turn, suspended. The typed turn's command takes a
+# while, so that a message comes during it: on Codex, whose shell gives a
+# command that runs past ten seconds back to the model still running, it
+# waits instead (at most nine) for the check's mark that the message is
+# sent.
+if [ "$HARNESS" = codex ]; then
+    during='for _ in 1 2 3 4 5 6 7 8 9; do [ -e /session/work/mid-sent ] && break; sleep 1; done'
+else
+    during='sleep 25'
+fi
 brief="The trial of going into a session, scripted for the stand-in.
 $(printf '%s\n' 'set -e' 'echo "begun in $DISPATCHER_SESSION_KIND" > /session/work/mark' | use "given a task by the dispatcher")
-$(printf '%s\n' 'set -e' 'sleep 25' 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")"
+$(printf '%s\n' 'set -e' "$during" 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")"
 owner send news "$brief" >/dev/null
 started="$(await 120 lifecycle.session.started)"
 session="$(awk '{print $4}' <<<"$started")"
@@ -214,17 +242,24 @@ on_screen 120 "given a task by the dispatcher"
 step "carman go woke it for him in the pod $pod, and attached him to its harness, resumed on its conversation:
 $(screen 8 | sed 's/^/    /')"
 # The start at his terminal is his: the session's record says the owner
-# opened it again, from his machine, in that pod (ADR 0091).
-start="$(await 60 session.started "$session" '"kind":"interactive"' '"reopened":{"by":"owner"')"
-grep -qF "\"pod\":\"$pod\"" <<<"$start" || die "the owner's start is not in the session's pod: $start"
-step "the dispatcher records the start at his terminal as the owner's: $(grep -o '"reopened":{[^}]*}' <<<"$start" | cut -c1-200)"
+# opened it again, from his machine, in that pod (ADR 0091). (On Codex it
+# is recorded at the first line he types, when its hooks first run.)
+owners_start() {
+    local start
+    start="$(await 60 session.started "$session" '"kind":"interactive"' '"reopened":{"by":"owner"')"
+    grep -qF "\"pod\":\"$pod\"" <<<"$start" || die "the owner's start is not in the session's pod: $start"
+    step "the dispatcher records the start at his terminal as the owner's: $(grep -o '"reopened":{[^}]*}' <<<"$start" | cut -c1-200)"
+}
+[ "$HARNESS" = codex ] || owners_start
 
 # 3. A turn typed through the attachment; a message between its tool calls.
 typed "ATTACH-TURN: add a line to the mark."
 await 60 lifecycle.session.turn "$session" '"resume":true' >/dev/null
-sleep 5
+[ "$HARNESS" = codex ] || sleep 5
 mid="$(owner send "session/$session" 'MID-ATTACH: written while the owner is at the session' | sed -n 's/^\([^ ]*\) .*/\1/p' | head -1)"
+[ "$HARNESS" != codex ] || in_pod "$pod" 'touch /session/work/mid-sent'
 await 90 message.delivered "$mid" '"how":"tool"' >/dev/null
+[ "$HARNESS" != codex ] || owners_start
 for _ in $(seq 30); do in_pod "$pod" 'grep -q ATTACHED-TURN-RAN /session/work/mark' 2>/dev/null && break; sleep 2; done
 mark="$(in_pod "$pod" 'cat /session/work/mark')"
 grep -qF "begun in" <<<"$mark" && grep -qF "ATTACHED-TURN-RAN as interactive" <<<"$mark" || die "the typed turn did not run on the session's volume: $mark"
@@ -236,6 +271,15 @@ sleep 30
 [ "$(count lifecycle.session.hot "$session")" = 1 ] || die "the session was suspended while the owner was at it"
 "${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' | grepq -x Running || die "the session's pod ended while the owner was at it"
 step "more than a grace after the turn, with him at it, it is not suspended"
+if [ "$HARNESS" = codex ]; then
+    # Still the conversation Codex began headless: the line typed at his
+    # terminal went on in it.
+    conv="$(events lifecycle.session.conversation | grep -F "$session" | sed -n 's/.*"conversation":"\([^"]*\)".*/\1/p' | sort -u)"
+    [ "$(grep -c . <<<"$conv")" = 1 ] || die "the session's record does not keep one conversation of Codex's: $conv"
+    in_pod "$pod" 'f="$(grep -rlF ATTACH-TURN "${CODEX_HOME:-$HOME/.codex}/sessions" 2>/dev/null | head -1)"; case "$f" in *'"$conv"'*) ;; *) exit 1 ;; esac' ||
+        die "the turn typed at his terminal is not in the conversation $conv"
+    step "the turn typed at his terminal went on in the conversation Codex began headless ($conv), the one on record"
+fi
 
 # 4. He leaves; the pod says so; a grace later it is suspended.
 closed="$(date -u +%FT%TZ)"
@@ -253,6 +297,8 @@ grep -qF '"kind":"headless"' <<<"$last" && grep -qF '"reopened":{"by":"dispatche
     die "headless again, the session's start is not the dispatcher's: $last"
 gone "$session" || die "the session is hot and its pod still runs"
 step "he left (his terminal closed at $closed); the pod recorded it at $(at "$left"), and the session was suspended ${waited}s after he left, its pod gone; its start then the dispatcher's again"
+
+[ "$HARNESS" != codex ] || harness_part 'carman go to a task'\''s session at the owner'\''s terminal, a message in mid-turn, the grace (C3)' pass
 
 # 5. The dreamer: its scheduled consolidate cites the owner and is refused.
 # (A consolidate from before the routine was mounted is passed over.)
@@ -293,4 +339,10 @@ $(grep -E 'owner said|which the owner opened' <<<"$note" | sed 's/^/    /')"
 t kill-server
 await 180 lifecycle.session.left "$dsession" >/dev/null
 step "he left the dreamer's session"
+if [ "$HARNESS" = codex ]; then
+    harness_part 'the dreamer'\''s part, a restricted routine at the owner'\''s terminal (C3, C7)' pass
+    echo "check-session-attach: the owner goes into a session of a task, wherever it is, on Codex, in the trial $name"
+    harness_end
+    exit 0
+fi
 echo "check-session-attach: the owner goes into a session of a task, wherever it is, in the trial $name"

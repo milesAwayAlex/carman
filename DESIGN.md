@@ -1088,7 +1088,7 @@ said, and cleared by any other failure); any other is an error of the model's
 API, a cut turn, on record as `"cut": true` and woken again as every
 failed turn of a lifecycle session is (ADR 0140's tries). The session
 is named to the dispatcher's hook and its commands in Codex's process
-alone. A person's terminal at the session is C3's.
+alone. A person's terminal at the session is C3's (below).
 `scripts/check-session-runner.sh CONTEXT` with `HARNESS=codex` tries it
 in a trial, Codex asking the stand-in through the trial's proxy and
 meter (slice A5): the id learned and kept, a registered command whose
@@ -1182,6 +1182,36 @@ harness's (B3b). `check-unheard.sh`, `check-timed.sh`, `check-cut.sh`,
 `check-session-model.sh` and the standing parts of `check-skills.sh` and
 `check-lead-tasks.sh` try it with `HARNESS=codex` in trials against the
 stand-in.
+
+Built (slice C3): a person at a session of a task on Codex, and the
+owner's conversations (ADR 0104, 0118) on a Codex tier; the list no longer
+refuses them. Going to such a session opens, in its pod's tmux, Codex's
+TUI on the conversation on record (`codex resume ID`, or a new one where
+the session has none: an attended conversation's first line), in bypass
+(the session's mode; an attended agent's entry, `auto` by default, needs
+the owner's release of the tier, `permissionModeFor`), its directory
+given and trusted on the command line, on the session's model and
+effort (`internal/harness` `CodexTUI`), the session named to the hook as
+an interactive one; no line is typed for him. Codex registers it at the
+first line he types (its hooks run once a turn begins); its hook tells the
+pod's supervisor that a turn runs and has ended, as the first harness's
+hooks do there, and which conversation Codex chose, which the supervisor
+keeps as a headless turn's (marked on the volume, on record) once its
+file is under the session's `CODEX_HOME`, or finds again after the
+harness is closed. Who typed a line is known as on the first harness, by
+his attach (ADR 0127). The supervisor is the watcher there: a turn whose
+end in the conversation carries an error was cut (told once, the session
+idle; a cut already there when it opened is not told), and an idle Codex
+that messages wait for (the dispatcher's look for the pod, `/v1/attend`)
+is given a turn by a line typed into its window where nobody is at it
+(`agent-wake`), a person who is there told on its status line instead, at
+most once a minute; a message that comes before his first line waits for
+it, or for his leaving. `check-session-attach.sh`, `check-attended.sh` and
+`check-attended-director.sh` try it with `HARNESS=codex`, but for auto
+mode (A7), the plugins (C5) and a restricted routine's session (C7).
+What Codex's own asking does with no sandbox, and what each mode that
+asks a person would become, is ADR 0148's answer (decision 9); those
+modes are still refused.
 
 ### Triggers (ADR 0063, proposed)
 

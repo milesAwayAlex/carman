@@ -812,7 +812,7 @@ What it found and settled on the way:
   routine` (B4's), and its Codex conversation is not the session's: not
   tried here (B3b, with the list's row); a pod only
   to compact, for a Codex session, ends with nothing done (B3b); a
-  person's terminal at the session is C3's. The supervisor wakes a
+  person's terminal at the session is C3's (built: below). The supervisor wakes a
   session by its own listening between turns, not by the hook's idle, so
   a turn that goes on after a `Stop` that said idle (decision 7) misses
   nothing.
@@ -942,6 +942,56 @@ columns of `check-session-life.sh`, `check-session-runner.sh`,
   Codex conversations in the nightly backup (C2); a nested Codex's
   commands still speak as the parent (decision 7).
 
+Slice C3 built a person's terminal at a task's session on Codex and the
+owner's conversations (ADR 0104, 0118) on a Codex tier, and took
+`attended` off decision 1's list. What it settled on the way:
+
+- **The start.** Going to the session opens Codex's TUI in the pod's tmux
+  (`harness.CodexTUI`): bypass, the session's mode (decision 9; an
+  attended agent's entry is `auto` unless it says otherwise, so its tier
+  needs the owner's release); `-C` and the directory trusted by `-c
+  projects=...`, as C2's starts; the session's model and effort; `resume
+  ID` on the conversation on record, refused with the reason where its
+  file is not under the session's `CODEX_HOME` (decision 8: a person
+  decides). The session is named to the hook (`DISPATCHER_HOOK_SESSION`,
+  `DISPATCHER_SESSION_KIND=interactive`) as B3a's turns name it, and what
+  the hooks' shell reads first is taken out (decision 9). No line is
+  typed for him, unlike C2's starts: Codex registers the session at the
+  first line he types, and the record of who opened it (ADR 0091) is
+  written then. Reversible.
+- **A conversation begun at the terminal** (an attended conversation's
+  first line; a forgotten session's follow-up): Codex chooses its id
+  then. The hook says it to the pod's supervisor with each turn's busy
+  and idle (`Request.Conversation`), and the supervisor keeps it as a
+  headless turn's (the mark on the volume, then on record) once its file
+  is under `CODEX_HOME`; one no hook said (a turn cut before its end) is
+  found again as a pod's start finds it, after the harness is closed (or
+  while its first turn runs, where its file came after the hook). A
+  `/new` or `/resume` typed in the TUI is not followed: the session keeps
+  its one conversation, the other's turns neither hold the pod nor end
+  the session's turn, and the supervisor's log says so.
+- **Whether a person is at it** (decision 7's question for C3): as on the
+  first harness. The hook says Codex's TUI is attended, as the first
+  harness's `cli` entrypoint is; who typed a line is the lifecycle's to
+  know in a session's pod (his attach, ADR 0127's typist), and the
+  watcher's look at the window in a standing pod (C2).
+- **The supervisor is the watcher** in a session's pod: a turn that ends
+  with no `Stop` hook is read from the conversation's end
+  (`CodexTurnEnd`): one an error cut (`CodexCut`) makes the session idle
+  and is told once (`session.cut`, ADR 0080), and one the person
+  interrupted (`turn_aborted`, Esc) makes it idle, an end already there
+  when it was opened or when the turn began not being this turn's; a line
+  typed for a message is typed again at most once a minute; an idle Codex that
+  messages wait for (`/v1/attend`, which lists it once its hook has
+  registered it at a terminal) is given a turn by `agent-wake`'s line
+  where nobody is at its window, and a person who is there is told on its
+  status line, at most once a minute. A message that comes before his
+  first line waits for it or for his leaving, after which the supervisor
+  takes it headless, as any. Reversible.
+- **Not here:** the plugins at his terminal (C5); a restricted routine's
+  session he goes to (the dreamer's, C7); auto mode (A7). The modes that
+  ask a person: decision 9, "What slice C3 found".
+
 ### 9. What an agent may do
 
 Codex's sandbox does not start in an unprivileged pod (ADR 0147), so a
@@ -960,10 +1010,72 @@ job).
 | `bypassPermissions` | Bypass. Equal |
 | `dontAsk` (a restricted job, with `tools: memory` or a map) | Bypass in Codex, held by the managed hook below, which denies what the rules do not allow (slice C4, below) |
 | `auto` | Codex's automatic review, where the sandbox starts (slice A7). Otherwise refused, unless released for that tier (below) |
-| `acceptEdits`, `default`, `manual`, `plan`, and `dontAsk` anywhere else | Refused. Whether Codex's own asking works at a terminal with no sandbox is tried in slice C3; until a record says what each becomes, none is started |
+| `acceptEdits`, `default`, `manual`, `plan`, and `dontAsk` anywhere else | Refused. Slice C3 tried Codex's own asking at a terminal with no sandbox (below, "What slice C3 found"): the first four have no counterpart in the pinned release, and `dontAsk` would be the restricted job's hold; until a record builds one, none is started |
 | Any other | Refused |
 
 Slice A1 has a test for each row.
+
+**What slice C3 found** of Codex's own asking with no sandbox, against
+the stand-in in a trial's agent pods (Codex 0.177.4, as the image pins
+it), with the image's managed hooks and a variant of root's
+requirements:
+
+- *It barely asks.* With `-s danger-full-access`, `on-request` asks a
+  person only for a command the release counts as dangerous (a forced
+  `rm`) and for one a `prompt` rule of the execpolicy names; every other
+  command and every patch runs. `never` runs everything and refuses a
+  forced `rm`. `untrusted`, which asked before every command, is retired:
+  the CLI refuses `-a untrusted`, and `approval_policy = "untrusted"`
+  makes Codex refuse to start (a project marked untrusted reaches it,
+  asking for every call headless and for none at the TUI: nothing to
+  build on). A rule needs a first word, so none can say "ask for every
+  command". Even in bypass the release refuses a forced `rm` (`rm -f style
+  commands are not permitted`): no Codex session the platform runs can
+  `rm -rf` today.
+- *Where it asks, the asking works.* The TUI shows the person a prompt,
+  which waits for him with no timeout: yes runs it; "don't ask again"
+  writes an allow rule into the home's `rules/default.rules`, which
+  outlives the session and loosens every later one in that home, headless
+  too; Esc declines and ends the turn, the model told at the next turn
+  (`aborted by user`, `<turn_aborted>`).
+- *Headless nothing hangs*: `codex exec` rejects every approval request at
+  once (`approval request failed`), told to the model as the tool's
+  output, the turn going on. A managed `PermissionRequest` hook, which
+  runs after `PreToolUse` and before the person, can allow or deny it, at
+  the TUI and headless alike (its allow does not stand for a
+  `prompt-user` rule).
+- *The managed hooks hold first*: `PreToolUse` (decision 9's permit hook)
+  runs before the approval, so a denied call never reaches the person.
+- *Root's requirements can pin it*: `allowed_approval_policies =
+  ["on-request"]` with `allowed_sandbox_modes = ["read-only",
+  "danger-full-access"]` turns a session's `-a never`, `-c
+  approval_policy`, the bypass flag and another sandbox into the pinned
+  values (said in a warning), and greys `/permissions`' other presets out.
+  `read-only` cannot be left out (Codex refuses to start), and a session
+  that moves itself there only loses its shell. The execpolicy takes the
+  most severe rule that matches, so a home's allow cannot loosen root's
+  `prompt` or `forbidden`.
+- *Plan mode holds nothing*: `/plan` (the TUI only) is instructions; a
+  write and a patch ran in it, the hooks see `permission_mode: default`,
+  and nothing starts Codex in it or pins it.
+
+So, for the modes that ask a person:
+
+| First harness's mode | On Codex with no sandbox |
+|---|---|
+| `default`, `manual` | No counterpart: nothing asks before every command or edit |
+| `acceptEdits` | No counterpart: `on-request` lets commands through as well as edits |
+| `plan` | No counterpart as a hold: Codex's Plan mode is instructions only |
+| `dontAsk` outside a restricted entry | Asks nobody on either harness: it would be the restricted job's hold (bypass and the permit hook, slice C4) |
+
+All stay refused (decision 1's `asks-person` row, now "until a later
+record"). A later record may build `dontAsk` everywhere as C4's hold, and
+an attended "ask" of the platform's own, each part of which was seen
+working: root's requirements pinning `on-request` and full access, root's
+`[rules]` marking the commands a person must approve `prompt-user`, and a
+managed `PermissionRequest` hook answering when nobody is at the terminal;
+it would have to keep a person's "don't ask again" out of the home or off
+later sessions.
 
 **The release for auto.** `permissionModeFor: {TIER: bypassPermissions}`
 on an agent's entry says that its sessions on that tier run in bypass
@@ -1875,7 +1987,8 @@ otherwise changes the slice, and this record if a decision rested on it.
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API, its code and the limit's reset in the conversation's file and not the stream | Seen (B3a: `check-session-runner.sh`, Codex column, against the stand-in) | |
 | Codex's TUI in bypass as a standing session: `SessionStart` inside the first turn and not before; the hooks at a terminal; the empty prompt (`›` and a dim placeholder); a cut turn calling no hook, its end in the conversation carrying the error; the title thread's hooks with no `transcript_path`; a typed line (`agent-wake`) submitted as a prompt; `-m` and `-c model_reasoning_effort` above a home's saved default; skills listed and read at a typed prompt | Seen (C2: `check-session-model.sh`, `check-timed.sh`, `check-cut.sh`, `check-unheard.sh` at 72ea8a43, `check-skills.sh`'s standing part at 4d883642, `check-timed.sh`, `check-unheard.sh` and `check-lead-tasks.sh` (parts 5 and 6) again at 2939a277, Codex columns, against the stand-in; the first harness's columns pass at 72ea8a43, `check-unheard.sh` and `check-lead-tasks.sh` again at 2939a277) | |
 | `codex resume ID PROMPT` at a terminal (the reopening at a pod's start) | Source; no check starts a standing pod again | C2 |
-| A way to compact headless; Codex's own asking at a terminal with no sandbox | Source | B3b, C3 |
+| A way to compact headless | Source | B3b |
+| Codex's own asking at a terminal with no sandbox: `on-request` with full access asks only for a forced `rm` and `prompt` rules; `untrusted` retired; headless rejects at once; `PreToolUse` before the person, `PermissionRequest` between; root's requirements pin the policy; Plan mode holds nothing; a forced `rm` refused even in bypass | Seen (C3, against the stand-in; decision 9, "What slice C3 found") | |
 | The five conditions of decision 9's hook: a deny honoured in bypass; the tools that pass `PreToolUse` and the five that do not; `onFailure: block` for a hook that fails; the hooks pinned on by requirements; a nested Codex under the managed layer. A hook run through the user's shell with the session's environment, which a session can use to silence it. `execpolicy` (requirements' `[rules]`) held with approvals bypassed on a command alone and in a list, not on a line with a redirection | Seen (B5: `scripts/check-codex-permit.sh`, against the stand-in; decision 9 has the answer) | |
 | The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
 
@@ -1957,7 +2070,7 @@ and no harness; **none**, no harness and no provider.
 | `check-unheard.sh` | SI | A standing Codex session woken by the typed line (its only wake), not while a person is at it or a line is half typed | C2 |
 | `check-timed.sh` | SI | A timed message waking an idle standing session | C2 |
 | `check-session-model.sh` | SI | The tier a standing agent's sessions start on, above what Codex saved in its home; the model read from Codex's conversation file through the seam | C2 |
-| `check-session-attach.sh` | SI | `carman go` to a task's session on Codex at the owner's terminal, a message in mid-turn, the grace | C3 |
+| `check-session-attach.sh` | SI | `carman go` to a task's session on Codex at the owner's terminal, a message in mid-turn, the grace; the dreamer's part (its scheduled note citing the owner refused, his note typed in its session taken) | C3, C7 |
 | `check-attended.sh` | SI, M | The owner's conversations on a Codex tier; the plugin part with a plugin's skills and MCP servers; `model` (auto mode) only where the sandbox starts | C3, C5, A7 |
 | `check-attended-director.sh` | SI, M | The directing conversation on a Codex tier; its auto-mode parts only where the sandbox starts | C3, A7 |
 | `check-reading.sh` | P | A new part, for Codex alone: the reading job's pod takes the reading from the plan's usage path through the meter, with no harness and no model, and another pod is refused it. The script's own steps (the reading's harness against two made-up accounts) are the first harness's | C6 |
@@ -2097,10 +2210,10 @@ What decision 1's list refuses, and the slice that takes each off it:
 | A restricted routine on a ladder's rung; the dreamer | C7 (done: held by the managed hook to its allowance, the dreamer's laid by the chart) |
 | A hand-over or a move that names another harness | C1 (done: the row is gone) |
 | A standing agent's session | C2 |
-| A task's session at the owner's terminal; an attended conversation | C3 |
+| A task's session at the owner's terminal; an attended conversation | C3 (done: held by its mode, as a task's session) |
 | An entry with plugins (started without them, said, from B1; with their parts from C5) | C5 |
 | An entry whose effective mode is `auto` | A7, or the entry's release |
-| A mode that asks a person | A later record, after C3's answer |
+| A mode that asks a person | A later record (C3's answer: decision 9) |
 
 A trial of a slice may try a kind of start the list still refuses
 because a later slice finishes it (B3a's task session before B3b's

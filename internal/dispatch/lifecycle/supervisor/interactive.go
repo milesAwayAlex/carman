@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"carman/internal/harness"
 )
 
 // The harness at a person's terminal, as the agent image has it: in the
@@ -84,19 +86,25 @@ func (e *Exec) Open(ctx context.Context, t Turn) (int, error) {
 	if err := os.WriteFile("/tmp/agent-tmux", []byte(bin+"\n"), 0o644); err != nil {
 		return 0, err
 	}
-	if err := answerFirstStart(os.Getenv("HOME"), t.Cwd, addedDirs(t.Flags), permissionMode(t.Flags)); err != nil {
-		fmt.Fprintf(e.Out, "supervisor: the harness's first-start answers were not written (%v); it may ask them\n", err)
-	}
 	var b strings.Builder
-	fmt.Fprintf(&b, ". %s\n", quote(e.AgentEnv))
-	// An interactive session of the dispatcher's hooks: its listener takes
-	// what comes for the session, between tool calls and when it is idle.
-	fmt.Fprintf(&b, "export DISPATCHER_SESSION_KIND=interactive DISPATCHER_SESSION_NAME=%s\n", quote(t.Name))
-	b.WriteString("exec claude")
-	for _, a := range t.InteractiveArgs() {
-		b.WriteString(" " + quote(a))
+	if e.Kind == harness.Codex {
+		if err := e.codexTerminal(&b, t); err != nil {
+			return 0, err
+		}
+	} else {
+		if err := answerFirstStart(os.Getenv("HOME"), t.Cwd, addedDirs(t.Flags), permissionMode(t.Flags)); err != nil {
+			fmt.Fprintf(e.Out, "supervisor: the harness's first-start answers were not written (%v); it may ask them\n", err)
+		}
+		fmt.Fprintf(&b, ". %s\n", quote(e.AgentEnv))
+		// An interactive session of the dispatcher's hooks: its listener takes
+		// what comes for the session, between tool calls and when it is idle.
+		fmt.Fprintf(&b, "export DISPATCHER_SESSION_KIND=interactive DISPATCHER_SESSION_NAME=%s\n", quote(t.Name))
+		b.WriteString("exec claude")
+		for _, a := range t.InteractiveArgs() {
+			b.WriteString(" " + quote(a))
+		}
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
 	script := filepath.Join(os.TempDir(), "session-harness.sh")
 	if err := os.WriteFile(script, []byte(b.String()), 0o700); err != nil {
 		return 0, err
@@ -121,7 +129,8 @@ func (e *Exec) Open(ctx context.Context, t Turn) (int, error) {
 	e.term.window, e.term.pid, e.term.server = f[1], pid, srv
 	e.term.mu.Unlock()
 	if err := os.MkdirAll(HarnessDir, 0o755); err == nil {
-		_ = os.WriteFile(filepath.Join(HarnessDir, t.Session), []byte(fmt.Sprintf("%d interactive\n", pid)), 0o644)
+		// Its harness third (ADR 0148), as a standing pod's record has it.
+		_ = os.WriteFile(filepath.Join(HarnessDir, t.Session), []byte(fmt.Sprintf("%d interactive %s\n", pid, or(string(e.Kind), string(harness.Claude)))), 0o644)
 	}
 	return pid, nil
 }
@@ -296,4 +305,73 @@ func addedDirs(flags []string) []string {
 		}
 	}
 	return dirs
+}
+
+// codexTerminal writes the script that starts Codex's TUI at a person's
+// terminal for the session (ADR 0148, slice C3): Codex's home laid out
+// for the start, as each turn's agent_setup has it; the session named to
+// the dispatcher's hook (DISPATCHER_HOOK_SESSION) and to the commands
+// Codex runs (DISPATCHER_SESSION), as an interactive one; what its hooks'
+// shell would read first taken out (harness.CodexEnviron); the
+// conversation on record resumed, else a new one begun at the first line
+// he types. In bypass only, as every turn of a session on Codex
+// (decision 9; harness.SessionMode refused the pod otherwise).
+func (e *Exec) codexTerminal(b *strings.Builder, t Turn) error {
+	if t.Mode != harness.Bypass {
+		return fmt.Errorf("harness codex: a session at a terminal in %q is not built; it runs in bypass only", t.Mode)
+	}
+	args, err := harness.CodexTUI{Model: t.Model, Effort: t.Effort, Dir: t.Cwd, Resume: t.Conversation}.Args()
+	if err != nil {
+		return err
+	}
+	if t.Conversation != "" {
+		// As a headless turn: the conversation it goes on in is under its
+		// CODEX_HOME, or the session cannot go on (a person decides).
+		if c, err := harness.FindCodexConversation(e.codexHome(), t.Conversation); err == nil && c.File == "" {
+			return fmt.Errorf("the session's conversation %s is not under its CODEX_HOME %s, so it cannot go on in it (ADR 0148, decision 8)", t.Conversation, e.codexHome())
+		}
+	}
+	fmt.Fprintf(b, ". %s\n", quote(e.AgentEnv))
+	for _, name := range harness.CodexNotPassed() {
+		fmt.Fprintf(b, "unset %s\n", name)
+	}
+	env := append([]string{"DISPATCHER_SESSION_KIND=interactive"}, e.codexNamed(t)...)
+	for _, kv := range append(env, harness.CodexEnv...) {
+		name, value, _ := strings.Cut(kv, "=")
+		fmt.Fprintf(b, "export %s=%s\n", name, quote(value))
+	}
+	b.WriteString("exec codex")
+	for _, a := range args {
+		b.WriteString(" " + quote(a))
+	}
+	b.WriteString("\n")
+	return nil
+}
+
+// Wake types line into the harness's window with agent-wake, which types
+// only where no client is at the window and it is at an empty prompt; a
+// client there is told tell on its status line, where tell is not empty
+// (Waker).
+func (e *Exec) Wake(line, tell string) (int, string) {
+	e.term.mu.Lock()
+	pid := e.term.pid
+	e.term.mu.Unlock()
+	if pid <= 0 {
+		return 3, "no harness is open at a terminal"
+	}
+	c := exec.Command("agent-wake", strconv.Itoa(pid), line)
+	c.Env = os.Environ()
+	if tell != "" {
+		c.Env = append(c.Env, "AGENT_WAKE_TELL=1", "AGENT_WAKE_TELL_TEXT="+tell)
+	}
+	out, err := c.CombinedOutput()
+	said := strings.TrimSpace(string(out))
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, said
+	case errors.As(err, &ee):
+		return ee.ExitCode(), said
+	}
+	return 1, err.Error()
 }

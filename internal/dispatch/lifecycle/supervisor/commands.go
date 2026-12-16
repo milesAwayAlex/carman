@@ -247,6 +247,9 @@ type Request struct {
 	// State, of turn: busy or idle, as the hooks of the harness at a
 	// person's terminal say (ADR 0104).
 	State string `json:"state,omitempty"`
+	// Conversation, of turn: the conversation the harness's hook was
+	// called in, where its harness chooses its id (Codex; ADR 0148).
+	Conversation string `json:"conversation,omitempty"`
 }
 
 // Response is the supervisor's answer.
@@ -321,7 +324,7 @@ func (s *Supervisor) Handle(req Request) Response {
 		if req.Session != "" && req.Session != s.Session {
 			return Response{} // another harness's, inside a command or a tool
 		}
-		s.turnSaid(req.State)
+		s.turnSaid(req.State, req.Conversation)
 		return Response{}
 	case "ended":
 		if req.Session != "" && req.Session != s.Session {

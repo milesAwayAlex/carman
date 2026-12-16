@@ -249,18 +249,6 @@ func TestM8CodexSessionRefusedWhereItsModeIsNotBypass(t *testing.T) {
 	}
 }
 
-// M8: what a session on Codex has not got yet ends the pod saying why: a
-// person's terminal (C3). (A pod only to compact compacts since B3b:
-// codexcompact_test.go.)
-func TestM8CodexSessionNotYetAttach(t *testing.T) {
-	s, _, _ := newCodexSupervisor(t, runner.Start)
-	s.Harness = &Exec{}
-	s.reply.Profile.HarnessName = "codex"
-	if r := s.attachAsked(""); !strings.Contains(r.Error, "harness codex: sessions at the owner's terminal") {
-		t.Fatalf("attach: %+v", r)
-	}
-}
-
 // M8: Exec's turn on Codex, against a made-up codex that prints a stream
 // recorded from the pinned release and keeps what it was given: the
 // arguments of a first turn and of a resumed one, the prompt on its input,
