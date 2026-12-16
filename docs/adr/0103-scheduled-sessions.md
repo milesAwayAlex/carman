@@ -1,6 +1,6 @@
 # 0103: A scheduled routine runs as a session of a task
 
-Status: Proposed (2026-12-06); its "deadline the tick's" amended by ADR 0158 (the run's time runs from its first session's start). Amends ADR 0099 in two points: a lifecycle
+Status: Proposed (2026-12-06); its "deadline the tick's" amended by ADR 0159 (the run's time runs from its first session's start). Amends ADR 0099 in two points: a lifecycle
 agent may be scheduled, and the dreamer may be put under the lifecycle.
 The rest of that record, and ADRs 0100 and 0101 (follow-ups), stand.
 Amended by ADR 0104 (the owner going into a routine's session).

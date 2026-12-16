@@ -11,7 +11,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 )
 
-// A schedule's run held before it starts (ADR 0158): its
+// A schedule's run held before it starts (ADR 0159): its
 // time runs from its session's start, it waits to start until its
 // start_by or its schedule's next run, whichever is first, and one never
 // started by then did not run, which is told once and is not a failure.

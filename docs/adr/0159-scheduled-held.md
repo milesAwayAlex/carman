@@ -1,4 +1,4 @@
-# 0158: A scheduled run held before it starts waits for its start; its time runs from its start, and one never started did not run
+# 0159: A scheduled run held before it starts waits for its start; its time runs from its start, and one never started did not run
 
 Status: Proposed (2026-12-16). Amends ADR 0103 (a scheduled routine as a
 session: "its deadline the tick's") and adds to ADRs 0043 and 0059 (what

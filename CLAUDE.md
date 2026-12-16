@@ -394,7 +394,7 @@ Built so far:
   window is ahead of a line to its reset (ADR 0060, proposed), and
   `usage.room` says what a window will leave unused. A schedule, an agent or a
   submitted task may start `after` another (ADR 0062, proposed).
-  A scheduled run's time runs from its start (ADR 0158,
+  A scheduled run's time runs from its start (ADR 0159,
   proposed): a lifecycle agent's routine has its deadline set as its
   session's pod is started, waits for that until its `start_by` or the
   schedule's next run, and one never started by then did not run

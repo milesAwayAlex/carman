@@ -89,7 +89,7 @@ const (
 	// RoutineNotRun: a schedule's routine whose session the platform
 	// held from starting (the disk, a full pool, the admission rule, an
 	// account, room) until its time to start was over: it did not run,
-	// which is not a failure (ADR 0158). Its data is
+	// which is not a failure (ADR 0159). Its data is
 	// NotRun; its subject the routine's task.
 	RoutineNotRun   = "lifecycle.routine.not-run"
 	SessionStarted  = "lifecycle.session.started"
@@ -152,7 +152,7 @@ type Task struct {
 	// deadline is set then, not at its making, so that a wait of the
 	// platform's before it starts (the disk, a full pool, the admission
 	// rule, an account) is not counted against it (a schedule's routine:
-	// ADR 0158). Zero for every other task; while it is not
+	// ADR 0159). Zero for every other task; while it is not
 	// begun its Deadline is zero.
 	RunFor time.Duration `json:"run_for,omitempty"`
 	Parent string        `json:"parent,omitempty"`

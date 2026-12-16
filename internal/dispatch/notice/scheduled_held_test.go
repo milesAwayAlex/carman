@@ -17,7 +17,7 @@ import (
 // TestR10_AScheduledRunHeldBeforeItStartsIsToldItDidNotRun: a schedule's
 // routine that the platform held from starting until its time to start
 // was over is told once as one that did not run, with why and since when,
-// and not as a failure (ADR 0158); its task's end
+// and not as a failure (ADR 0159); its task's end
 // (cancelled) is not told again. A scheduled Job's task not started by its
 // start_by is told still waiting, since its tick.
 func TestR10_AScheduledRunHeldBeforeItStartsIsToldItDidNotRun(t *testing.T) {

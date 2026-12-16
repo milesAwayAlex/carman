@@ -221,7 +221,7 @@ func testOverrun(t *testing.T, f Factory) {
 	e.check(d)
 }
 
-// testHeldTimeNotCounted: a scheduled Job's task (ADR 0158)
+// testHeldTimeNotCounted: a scheduled Job's task (ADR 0159)
 // held by admission (the disk, the admission rule, an account) past its
 // start_by and longer than its attempt timeout is not overrun for that
 // wait: its time is counted from its start, and it starts late, told as

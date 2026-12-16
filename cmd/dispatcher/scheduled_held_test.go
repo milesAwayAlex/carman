@@ -15,7 +15,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// TestR2ATicksRoutineKnowsItsSchedulesNextRun (ADR 0158): a
+// TestR2ATicksRoutineKnowsItsSchedulesNextRun (ADR 0159): a
 // lifecycle tick's routine waits to start until its start_by or its
 // schedule's next run, whichever is first; the starter reads the next run
 // from the schedule its task's ID names, and none for any other task.
@@ -44,7 +44,7 @@ func TestR2ATicksRoutineKnowsItsSchedulesNextRun(t *testing.T) {
 	}
 }
 
-// TestR2AQueuedItemHeldBeforeItStartsIsNotFailed (ADR 0158):
+// TestR2AQueuedItemHeldBeforeItStartsIsNotFailed (ADR 0159):
 // an item of the owner's queue is no schedule's run and has no time to
 // start by. Its lifecycle task has no deadline (none was given), so a
 // session the platform holds from starting (here, for disk) for a day

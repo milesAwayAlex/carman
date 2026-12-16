@@ -1522,7 +1522,7 @@ func (s *Service) Cancel(ctx context.Context, c message.Caller, session, id, why
 // NotRun ends, for the dispatcher, a task whose run never began (a
 // schedule's routine whose session the platform held from starting until
 // its time to start was over): cancelled, not failed, its result first
-// what it says (ADR 0158). A task whose run has begun
+// what it says (ADR 0159). A task whose run has begun
 // meanwhile is refused (ErrInvalid), so that a run that started is not
 // ended so. In the same transaction it records lifecycle.routine.not-run
 // with what nr says (its ID the task's, so once), which the owner is told:
