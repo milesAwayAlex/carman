@@ -248,11 +248,29 @@ func meterCmd(ctx context.Context) error {
 	if accounts != nil {
 		credential = func() (string, error) { _, v, err := accounts.Use(); return v, err }
 		if model := os.Getenv("METER_ACCOUNT_READ_MODEL"); model != "" {
+			// The probe's answer's status goes on its reading, as an
+			// agent's call's does: a reading that says rejected and no
+			// status is taken for one answered on extra usage (from before
+			// the proxy said its refusals), so that an account not held
+			// and past its limit looked answered (slice C8's trial).
+			// ReadDue probes and then says what it saw, one account at a
+			// time.
+			var probed struct {
+				sync.Mutex
+				code int
+			}
 			accounts.Probe = func(ctx context.Context, credential string) (meter.LimitInfo, error) {
-				return probeAccount(ctx, proxy, model, credential)
+				li, code, err := probeAccount(ctx, proxy, model, credential)
+				probed.Lock()
+				probed.code = code
+				probed.Unlock()
+				return li, err
 			}
 			accounts.Seen = func(account string, li meter.LimitInfo, at time.Time) {
-				observer.Add(meter.Reading{Model: model, Info: li, Account: account, Agent: "proxy", Seen: at})
+				probed.Lock()
+				code := probed.code
+				probed.Unlock()
+				observer.Add(probeReading(model, account, li, code, at))
 			}
 		} else if !accounts.Manual {
 			log.Warn("METER_ACCOUNT_READ_MODEL is not set: an account not held is not read, and is known only as it was when last held")
@@ -779,17 +797,25 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 	}
 }
 
+// probeReading is what a probe of an account says: its standing, and its
+// answer's status, so that a refusal (429) is told from an answer on
+// extra usage (2xx, rejected) as an agent's call's reading tells it.
+func probeReading(model, account string, li meter.LimitInfo, code int, at time.Time) meter.Reading {
+	return meter.Reading{Model: model, Info: li, Account: account, Agent: "proxy", Seen: at,
+		Code: code, Over: code/100 == 2 && li.Status == "rejected"}
+}
+
 // probeAccount asks the model one small thing with one account's
 // credential, as the agents' calls are made, and reads the answer's
-// standing. A refusal for a limit is a standing too.
-func probeAccount(ctx context.Context, p *meter.Proxy, model, credential string) (meter.LimitInfo, error) {
+// standing and status. A refusal for a limit is a standing too.
+func probeAccount(ctx context.Context, p *meter.Proxy, model, credential string) (meter.LimitInfo, int, error) {
 	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": 1,
 		"messages": []map[string]string{{"role": "user", "content": "."}}})
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.Upstream.String(), "/")+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
-		return meter.LimitInfo{}, err
+		return meter.LimitInfo{}, 0, err
 	}
 	for n, v := range p.Like() {
 		req.Header[n] = v
@@ -805,15 +831,15 @@ func probeAccount(ctx context.Context, p *meter.Proxy, model, credential string)
 	req.Header.Set("Authorization", credential)
 	resp, err := (&http.Client{Transport: p.Transport}).Do(req)
 	if err != nil {
-		return meter.LimitInfo{}, err
+		return meter.LimitInfo{}, 0, err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	li, ok := meter.ReadHeaders(resp.Header)
 	if !ok {
-		return meter.LimitInfo{}, fmt.Errorf("the answer (%d) said nothing of the account's standing", resp.StatusCode)
+		return meter.LimitInfo{}, resp.StatusCode, fmt.Errorf("the answer (%d) said nothing of the account's standing", resp.StatusCode)
 	}
-	return li, nil
+	return li, resp.StatusCode, nil
 }
 
 // sendSwitch records a switch in the dispatcher's log, which tells the

@@ -16,11 +16,15 @@ import (
 
 // Tier is one tier: the model its work runs on, the effort its harness
 // is started with (empty: the harness's own), and the harness (ADR 0148,
-// decision 1): claude where it names none.
+// decision 1): claude where it names none. Else names the tier that takes
+// its work when its provider refuses (decision 12, slice C8): a tier of
+// the set on another harness, written in the installation's definition
+// and the owner's word for that tier; none where empty.
 type Tier struct {
 	Model   string `json:"model"`
 	Effort  string `json:"effort,omitempty"`
 	Harness string `json:"harness,omitempty"`
+	Else    string `json:"else,omitempty"`
 }
 
 // Set is the installation's tiers by name.
@@ -36,9 +40,10 @@ var (
 )
 
 // Parse reads the tiers as the chart gives them (AGENT_TIERS,
-// DISPATCHER_TIERS): a JSON object of name to {model, effort, harness}.
-// Empty is no tiers. A tier's name starts with no vendor's model prefix,
-// and its effort is one its harness takes.
+// DISPATCHER_TIERS): a JSON object of name to {model, effort, harness,
+// else}. Empty is no tiers. A tier's name starts with no vendor's model
+// prefix, its effort is one its harness takes, and its else is another
+// tier of the set, on another harness.
 func Parse(raw string) (Set, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
@@ -64,8 +69,24 @@ func Parse(raw string) (Set, error) {
 		t.Harness = string(k)
 		s[name] = t
 	}
+	for name, t := range s {
+		if t.Else == "" {
+			continue
+		}
+		e, ok := s[t.Else]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("tiers: %s: else %q is no tier of the installation's", name, t.Else)
+		case e.Harness == t.Harness:
+			return nil, fmt.Errorf("tiers: %s: else %s is on the %s harness too; the tier that takes its work when its provider refuses is on the other", name, t.Else, t.Harness)
+		}
+	}
 	return s, nil
 }
+
+// Else is the tier that takes a tier's work when its provider refuses
+// (ADR 0148, decision 12): "" where it names none, or name is no tier.
+func (s Set) Else(name string) string { return s[name].Else }
 
 func modelPrefixed(name string) bool {
 	for _, p := range harness.ModelPrefixes {

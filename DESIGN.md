@@ -2257,6 +2257,43 @@ already, unless the owner names it. A task that ran on the strongest
 model keeps `ran_strong` when it goes below it, and the counts of work
 on that model count it still.
 
+The fallback by rule (ADR 0148, decision 12, slice C8): a tier may name
+the tier that takes its work when its provider refuses (`tiers.NAME.else`,
+another tier on the other harness; the render and the dispatcher refuse
+anything else). An else is the owner's word for that tier, and the only
+thing that makes the rule send work anywhere. Each minute, before Revive,
+the session runner moves (`MoveByRule`: a move as above, made by
+`dispatcher`, which may name the strongest's tier as the owner may, but
+moves no decision child, and whose moves count toward the hand-overs' cap:
+at the cap, or where a budget or deadline would hold the next session, it
+is refused and the session lives)
+an open task of such a tier whose live session's last turn failed and is
+not in a turn again, where either every account of its provider refuses
+the tier's model past that session's next wake (the wake Revive would make
+for the failed turn, were no limit holding it), or its turns were cut by
+the provider's not answering once and on each of Revive's tries
+(`turn_cuts`, in a row: Codex's connection, stream and server codes, the
+first harness's `API Error` with a 5xx or 408 or a connection's words;
+not a limit, a 429, a 4xx of the task's own, nor the egress proxy's
+refusal), so that it is moved where Revive would escalate it. A new task's first
+session starts on the else while its tier's provider refuses
+(`StartOnElse`, `lifecycle.task.fallback`; its tier is the one asked, else
+its agent's); the admission rule judges a session's start and wakes on the
+session's own tier. Nothing is sent where the else's provider refuses too, nor
+for a routine's task or an owner's conversation; what the records refuse
+(the agent's pods do not run the else's harness, the cap) is recorded once
+as `fallback.held`, and the work stays where it was. Each act is on the
+task's record and the owner told in a line. What refuses is read as the
+queue's holds read it: for the first provider, every account the log knows,
+the one held and those the bindings may place the model on, where that is
+two or more (else the one held), each refusing by its
+latest reading of the model, or a refusal of a window every model shares
+with no answer after it, until a time to come and not answered on extra
+usage; an account with no reading of it answers. For Codex, its plan's
+latest reading. Back is a hand-over or a move by hand: nothing moves work
+back when the refusal ends. The queue's items wait out a refusal on their
+own tier (ADR 0148 lists this slice's known limits).
+
 ### The owner's conversations (ADR 0118, proposed)
 
 An agent whose entry says `lifecycle: attended` runs as `sessions` does,

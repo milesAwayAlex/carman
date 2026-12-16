@@ -801,6 +801,12 @@ Built so far:
   a digest of the last texts of the old conversation, either harness's
   (`harness.LastSaid`); the list's `across` row is gone
   (`check-session-life.sh` with `HARNESS=codex`, its part `across`).
+  The fallback by rule (slice C8): a tier's `else` (`tiers.work.else:
+  work-codex`, a tier on the other harness, the owner's word) has the
+  dispatcher move a task of it whose turn failed while every account of
+  its provider refuses (or whose turns were cut as often as it is woken
+  again), and start new work of it there while that lasts, each recorded
+  and told to the owner in a line (`scripts/check-fallback.sh CONTEXT`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again

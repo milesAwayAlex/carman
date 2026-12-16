@@ -1034,6 +1034,12 @@ func serve(ctx context.Context) error {
 		byProvider := providerRule{first: rule, second: second}
 		if set, err := modeltier.Parse(os.Getenv("DISPATCHER_TIERS")); err == nil && kubeStarter != nil {
 			byProvider.Provider = func(ctx context.Context, task dispatch.TaskSpec) string {
+				// A session's start and its wakes are on the session's own
+				// tier, which the fallback by rule may have made another
+				// than its class's (ADR 0148, slice C8, review S1).
+				if tier := sessionTier(ctx, sessions, task); tier != "" {
+					return providerOfTier(set, tier)
+				}
 				tier, err := kubeStarter.Tier(ctx, task)
 				if err != nil {
 					return ""
@@ -1495,6 +1501,26 @@ func serve(ctx context.Context) error {
 			}
 			go w.Run(work)
 		}
+	}
+	// The fallback by rule (ADR 0148, decision 12, slice C8), where a tier
+	// names an else: what refuses is read as the queue's holds read it.
+	if sessions != nil && slices.ContainsFunc(tiers.Names(), func(n string) bool { return tiers.Else(n) != "" }) {
+		// Each account by every reading that names it, whenever taken:
+		// a refusal read before the meter moved its hold to that account
+		// still stands (the trial of slice C8).
+		ruleReadingsOn := func(ctx context.Context, account string) ([]dispatch.Record, error) {
+			rs, err := lastOfFirst(ctx, d.Last, TypeUsageObserved, readingsKept)
+			if err != nil {
+				return nil, err
+			}
+			changed, err := d.Last(ctx, TypeModelAccount, 1)
+			if err != nil {
+				return nil, err
+			}
+			return ruleReadings(rs, changed, account), nil
+		}
+		sessions.refuses = tierRefusal(tiers, firstRefusal(modelAccounts, ruleReadingsOn, time.Now), secondRefusal(secondReadings, time.Now))
+		logger.Info("moving work to a tier's else while its provider refuses (ADR 0148, decision 12)")
 	}
 	// Its sessions, each in a pod of its own on a volume of its own.
 	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)

@@ -268,11 +268,19 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 				// follow-up ends failed when its pod goes.
 				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip(rep.Reason, 300)) {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, clip(rep.Reason, 300), pod
-					x.TurnLimited, x.TurnResets = rep.Limited, rep.Resets
+					x.TurnLimited, x.TurnResets, x.TurnCut = rep.Limited, rep.Resets, rep.Cut
+					// Cuts in a row, the provider's alone (the fallback by
+					// rule's count, slice C8): any other failure starts it
+					// again.
+					if rep.Cut && !rep.Limited && providerCut(x.TurnError) {
+						x.TurnCuts++
+					} else {
+						x.TurnCuts = 0
+					}
 				}
 			} else {
 				x.TurnFailed, x.TurnError, x.Retries, x.TurnPod = time.Time{}, "", 0, ""
-				x.TurnLimited, x.TurnResets = false, time.Time{}
+				x.TurnLimited, x.TurnResets, x.TurnCut, x.TurnCuts = false, time.Time{}, false, 0
 			}
 			return nil
 		}
@@ -365,6 +373,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			change = func(x *Session) error {
 				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip("its pod failed: "+rep.Reason, 300)) {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, clip("its pod failed: "+rep.Reason, 300), pod
+					x.TurnCut, x.TurnCuts = false, 0
 					// Not the plan's limit (a mark of an earlier turn's goes).
 					x.TurnLimited, x.TurnResets = false, time.Time{}
 				}
@@ -789,6 +798,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				if x.Activity == records.Turn && x.Ended.IsZero() && x.Cut == "" && !records.NoteFollowUpFailure(x, "its pod ended during the turn") {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod ended during the turn", x.Pod
+					x.TurnCut, x.TurnCuts = false, 0
 					// Not the plan's limit (a mark of an earlier turn's goes).
 					x.TurnLimited, x.TurnResets = false, time.Time{}
 				} else if known && escalates(end) && x.Ended.IsZero() && x.Cut == "" && x.FollowUp == nil {
@@ -797,6 +807,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 					// task with the facts instead of the note waking it,
 					// and wakes it, told, when the owner sets it open.
 					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod was killed for memory between turns", x.Pod
+					x.TurnCut, x.TurnCuts = false, 0
 					// Not the plan's limit (a mark of an earlier turn's goes).
 					x.TurnLimited, x.TurnResets = false, time.Time{}
 				} else if !x.TurnFailed.IsZero() && x.Ended.IsZero() && x.Cut == "" && x.Pod != "" {

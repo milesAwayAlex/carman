@@ -516,8 +516,18 @@ func TestTurnArgs(t *testing.T) {
 func TestLastResult(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.jsonl")
 	os.WriteFile(p, []byte(`{"type":"system"}`+"\n"+`{"type":"result","result":"All done.","is_error":false}`+"\n"), 0o640)
-	if r := lastResult(p); r.Result != "All done." || r.Failed {
+	if r := lastResult(p); r.Result != "All done." || r.Failed || r.Cut {
 		t.Errorf("result %+v", r)
+	}
+	// M8: an error the first harness says began at the model's API is a
+	// cut turn (ADR 0148, slice C8); another failure is not.
+	os.WriteFile(p, []byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 529 overloaded"}`+"\n"), 0o640)
+	if r := lastResult(p); !r.Failed || !r.Cut {
+		t.Errorf("an API error: %+v", r)
+	}
+	os.WriteFile(p, []byte(`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached the maximum number of turns"}`+"\n"), 0o640)
+	if r := lastResult(p); !r.Failed || r.Cut {
+		t.Errorf("another failure: %+v", r)
 	}
 }
 

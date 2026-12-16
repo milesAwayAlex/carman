@@ -339,8 +339,19 @@ type Session struct {
 	// harness says it in words, read from TurnError (ADR 0067).
 	TurnLimited bool      `json:"turn_limited,omitempty"`
 	TurnResets  time.Time `json:"turn_resets,omitzero"`
-	Retries     int       `json:"retries,omitempty"`
-	RetriedAt   time.Time `json:"retried_at,omitzero"`
+	// TurnCut: that turn ended on an error of the model's API (not a
+	// limit), as its harness said: Codex by a code, the first harness by
+	// its result's words (ADR 0148, slice C8, whose rule moves a task
+	// whose turns were cut as often as the runner wakes it again).
+	TurnCut bool `json:"turn_cut,omitempty"`
+	// TurnCuts: how many failed turns in a row were cut by the provider's
+	// not answering (a server's error, overload, a connection or stream
+	// cut; not a limit, a refusal of the platform's own or a request the
+	// API found bad), the last this one; any other failure, and a good
+	// turn, make it none (slice C8, review M2).
+	TurnCuts  int       `json:"turn_cuts,omitempty"`
+	Retries   int       `json:"retries,omitempty"`
+	RetriedAt time.Time `json:"retried_at,omitzero"`
 	// TurnPod is the pod its failed turn ran in, while TurnFailed is set:
 	// the pod whose end (PodEnds) its wake tells of (ADR 0140).
 	TurnPod string `json:"turn_pod,omitempty"`

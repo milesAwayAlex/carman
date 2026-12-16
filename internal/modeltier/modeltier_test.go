@@ -143,3 +143,25 @@ func TestM8TheNamesRuleAndEachHarnessesEfforts(t *testing.T) {
 		}
 	}
 }
+
+// M8: a tier's else (ADR 0148, decision 12, slice C8) names another tier
+// of the set, on the other harness; anything else is refused at parse.
+func TestM8ATiersElseIsAnotherTierOnTheOtherHarness(t *testing.T) {
+	s, err := Parse(`{"work":{"model":"claude-opus-5-5","effort":"high","else":"work-codex"},"work-codex":{"model":"gpt-5.6","effort":"high","harness":"codex","else":"work"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Else("work") != "work-codex" || s.Else("work-codex") != "work" || s.Else("none") != "" {
+		t.Fatalf("else: %q %q", s.Else("work"), s.Else("work-codex"))
+	}
+	for raw, want := range map[string]string{
+		`{"work":{"model":"m","else":"gone"}}`:                                                    `else "gone" is no tier`,
+		`{"work":{"model":"m","else":"work"}}`:                                                    "on the claude harness too",
+		`{"work":{"model":"m","else":"check"},"check":{"model":"n"}}`:                             "on the claude harness too",
+		`{"work":{"model":"m","harness":"codex","else":"w"},"w":{"model":"n","harness":"codex"}}`: "on the codex harness too",
+	} {
+		if _, err := Parse(raw); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", raw, err, want)
+		}
+	}
+}

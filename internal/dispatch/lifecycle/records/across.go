@@ -86,7 +86,7 @@ func (s *Service) onward(ctx context.Context, a actor, t Task, cur Profile, tier
 	if err := s.refusedOn(o.harness, t.Agent); err != nil {
 		return nil, err
 	}
-	if !a.owns && s.strong(model) && !s.strong(cmp.Or(cur.Model, t.Model)) {
+	if !a.owns && !a.rule && s.strong(model) && !s.strong(cmp.Or(cur.Model, t.Model)) {
 		return nil, fmt.Errorf("%w: tier %s is the strongest model's, which only the owner moves a task to; a session hands over on a tier below it, or makes a decision child (dispatcher task create --decide)", ErrForbidden, tier)
 	}
 	if ad, ok := s.Starter.(Admitter); ok {
@@ -106,6 +106,31 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 	if err != nil {
 		return Task{}, err
 	}
+	return s.move(ctx, a, id, tier, why)
+}
+
+// MoveByRule is Move made by the dispatcher by the task's tier's else
+// (ADR 0148, decision 12, slice C8): the owner's word for that tier, so it
+// moves as he may (the strongest model's tier, a decision child), and its
+// moves count toward the hand-overs' cap as a session's do, so that work
+// moved back and forth is held as a session's is.
+// from is the tier whose else tier is: the move is refused unless, in its
+// transaction, the session is still of that tier, its last turn still
+// failed, not in a turn again, nobody at its terminal and no follow-up on
+// (review of slice C8, A2).
+func (s *Service) MoveByRule(ctx context.Context, id, from, tier, why string) (Task, error) {
+	return s.move(ctx, actor{who: ByRule, rule: true}, id, tier, why, func(t Task, ss Session) error {
+		switch {
+		case s.Tiers.Else(cmp.Or(ss.Profile.TierAsked, t.TierAsked)) != tier || cmp.Or(ss.Profile.TierAsked, t.TierAsked) != from:
+			return fmt.Errorf("%w: session %s is no longer of tier %s, whose else is %s", ErrInvalid, short(ss.ID), from, tier)
+		case ss.TurnFailed.IsZero() || ss.Activity == Turn || ss.Attached != nil || ss.FollowUp != nil:
+			return fmt.Errorf("%w: session %s's turn no longer stands failed", ErrInvalid, short(ss.ID))
+		}
+		return nil
+	})
+}
+
+func (s *Service) move(ctx context.Context, a actor, id, tier, why string, guards ...func(Task, Session) error) (Task, error) {
 	why = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
@@ -130,7 +155,8 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 	}
 	if t.Decision && !a.owns {
 		// Put on the strongest model to decide what its parent could not:
-		// only the owner moves it to a model that may not.
+		// only the owner moves it to a model that may not; not the rule
+		// either, whose else would decide in its place (review of slice C8).
 		return Task{}, fmt.Errorf("%w: task %s is a decision child; only the owner moves it", ErrForbidden, t.ID)
 	}
 	from := latest(t)
@@ -166,10 +192,18 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		if !ok || !ss.Ended.IsZero() {
 			return "", nil, fmt.Errorf("%w: session %s has ended", ErrInvalid, short(from))
 		}
+		for _, g := range guards {
+			if err := g(*t, ss); err != nil {
+				return "", nil, err
+			}
+		}
 		now := tx.Now()
 		pod = ss.Tier == TierPod || ss.Tier == TierHeld
 		h := Handover{From: ss.ID, At: now, Why: ByMove, By: a.who, Text: madeText(*t, ss, a.who, why, on)}
 		data := map[string]any{"from": ss.ID, "why": ByMove, "by": a.who, "bytes": len(h.Text), "words": why, "made": true}
+		if a.rule {
+			data["rule"] = true
+		}
 		on.put(&h, ss.Profile, data)
 		ss.Ended, ss.Changed = now, now
 		ss.EndReason = fmt.Sprintf("its task was moved to tier %s by %s: %s", on.tier, a.who, why)
@@ -185,6 +219,16 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 			return "", nil, err
 		}
 		capAt := !a.owns && s.capped(*t)
+		if a.rule && (capAt || lw != "") {
+			// The rule's move does not end a session that would go on after
+			// the refusal to leave its task held: at the cap, or where a
+			// budget or deadline would hold the next, it is refused and the
+			// session lives (review of slice C8, M1).
+			if capAt {
+				return "", nil, fmt.Errorf("%w: task %s has been handed over or moved %d times since it was last let go on (sessions.handover.max: %d): the rule does not move it", ErrInvalid, t.ID, len(t.Handovers)-t.HandoverBase, s.maxHandovers())
+			}
+			return "", nil, fmt.Errorf("%w: task %s's next session would be held (%s): the rule does not move it", ErrInvalid, t.ID, lwords)
+		}
 		roomless := false
 		if !pod && lw == "" && !capAt {
 			if roomless, err = s.noRoom(tx, t, waiting, now); err != nil {
@@ -279,7 +323,7 @@ func (s *Service) noRoom(tx Tx, t *Task, waiting []Task, now time.Time) (bool, e
 // session) move a task; its own session hands it over instead.
 func (a actor) mayMove(t Task) error {
 	switch {
-	case a.owns:
+	case a.owns, a.rule:
 		return nil
 	case a.task != "" && a.task == t.ID:
 		return fmt.Errorf("%w: a task's own session hands it over, naming the tier (dispatcher task handover %s --tier T --file FILE); a move is for a session that cannot", ErrForbidden, t.ID)

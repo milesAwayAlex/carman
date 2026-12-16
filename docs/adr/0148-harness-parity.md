@@ -1733,6 +1733,109 @@ reversible):
   only: a move in a turn, at a limit, of a suspended session or during a
   storage step are tried by the records' and the runner's tests.
 
+Slice C8 built the rule (2026-12-15) and tried it in a trial with both
+harnesses, two made-up accounts of the first provider and the stand-in
+(`scripts/check-fallback.sh`, a row of Codex alone: it needs both
+harnesses in one trial). What it settled on the way, each reversible:
+
+- **The else** is `tiers.NAME.else`, another tier of the installation's
+  on the other harness: one the render and `modeltier.Parse` know, not
+  itself, not on the same harness (a tier of the same provider would meet
+  the same refusal). Both ways may be written; the rule follows one step,
+  never an else's else.
+- **"Past the task's next wake"** is read as the wake its session waits
+  for now: a session whose last turn failed (whatever the failure) and
+  that is not in a turn again is moved when every account of its
+  provider refuses the tier's model until after the wake Revive would
+  make for that failed turn were no limit holding it (two minutes after
+  the first failure, longer after each try). A refusal that says no
+  reset moves nothing, as it holds nothing in the admission rule. A
+  session idle on a child, an answer or a timed message is not moved
+  ahead of its wake: when that wake's turn is refused, it is. So a
+  refusal that ends within the retries' wait moves nothing, and one
+  that lasts moves the task at once rather than at its reset.
+- **"Cut the five times of ADR 0080"**: ADR 0080's count is a standing
+  session's; a task's session whose turn fails is woken again by Revive
+  (`Retries`, three) and then escalated. The rule moves such a task where
+  Revive would escalate it, when each failure was a cut (`turn_cuts` on
+  the session counts them in a row; any other failure, and a good turn,
+  make it none): an error of the model's API, not a limit (Codex's code,
+  the first harness's result beginning `API Error`), of the provider's
+  not answering: a server's error, overload, a connection or stream cut
+  (`API Error: 5xx`, `408`; Codex's connection, stream and server codes).
+  Not the task's own (a prompt too long, a bad request, a refused
+  credential: a 4xx), not a rate refused (429: the refusal reading and the
+  switches are for those), not the platform's own refusal (the egress
+  proxy's words, its 402, Codex's `inference_hook_denied`); those escalate
+  as before. Its provider need not refuse; the else's must not.
+- **Every account** of the first provider is every account the log knows,
+  the one held and those the bindings may place a session of the model on,
+  where that is two or more (the meter's switch and bindings send work to
+  any of them), else the one held; each refuses by its latest reading of
+  the model (a dated name the same; every reading that names the account
+  counts, one taken before the meter moved its hold to it too; the
+  meter's probe of an account it does not hold says its answer's status,
+  as an agent's call's reading does, so that its refusal is not taken for
+  an answer on extra usage), or a refusal of a window every model
+  shares with no answer of the account after it, until a time to come and
+  not answered on extra usage, as the admission rule has it (a model
+  answered on extra usage is held by the admission rule and not moved by
+  this one: that usage is the owner's money to spend or not). An account
+  with no reading of the model answers: nothing moves while one may. In
+  the manual mode an account the owner does not hold is counted too, so
+  the rule waits for his switch there. Codex's account refuses by its
+  plan's latest reading (slice C6).
+- **The move** is the move of slice C1, made by `dispatcher`
+  (`records.MoveByRule`): the owner's word, so it may name the strongest
+  model's tier. Not a decision child: it was put on the strongest model to
+  decide, and the else's model deciding in its place is not the tier's
+  work done elsewhere; it waits for the reset (only the owner moves it).
+  Its moves count toward the hand-overs' cap as a session's do, and at the
+  cap, or where a budget or deadline would hold the next session, the
+  rule's move is refused before anything ends: the session lives and
+  waits for the reset, so work sent back and forth by refusals that
+  alternate stops where it is. Its hand-over and event say `rule`, and its
+  reason the refusal's. A task the owner moved by hand to a tier with an
+  else is moved again when that tier's provider refuses: the else is his
+  word for the tier, not for the task. The owner's line says what came of
+  the move: a session on the else, one waiting for room, or none (its
+  start failed and the task was escalated). The records check, in the move's own transaction, that the
+  session is still of the tier whose else is named and its turn still
+  failed, not in a turn, nobody at its terminal and no follow-up on.
+- **New work** is a task whose first session is to be made: its tier (the
+  one asked, else its agent's, where it names no model) is changed to the
+  else before that session is made (`records.StartOnElse`,
+  `lifecycle.task.fallback`; the task's model, effort, tier and harness,
+  as a hand-over to a tier changes them). The admission rule judges a
+  session's start and wakes on the session's own tier (its profile's),
+  not its class's, so a session on the else is judged on the else's
+  provider. A task whose first
+  session was made before the refusal (one waiting for its start's place)
+  is not moved: it starts when its own provider admits it. A queue item
+  for an agent whose runs are not tasks, a job's ladder and a routine's
+  task are not the rule's: the ladders cross providers by themselves.
+- **Where the records refuse** (the agent's pods would not run the
+  else's harness, a kind of start not built there, the cap) the work stays
+  where it was, and `fallback.held` is recorded once for the task and the
+  else. The owner is told each act in a line from the dispatcher; a
+  refusal that keeps on is told once per task, by its act.
+- **Known limits**, from the hard review of the slice, left for a later
+  slice: the owner's queue judges an item on its own tier's provider, so
+  its items wait out a refusal rather than start on the else (only tasks
+  made directly, children and a message's tasks start there); a new task
+  is put on the else before it is known to have room, and keeps that tier
+  when room comes after the refusal has ended; nothing stops the rule
+  sending work to an else that is itself broken but not refusing; any
+  refusal past the next wake moves, however near its reset; the first
+  provider's refusal is read from the latest readings the log keeps per
+  account; a session's start judged on the first provider is judged on
+  its class's ladder's model; Revive's tries count wakes for lost
+  messages too, so a session so woken may be escalated before its fourth
+  cut; and a move to an else with no room ends the live session for a
+  hand-over that waits for room there (the owner is told so).
+- **Back** is by hand, as decision 12 says: when the refusal ends, a moved
+  task stays on the else and new work goes to its own tier again.
+
 ### 13. Equal is a matrix of checks
 
 Parity is the matrix below passing for both harnesses, by one command,
@@ -1873,6 +1976,7 @@ and no harness; **none**, no harness and no provider.
 | `check-codex-permit.sh` | Decision 9's managed hook in a trial's agent pods, against the stand-in, no sign-in: its five conditions tried against the pinned release under an entry's deny rules (a deny honoured in bypass, the tools offered all in the seam's table with what passes no hook switched off, a line read as the shell reads it, a hook that does not answer blocking, a nested Codex held alike), and the same line running under no rule | B5 |
 | `check-codex-credential.sh` | The renewal against a stand-in for the sign-in service, no cluster (A3) |
 | `check-codex-sandbox.sh` | Codex's sandbox in a trial's agent pod made again with each security setting tried, no model and no sign-in: it fails where the sandbox starts in a pod as the platform makes it, which is when auto mode on Codex is to be decided again (A7, ADR 0149) |
+| `check-fallback.sh` | The fallback by rule (decision 12, C8) in a trial with both harnesses, two accounts of the first provider and the stand-in: while one account answers a task of a tier with an else starts and runs on its own tier and nothing moves; when every account refuses, its failed turn has the dispatcher move it to the else, where its Codex session finishes it, and a new task of the tier starts on the else; each act on record and told to the owner. It needs both harnesses in one trial, as the part `across` of `check-session-life.sh` does |
 
 ### The first harness only, and why
 
@@ -1975,7 +2079,7 @@ installation with none could send its jobs to Codex.
 | C9 | `adapters-codex-host` | The hooks on a person's own machine, as a place (ADR 0049). Scoped tier | `scripts/test.sh` for the installer's file; by hand on one machine | A6, B2 | half a day, 3M |
 
 `scripts/check-parity.sh CONTEXT both` ends well when A, B and C are in
-(C8 and C9 are not rows of it; A7 decides whether the auto-mode parts
+(C9 is not a row of it, and C8's check is a row of Codex alone; A7 decides whether the auto-mode parts
 are rows or `n/a`, and B5's first step whether the parts under rules
 are).
 
