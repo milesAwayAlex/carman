@@ -49,7 +49,7 @@ Built so far:
   the local cluster. A failed deploy names its step, the command's exit
   code and, for a network error, says so, and the registry sign-in
   (`CARMAN_REGISTRY_AUTH`) is tried again a few times (ADR
-  0159, proposed). For a shared, managed cluster it has
+  0160, proposed). For a shared, managed cluster it has
   placement, labels, isolation and secrets made by External Secrets Operator (ADR 0033, not
   yet run on one). A nightly job copies the installation's state to a store
   the platform gives, as a restic repository (ADR 0038): the library, the
