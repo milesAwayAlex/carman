@@ -33,10 +33,13 @@ import (
 //	dispatcher harness codex-off FILE
 //	    the tools of the seam's table that the requirements in FILE
 //	    (Codex's requirements.toml) switch off, by their column off
-//	dispatcher harness codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE] [--placeholder FILE|none]
+//	dispatcher harness codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE] [--plugins 'P@M ...'] [--placeholder FILE|none]
 //	    lays a start on Codex's files in its CODEX_HOME (decision 5); the
 //	    placeholder sign-in is CODEX_PLACEHOLDER, else the image's
-//	    /usr/local/lib/codex/auth.json
+//	    /usr/local/lib/codex/auth.json; of the plugins named (AGENT_PLUGINS
+//	    unless given) as the first harness installed them in the home,
+//	    their skills and MCP servers, and what each goes without said
+//	    (decision 10)
 //	dispatcher harness session WORD [--name NAME] [--id ID] [--dir DIR]
 //	    for agent-open --run: which harness a standing session starts on
 //	    (sessionStart), in DIR (here where not given), one value a line:
@@ -160,7 +163,11 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		}
 		if dir := getenv("HOME"); dir != "" {
 			h.Instructions = filepath.Join(dir, ".claude", "CLAUDE.md")
+			// The entry's plugins as the first harness installed them in
+			// the home (ADR 0148, decision 10).
+			h.PluginsDir = filepath.Join(dir, ".claude", "plugins")
 		}
+		h.Plugins = strings.Fields(one(flags, "plugins", getenv("AGENT_PLUGINS")))
 		if file := one(flags, "mcp", ""); file != "" {
 			raw, err := os.ReadFile(file)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -177,6 +184,17 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		}
 		if len(w.Servers) > 0 {
 			fmt.Fprintf(stdout, "agent: Codex's MCP servers: %s\n", strings.Join(w.Servers, " "))
+		}
+		if len(w.PluginSkills) > 0 {
+			fmt.Fprintf(stdout, "agent: the plugins' skills for Codex: %s\n", strings.Join(w.PluginSkills, " "))
+		}
+		for _, s := range w.PluginSkipped {
+			fmt.Fprintf(stderr, "agent: of the plugins, %s, so a start on Codex is not given it\n", s)
+		}
+		// Said in these words, which the session's supervisor puts on the
+		// session's record (supervisor.notInstalled).
+		for _, p := range w.NotCarried {
+			fmt.Fprintf(stderr, "%s%s goes without its %s (ADR 0148, decision 10)\n", harness.NotCarriedSaid, p.Plugin, strings.Join(p.Parts, ", "))
 		}
 		return nil
 	case "session":

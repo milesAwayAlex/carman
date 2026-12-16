@@ -101,7 +101,8 @@ import (
 //	POST /stand-in/standing   {"status": "allowed|allowed_warning|rejected", "windows": {"5h": {"utilization": 0.4, "reset_in": 3600}, ...}}
 //	                          with "account" and "overage": "allowed", that account is answered past a limit, each answer saying rejected;
 //	                          with "provider": "codex", the second API's standing alone, apart from the first's from then on
-//	GET  /stand-in/seen       what it has been asked: requests, by model, refused for the credential, the last caller's
+//	GET  /stand-in/seen       what it has been asked: requests, by model, refused for the credential, the last caller's,
+//	                          the skills Codex listed for the model
 //	POST /stand-in/script     [{"when": "TEXT", "use": "TOOL", "input": {...}}]: when-lines given from outside the
 //	                          conversation, so that its messages do not ask for the tools (a classifier reads them)
 type standIn struct {
@@ -149,6 +150,9 @@ type standIn struct {
 	byAPI       map[string]int
 	lastSession string
 	bySession   map[string]int // tokens in, by the session a turn's request names
+	// skills: the skills Codex's requests listed for the model, by name,
+	// each the number of requests that listed it (ADR 0148, slice C5).
+	skills map[string]int
 }
 
 // standInClassifier is what the system prompt of the auto-mode
@@ -352,7 +356,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"requests": s.requests, "by_model": s.byModel, "tokens": s.tokens, "refused_for_the_credential": s.denied, "last_user_agent": s.lastUA, "by_account": s.byAccount, "by_account_and_model": s.byAccountModel, "readings_refused": s.bare, "cut": s.cuts,
 			"by_class": s.byClass, "compactions": s.compactions, "main_hour": s.mainHour,
-			"classifier": s.classifier, "forwarded": s.forwarded, "by_api": s.byAPI, "last_session": s.lastSession, "input_tokens_by_session": s.bySession})
+			"classifier": s.classifier, "forwarded": s.forwarded, "by_api": s.byAPI, "last_session": s.lastSession, "input_tokens_by_session": s.bySession, "skills": s.skills})
 		return
 	case r.URL.Path == "/stand-in/script" && r.Method == http.MethodPost:
 		var lines []struct {

@@ -57,8 +57,9 @@ func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
 	// mode alone (StandingMode); slice C3 a session at the owner's
 	// terminal and his conversations, held the same way (SessionMode).
 	// Slices C1 and C7 took the move across harnesses and restricted
-	// routines off.
-	want := []Start{Plugins, Auto, AsksPerson}
+	// routines off; slice C5 an entry with plugins (their skills and MCP
+	// servers given, the rest said: plugins.go).
+	want := []Start{Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))
@@ -193,16 +194,16 @@ func TestM8TheModesStartIsWhatModeRefusesBy(t *testing.T) {
 // (harness.trying, DISPATCHER_HARNESS_TRYING) starts it; every other row
 // still refuses, and nothing else is told so.
 func TestM8ATrialTriesAKindOfStartNotBuilt(t *testing.T) {
-	t.Setenv(TryingEnv, " plugins ,")
-	if err := Refused(Codex, Plugins); err != nil {
+	t.Setenv(TryingEnv, " asks-person ,")
+	if err := Refused(Codex, AsksPerson); err != nil {
 		t.Fatalf("a kind tried is refused: %v", err)
 	}
 	var r *Refusal
-	if err := Refused(Codex, Plugins, Auto); !errors.As(err, &r) || r.Start != Auto {
+	if err := Refused(Codex, AsksPerson, Auto); !errors.As(err, &r) || r.Start != Auto {
 		t.Fatalf("the kinds not tried: %v", err)
 	}
 	t.Setenv(TryingEnv, "")
-	if err := Refused(Codex, Plugins); err == nil {
+	if err := Refused(Codex, AsksPerson); err == nil {
 		t.Fatal("refused no more once nothing is tried")
 	}
 }

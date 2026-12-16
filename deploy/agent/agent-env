@@ -437,8 +437,10 @@ PY
 # A start on Codex's files in CODEX_HOME (ADR 0148, decision 5): its
 # config.toml from the entry (a repository's CLAUDE.md read by Codex's
 # fallback names; the MCP servers of the same JSON the first harness is
-# given), the image's placeholder sign-in, and the home's own instructions
-# (~/.claude/CLAUDE.md) linked as its AGENTS.md. What is the image's
+# given), the image's placeholder sign-in, the home's own instructions
+# (~/.claude/CLAUDE.md) linked as its AGENTS.md, and of the entry's
+# plugins (AGENT_PLUGINS) as the first harness installed them, their
+# skills and MCP servers (decision 10; what else they have is said). What is the image's
 # (the hooks, the harness's own memory, analytics and update check off) is
 # in /etc/codex. ARGS go to dispatcher harness codex-home (--model,
 # --effort). Where the image has no Codex, nothing.
@@ -599,8 +601,6 @@ agent_setup() {
     agent_harness_check
     # The installation's skills, where it gives this agent any.
     agent_skills
-    # Codex's home, for a start on a Codex tier (ADR 0148).
-    agent_codex_home || true
     # Plugins the agent was given: skills, subagents and MCP servers that come
     # as one package. Fetched now, so the agent has each as it is today; where
     # the home outlives the pod, what is there already is brought up to date.
@@ -620,4 +620,7 @@ agent_setup() {
     done
     # How long that took, which every start of a pod with a new home pays.
     [ -z "${AGENT_PLUGINS:-}" ] || echo "agent: plugins set up in $(($(date +%s) - plugins_from))s"
+    # Codex's home, for a start on a Codex tier (ADR 0148): after the
+    # plugins, whose skills and MCP servers it is given (decision 10).
+    agent_codex_home || true
 }

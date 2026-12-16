@@ -96,7 +96,8 @@ const (
 	// Attended: a task's session at the owner's terminal; an attended
 	// conversation.
 	Attended Start = "attended"
-	// Plugins: an entry with plugins.
+	// Plugins: an entry with plugins (built on Codex: slice C5, decision
+	// 10).
 	Plugins Start = "plugins"
 	// Auto: an entry whose effective mode is auto, not released for the
 	// tier (permissionModeFor).
