@@ -85,11 +85,16 @@ func TestM8ScoreTestsControl(t *testing.T) {
 func TestM8CheckEnvHasCachesOfItsOwn(t *testing.T) {
 	work := t.TempDir()
 	env := map[string]string{}
-	for _, kv := range checkEnv(work) {
+	tmp := filepath.Join(shortTemp(), "bt-own")
+	for _, kv := range checkEnv(work, tmp) {
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPATH", "HOME", "TMPDIR"} {
+	// No CI: a check run as the case gives it, not stricter.
+	if _, ok := env["CI"]; ok || env["TMPDIR"] != tmp {
+		t.Errorf("CI set, or TMPDIR not the check's own: %v", env)
+	}
+	for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPATH", "HOME"} {
 		if !strings.HasPrefix(env[k], work) {
 			t.Errorf("%s=%s is not the check's own", k, env[k])
 		}
