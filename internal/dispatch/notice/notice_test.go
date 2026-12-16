@@ -16,6 +16,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
@@ -724,6 +725,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
 		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
 		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
+		TypeRoutineNotRun: records.NotRun{Scheduled: id, Routine: huge, Agent: huge, Session: id, Until: at, By: huge, Why: huge, Since: at, Next: at, Rest: many(100)},
 		TypeCodexRefused:  CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}

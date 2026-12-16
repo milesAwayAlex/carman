@@ -27,6 +27,7 @@ var tests = []test{
 	{"Overrun", false, testOverrun},
 	{"R6_FailedTaskTriedAgain", false, testRetry},
 	{"NotStartedInTime", false, testNotStarted},
+	{"R2_AHeldScheduledJobsTimeRunsFromItsStart", false, testHeldTimeNotCounted},
 	{"After", false, testAfter},
 	{"AfterLapses", false, testAfterLapses},
 	{"R2_WaitWokenByEvent", false, testWakeByEvent},
@@ -217,6 +218,35 @@ func testOverrun(t *testing.T, f Factory) {
 	}
 	e.wantTransitions(d, "slow", dispatch.TypeSubmitted, dispatch.TypeStarted+" slow#1",
 		dispatch.TypeOverran+" slow#1", dispatch.TypeFailed+" slow#1")
+	e.check(d)
+}
+
+// testHeldTimeNotCounted: a scheduled Job's task (ADR new-scheduled-held)
+// held by admission (the disk, the admission rule, an account) past its
+// start_by and longer than its attempt timeout is not overrun for that
+// wait: its time is counted from its start, and it starts late, told as
+// not started once (ADR 0059).
+func testHeldTimeNotCounted(t *testing.T, f Factory) {
+	e := newEnv(t, f, 4)
+	d := e.open("b1")
+	e.setHold("held", "for disk: held since 13:39 UTC")
+	s := spec("held", 0)
+	s.AttemptTimeout = time.Second
+	s.StartBy = time.Now().Add(500 * time.Millisecond)
+	e.submit(d, s)
+	e.waitEvent(d, tid(dispatch.TypeNotStarted, "held", ""), react)
+	time.Sleep(1500 * time.Millisecond)
+	if st := e.explain(d, "held"); st.State != dispatch.Pending || st.Reason.Kind != dispatch.ReasonAdmission {
+		t.Fatalf("held past its time: %s %+v, want pending, held by admission", st.State, st.Reason)
+	}
+	e.setHold("held", "")
+	start := e.waitEvent(d, tid(dispatch.TypeStarted, "held", attempt("held", 1)), react)
+	over := e.waitEvent(d, tid(dispatch.TypeOverran, "held", attempt("held", 1)), react)
+	if since := over.Time.Sub(start.Time); since < time.Second-10*time.Millisecond {
+		t.Errorf("overran %s after its start, its wait counted", since)
+	}
+	e.wantTransitions(d, "held", dispatch.TypeSubmitted, dispatch.TypeNotStarted, dispatch.TypeStarted+" held#1",
+		dispatch.TypeOverran+" held#1", dispatch.TypeFailed+" held#1")
 	e.check(d)
 }
 

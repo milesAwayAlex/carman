@@ -975,7 +975,7 @@ func serve(ctx context.Context) error {
 		if sessions != nil {
 			// A schedule's tick for a lifecycle agent runs its routines as
 			// lifecycle tasks (ADR 0103).
-			starter = routineStarter{next: s, sessions: sessions}
+			starter = routineStarter{next: s, sessions: sessions, schedules: schedules}
 		}
 		watcher = &kube.Watcher{Client: client, Log: logger}
 		expect = &kube.Expect{Client: client, Log: logger, Grace: grace}
