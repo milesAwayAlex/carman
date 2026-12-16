@@ -2168,6 +2168,46 @@ rm -f "$pt/touched"; up
 rm -f "$pt/touched"; up env TRIAL_CODEX_SIGNIN=1
 grep -q 'get secret codex-trial-auth' "$pt/touched" || ptfail "TRIAL_CODEX_SIGNIN did not look for the sign-in's secret"
 rm -f "$pt/touched" "$pt/bin/go"
+# M8, ADR new-parity-check-models: a check that calls the model through the
+# meter for trials asks it which models trials may use (trial.sh
+# allowance), from a pod of the trial's own that asks for a model no
+# installation lists, and takes the first of its harness's provider:
+# against a made-up kubectl whose pod's log is the meter's refusal.
+mkdir -p "$pt/allow"
+cat > "$pt/allow/kubectl" <<SH
+#!/bin/sh
+case "\$*" in
+*" apply -f -"*) cat > "$pt/allow/applied" ;;
+*" get pod "*) echo Succeeded ;;
+*" logs "*) cat "$pt/allow/said" ;;
+esac
+exit 0
+SH
+chmod +x "$pt/allow/kubectl"
+allow() { env TRIAL_NAME=pa TRIAL_NAMESPACE=ns TRIAL_AGENT_BASE=base TRIAL_MODEL=http://meter:3131 PATH="$pt/allow:$PATH" "$@"; }
+printf '%s\n' '402 {"type":"error","error":{"type":"permission_error","message":"the egress proxy refuses this call to the model: a trial may use claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna, gpt-6.3-astra, not no-model-of-any-installation; the installation lists the models trials may use (egress.model.trials.models)"}}' > "$pt/allow/said"
+[ "$(allow scripts/trial.sh none allowance | tr '\n' ' ')" = "claude-haiku-5-5 claude-sonnet-5-5 gpt-6-luna gpt-6.3-astra " ] ||
+    ptfail "trial.sh allowance did not print the models the meter's refusal names, in its order: $(allow scripts/trial.sh none allowance 2>&1)"
+[ "$(allow scripts/trial.sh none allowance claude | head -1)" = claude-haiku-5-5 ] && [ "$(allow scripts/trial.sh none allowance codex | tr '\n' ' ')" = "gpt-6-luna gpt-6.3-astra " ] ||
+    ptfail "trial.sh allowance did not split the models by the harness's provider"
+grep -qF 'trial: "pa"' "$pt/allow/applied" && grep -qF 'agent: allowance' "$pt/allow/applied" && grep -qF 'reaches-the-model: "true"' "$pt/allow/applied" && grep -qF 'image: base' "$pt/allow/applied" ||
+    ptfail "trial.sh allowance did not ask from a pod the meter knows as the trial's: $(cat "$pt/allow/applied")"
+asked="$(sed -n 's/.*echo \([A-Za-z0-9+/=]*\) | base64 -d.*/\1/p' "$pt/allow/applied" | base64 -d)"
+grep -qF '"model": "no-model-of-any-installation"' <<<"$asked" && grep -qF 'http://meter:3131/v1/messages' <<<"$asked" ||
+    ptfail "trial.sh allowance's pod does not ask the meter for trials for a model no installation lists: $asked"
+printf '%s\n' '402 {"error":{"message":"... a trial may use claude-haiku-5-5, not no-model-of-any-installation; ..."}}' > "$pt/allow/said"
+code=0; allow scripts/trial.sh none allowance codex >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'no model for codex' "$pt/err" || ptfail "trial.sh allowance codex where the meter allows no Codex model ended $code: $(cat "$pt/err")"
+printf '%s\n' '403 {"error":{"message":"the egress proxy does not know this pod"}}' > "$pt/allow/said"
+code=0; allow scripts/trial.sh none allowance >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'does not know this pod' "$pt/err" || ptfail "trial.sh allowance with no list in the meter's answer ended $code: $(cat "$pt/err")"
+code=0; allow env -u TRIAL_MODEL scripts/trial.sh none allowance >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'set TRIAL_MODEL' "$pt/err" || ptfail "trial.sh allowance with no TRIAL_MODEL ended $code"
+# The stand-in sends on the models the trial was given, and none written
+# in trial.sh (the harness's own classifier model was, and the trials
+# stopped allowing it).
+grep -qF '{"name": "STAND_IN_FORWARD_MODELS", "value": os.environ["TRIAL_FORWARD_MODELS"]}' scripts/trial.sh ||
+    ptfail "trial.sh gives the stand-in a forward list of models it names itself, not the trial's"
 # Made-up checks, each ending one way, and a made-up trial.sh that keeps
 # what it was asked.
 cp scripts/harness.sh scripts/clean-env.sh "$pt/checks/"

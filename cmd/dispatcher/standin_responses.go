@@ -596,7 +596,9 @@ func standInCodexCall(use *standInUse, tools []json.RawMessage) (codexCall, bool
 var standInToolName = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 // standInCodexModel is the model a Codex the stand-in answers is asked
-// for unless said: one of Codex's own catalogue, in code mode.
+// for unless said: one of Codex's own catalogue, in code mode. Only the
+// stand-in hears it; what asks a real model names the model it may use
+// (stand-in compare --model).
 const standInCodexModel = "gpt-5.6-luna"
 
 // codexModels is the model list as the backend gives it to Codex

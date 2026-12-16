@@ -534,7 +534,17 @@ the API's), or on to the installation's meter for trials
 check gives it outside their conversations, and sends on only requests
 shaped as the harness's local auto-mode classifier's (its system prompt,
 no tools, its models, its max_tokens at most), the caller there being the
-stand-in and the meter for trials their bound (ADR 0117).
+stand-in and the meter for trials their bound (ADR 0117). The classifier's
+model is the trial's to name, not the harness's (`CLAUDE_CODE_AUTO_MODE_MODEL`
+to every agent).
+
+A check that calls the model through the meter for trials names no model
+of its own (ADR new-parity-check-models): `scripts/trial.sh CONTEXT
+allowance [claude|codex]` asks that meter, from a pod of the trial's,
+for a model no installation lists, and its refusal, made before anything
+is counted, names the models trials may use in the installation's order;
+the check takes the first of its harness's provider as the cheapest, and
+the classifier the first Claude one.
 
 The stand-in speaks the second harness's API too (ADR 0148, slice A4):
 the plan's backend that Codex asks, at its own paths
