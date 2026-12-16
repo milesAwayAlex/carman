@@ -233,8 +233,9 @@ killed drops no binding of a session at work. Until it has taken that up
 it decides nothing: every request goes out as held, nothing is placed,
 and it keeps no table of its own over the one there; it asks until the
 dispatcher answers, and hears the log's word on which account is held
-before it takes anything up (until then it holds the first by name, which
-is not where the sessions at work are). It is bounded: 2000 bindings, the one longest silent
+before it takes anything up (until then it holds the account whose
+credential is the secret's `token`, as ADR 0078 begins, which need not be
+where the sessions at work are). It is bounded: 2000 bindings, the one longest silent
 going first, and so many models' limits, rests and side requests for an
 account or a session and no more.
 

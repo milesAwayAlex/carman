@@ -171,7 +171,7 @@ reading_of() {  # ACCOUNT WORDS: a reading of the first provider's model on the 
 
 # 1. Codex's plan answers; of the first provider's accounts, `second`
 # refuses the tier's model by its own weekly limit and `first` answers.
-# The meter holds `first` (the first by name) and reads `second`, which it
+# The meter holds `first` (the account it was given) and reads `second`, which it
 # does not hold, every 15 s; the one it holds is read by the turns that go
 # out on it, so its readings are awaited after a turn.
 codex_allowed='{"provider":"codex","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000},"7d":{"utilization":0.1,"reset_in":300000}}}'
