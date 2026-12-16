@@ -80,8 +80,16 @@ type unsent struct {
 
 type unsentState struct {
 	Unsent []unsent `json:"unsent,omitempty"`
-	// Own counts the notices of unsent notices given, which name theirs.
-	Own int `json:"own,omitempty"`
+	// Own counts the notices of unsent notices given, which name theirs;
+	// OwnFailed those of them that failed in a row, each doubling the wait
+	// before the next (a cause that is not an outage, such as a refusal,
+	// would otherwise give one every UnsentWait).
+	Own       int `json:"own,omitempty"`
+	OwnFailed int `json:"own_failed,omitempty"`
+	// Dropped counts the notices dropped from Unsent past unsentMost, not
+	// yet told; DroppedBy is the notice task that tells them now.
+	Dropped   int    `json:"dropped,omitempty"`
+	DroppedBy string `json:"dropped_by,omitempty"`
 }
 
 func (n *Notifier) unsentState(ctx context.Context) (unsentState, error) {
@@ -118,16 +126,27 @@ func (n *Notifier) carry(ctx context.Context, no Notice, r dispatch.Record, task
 			items = append(items, item+")")
 		}
 	}
-	if len(tasks) == 0 {
+	dropped := 0
+	if st.Dropped > 0 && (st.DroppedBy == "" || st.DroppedBy == task) {
+		st.DroppedBy, dropped = task, st.Dropped
+	}
+	if len(tasks) == 0 && dropped == 0 {
 		return no, nil, nil, nil
 	}
 	list := strings.Join(items, ", ")
 	if more := len(tasks) - len(items); more > 0 {
 		list += fmt.Sprintf(" and %d more", more)
 	}
+	if dropped > 0 {
+		if list != "" {
+			list += ", "
+		}
+		list += fmt.Sprintf("%d older, too many to keep (they are in the log)", dropped)
+	}
+	all := len(tasks) + dropped
 	words := "An earlier notice did not reach you"
-	if len(tasks) > 1 {
-		words = fmt.Sprintf("%d earlier notices did not reach you", len(tasks))
+	if all > 1 {
+		words = fmt.Sprintf("%d earlier notices did not reach you", all)
 	}
 	carried := fmt.Sprintf("%s: %s. See: %s.", words, list, n.deploy("dispatch notices"))
 	if no.Text == "" {
@@ -206,6 +225,12 @@ func (n *Notifier) noticeEnded(ctx context.Context, r dispatch.Record) error {
 	// unless it was a notice of unsent notices only, which says nothing
 	// they do not.
 	known := false
+	if st.DroppedBy == r.Subject {
+		st.DroppedBy = ""
+	}
+	if isOwnUnsent(r.Subject) {
+		st.OwnFailed++
+	}
 	for i := range st.Unsent {
 		if st.Unsent[i].By == r.Subject {
 			st.Unsent[i].By, st.Unsent[i].Since = "", r.Time
@@ -213,13 +238,9 @@ func (n *Notifier) noticeEnded(ctx context.Context, r dispatch.Record) error {
 		known = known || st.Unsent[i].Task == r.Subject
 	}
 	if !known && !isOwnUnsent(r.Subject) {
-		title := f.Title
-		if title == "" {
-			title = "a notice of task " + r.Subject
-		}
-		st.Unsent = append(st.Unsent, unsent{Task: r.Subject, Title: title, At: f.SentAt, Since: r.Time, Maybe: f.MayHaveGone})
-		if len(st.Unsent) > unsentMost {
-			st.Unsent = st.Unsent[len(st.Unsent)-unsentMost:]
+		st.Unsent = append(st.Unsent, unsent{Task: r.Subject, Title: unsentTitle(f, r.Subject), At: f.SentAt, Since: r.Time, Maybe: f.MayHaveGone})
+		if over := len(st.Unsent) - unsentMost; over > 0 {
+			st.Unsent, st.Dropped = st.Unsent[over:], st.Dropped+over
 		}
 	}
 	// The record last: a pass that stops before it takes the failure in
@@ -231,7 +252,8 @@ func (n *Notifier) noticeEnded(ctx context.Context, r dispatch.Record) error {
 	return n.Log.Emit(ctx, dispatch.Event{ID: TypeFailed + "/" + key, Type: TypeFailed, Source: Source, Subject: subject, Data: data})
 }
 
-// told forgets the notices a notice task that went carried.
+// told forgets the notices a notice task that went carried: the way to
+// the owner works.
 func (n *Notifier) told(ctx context.Context, st unsentState, task string) error {
 	kept := st.Unsent[:0]
 	for _, u := range st.Unsent {
@@ -239,11 +261,33 @@ func (n *Notifier) told(ctx context.Context, st unsentState, task string) error 
 			kept = append(kept, u)
 		}
 	}
-	if len(kept) == len(st.Unsent) {
+	changed := len(kept) != len(st.Unsent) || st.OwnFailed > 0 || st.DroppedBy == task
+	if !changed {
 		return nil
 	}
-	st.Unsent = kept
+	st.Unsent, st.OwnFailed = kept, 0
+	if st.DroppedBy == task {
+		st.Dropped, st.DroppedBy = 0, ""
+	}
 	return n.Log.SetMark(ctx, UnsentMark, st)
+}
+
+// unsentTitle is how a notice that did not go out is named in the next:
+// its title, but for a message to the owner, whose words a reader of the
+// log does not read in its record (ADR 0096, 0134) and would read in the
+// next notice's: by its sender alone.
+func unsentTitle(f Failed, task string) string {
+	switch {
+	case f.About == TypeMessage:
+		from := f.From
+		if from == "" {
+			from = "a sender"
+		}
+		return "a message to you from " + from
+	case f.Title == "":
+		return "a notice of task " + task
+	}
+	return f.Title
 }
 
 // unsentDue gives a notice of its own for the notices that did not go out
@@ -269,7 +313,7 @@ func (n *Notifier) unsentDue(ctx context.Context) error {
 			}
 		}
 	}
-	if waiting == 0 || n.now().Sub(latest) < UnsentWait {
+	if (waiting == 0 && (st.Dropped == 0 || st.DroppedBy != "")) || n.now().Sub(latest) < UnsentWait<<min(st.OwnFailed, 6) {
 		return nil
 	}
 	r := dispatch.Record{Event: dispatch.Event{ID: fmt.Sprintf("%s/%d", unsentType, st.Own+1), Type: unsentType, Source: Source, Subject: "notices"}}

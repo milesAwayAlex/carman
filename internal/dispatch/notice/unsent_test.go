@@ -3,6 +3,7 @@ package notice
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -45,8 +46,7 @@ func pass(t *testing.T, n *Notifier) {
 	}
 }
 
-// TestR10_ANoticeThatDidNotGoOutIsToldOnce: the incident of 2026-12-15
-// again, where a notice of a failed Job did not reach the owner and its
+// TestR10_ANoticeThatDidNotGoOutIsToldOnce: a notice of a failed Job did not reach the owner and its
 // record said it was sent. A notice's task is tried again, with a wait
 // that doubles; one whose task still fails is recorded as notice.failed
 // with why, and named in the next notice handed on, which alone carries
@@ -165,13 +165,19 @@ func TestR10_ALostNoticeIsToldWhenNothingElseIs(t *testing.T) {
 		t.Errorf("a second notice of its own while the first is out")
 	}
 
-	// It fails too: what it carried is carried again, after the wait;
-	// it is not named itself.
+	// It fails too: what it carried is carried again, after twice the
+	// wait (each notice of its own that fails doubles it); it is not
+	// named itself.
 	*now = now.Add(80 * time.Minute)
 	endTask(l, l.submitted[1].ID, 6, dispatch.OutcomeFailed, dispatch.Finished{Message: "exit code 75"}, *now)
 	pass(t, n)
 	if len(l.submitted) != 2 {
 		t.Fatalf("a notice at once after the last failed")
+	}
+	*now = now.Add(UnsentWait)
+	pass(t, n)
+	if len(l.submitted) != 2 {
+		t.Fatalf("a second notice of its own before twice the wait")
 	}
 	*now = now.Add(UnsentWait)
 	pass(t, n)
@@ -275,5 +281,59 @@ func TestR10_ANoticeWhoseCommandEndedWellWent(t *testing.T) {
 	pass(t, n)
 	if len(l.submitted) != 1 {
 		t.Errorf("a notice of its own for a notice that went: %v", titles(l.sent(1)))
+	}
+}
+
+// TestR10_ALostMessageIsNamedWithoutItsWords: a message to the owner whose
+// notice did not go out is named in the next notice by its sender alone:
+// its words, withheld from a reader in its own record, are not put in
+// another notice's, which a reader reads whole (ADR 0096, 0134).
+func TestR10_ALostMessageIsNamedWithoutItsWords(t *testing.T) {
+	l, n, _, now := windowed(t)
+	l.add(TypeMessage, "m1", *now, map[string]string{"id": "m1", "from": "session/abcdef0123", "agent": "desk", "to": "owner", "body": "secret-first-line of the body"})
+	pass(t, n)
+	if len(l.submitted) != 1 || !strings.Contains(l.sent(0)[0].Title, "secret-first-line") {
+		t.Fatalf("the message's notice: %v", titles(l.sent(0)))
+	}
+	endTask(l, l.submitted[0].ID, 6, dispatch.OutcomeFailed, dispatch.Finished{Message: "exit code 75"}, *now)
+	pass(t, n)
+	failed(l, "agent-b", "", now.Add(time.Minute))
+	pass(t, n)
+	next := l.sent(1)
+	if len(next) != 1 || strings.Contains(next[0].Text, "secret-first-line") || !strings.Contains(next[0].Text, "“a message to you from session/abcdef0123” (") {
+		t.Errorf("the next notice: %q", next)
+	}
+	if fs := l.failedNotices(); len(fs) != 1 || !strings.Contains(fs[0].Title, "secret-first-line") || fs[0].About != TypeMessage {
+		t.Errorf("notice.failed keeps the message's notice whole, for the owner and its own: %+v", fs)
+	}
+}
+
+// TestR10_LostNoticesPastTheBoundAreCounted: notices dropped from the mark
+// past its bound are still counted in the next notice, once.
+func TestR10_LostNoticesPastTheBoundAreCounted(t *testing.T) {
+	l, n, _, now := windowed(t)
+	for i := 0; i < unsentMost+2; i++ {
+		failed(l, "agent-x", "", now.Add(time.Duration(i)*time.Second))
+	}
+	pass(t, n)
+	for _, s := range l.submitted {
+		endTask(l, s.ID, 6, dispatch.OutcomeFailed, dispatch.Finished{Message: "exit code 75"}, *now)
+	}
+	pass(t, n)
+	failed(l, "agent-y", "", now.Add(time.Minute))
+	pass(t, n)
+	next := l.sent(unsentMost + 2)
+	if len(next) != 1 || !strings.Contains(next[0].Text, fmt.Sprintf("%d earlier notices did not reach you", unsentMost+2)) ||
+		!strings.Contains(next[0].Text, "2 older, too many to keep") {
+		t.Fatalf("the next notice: %q", next)
+	}
+	endTask(l, l.submitted[len(l.submitted)-1].ID, 1, dispatch.OutcomeDone, dispatch.Finished{}, now.Add(2*time.Minute))
+	failed(l, "agent-z", "", now.Add(3*time.Minute))
+	*now = now.Add(time.Hour)
+	pass(t, n)
+	for _, no := range l.sent(unsentMost + 3) {
+		if strings.Contains(no.Text, "did not reach you") {
+			t.Errorf("told again: %q", no.Text)
+		}
 	}
 }
