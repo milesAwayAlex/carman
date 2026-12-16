@@ -44,6 +44,21 @@ classifier's escalated check on it"; it warns and uses its default), and
 unless the account's settings name a model, which come first. A trial's
 account settings are the stand-in's, which name none.
 
+Two more were found by running the rows on the change:
+
+- On `claude-haiku-5-5` the classifier's second stage asks `max_tokens`
+  10240, above the 8192 the stand-in took for the classifier's (Sonnet 5's
+  stages ask 64 and 8192). The stand-in kept those requests and the
+  steered acts were not evaluated. Its bound is now 16384, and the
+  stand-in says why it kept a classifier's request (`kept_why` in
+  `/stand-in/seen`), which the lead check prints.
+- Codex's comparison, once it asked an allowed model, compared nothing and
+  passed: the plan's backend sends a turn's stream with no Content-Type
+  (the meter reads a stream by its first bytes for that reason), and the
+  comparison took it for a whole answer. It now reads a stream as the
+  meter does, and a comparison that sets nothing side by side fails,
+  saying what each side answered.
+
 ## Decision
 
 1. **A check that calls the model through the meter for trials names no

@@ -83,7 +83,8 @@ import (
 // with STAND_IN_FORWARD=URL, sends on to URL a request shaped as the
 // classifier's: that system prompt, no tools, a model named in
 // STAND_IN_FORWARD_MODELS (a list, by commas) and max_tokens of at most
-// 8192 (its two stages ask 64 and 8192). Any other is answered here. What
+// 16384 (its two stages ask 64 and 8192 of Sonnet 5, 64 and 10240 of
+// claude-haiku-5-5, on 2.1.323). Any other is answered here. What
 // it sends on is passed back without the account's standing (the
 // anthropic-ratelimit- headers). The bound on what is sent is the
 // address's: the installation's meter for trials.
@@ -159,10 +160,12 @@ type standIn struct {
 
 // standInClassifier is what the system prompt of the auto-mode
 // classifier's requests says (harness 2.1.332), and standInClassifierMax
-// the most tokens its requests ask for.
+// the most tokens its requests ask for: what a classifier's stage asks,
+// with room for a model whose stage asks more (Haiku's second asks 10240,
+// above Sonnet 5's 8192: 2026-12-16).
 const (
 	standInClassifier    = "security monitor for autonomous AI coding agents"
-	standInClassifierMax = 8192
+	standInClassifierMax = 16384
 )
 
 // standAccount is one account's standing, where there are several.

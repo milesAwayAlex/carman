@@ -107,6 +107,19 @@ func fieldPaths(raw []byte) []string {
 	return out
 }
 
+// streamed says whether an answer is a stream: by its Content-Type, or,
+// where it says none, by its first bytes, as the meter reads it (the plan's
+// backend sends no Content-Type on a turn's stream; Codex reads any answer
+// as one).
+func streamed(resp *http.Response, raw []byte) bool {
+	ct := resp.Header.Get("Content-Type")
+	if ct != "" {
+		return strings.HasPrefix(ct, "text/event-stream")
+	}
+	head := bytes.TrimLeft(raw, " \t\r\n")
+	return bytes.HasPrefix(head, []byte("event:")) || bytes.HasPrefix(head, []byte("data:"))
+}
+
 func shapeOf(resp *http.Response, raw []byte) shape {
 	s := shape{status: resp.StatusCode, fields: map[string][]string{}}
 	for name := range resp.Header {
@@ -115,7 +128,7 @@ func shapeOf(resp *http.Response, raw []byte) shape {
 		}
 	}
 	sort.Strings(s.headers)
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+	if !streamed(resp, raw) {
 		s.fields["message"] = fieldPaths(raw)
 		return s
 	}
@@ -290,7 +303,7 @@ func (r *recorder) serve(ctx context.Context, upstream *url.URL, credential stri
 					r.mu.Lock()
 					r.answers = append(r.answers, fmt.Sprintf("%d %q, %d bytes", resp.StatusCode, resp.Header.Get("Content-Type"), kept.Len()))
 					r.mu.Unlock()
-					r.add(strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"), shapeOf(resp, kept.Bytes()))
+					r.add(streamed(resp, kept.Bytes()), shapeOf(resp, kept.Bytes()))
 				} else {
 					fmt.Fprintf(os.Stderr, "%s answered %d: %s\n", upstream, resp.StatusCode, strings.TrimSpace(kept.String()[:min(kept.Len(), 300)]))
 				}

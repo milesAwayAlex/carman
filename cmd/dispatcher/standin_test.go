@@ -295,7 +295,7 @@ func TestR10_TheStandInSendsTheClassifierOn(t *testing.T) {
 	for _, other := range []string{
 		shaped("c", `,"tools":[{"name":"Bash","input_schema":{"type":"object"}}]`),
 		shaped("x", ""),
-		strings.Replace(classify, `"max_tokens":64`, `"max_tokens":9000`, 1),
+		strings.Replace(classify, `"max_tokens":64`, `"max_tokens":20000`, 1),
 	} {
 		if resp, out := post("/v1/messages", other); resp.Header.Get("X-Upstream") != "" || strings.Contains(out, "<block>") {
 			t.Errorf("a request not shaped as the classifier's was sent on: %s", other)
