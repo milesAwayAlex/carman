@@ -60,8 +60,8 @@ beside the token, and the meter reads both from there. */}}
 {{- $env := dict "CODEX_ACCOUNT_KEY" "codex-account" }}
 {{- with $c.account }}{{- $_ := set $env "CODEX_ACCOUNT_NAME" . }}{{- end }}
 {{- /* A sign-in the plan's host refuses is renewed at once, at the
-meter's ask, at most once in so many minutes (ADR new-codex-refresh-on-
-refusal); 0: only inside the renewal's margin, as before. */}}
+meter's ask, at most once in so many minutes (ADR new-codex-refresh-on-refusal);
+0: only inside the renewal's margin, as before. */}}
 {{- $every := 30 }}
 {{- if hasKey $c "refreshOnRefusal" }}
 {{- $r := $c.refreshOnRefusal }}

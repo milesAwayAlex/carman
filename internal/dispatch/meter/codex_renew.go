@@ -1,7 +1,7 @@
 package meter
 
-// A refusal of the plan's sign-in by the plan's host (ADR new-codex-refresh-
-// on-refusal): the renewal beside the proxy (deploy/agent/codex-credential)
+// A refusal of the plan's sign-in by the plan's host (ADR new-codex-refresh-on-refusal):
+// the renewal beside the proxy (deploy/agent/codex-credential)
 // renews only inside its margin, two days before the token runs out, so a
 // token the host stops taking before then (2026-12-15: for hours, while the
 // refresh token still stood) is renewed by nobody. The meter, which sees
