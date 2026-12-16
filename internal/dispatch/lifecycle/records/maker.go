@@ -137,3 +137,13 @@ func before(t Task) []string {
 	}
 	return slices.Clone(t.Sessions[:len(t.Sessions)-1])
 }
+
+// Self is a session as a maker of what it did itself (what it left in
+// the sandbox, ADR new-trial-orphans-to-maker), described as Makers
+// describes those above it: its agent and name, known to the lifecycle,
+// and gone where its conversation is forgotten. A session the lifecycle
+// has no record of is bare, for messaging to say.
+func (s *Service) Self(ctx context.Context, session string) (message.Maker, error) {
+	k := message.Maker{Session: session}
+	return k, s.describe(ctx, &k)
+}

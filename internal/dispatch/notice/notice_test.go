@@ -1106,3 +1106,37 @@ func TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain(t *testing.T) {
 		t.Errorf("the scheduled run's notice: %s", w[2].Text)
 	}
 }
+
+// TestR10_ALeftoverToldToItsMakerFirstSaysSo (ADR
+// new-trial-orphans-to-maker): what was told first to the session that
+// made it, and is still there an hour later, is told to the owner saying
+// so, with when; within the bound.
+func TestR10_ALeftoverToldToItsMakerFirstSaysSo(t *testing.T) {
+	n := &Notifier{Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	owner := owners.Owner{Kind: owners.KindSession, Agent: "lead", Session: "s-1", Task: "t1", Trial: "tx", Ended: at.Add(-4 * time.Hour)}
+	compose := func(entries ...owners.Entry) string {
+		b, _ := json.Marshal(owners.Orphans{After: "2h0m0s", At: at, Groups: []owners.Group{{Owner: owner, Namespace: "sb", Sandbox: true, Entries: entries}}})
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "sandbox.orphan/9", Type: owners.TypeOrphan, Data: b}})
+		if !ok || utf8.RuneCountInString(no.Text) > Most {
+			t.Fatalf("no notice, or past the bound: %q", no.Text)
+		}
+		return no.Text
+	}
+	job := owners.Entry{Namespace: "sb", Kind: "Job", Name: "lifecycle-start-a", Sandbox: true, Maker: "s-1", MakerAt: at.Add(-time.Hour)}
+	claim := owners.Entry{Namespace: "sb", Kind: "PersistentVolumeClaim", Name: "session-a", Storage: 1 << 30, Sandbox: true, Maker: "s-1", MakerAt: at.Add(-70 * time.Minute)}
+	if text := compose(job); !strings.Contains(text, "It was told first, at 2026-12-15 11:00 UTC, to the session that made it or one above it, and is still there.") {
+		t.Errorf("one: %q", text)
+	}
+	if text := compose(job, claim); !strings.Contains(text, "2 of them were told first, from 2026-12-15 10:50 UTC, to the sessions that made them or ones above them, and are still there.") ||
+		!strings.Contains(text, "through its trial tx") {
+		t.Errorf("two: %q", text)
+	}
+	claim.Maker = ""
+	if text := compose(job, claim); !strings.Contains(text, "One was told first, at 2026-12-15 11:00 UTC") {
+		t.Errorf("one of two: %q", text)
+	}
+	if text := compose(owners.Entry{Namespace: "sb", Kind: "Job", Name: "x", Sandbox: true}); strings.Contains(text, "told first") {
+		t.Errorf("none told first: %q", text)
+	}
+}

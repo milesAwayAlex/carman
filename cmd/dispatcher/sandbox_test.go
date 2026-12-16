@@ -67,7 +67,7 @@ func TestR10_TheSandboxWatchKnowsWhenASessionRecordEnded(t *testing.T) {
 func TestR10_TheSandboxWatchIsToldTheOwnersCredentials(t *testing.T) {
 	client := &kube.Client{Namespace: "inst"}
 	for in, want := range map[string][]string{`["system:admin","alex@example.com"]`: {"system:admin", "alex@example.com"}, `[]`: nil, ``: nil} {
-		w, err := sandboxWatch("sb", "", "", "", "host", in, nil, client, nil, nil)
+		w, err := sandboxWatch("sb", "", "", "", "", "host", in, nil, client, nil, nil)
 		if err != nil {
 			t.Fatalf("%q: %v", in, err)
 		}
@@ -75,7 +75,26 @@ func TestR10_TheSandboxWatchIsToldTheOwnersCredentials(t *testing.T) {
 			t.Errorf("%q: %q, want %q", in, w.HostUsers, want)
 		}
 	}
-	if _, err := sandboxWatch("sb", "", "", "", "host", "system:admin", nil, client, nil, nil); err == nil || !strings.Contains(err.Error(), "DISPATCHER_HOST_USERS") {
+	if _, err := sandboxWatch("sb", "", "", "", "", "host", "system:admin", nil, client, nil, nil); err == nil || !strings.Contains(err.Error(), "DISPATCHER_HOST_USERS") {
 		t.Errorf("a name that is no list: %v", err)
+	}
+}
+
+// TestR10_TheSandboxWatchIsToldWhenTheOwnerHearsOfALeftover (ADR
+// new-trial-orphans-to-maker): DISPATCHER_SANDBOX_OWNER_AFTER is how long
+// after a session was told of what it left the owner is told of what is
+// still there; an hour unset; one that is no duration turns the watch
+// off with the variable named.
+func TestR10_TheSandboxWatchIsToldWhenTheOwnerHearsOfALeftover(t *testing.T) {
+	client := &kube.Client{Namespace: "inst"}
+	w, err := sandboxWatch("sb", "", "", "", "45m", "host", "", nil, client, nil, nil)
+	if err != nil || w.OwnerAfter != 45*time.Minute {
+		t.Fatalf("45m: %v %v", w, err)
+	}
+	if w, err := sandboxWatch("sb", "", "", "", "", "host", "", nil, client, nil, nil); err != nil || w.OwnerAfter != 0 {
+		t.Errorf("unset (the watch's hour): %v %v", w, err)
+	}
+	if _, err := sandboxWatch("sb", "", "", "", "an hour", "host", "", nil, client, nil, nil); err == nil || !strings.Contains(err.Error(), "DISPATCHER_SANDBOX_OWNER_AFTER") {
+		t.Errorf("no duration: %v", err)
 	}
 }

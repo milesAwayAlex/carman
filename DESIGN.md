@@ -1268,6 +1268,23 @@ answered with what its sessions left in the sandbox (listed then), and
 `dispatcher task finish` prints it with the command that removes it and
 how to say why it stays.
 
+What a pod of the sandbox made stays its workload's when the pod has
+gone (ADR new-trial-orphans-to-maker, proposed): the watch keeps in its
+mark, for each maker pod a listed object names, the workload it was part
+of and that workload's owner, so a trial's dispatcher's Jobs and claims
+are the trial's maker's after a rollout, alive while the Deployment is
+listed and its owner alive; once the workload has gone too they are that
+owner's as last seen, ended when it was first found gone (`trial` and
+`via` on the owner say which trial and pod). An orphan of the sandbox whose owner
+is a session is told first to that session by a message from the
+dispatcher (or, past one gone, the first session above its task that is
+not: ADR 0138's path), with each object, the command that removes those
+not marked to keep, a trial's `down` and how to say why one stays, at
+most once in `ownerAfter` for a session, and recorded as
+`sandbox.leftover`; the owner is told of it (`sandbox.orphan`, saying it
+was told first, and when) only where no session can take it, or it is
+still there `dispatcher.sandbox.ownerAfter` (1h) later.
+
 What a person makes by hand from the owner's machine (a probe, a
 measurement) in the installation's namespace or the sandbox says so with
 the label `made-by/place=PLACE`, the host place's name
