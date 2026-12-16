@@ -499,3 +499,95 @@ func TestM8ARestrictedLineOfTheSecondHardReviewShouldBeRefused(t *testing.T) {
 		}
 	}
 }
+
+// M8: ADR 0148, decision 9, slice C4: the classes the second hard review
+// found, beyond its own lines, each refused by the safer rule (what the
+// hold cannot read exactly as bash, bash as sh and dash read it), and
+// what the rules must leave as it was.
+func TestM8ARestrictedLineOfTheSecondHardReviewsClassesIsRefused(t *testing.T) {
+	read, _, outside, p := restrictedTree(t)
+	home := filepath.Join(outside, "home")
+	refused := map[string][]string{
+		// The shells take a line carried on out before they read an
+		// operator: next to one, with no blank on its other side, it may
+		// lengthen it, or make a number or an assignment of a word.
+		"a line carried on next to an operator": {
+			"cat a.md &\\\n>" + read + "/x",
+			"cat a.md >\\\n>" + read + "/x",
+			"cmem recall x |\\\n& cat",
+			"cat a.md 1\\\n2</dev/null " + outside + "/secret",
+			"cat a.md $(\\\n(1))",
+			"cat a.md <\\\n(cat /etc/passwd)",
+			"cat a.md\\\n|wc -l",
+			"cat a.md ;\\\n;",
+			"cat a.md <<\\\n<x",
+		},
+		"an assignment parted by a line carried on": {
+			"A\\\n=1 cat a.md", "PA\\\nTH=/tmp cmem recall x", "IF\\\nS=1",
+		},
+		"a number of more than one digit before a redirection": {
+			"cat a.md 00</dev/null", "head -n 0012</dev/null /etc/passwd", "cat a.md 2147483648</dev/null",
+		},
+		"a quoted word after >& or <&": {
+			`cat a.md >&"2"`, `cat a.md <&"-"x`, `cat a.md >&'-'`, `cat a.md 2>&"1"`,
+		},
+		"printf with a conversion that does not print": {
+			`printf %ln PATH`, `printf '%-5n' HOME`, `printf -- '%n' PATH`, `printf '%*n' 1 PATH`, `printf '%(%s)T'`,
+			`printf '%Q' a`, `printf 'a%'`, `printf '%s %hn' a CDPATH`, `printf "%"n PATH`,
+		},
+		"time wherever it stands": {
+			`! time cat a.md`, `cmem recall x && time cat a.md`, `( time cat a.md )`, "cat a.md\ntime cat a.md",
+		},
+	}
+	for group, lines := range refused {
+		for _, line := range lines {
+			if why := p.Decide("Bash", bash(line), read, home); why == "" {
+				t.Errorf("%s: %q was let through under a map", group, line)
+			}
+		}
+	}
+	// An unquoted $HOME where the home's name holds a blank: the shells
+	// split it.
+	blankHome := read + "/h /etc"
+	if err := os.MkdirAll(blankHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{`cat $HOME/passwd`, `cat ${HOME}/passwd`} {
+		if why := p.Decide("Bash", bash(line), read, blankHome); why == "" {
+			t.Errorf("%q with the home %q was let through: the shells split $HOME at its blank", line, blankHome)
+		}
+	}
+	for _, line := range []string{
+		"cat a.md |\\\n wc -l", "cat a.md \\\n| wc -l", "cat a.md\\\n | wc -l", "cat \\\na.md", "head -n 5 \\\n  a.md",
+		"cat a.md && \\\n  wc -l a.md", "c\\\nat a.md", `printf '%s %d\n' a 1`, `printf '%-10s|%5.2f|%x\n' a 1 255`,
+		`printf '\045n' PATH`, `printf -- '%s\n' a`, `printf '%%\n'`, `printf 'plain\n'`, `cat a.md 2>&1`, `cat a.md 2>&-`,
+		`cat "$PWD"/a.md`, `cat "${PWD}/a.md"`, `cmem recall x 2>/dev/null`, `cat a.md 1>/dev/null`,
+	} {
+		if why := p.Decide("Bash", bash(line), read, home); why != "" {
+			t.Errorf("%q was refused under a map that allows it: %s", line, why)
+		}
+	}
+}
+
+// M8: ADR 0148, decision 9 (slice B5, with C4's second hard review): the
+// reader's own refusals hold a deny rule's hold too, so a denied command is
+// not hidden behind an operator or an assignment parted by a line carried
+// on.
+func TestM8ADeniedCommandBehindALineCarriedOnIsRefused(t *testing.T) {
+	p := permitOf(t, `{"deny":["Bash(git push *)"]}`)
+	for _, line := range []string{
+		"git status <<\\\n-E\nE\ngit push origin\n-E",
+		"A\\\n=1 git push origin",
+		"git status 5\\\n>/dev/null; git push origin",
+		"git status >&\"-x\"; git push origin",
+	} {
+		if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why == "" {
+			t.Errorf("%q was let through under a deny rule on git push", line)
+		}
+	}
+	for _, line := range []string{"git status \\\n  --short", "git log |\\\n head -1", "git diff 2>&1"} {
+		if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why != "" {
+			t.Errorf("%q was refused under a deny rule on git push alone: %s", line, why)
+		}
+	}
+}
