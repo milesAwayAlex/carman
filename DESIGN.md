@@ -1997,7 +1997,14 @@ the routine stated with `cmem routine-result` (beside the report, kept
 while its conversation goes on), else its run's last words (ADR
 0114, proposed), and
 the pod finishes the task (`finish` on the idle report), done or failed;
-a failed routine's task is a notice. Its deadline is the tick's, and it
+a failed routine's task is a notice. A restart of the memory service or
+the dispatcher as the routine ends (a deploy) does not fail it: `cmem
+routine` asks memory what was refused, and gives the dispatcher its
+`run.usage` and `routine.report` (events with their own ids), again while
+the service does not answer or fails of its own, 5 s doubling to a
+minute, fifteen minutes in all for the run, as a session's pod does for
+its reports (ADR 0099); a refusal is not asked again, and a service away
+longer is still the run's failure. Its deadline is the tick's, and it
 lands at its budget or deadline as any task (ADR 0102: warned, a wrap-up
 turn, a hand-over, held for the owner); the tick waits the wrap-up's
 length longer and leaves a held task to the owner, and a session that
