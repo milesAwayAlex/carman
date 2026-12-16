@@ -29,6 +29,7 @@
 #       pods wait for the node the first one took.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_none
 
 cd "$(dirname "$0")/.."

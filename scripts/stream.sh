@@ -40,6 +40,7 @@
 # quota of pods holds (an arm is five while a task runs).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation "the cluster CONTEXT names, and the owner's model account, by design"
 harness_side claude \
     'an arm on a Codex tier of its trial (A5: the meter for trials knowing Codex, deployed; B4'\''s runs are in)'
 

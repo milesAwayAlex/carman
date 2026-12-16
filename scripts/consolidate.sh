@@ -41,6 +41,7 @@ while [ $# -gt 0 ]; do
 done
 
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the memory CMEM_URL names, by design'
 harness_side claude codex
 
 cd "$(dirname "$0")/.."

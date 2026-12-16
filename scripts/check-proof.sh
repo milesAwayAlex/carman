@@ -32,6 +32,7 @@
 # of the meter and of the dispatcher check it.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_only claude
 
 cd "$(dirname "$0")/.."

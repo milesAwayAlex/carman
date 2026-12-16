@@ -28,6 +28,7 @@
 # owner's terminal.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_side claude \
     'carman go to a task'\''s session at the owner'\''s terminal (C3)'
 cd "$(dirname "$0")/.."

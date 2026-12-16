@@ -273,20 +273,16 @@ spec:
             {{- if and $codexOn (eq .key "codex") $.Values.dispatcher.enabled }}
             # Where Codex's renewal tells of a renewal that failed
             # (renewal.failed, ADR 0148), which the dispatcher's notices
-            # tell the owner: with the agent role's shared token, the one
-            # dispatched jobs and the dreamer carry to record their use. Not
-            # "events and nothing more": the role reaches other routes, most
-            # acting only for a pod's own token, and a holder may record any
-            # event the dispatcher does not keep to itself (any notice composed
-            # from one, as those jobs may). The meter's identity of this pod
-            # would be wider still (the meter's bindings).
+            # tell the owner: with this pod's token for its renewals (ADR
+            # new-renewal-identity), which the dispatcher takes from the
+            # meter's pod alone and as nothing but a renewal's word that it
+            # failed. Not the agent role's shared token, which every agent's
+            # pod has and which the dispatcher refuses renewal.failed from;
+            # nor the meter's own token (its bindings, its readings).
             - name: DISPATCHER_URL
               value: http://dispatcher.{{ $.Release.Namespace }}.svc:{{ $.Values.dispatcher.service.port }}
-            - name: DISPATCHER_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.dispatcher.tokensSecret }}
-                  key: agent
+            - name: DISPATCHER_TOKEN_FILE
+              value: /var/run/secrets/dispatcher-renewal/token
             {{- end }}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
@@ -306,6 +302,12 @@ spec:
             # container's alone.
             - name: seed-{{ .key }}
               mountPath: /seed
+              readOnly: true
+            {{- end }}
+            {{- if and $codexOn (eq .key "codex") $.Values.dispatcher.enabled }}
+            # The pod's token for its renewals: this container's alone.
+            - name: renewal-identity
+              mountPath: /var/run/secrets/dispatcher-renewal
               readOnly: true
             {{- end }}
         {{- end }}
@@ -687,6 +689,18 @@ spec:
                   audience: dispatcher
                   expirationSeconds: 3600
                   path: token
+        {{- if $codexOn }}
+        # Another, for its renewals (ADR new-renewal-identity): the
+        # dispatcher knows it as the renewal beside the proxy, which may
+        # only say that a renewal failed.
+        - name: renewal-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: dispatcher-renewal
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
         {{- end }}
         {{- end }}
 ---
