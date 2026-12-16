@@ -234,9 +234,9 @@ dispatcher:
     # (`dispatcher.host.place`), and is the place's while the installation
     # has it (ADR 0130).
     unownedAfter: 30m
-    # What a session left (its own, or its trial's workload's: a trial's
-    # objects are its maker's while the trial is up) is told first to that
-    # session, or past one closed or forgotten to the session above its
+    # What a session left (its own, or what its trial's dispatcher made,
+    # which stays its own when the dispatcher's pod is replaced) is told
+    # first to that session, or past one closed or forgotten to the session above its
     # task (ADR 0138's path), with what removes it; the owner is told only
     # where no session can take it, or of what is still there `ownerAfter`
     # later (ADR new-trial-orphans-to-maker; sandbox.leftover).

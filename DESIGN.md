@@ -1237,19 +1237,19 @@ answered with what its sessions left in the sandbox (listed then), and
 `dispatcher task finish` prints it with the command that removes it and
 how to say why it stays.
 
-What a trial's workload made (ADR new-trial-orphans-to-maker, proposed:
-an object labelled `trial=NAME` that an account of the sandbox made, by a
-pod listed or gone, such as a trial's dispatcher's Jobs and claims) is the
-trial's maker's: the owner of the trial's own objects (labelled so, made
-by no account of the sandbox, part of no other), the first alive, with
-`trial` and `via` on the owner. It is alive while the trial is up and
-that maker alive; once the trial is down (none of its own objects
-listed) it is the maker's as last found, kept in the watch's mark, ended
-when the trial was first found down. An orphan of the sandbox whose owner
+What a pod of the sandbox made stays its workload's when the pod has
+gone (ADR new-trial-orphans-to-maker, proposed): the watch keeps in its
+mark, for each maker pod a listed object names, the workload it was part
+of and that workload's owner, so a trial's dispatcher's Jobs and claims
+are the trial's maker's after a rollout, alive while the Deployment is
+listed and its owner alive; once the workload has gone too they are that
+owner's as last seen, ended when it was first found gone (`trial` and
+`via` on the owner say which trial and pod). An orphan of the sandbox whose owner
 is a session is told first to that session by a message from the
 dispatcher (or, past one gone, the first session above its task that is
-not: ADR 0138's path), with each object, the command that removes them,
-a trial's `down` and how to say why one stays, and recorded as
+not: ADR 0138's path), with each object, the command that removes those
+not marked to keep, a trial's `down` and how to say why one stays, at
+most once in `ownerAfter` for a session, and recorded as
 `sandbox.leftover`; the owner is told of it (`sandbox.orphan`, saying it
 was told first, and when) only where no session can take it, or it is
 still there `dispatcher.sandbox.ownerAfter` (1h) later.

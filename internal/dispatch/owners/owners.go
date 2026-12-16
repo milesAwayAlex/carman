@@ -22,9 +22,9 @@
 // once, a pass's in one notice (the dispatcher's notices). So a probe that
 // lives a few minutes is never told. Nothing is deleted.
 //
-// What a trial's workload made (its dispatcher's Jobs and claims) is the
-// trial's maker's, alive while the trial is up, though the pod that made it
-// has gone; and what a session left is told to that session first, or the
+// What a pod of the sandbox made (a trial's dispatcher's Jobs and claims)
+// stays its workload's when the pod has gone (a rollout), alive while the
+// workload is listed and its owner alive; and what a session left is told to that session first, or the
 // session above its task, and to the owner only where none can take it or
 // it is still there an hour later (ADR new-trial-orphans-to-maker).
 package owners
@@ -124,7 +124,6 @@ const (
 	KindPod     = "pod"     // a pod that has gone, of no session known
 	KindUser    = "user"    // a person or a tool outside the pods
 	KindPlace   = "place"   // made by hand from the owner's machine (made-by/place)
-	KindTrial   = "trial"   // a trial taken down, its maker not known (ADR new-trial-orphans-to-maker)
 	KindNone    = "none"
 )
 
@@ -139,12 +138,14 @@ type Owner struct {
 	// was made by, whose own owner this is (a trial's dispatcher).
 	Pod string `json:"pod,omitempty"`
 	Via string `json:"via,omitempty"`
-	// Trial is the trial whose workload made it (its dispatcher's Jobs and
-	// claims): the owner is then the trial's maker, alive while the trial
-	// is up and its maker alive.
+	// Trial is the trial (its label on the workload) whose pod made it,
+	// a trial's dispatcher's Jobs and claims: for a person to read.
 	Trial string `json:"trial,omitempty"`
-	// TrialDown says the trial is down: none of its own objects is listed.
-	TrialDown bool `json:"trial_down,omitempty"`
+	// Workload is the workload (KIND/NAME) whose pod made it, said where
+	// that pod and the workload have both gone (WorkloadGone): the owner
+	// is then the workload's as the watch last saw it.
+	Workload     string `json:"workload,omitempty"`
+	WorkloadGone bool   `json:"workload_gone,omitempty"`
 	// Ended is when it ended; zero while it is alive.
 	Ended time.Time `json:"ended,omitzero"`
 	// Why says why there is no owner (KindNone).
@@ -204,19 +205,19 @@ func (o Owner) Words() string {
 	case KindPlace:
 		// Ended: the place is no longer the installation's, said with when.
 		s = "place " + o.Name + " (made by hand there)"
-	case KindTrial:
-		s = "trial " + o.Name + ", now down, of no session known"
 	default:
 		s = "nobody known"
 		if o.Why != "" {
 			s += ": " + o.Why
 		}
 	}
-	if o.Trial != "" && o.Kind != KindTrial {
+	switch {
+	case o.Trial != "" && o.WorkloadGone:
+		s += ", through its trial " + o.Trial + ", now down"
+	case o.Trial != "":
 		s += ", through its trial " + o.Trial
-		if o.TrialDown {
-			s += ", now down"
-		}
+	case o.WorkloadGone:
+		s += ", through " + o.Workload + ", now gone"
 	}
 	if o.Via != "" {
 		s += ", through pod " + o.Via + " of the sandbox"
@@ -326,19 +327,19 @@ type resolver struct {
 	// made-by/place in the sandbox is taken.
 	hostUsers map[string]bool
 	resolved  map[string]Owner // sandbox entries' owners, by UID
-	// trials are the makers of trials as last found while each was up, by
-	// the trial's name (the watch's mark keeps them), and trialOwners the
-	// owners found this pass.
-	trials      map[string]Owner
-	trialOwners map[string]Owner
-	busy        map[string]bool // cycles of made-by between sandbox pods
-	touched     map[string]bool // the keys of gone read this pass
+	// makers are the pods of the sandbox that made what is listed, as last
+	// seen, by UID (the watch's mark keeps them), and makersUsed those a
+	// listed object names this pass.
+	makers     map[string]PodMaker
+	makersUsed map[string]bool
+	busy       map[string]bool // cycles of made-by between sandbox pods
+	touched    map[string]bool // the keys of gone read this pass
 }
 
 func newResolver(l Listing, pods map[string]PodSeen, gone map[string]time.Time, now time.Time, session func(string) (SessionState, bool), places ...string) *resolver {
 	r := &resolver{l: l, sandbox: map[string]Object{}, home: map[string]Object{}, pods: pods, gone: gone, now: now, session: session,
 		places: map[string]bool{}, hostUsers: map[string]bool{}, resolved: map[string]Owner{}, busy: map[string]bool{}, touched: map[string]bool{},
-		trials: map[string]Owner{}, trialOwners: map[string]Owner{}}
+		makers: map[string]PodMaker{}, makersUsed: map[string]bool{}}
 	for _, p := range places {
 		if p != "" {
 			r.places[p] = true
@@ -569,101 +570,69 @@ func (r *resolver) podOwner(uid string, o Object, depth int) Owner {
 		return r.homeOwner(p, top(p, r.home))
 	}
 	if p, ok := r.sandbox[uid]; ok {
-		if t := o.Labels[labelTrial]; t != "" && p.Labels[labelTrial] == t && r.bySandboxAccount(o) {
-			// A trial's workload made it (its dispatcher's Job or claim).
-			got := r.trialOwner(t, depth)
-			got.Via = p.Name
-			return got
-		}
-		got := r.sandboxOwner(top(p, r.sandbox), depth+1)
+		w := top(p, r.sandbox)
+		got := r.sandboxOwner(w, depth+1)
 		if got.Via == "" {
 			got.Via = p.Name
 		}
+		if got.Trial == "" {
+			got.Trial = w.Labels[labelTrial]
+		}
+		if got.Kind != KindNone {
+			// Kept while what it made is listed: what the pod's
+			// workload is, and whose, for when the pod has gone.
+			r.makers[uid] = PodMaker{Workload: w.UID, Name: w.Kind + "/" + w.Name, Trial: got.Trial,
+				Owner: Owner{Kind: got.Kind, Name: got.Name, Agent: got.Agent, Session: got.Session, Task: got.Task, Pod: got.Pod}}
+		}
+		r.makersUsed[uid] = true
 		return got
 	}
 	pod := o.Annotations[AnnotationPod]
 	if seen, ok := r.pods[uid]; ok {
 		return r.sessionOwner(seen.Session, seen.Agent, pod)
 	}
-	if t := o.Labels[labelTrial]; t != "" && r.bySandboxAccount(o) {
-		// A pod of the sandbox that has gone (a trial's dispatcher
-		// replaced in a rollout) made it for its trial: the trial's,
-		// while the trial is up, not the gone pod's.
-		got := r.trialOwner(t, depth)
-		got.Via = pod
-		return got
+	if m, ok := r.makers[uid]; ok {
+		r.makersUsed[uid] = true
+		return r.rememberedOwner(m, uid, pod, depth)
 	}
 	return Owner{Kind: KindPod, Pod: pod, Agent: o.Labels[LabelAccount], Ended: r.since(uid)}
 }
 
-// bySandboxAccount says the API server wrote that an account of the
-// sandbox's own namespace made o: a pod of the sandbox (a trial's
-// dispatcher runs as trial-dispatcher there), not an agent's pod of the
-// installation, nor a person.
-func (r *resolver) bySandboxAccount(o Object) bool {
-	return o.Namespace != "" && strings.HasPrefix(o.Annotations[AnnotationUser], "system:serviceaccount:"+o.Namespace+":")
+// PodMaker is a pod of the sandbox that made what is listed, as the watch
+// last saw it (ADR new-trial-orphans-to-maker): the workload it was part
+// of (its UID, and KIND/NAME; the pod itself where none) with that
+// workload's trial label, and that workload's owner then.
+type PodMaker struct {
+	Workload string `json:"workload"`
+	Name     string `json:"name"`
+	Trial    string `json:"trial,omitempty"`
+	Owner    Owner  `json:"owner"`
 }
 
-// trialOwner is whose what a trial's workload made is: the trial's maker,
-// the owner of the trial's own objects (what scripts/trial.sh made from an
-// agent's pod or a person's machine, labelled trial=NAME, part of no other
-// object listed, made by no account of the sandbox); the first alive of
-// them, else the one that ended last (one of no maker known, or of a pod
-// gone that no session recorded, is passed). With none of them listed
-// the trial is down: the owner is its maker as last found, ended when the watch
-// first found the trial down (or when the maker ended, if before), else
-// the trial itself, of no session known.
-func (r *resolver) trialOwner(t string, depth int) Owner {
-	if got, ok := r.trialOwners[t]; ok {
+// rememberedOwner is whose what a pod of the sandbox made is once that
+// pod has gone (a trial's dispatcher replaced in a rollout): its
+// workload's, while the workload is listed, whatever owns it now; once
+// the workload has gone too (a trial taken down but for what its
+// dispatcher made), its owner as last seen, ended when the watch first
+// found the workload gone, or when that owner ended, if before.
+func (r *resolver) rememberedOwner(m PodMaker, uid, pod string, depth int) Owner {
+	if w, ok := r.sandbox[m.Workload]; ok && m.Workload != uid {
+		got := r.sandboxOwner(w, depth+1)
+		got.Via = pod
+		if got.Trial == "" {
+			got.Trial = m.Trial
+		}
 		return got
 	}
-	var anchors []Object
-	for _, o := range r.l.Sandbox {
-		if o.Labels[labelTrial] != t || r.bySandboxAccount(o) || top(o, r.sandbox).UID != o.UID {
-			continue
-		}
-		anchors = append(anchors, o)
+	gone := r.since("workload/" + m.Workload)
+	got := m.Owner
+	if got.Kind == KindSession {
+		got = r.sessionOwner(got.Session, got.Agent, got.Pod)
 	}
-	slices.SortFunc(anchors, func(a, b Object) int {
-		if c := a.Created.Compare(b.Created); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Kind+"/"+a.Name, b.Kind+"/"+b.Name)
-	})
-	var got Owner
-	found := false
-	for _, a := range anchors {
-		o := r.sandboxOwner(a, depth+1)
-		if o.Kind == KindNone || o.Kind == KindPod || o.Trial != "" {
-			// Not a maker to stand for the trial: none known, or a pod
-			// gone that no session recorded (an agent's pod may label
-			// what it makes with any trial's name).
-			continue
-		}
-		if !found || (o.Alive() && !got.Alive()) || (!o.Alive() && !got.Alive() && o.Ended.After(got.Ended)) {
-			got, found = o, true
-		}
+	if got.Ended.IsZero() || gone.Before(got.Ended) {
+		got.Ended = gone
 	}
-	switch {
-	case found:
-		got.Via, got.Trial = "", t
-		r.trials[t] = Owner{Kind: got.Kind, Name: got.Name, Agent: got.Agent, Session: got.Session, Task: got.Task, Pod: got.Pod, Trial: t}
-	default:
-		down := r.since("trial/" + t)
-		got = Owner{Kind: KindTrial, Name: t, Trial: t, Ended: down}
-		if m, ok := r.trials[t]; ok {
-			got = m
-			if m.Kind == KindSession {
-				got = r.sessionOwner(m.Session, m.Agent, m.Pod)
-				got.Trial = t
-			}
-			if got.Ended.IsZero() || down.Before(got.Ended) {
-				got.Ended = down
-			}
-		}
-		got.TrialDown = true
-	}
-	r.trialOwners[t] = got
+	got.Via, got.Trial, got.Workload, got.WorkloadGone = pod, m.Trial, m.Name, true
 	return got
 }
 

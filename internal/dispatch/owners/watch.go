@@ -176,9 +176,12 @@ type state struct {
 	// many sandbox.leftover were recorded.
 	Asked     map[string]Asked `json:"asked,omitempty"`
 	Leftovers int              `json:"leftovers,omitempty"`
-	// Trials are the makers of the trials whose workload's objects are
-	// listed, as last found while each trial was up, by its name.
-	Trials map[string]Owner `json:"trials,omitempty"`
+	// Makers are the pods of the sandbox that made what is listed, as
+	// last seen, by UID: whose their workload was, for when they go.
+	Makers map[string]PodMaker `json:"makers,omitempty"`
+	// Wrote is when each session was last sent what it left, by its ID:
+	// at most one message in OwnerAfter.
+	Wrote map[string]time.Time `json:"wrote,omitempty"`
 	// Digest is of the listing last recorded, and Listings how many were.
 	Digest   string `json:"digest,omitempty"`
 	Listings int    `json:"listings"`
@@ -188,10 +191,12 @@ type state struct {
 	Unread       int        `json:"unread,omitempty"`
 }
 
-// Asked is when a leftover was told to a session, and which.
+// Asked is when a leftover was told to a session, which, and whose the
+// leftover was then (its owner's key).
 type Asked struct {
 	At      time.Time `json:"at"`
 	Session string    `json:"session"`
+	Key     string    `json:"key,omitempty"`
 }
 
 func (w *Watch) now() time.Time {
@@ -315,8 +320,8 @@ func (w *Watch) resolve(ctx context.Context, st *state, now time.Time) ([]Entry,
 			r.hostUsers[u] = true
 		}
 	}
-	if st.Trials != nil {
-		r.trials = st.Trials
+	if st.Makers != nil {
+		r.makers = st.Makers
 	}
 	entries := r.entries()
 	if serr != nil {
@@ -328,11 +333,11 @@ func (w *Watch) resolve(ctx context.Context, st *state, now time.Time) ([]Entry,
 			delete(st.Gone, k)
 		}
 	}
-	// A trial's maker is kept while what its workload made is listed.
-	st.Trials = map[string]Owner{}
-	for t := range r.trialOwners {
-		if m, ok := r.trials[t]; ok {
-			st.Trials[t] = m
+	// A maker pod is kept while what it made is listed.
+	st.Makers = map[string]PodMaker{}
+	for uid := range r.makersUsed {
+		if m, ok := r.makers[uid]; ok {
+			st.Makers[uid] = m
 		}
 	}
 	return entries, nil
@@ -437,6 +442,11 @@ func (w *Watch) Pass(ctx context.Context) error {
 		if _, told := st.Told[e.UID]; told {
 			continue
 		}
+		if a, ok := st.Asked[e.UID]; ok && a.Key != "" && a.Key != e.Owner.Key() {
+			// Whose it is changed since its maker was told (a trial stood
+			// up again by another session): its new maker is told.
+			delete(st.Asked, e.UID)
+		}
 		if a, ok := st.Asked[e.UID]; ok {
 			// Told to its maker: to the owner once OwnerAfter has
 			// passed and it is still there.
@@ -511,13 +521,26 @@ func sortedKeys(groups map[string]*Group) []string {
 // whose sessions cannot be read, goes to the owner's groups. A pass that
 // stops after a message and before the mark sends it again at the next.
 func (w *Watch) tellMakers(ctx context.Context, st *state, toMakers, groups map[string]*Group, now time.Time, emit func(id, typ, subject string, data any) error) error {
+	for s, t := range st.Wrote {
+		if now.Sub(t) >= w.ownerAfter() {
+			delete(st.Wrote, s)
+		}
+	}
 	if len(toMakers) == 0 {
 		return nil
+	}
+	if st.Wrote == nil {
+		st.Wrote = map[string]time.Time{}
 	}
 	id := fmt.Sprintf("%s/%d", TypeLeftover, st.Leftovers+1)
 	d := Leftovers{After: w.after().String(), OwnerAfter: w.ownerAfter().String(), At: now}
 	for _, k := range sortedKeys(toMakers) {
 		g := *toMakers[k]
+		if t, ok := st.Wrote[g.Owner.Session]; ok && now.Sub(t) < w.ownerAfter() {
+			// One message a session in OwnerAfter: what it left since
+			// waits for the next, or for the owner after it.
+			continue
+		}
 		to, passed, err := w.Makers.Tell(ctx, g.Owner.Session, LeftoverWords(g, now, w.after(), w.ownerAfter()), id)
 		if err != nil && w.Logger != nil {
 			// Not known: to the owner rather than to nobody (ADR 0138).
@@ -531,8 +554,9 @@ func (w *Watch) tellMakers(ctx context.Context, st *state, toMakers, groups map[
 			continue
 		}
 		for _, e := range g.Entries {
-			st.Asked[e.UID] = Asked{At: now, Session: to}
+			st.Asked[e.UID] = Asked{At: now, Session: to, Key: e.Owner.Key()}
 		}
+		st.Wrote[g.Owner.Session] = now
 		d.Groups = append(d.Groups, Leftover{Group: g, To: to, Passed: passed})
 	}
 	if len(d.Groups) == 0 {

@@ -1,4 +1,4 @@
-# new-trial-orphans-to-maker: A trial's workload's objects are the trial's, and what is left over goes to its maker first
+# new-trial-orphans-to-maker: What a trial's dispatcher made stays its maker's, and what is left over goes to its maker first
 
 Status: Proposed (2026-12-15). The owner asked for it built ("leftover
 alerts attributed to the trial and sent to its maker first"). Amends
@@ -23,10 +23,9 @@ stood it up were both alive.
 Under ADR 0130 a pod of the sandbox that is listed is "whatever that pod's
 entry belongs to": the trial dispatcher's Deployment, and so the session
 that made it. The pod's ownership was lost only when the pod went. Every
-object of a trial carries `trial=NAME`: `scripts/trial.sh` puts it on what
-it renders, and the trial's dispatcher puts its selector's labels on what
-it makes (ADR 0054). The trial is up while the objects that `trial.sh`
-made from an agent's pod are listed.
+object of a trial carries `trial=NAME` (ADR 0054), but any agent can
+write a label, and a label that decided ownership would let one session
+hide its objects under another's trial, or take a trial over.
 
 Every orphan went to the owner, even when the session that left it, or
 the session that made that session's task, could have removed it in a
@@ -35,45 +34,39 @@ session to the session above it for its messages to the owner.
 
 ## Decision
 
-### 1. What a trial's workload made is the trial's
+### 1. What a pod of the sandbox made stays its workload's when the pod goes
 
-An object of the sandbox is the trial's when it carries `trial=NAME` and
-the API server wrote that an account of the sandbox's own namespace made
-it (`made-by/user` is `system:serviceaccount:SANDBOX:...`). A pod of the
-sandbox (a trial's dispatcher, which runs as `trial-dispatcher` there)
-made it, whether that pod is still listed (and labelled with the same
-trial) or has gone. An agent's pod of the installation, or a person, never
-makes an object the trial's this way, whatever it is labelled.
+ADR 0130 already takes the owner of an object that a listed pod of the
+sandbox made from the workload that pod is part of. For a trial's
+dispatcher, that is its Deployment, and so the session that stood the
+trial up. That answer is kept after the pod has gone. For each pod of the
+sandbox that a listed object names as its maker, the watch keeps in its
+mark the workload the pod was part of (its UID and `KIND/NAME`), that
+workload's `trial` label, and the workload's owner as last seen. It keeps
+them for as long as a listed object names the pod. Once the pod has gone:
 
-The trial's owner is its **maker**: the owner of the trial's own objects.
-Those are the objects labelled `trial=NAME` that are part of no other
-listed object and that no account of the sandbox made (what `trial.sh`
-applied from an agent's pod or a person's machine). The maker is the first
-of them whose owner is alive, else the one whose owner ended last. Objects
-with no maker known, or whose maker is a gone pod that no session recorded,
-are passed: an agent's pod may put any trial's name on what it makes. The
-entry's owner is the maker's own (a session and its task, a user, a
-place), with `trial` naming the trial and `via` the pod of the sandbox
-that made the object. So the trial's objects are grouped, told and
-answered at a task's finish (`MadeFor`) as the maker's.
+- **While the workload is listed** (the trial's Deployment, after a
+  rollout replaced its pod), the object is that workload's, alive while
+  the workload's owner is. It becomes an orphan `orphanAfter` (2h) after
+  that owner ended, as the trial's own objects do.
+- **Once the workload has gone too** (a trial taken down but for what its
+  dispatcher made), the object is that owner's as last seen
+  (`workload_gone`, `workload`). It ended when the watch first found the
+  workload gone, or when the owner ended, if that was earlier. So what
+  `trial.sh down` did not take is told `orphanAfter` after the trial went
+  down, to its maker first (section 2).
 
-- **While the trial is up** (any of its own objects is listed), an
-  object of its workload is alive while its maker is. It becomes an
-  orphan `orphanAfter` (2h) after the maker ended, as the trial's own
-  objects do.
-- **Once the trial is down** (none of its own objects is listed), the
-  owner is its maker as the watch last found it while the trial was up.
-  The watch keeps that in its mark for as long as an object of the
-  trial's workload is listed. The owner ended when the watch first found
-  the trial down, or when the maker ended, if that was earlier
-  (`trial_down`). So what `trial.sh down` did not take is told
-  `orphanAfter` after the trial went down, to its maker first (section 2).
-  A trial that is down and that this watch never saw up (a mark from
-  before this change) is owner kind `trial`, of no session known
-  (`trial/NAME`), ended when first found so.
+The owner carries `trial` (the workload's trial label) and `via` (the pod
+that made the object), for the words alone. Everything that decides
+ownership was written by the API server: the maker pod's UID, and the
+controller references that `top` follows only from objects no pod made.
+A label decides nothing, so another session cannot put its objects under
+a trial, nor take a trial's objects as its own, by labelling them.
 
-Reversible: the rule is in the watch alone, and it changes no object and
-no policy.
+A maker pod that went before any pass saw it (one that lived under five
+minutes), or that went before a mark from before this change, is the pod
+by its name, as before. Reversible: the rule is in the watch alone, and it
+changes no object and no policy.
 
 ### 2. A leftover goes to the session that made it first
 
@@ -95,15 +88,25 @@ group (one owner in one namespace):
 - that nothing was deleted, and the command that removes them all
   (`kubectl --context sandbox -n NS delete KIND/NAME ...`);
 - for a trial still up, its own `scripts/trial.sh sandbox down NAME`;
+- for each object made by a pod of a trial, that trial and the pod;
 - how to say why one stays (`sandbox/keep`);
-- when the owner is told of what is still there;
+- from when the owner is told of what is still there (the first pass
+  after that time);
 - where it came to a session above, that the session it is about is
   gone, and why (ADR 0138's `passed`).
 
 What was sent, to whom, and the sessions passed are recorded as
 `sandbox.leftover` (not told). The watch keeps each object's
-`asked` (when, and which session) in its mark for as long as the object
-is listed.
+`asked` (when, which session, and whose the object was) in its mark for
+as long as the object is listed. An object whose owner has changed since
+(a trial stood up again by another session) is told to its new maker
+afresh. A session is sent at most one such message in `ownerAfter`. What
+it left that turns up in between (a controller of its still making
+objects) waits for the next message. The command that removes the objects
+leaves out those an agent marked to keep, and names them apart. Their
+reasons are quoted as an agent's words, not an instruction, on one line,
+200 characters at most: the message comes in the dispatcher's voice, and
+may reach a session other than the one whose agent wrote the reason.
 
 The owner is told, through the `sandbox.orphan` notice as before, in
 these cases:
@@ -133,7 +136,8 @@ as before.
 
 - A trial redeployed while it lives no longer makes its dispatcher's
   Jobs and claims orphans. They are told only when the trial's maker has
-  ended, or the trial is down.
+  ended, or its dispatcher's Deployment is gone. The same holds for any
+  workload of the sandbox whose pods make objects.
 - The session that left something hears of it first, with the command
   that removes it, in a message that wakes or resumes it. A resumed
   session's follow-up costs a turn of the model. A session's leftover now
@@ -141,32 +145,38 @@ as before.
   after its owner ended.
 - A message is sent before the watch records it in its mark. A pass that
   stops in between sends it again at the next pass.
-- An agent's pod in the sandbox could label its own objects with a live
-  trial's name to put them under that trial's maker until the trial ends.
-  The objects are then told to that maker, and an hour later to the owner.
-  The trial's own objects must be made by no account of the sandbox, so
-  such a pod cannot make itself a trial's maker.
-- A trial whose own objects are all down while a leftover stays is
-  remembered by the watch's mark; a mark from before this change has no
-  maker for such a trial (`trial/NAME`, told to the owner).
+- The watch's mark holds a line for each pod of the sandbox that made
+  something listed, and for each leftover told to a session.
+- A session whose own controller keeps making objects after it ended (a
+  trial whose maker ended while its dispatcher runs) is woken once an
+  hour at most. The owner is told hourly of what is still there.
 
 ## Checks
 
-- `internal/dispatch/owners`: a trial's dispatcher's Jobs and claims, made
-  by a pod gone in a rollout and by the pod that runs, are the trial's
-  maker's (session, task, trial, via), alive while the trial is up and its
-  task open, and told only once it is down (`orphanAfter` after) or its
-  maker's task ended. What a gone pod made with no trial's label, and the
-  trial's label on what an agent's pod made, are as before. A trial down
-  with no maker known is `trial/NAME`. A leftover is told first to its
-  session (`sandbox.leftover`, the message's words), not to the owner
-  within `ownerAfter`, across a restart too; it is the owner's after, once,
-  saying whom it was told to. What is removed in the hour is never his.
-  With no session to take it, or the makers not read, it is his at once.
-  The message for a trial says its `down` while it is up.
-- `internal/dispatch/pgxdispatch`: the message goes to the session, past
-  it once it is closed to the one above (saying why), and with every one
-  gone to nobody (the owner gets nothing from messaging).
+- `internal/dispatch/owners`:
+  - A trial's dispatcher's Jobs and claims, made by a pod that a rollout
+    replaced and by the pod that runs, are the session's that stood the
+    trial up (session, task, trial, via). The watch's mark keeps them
+    across a restart. They are alive while the Deployment is listed and
+    the task open, and are told only once the Deployment is gone
+    (`orphanAfter` after) or the task ended.
+  - Another session's object labelled with the trial's name is that
+    session's, and changes nothing of the trial's.
+  - What a pod no pass saw made is that pod's, as before.
+  - A leftover is told first to its session (`sandbox.leftover`, the
+    message's words), and not to the owner within `ownerAfter`, across a
+    restart too. After that it is the owner's, once, saying whom it was
+    told to. What is removed in the hour is never his.
+  - With no session to take a leftover, it is the owner's at once. With
+    one session's makers not read, that session's alone is his.
+  - A session is told once in `ownerAfter`.
+  - A new maker is told afresh.
+  - The message names the trial's `down` while the trial is up, leaves
+    what is marked to keep out of the command, and bounds its reason.
+- `internal/dispatch/pgxdispatch`: the message goes to the session.
+  Once that session is closed, it goes to the one above, saying why. With
+  every one gone, it goes to nobody (the owner gets nothing from
+  messaging).
 - `internal/dispatch/lifecycle/records`: a session as its own first maker
   is described (known, agent, task, gone once forgotten).
 - `internal/dispatch/notice`: the owner's notice says how many were told

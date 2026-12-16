@@ -330,8 +330,8 @@ Built so far:
   A trial installation runs there (ADR 0054, proposed): `scripts/trial.sh
   CONTEXT up|check|deploy|list|down`, with `agent.sandbox.trial` for its
   dispatcher to start Jobs; each session's beside the others', its
-  objects' names prefixed with its name. What its dispatcher makes is
-  the trial's maker's, alive while the trial is up; what a session
+  objects' names prefixed with its name. What its dispatcher makes stays
+  the trial's maker's when its pod is replaced; what a session
   leaves in the sandbox is told to that session first (or the one above
   it, ADR 0138's path), and to the owner only where none can take it or
   an hour later (`dispatcher.sandbox.ownerAfter`; ADR
