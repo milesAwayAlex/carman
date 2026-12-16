@@ -80,3 +80,14 @@ stand-in cutting twenty answers (`stand-in: cut N`): the harness gives
 up on the turn, the hook runs, the session is recorded as cut, idle and
 listening; a minute later it is told to go on and the turn that follows
 ends well; a later message is delivered as before.
+
+The stand-in cuts an answer after its first words. From some release
+after 2.1.323 (seen on 2.1.345 and 2.1.348) the harness keeps what came
+of the last cut answer and shows it ("● ok" above the API error), and
+the turn told to go on takes about two minutes, the stand-in's last cuts
+and the harness's waits between them. So the check waits for that turn to
+end (idle and listening) and reads its answer after the wake that started
+it; read anywhere on the screen, the cut turn's words passed for it and
+the check gave up on a turn still trying (2026-12-16). Nothing in the
+platform changed: on those releases a cut session is told to go on and
+ends idle as on 2.1.323.
