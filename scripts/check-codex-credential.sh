@@ -342,28 +342,33 @@ harness_part refusal pass
 # not taken, and one past it is; what the meter says is held to a status and
 # a plain code. Nothing of it is told.
 mkdir -p "$dir/ask"
-meter_ask() {  # [SAID]
-    printf '{"asked": "%s", "said": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" "${1:-status 401 token_invalid}" > "$dir/ask/.refresh.new" &&
+meter_ask() {  # [SAID] [ASKED]
+    printf '{"asked": "%s", "said": "%s"}\n' "${2:-$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)}" "${1:-status 401 token_invalid}" > "$dir/ask/.refresh.new" &&
         mv "$dir/ask/.refresh.new" "$dir/ask/refresh"
 }
 reason() { python3 -I -c 'import json,sys,urllib.request; print(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["asked"][-1].get("refresh_reason"))' "$port"; }
 rm -rf "$dir/store" "$dir/emitted" "$dir/emit-tries"; seed 600000 "$(good)" -100
 was="$(asked)"
 [ "$(n_of "$(told token)")" = 0 ] && [ "$(asked)" = "$was" ] || die "a token with days left was renewed with no ask"
-meter_ask
+# (Made a minute before this round takes it: the bound counts from the ask.)
+stamp="$(date -u -d '-60 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+meter_ask "status 401 token_invalid" "$stamp"
 out="$(told token 2>&1)" || die "the meter's ask: $out"
 [ "$(asked)" = $((was + 1)) ] && [ "$(n_of "$(tail -1 <<<"$out")")" -ge 1 ] && [ "$(reason)" = unauthorized_recovery ] ||
     die "the meter's ask did not renew at once: $out"
 grep -q "^log: codex-credential: renewing at the meter's ask: the plan's host refused the token (status 401 token_invalid)" <<<"$out" ||
     die "the meter's ask was said as: $out"
 told token >/dev/null && [ "$(asked)" = $((was + 1)) ] || die "the meter's ask was taken twice"
-grep -q '"meter_ask_taken": "20' <<<"$(told status)" || die "status does not say the meter's ask: $(told status)"
+grep -q "\"meter_ask_taken\": \"$stamp\"" <<<"$(told status)" || die "status does not say the meter's ask by its own time: $(told status)"
 meter_ask 'eyJToken.Shaped'
 out="$(told token 2>&1)" || die "an ask within the bound: $out"
-[ "$(asked)" = $((was + 1)) ] && grep -q "the meter's ask (a refusal) is not taken: one was taken less than 1800s ago" <<<"$out" && ! grep -q eyJToken <<<"$out" ||
+[ "$(asked)" = $((was + 1)) ] && grep -q "the meter's ask (a refusal) is not taken: one was taken less than 1800s before it" <<<"$out" && ! grep -q eyJToken <<<"$out" ||
     die "an ask within the bound was taken, or said as: $out"
+# The bound is kept by the asks' own times: an ask made 1800 s after the one
+# taken is taken, though this round takes it at once and the last was taken
+# a round after its ask (the review's S1).
 python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["meter_taken"] -= 1801; json.dump(s, open(p, "w"))' "$dir/store/state.json"
-meter_ask
+meter_ask "status 401 token_invalid" "$(date -u -d '-1 second' +%Y-%m-%dT%H:%M:%SZ)"
 told token >/dev/null 2>&1 && [ "$(asked)" = $((was + 2)) ] || die "an ask past the bound was not taken"
 [ "$(emitted)" = 0 ] || die "a renewal at the meter's ask told the owner: $(cat "$dir/emitted")"
 # Refused at the meter's ask: told once, at once, by the renewal's alarm;

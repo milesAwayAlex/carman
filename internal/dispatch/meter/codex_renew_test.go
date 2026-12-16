@@ -73,6 +73,7 @@ func TestR10M8CodexRefusalOfTheSignIn(t *testing.T) {
 type renewFake struct {
 	mu     sync.Mutex
 	good   map[string]bool
+	open   bool // the model list passes whatever the token
 	status int
 	body   string
 	asked  int
@@ -84,6 +85,11 @@ func (f *renewFake) server(t *testing.T) *httptest.Server {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.asked++
+		if f.open && r.URL.Path == CodexModelsPath {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"models":[]}`)
+			return
+		}
 		if !f.good[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(f.status)
@@ -247,7 +253,16 @@ func TestR10M8ARenewedSignInRefusedIsToldOnce(t *testing.T) {
 	g := newRenewRig(t, host, t.TempDir())
 	g.turn(t)
 	g.set("tok-2", time.Minute) // renewed
+	// Its first refusal, and one at the same moment (made before the swap
+	// was taken everywhere), tell nothing; one past the grace tells.
+	g.turn(t)
+	g.set("", 10*time.Second)
+	g.turn(t)
+	if got := steps(g.seen()); got != "model.codex.refresh:asked" {
+		t.Fatalf("a renewed token refused within the grace: %q", got)
+	}
 	for i := 0; i < 3; i++ {
+		g.set("", 20*time.Second)
 		g.turn(t)
 	}
 	g.set("tok-3", time.Hour) // renewed again (a person's ask), past the bound
@@ -290,6 +305,69 @@ func TestR10M8ARenewedSignInRefusedIsToldOnce(t *testing.T) {
 	}
 }
 
+// TestR10M8ARowIsTheRefusedPathsAndItsTime (ADR new-codex-refresh-on-
+// refusal, the review's S2 and S3): another path passing (the model list)
+// does not end a row of refused turns, so a renewed token refused is still
+// told; a row with no ask in it ends recorded by nobody; and a token
+// refused long after the ask (twice the bound) is no answer to it: it
+// asks anew and tells nothing.
+func TestR10M8ARowIsTheRefusedPathsAndItsTime(t *testing.T) {
+	f := &renewFake{status: 401, body: `{}`, open: true}
+	host := f.server(t)
+	defer host.Close()
+	g := newRenewRig(t, host, t.TempDir())
+	models := func() int {
+		code, _, _ := codexAsk(t, g.front, http.MethodGet, CodexModelsPath, "10.0.0.1", nil, "")
+		return code
+	}
+	g.turn(t)
+	if models() != 200 {
+		t.Fatal("the model list did not pass")
+	}
+	g.set("tok-2", time.Minute)
+	g.turn(t)
+	models()
+	g.set("", time.Minute)
+	g.turn(t)
+	if got := steps(g.seen()); got != "model.codex.refresh:asked model.codex.refused:refused" {
+		t.Fatalf("refused turns beside a model list that passes: %q", got)
+	}
+
+	// A token refused long after the ask, the row open with no request
+	// between: asked anew, not told.
+	f2 := &renewFake{status: 401, body: `{}`}
+	host2 := f2.server(t)
+	defer host2.Close()
+	g2 := newRenewRig(t, host2, t.TempDir())
+	g2.turn(t)
+	g2.set("tok-2", 3*time.Hour)
+	g2.turn(t)
+	g2.set("", time.Minute)
+	g2.turn(t)
+	if got := steps(g2.seen()); got != "model.codex.refresh:asked model.codex.refresh:asked" {
+		t.Fatalf("a token refused hours after the ask: %q", got)
+	}
+
+	// A row with no ask in it (within the bound of the last) ends with
+	// nothing recorded.
+	f3 := &renewFake{status: 401, body: `{}`}
+	f3.take("tok-2")
+	host3 := f3.server(t)
+	defer host3.Close()
+	g3 := newRenewRig(t, host3, t.TempDir())
+	g3.turn(t)
+	g3.set("tok-2", time.Minute)
+	g3.turn(t)
+	f3.take("tok-3")
+	g3.set("", time.Minute)
+	g3.turn(t)
+	f3.take("tok-2")
+	g3.turn(t)
+	if got := steps(g3.seen()); got != "model.codex.refresh:asked model.codex.refresh:passed" {
+		t.Fatalf("a row with no ask: %q", got)
+	}
+}
+
 // TestR10M8AnAskNotWrittenIsSaid: an ask that cannot be written is
 // recorded with why, and the bound holds all the same.
 func TestR10M8AnAskNotWrittenIsSaid(t *testing.T) {
@@ -306,5 +384,5 @@ func TestR10M8AnAskNotWrittenIsSaid(t *testing.T) {
 	// A nil CodexRenew (no renewal keeps the credential) asks nothing.
 	var none *CodexRenew
 	none.Refused("t", 401, "", CodexTurnPath)
-	none.Passed("t")
+	none.Passed("t", CodexTurnPath)
 }

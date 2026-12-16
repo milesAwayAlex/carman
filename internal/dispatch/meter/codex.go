@@ -441,7 +441,7 @@ func (c *Codex) build() {
 					c.Renew.Refused(rq.token, status, code, rq.path)
 				}
 			} else if resp.StatusCode/100 == 2 {
-				c.Renew.Passed(rq.token)
+				c.Renew.Passed(rq.token, rq.path)
 			}
 			if rq.usage {
 				// The plan's standing, for the reading job: its windows,

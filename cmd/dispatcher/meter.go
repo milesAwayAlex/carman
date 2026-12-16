@@ -1138,11 +1138,13 @@ func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), log
 	r := &meter.CodexRenew{AskFile: file, Every: every, Log: log}
 	if dispatcher != nil {
 		r.Emit = func(typ, id string, at time.Time, rec meter.CodexRefusal) {
-			// Asked again for a while where the dispatcher does not take it
-			// (its ID makes it one event): the refused step is the owner's
-			// notice.
+			// Asked again where the dispatcher does not take it (its ID
+			// makes it one event): ten times for a step that is only
+			// recorded, and while the meter runs for the refused one, which
+			// is the owner's notice, at a wait that doubles to five minutes.
 			go func() {
 				data, _ := json.Marshal(rec)
+				wait := 30 * time.Second
 				for try := 0; ; try++ {
 					c, err := dispatcher()
 					if err == nil {
@@ -1154,17 +1156,24 @@ func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), log
 					if err == nil {
 						return
 					}
-					if try == 9 || ctx.Err() != nil {
+					if (try == 9 && typ != meter.TypeCodexRefused) || ctx.Err() != nil {
 						log.Error("a step of the plan's refused sign-in could not be recorded", "type", typ, "step", rec.Step, "error", err)
 						return
 					}
+					if try == 0 && typ == meter.TypeCodexRefused {
+						log.Error("the owner is not yet told that the plan's host refuses the renewed sign-in: the dispatcher did not take it; asked again", "error", err)
+					}
 					select {
 					case <-ctx.Done():
-					case <-time.After(30 * time.Second):
+					case <-time.After(wait):
 					}
+					wait = min(2*wait, 5*time.Minute)
 				}
 			}()
 		}
+	}
+	if dispatcher == nil {
+		log.Warn("no dispatcher: a renewed sign-in the plan's host refuses too is said in this log alone, and the owner is not told")
 	}
 	log.Info("a sign-in the plan's host refuses is renewed at once", "ask", file, "at_most_every", every.String())
 	return r, nil

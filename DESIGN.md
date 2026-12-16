@@ -630,11 +630,13 @@ there), at most once in `egress.codex.refreshOnRefusal` minutes (30; 0
 none); the renewal's next round renews once for each new ask, whatever
 time is left, at most once in the same bound, and not after a refused
 renewal (only a person's ask offers a refused refresh token again). A row
-of refusals ends with a request the host passes. Renewed and passing:
-recorded (`model.codex.refresh`, steps `asked` and `passed`), nobody
-told. Refused: the renewal's own `renewal.failed`. Renewed and refused
-again: `model.codex.refused`, told once in the row as its own notice, and
-no more asks in that row. `check-codex-credential.sh`'s part `meter`
+of refusals ends with a request the host passes on a turn or on a path
+refused in the row. Renewed and passing: recorded (`model.codex.refresh`,
+steps `asked` and `passed`; a row with no ask, nothing), nobody told.
+Refused: the renewal's own `renewal.failed`. Another token refused again
+30 seconds after its first refusal, within twice the bound of the ask:
+`model.codex.refused`, told once in the row as its own notice (asked of
+the dispatcher again until it takes it), and no more asks in that row. `check-codex-credential.sh`'s part `meter`
 tries the renewal's side; the meter's tests (`codex_renew_test.go`, and
 in `cmd/dispatcher` against the stand-in) the meter's.
 

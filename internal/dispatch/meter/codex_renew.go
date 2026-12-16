@@ -75,11 +75,20 @@ type CodexRenew struct {
 	Now  func() time.Time
 
 	mu       sync.Mutex
-	since    time.Time // a row of refusals runs since then; zero: none
-	asked    time.Time // the last ask, kept across rows for the bound
-	askedSig string    // the refused token's digest at the ask
-	told     bool      // the owner was told in this row
+	since    time.Time       // a row of refusals runs since then; zero: none
+	paths    map[string]bool // the paths refused in the row
+	asked    time.Time       // the last ask, kept across rows for the bound
+	askedSig string          // the refused token's digest at the ask
+	fresh    string          // the digest of another token refused after the ask
+	freshAt  time.Time       // when that one was first refused
+	told     bool            // the owner was told in this row
 }
+
+// CodexRefusedGrace is how long after the first refusal of a renewed token
+// a refusal of it tells the owner: one refusal at the moment of the swap
+// (a request made just before it, the host not yet taking the new token
+// everywhere) tells nothing.
+const CodexRefusedGrace = 30 * time.Second
 
 func (r *CodexRenew) now() time.Time {
 	if r.Now != nil {
@@ -102,10 +111,13 @@ func tokenSig(token string) string {
 	return hex.EncodeToString(s[:8])
 }
 
-// Refused is a refusal of the sign-in token by the host, with its status and
-// code. The first in a row, or the first after Every, asks the renewal; one
-// of a token other than the one refused at the ask (the renewal's new
-// token) is told to the owner, once in the row, and asks no more.
+// Refused is a refusal of the sign-in token by the host, with its status
+// and code. The first in a row, or the first after Every, asks the
+// renewal. A token other than the one refused at the ask (the renewal's,
+// or a person's) refused again CodexRefusedGrace after its first refusal,
+// and within twice Every of the ask, is told to the owner, once in the
+// row, and asks no more; one refused later than that starts a row of its
+// own.
 func (r *CodexRenew) Refused(token string, status int, code, path string) {
 	if r == nil {
 		return
@@ -113,28 +125,43 @@ func (r *CodexRenew) Refused(token string, status int, code, path string) {
 	now, sig := r.now(), tokenSig(token)
 	r.mu.Lock()
 	if r.since.IsZero() {
-		r.since = now
+		r.since, r.paths = now, map[string]bool{}
 	}
-	rec := CodexRefusal{Status: status, Code: code, Path: path, Since: r.since}
-	switch {
-	case r.told:
-		r.mu.Unlock()
-		return
-	case !r.asked.IsZero() && !r.asked.Before(r.since) && sig != r.askedSig:
-		// Renewed at the ask, and refused all the same: a renewal does
-		// not cure it.
-		r.told = true
-		rec.Step, rec.Asked = "refused", r.asked
-		r.mu.Unlock()
-		r.log().Error("the plan's host refuses the sign-in the renewal gave at the meter's ask; the owner is told", "status", status, "code", code, "path", path, "asked", r.asked.UTC().Format(time.RFC3339))
-		r.emit(TypeCodexRefused, "codex/refused/"+rec.Since.UTC().Format(time.RFC3339Nano), now, rec)
-		return
-	case !r.asked.IsZero() && now.Sub(r.asked) < r.every():
+	r.paths[path] = true
+	if r.told {
 		r.mu.Unlock()
 		return
 	}
-	r.asked, r.askedSig = now, sig
-	rec.Step, rec.Asked = "asked", now
+	askedInRow := !r.asked.IsZero() && !r.asked.Before(r.since)
+	if askedInRow && sig != r.askedSig {
+		if now.Sub(r.asked) > 2*r.every() {
+			// Long after the ask: not the renewal's answer to it, but a
+			// refusal of its own.
+			r.since, r.paths = now, map[string]bool{path: true}
+		} else {
+			if r.fresh != sig {
+				r.fresh, r.freshAt = sig, now
+			}
+			if now.Sub(r.freshAt) < CodexRefusedGrace {
+				r.mu.Unlock()
+				return
+			}
+			// Renewed since the ask, and refused all the same: a renewal
+			// does not cure it.
+			r.told = true
+			rec := CodexRefusal{Step: "refused", Status: status, Code: code, Path: path, Since: r.since, Asked: r.asked}
+			r.mu.Unlock()
+			r.log().Error("the plan's host refuses the sign-in held since the meter asked for a renewal; the owner is told", "status", status, "code", code, "path", path, "asked", rec.Asked.UTC().Format(time.RFC3339))
+			r.emit(TypeCodexRefused, "codex/refused/"+rec.Since.UTC().Format(time.RFC3339Nano), now, rec)
+			return
+		}
+	}
+	if !r.asked.IsZero() && now.Sub(r.asked) < r.every() {
+		r.mu.Unlock()
+		return
+	}
+	r.asked, r.askedSig, r.fresh = now, sig, ""
+	rec := CodexRefusal{Step: "asked", Status: status, Code: code, Path: path, Since: r.since, Asked: now}
 	r.mu.Unlock()
 	if err := r.write(now, status, code); err != nil {
 		rec.Unasked = "the ask could not be written: " + err.Error()
@@ -145,26 +172,31 @@ func (r *CodexRenew) Refused(token string, status int, code, path string) {
 	r.emit(TypeCodexRefresh, "codex/asked/"+now.UTC().Format(time.RFC3339Nano), now, rec)
 }
 
-// Passed is a request the host answered with the sign-in taken: it ends a
-// row of refusals, recorded (renewed or not), and tells nobody.
-func (r *CodexRenew) Passed(token string) {
+// Passed is a request the host answered with the sign-in taken, on path:
+// a turn, or a path refused in the row, ends a row of refusals (another
+// path passing does not say the refused ones are taken). A row with an
+// ask is recorded (renewed or not); none is told.
+func (r *CodexRenew) Passed(token, path string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	if r.since.IsZero() {
+	if r.since.IsZero() || (path != CodexTurnPath && !r.paths[path]) {
 		r.mu.Unlock()
 		return
 	}
 	now := r.now()
 	rec := CodexRefusal{Step: "passed", Since: r.since}
-	if !r.asked.Before(r.since) {
+	askedInRow := !r.asked.IsZero() && !r.asked.Before(r.since)
+	if askedInRow {
 		rec.Asked, rec.Renewed = r.asked, tokenSig(token) != r.askedSig
 	}
-	r.since, r.told, r.askedSig = time.Time{}, false, ""
+	r.since, r.paths, r.told, r.askedSig, r.fresh = time.Time{}, nil, false, "", ""
 	r.mu.Unlock()
-	r.log().Info("the plan's host takes the sign-in again", "since", rec.Since.UTC().Format(time.RFC3339), "renewed", rec.Renewed)
-	r.emit(TypeCodexRefresh, "codex/passed/"+now.UTC().Format(time.RFC3339Nano), now, rec)
+	r.log().Info("the plan's host takes the sign-in again", "since", rec.Since.UTC().Format(time.RFC3339), "asked", askedInRow, "renewed", rec.Renewed)
+	if askedInRow {
+		r.emit(TypeCodexRefresh, "codex/passed/"+now.UTC().Format(time.RFC3339Nano), now, rec)
+	}
 }
 
 func (r *CodexRenew) every() time.Duration {
