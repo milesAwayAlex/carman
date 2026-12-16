@@ -3111,7 +3111,7 @@ grep -q '^cmem turn --which$' "$fake/seen" && grep -q '^dispatcher take --messag
 grep -q '^cmem turn --message m3$' "$fake/seen" && ! grep -q '^claude' "$fake/seen" ||
     { echo "agent-resume runs a message on the first harness where cmem turn --which said nothing and the tiers name Codex: $(tr '\n' ';' < "$fake/seen")" >&2; rm -rf "$fake"; exit 1; }
 rm -rf "$fake"
-# A deploy says which step failed (ADR 0158; no requirement
+# A deploy says which step failed (ADR 0159; no requirement
 # of REQUIREMENTS.md is about the deploy script): the step by a name a person
 # reads, the failing command's exit code, a hint where its output is the
 # network's, and a bounded retry of the registry-auth step alone. First a

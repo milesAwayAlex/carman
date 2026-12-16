@@ -124,7 +124,7 @@ from the flake's `cmem-claude-code-settings` package given to `claude
   outage does not fail a deploy. A failed deploy says which step it was
   (registry auth, image build, push, render, apply, wait for rollout,
   record), the command's exit code, and whether its output was a DNS or
-  connection error (ADR 0158, proposed).
+  connection error (ADR 0159, proposed).
 - **Deploy to a cluster with a registry.** Set `CARMAN_IMAGE` and
   `CARMAN_AGENT_IMAGE` to pushed images, and add a values file that says how
   the service is reached. See "A shared, managed cluster" below.
