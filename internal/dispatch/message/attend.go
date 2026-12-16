@@ -166,7 +166,8 @@ func (s *Service) HarnessGone(ctx context.Context, c Caller, session, why string
 			return err
 		}
 	}
-	x.State, x.Woke = Ended, nil
+	s.endedNow(&x)
+	x.Woke = nil
 	if _, _, err := s.Store.PutSession(ctx, x); err != nil {
 		return err
 	}

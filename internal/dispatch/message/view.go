@@ -612,6 +612,10 @@ func (r *Router) Pass(ctx context.Context) error {
 // given up.
 const RouteTries = 100
 
+// RerouteFor is how long the sweep routes again what waits for a session
+// whose end's routing failed, before it gives that routing up on record.
+const RerouteFor = 5 * time.Minute
+
 // again counts a pass at which a message is to be routed again.
 func (r *Router) again(id string) int {
 	if r.tries == nil {
@@ -631,6 +635,14 @@ func (r *Router) Sweep(ctx context.Context) error {
 	}
 	for _, x := range sessions {
 		if x.State == Ended {
+			if !x.Reroute.IsZero() {
+				// Its end's routing failed: tried again, and given up on
+				// record after RerouteFor. One that fails holds back
+				// neither the others nor the rest of the sweep.
+				if err := s.reroute(ctx, x); err != nil && r.Logger != nil {
+					r.Logger.Warn("routing again what waits for a session that ended", "session", x.ID, "error", err)
+				}
+			}
 			continue
 		}
 		if s.isPlace(x.Agent) {
@@ -638,7 +650,7 @@ func (r *Router) Sweep(ctx context.Context) error {
 			if s.hostRunning(x) {
 				continue
 			}
-			x.State = Ended
+			s.endedNow(&x)
 			if _, _, err := s.Store.PutSession(ctx, x); err != nil {
 				return err
 			}
@@ -654,7 +666,8 @@ func (r *Router) Sweep(ctx context.Context) error {
 		if alive {
 			continue
 		}
-		x.WentWithPod, x.State = x.State, Ended
+		x.WentWithPod = x.State
+		s.endedNow(&x)
 		if _, _, err := s.Store.PutSession(ctx, x); err != nil {
 			return err
 		}
@@ -676,6 +689,22 @@ func (r *Router) Sweep(ctx context.Context) error {
 		return s.Store.ForgetSessions(ctx, s.now().Add(-s.Retention), ids...)
 	}
 	return nil
+}
+
+// reroute routes again what waits for a session whose end's routing
+// failed; past RerouteFor since its end, what still fails is given up on
+// record.
+func (s *Service) reroute(ctx context.Context, x Session) error {
+	failed, err := s.routeEach(ctx, x.ID)
+	if err == nil {
+		return s.rerouted(ctx, x.ID, nil)
+	}
+	if s.now().Sub(x.Reroute) < RerouteFor || len(failed) == 0 {
+		// Within the bound; or what waits could not be read, which is
+		// tried until it can be: nothing is given up unseen.
+		return fmt.Errorf("routing again what waits for session %s: %w", short(x.ID), err)
+	}
+	return errors.Join(fmt.Errorf("routing again what waits for session %s, given up: %w", short(x.ID), err), s.giveUpRouting(ctx, x.ID, failed, err))
 }
 
 // kept adds to sessions, the latest first, the latest of each open

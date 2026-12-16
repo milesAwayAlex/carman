@@ -406,6 +406,18 @@ the earlier sessions of its name that are not running. A message a wake
 handed a session whose harness the watcher then finds gone, with no word
 from the session in between, is recorded as not delivered and delivered
 once more, marked as a second time: at least once, never silently lost.
+What waits for a session whose pod ends is routed at that end (its pod's
+word, its harness found gone, or the sweep's look every thirty seconds),
+the end on record with that routing still to do (`reroute` on the
+session's record) until it is done: a routing that fails (the session
+runner not ready, the database or the cluster not answering) is tried
+again at each sweep, each message on its own, and after five minutes
+given up on record (`message.waiting`, key `routing`), which its sender
+is told of after the wait (ADR 0075) and the lifecycle's runner takes as a
+lost wake. A wake whose pod is the one that ended (a pod says its session
+has ended while its Job runs on) is not open for a message routed then:
+the message gets a wake of its own, whose pod waits for the ending one's
+volume.
 
 A standing pod opens again, at its start, the sessions that were open when
 its last pod went (ADR 0129, proposed). The dispatcher says
@@ -1912,7 +1924,8 @@ sends no further try, nor escalates, while the woken session is in a turn
 or a wake of it is on its way, for up to an hour with nothing heard of it,
 then escalates (ADR 0140); a
 session whose wake's pod ended before its turn, the message never handed
-over, is woken again the same way. A session whose turn ended well with its
+over, or with a message whose routing was given up, is woken again the
+same way. A session whose turn ended well with its
 task still open, no child unfinished and nothing happening for 30 minutes
 is asked once to finish it or say what it waits on, and 30 minutes later
 the owner is told (not of a task a queue item runs, which the queue's own
