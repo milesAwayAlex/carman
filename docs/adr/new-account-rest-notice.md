@@ -34,10 +34,14 @@ and with none counted the time is not known.
 **Once in a stretch.** The first rest or line that finds no room opens a
 stretch for its model, kept in the meter's table (`no_room`) and taken
 up from the log by a meter that starts again; a rest or a line in it
-names its start (`no_room_since`). The stretch ends when the model has
-room again on any account (looked at every minute, with the bindings'
-sweep, and at each rest or line), or at the first reset it named. A
-stretch with no room for a session of any model holds for every model.
+names its start (`no_room_since`). The stretch ends when a rest or line
+finds room for the model, when an account read has room for it again
+(looked at every minute, with the bindings' sweep; an account never read
+does not end it, since a meter that starts again knows rests before
+readings), or at the first reset it named. Where no account has room for
+a session of any model (a shared limit, or every account at its line),
+the stretch is every model's: a rest of another model in it is not told
+again.
 
 **Told, or withheld with why.** The dispatcher tells the owner of a rest
 or a line only when no account has room and the stretch is new, adding
@@ -70,8 +74,10 @@ room that decides.
   asked, the cheapest.
 - An account never read counts as room, as ADR 0108's list has it: it is
   where the bindings would place a session next.
-- An account held for named agents (ADR 0081) is not in the list, as in
-  ADR 0108.
+- A rest found by a request of an agent an account is held for by name
+  (ADR 0081) is not judged: that agent's sessions do not move with the
+  bindings, so room elsewhere is none of theirs, and the rest is told as
+  before.
 - The stretch is kept by model: two models with no room are told apart.
 
 ## Consequences
@@ -80,6 +86,10 @@ room that decides.
   account rests he gets one line saying when the first has room again,
   and nothing more until one has had room.
 - `dispatcher notices` shows each rest not told, with why.
+- If the dispatcher's message for the first rest of a stretch fails to
+  be sent (its store failing), the stretch is spent all the same and the
+  rests after it are withheld as told; the failure is in the
+  dispatcher's log.
 - If the first reset the meter computed is early (a reading's reset moves
   by seconds; a refusal names its own) and no account has room after it
   all the same, the next rest is told again.

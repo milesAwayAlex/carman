@@ -2107,7 +2107,12 @@ func (b *Bindings) Answered(a Answered) {
 			}
 			w := Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Extra: extra, Why: why, At: now,
 				AskedBy: a.Session, Reading: a.Reading, Bound: &bound}
-			b.judgeRoom(&w, a.Model, now)
+			// An agent held to an account by name does not move with the
+			// bindings: room elsewhere is none of its, and its rest is told
+			// as before.
+			if !b.heldNow(a.Agent) {
+				b.judgeRoom(&w, a.Model, now)
+			}
 			b.tell(w)
 		case r.Named && r.Until > st.Rests[k]:
 			// Refused again while it rests, naming a later reset: the rest
@@ -2289,6 +2294,7 @@ func (b *Bindings) Restore(t *BindingTable, since []Would) {
 	defer b.mu.Unlock()
 	b.restore(t, since, nil)
 	b.takenUp()
+	b.sweepNoRoom(b.now())
 }
 
 // Resume takes up what a meter before this kept, as Restore does, with
@@ -2309,6 +2315,7 @@ func (b *Bindings) Resume(t *BindingTable, since []Would, last map[string]time.T
 	b.restore(t, since, last)
 	b.adopt(atWork)
 	b.takenUp()
+	b.sweepNoRoom(b.now())
 }
 
 func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.Time) {

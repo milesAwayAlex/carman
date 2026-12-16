@@ -27,7 +27,8 @@ func (b *Bindings) judgeRoom(w *Would, model string, now time.Time) {
 	w.NoRoom = &none
 	if !none {
 		w.Room = may[:min(len(may), mostRoom)]
-		// Room for the model is room for a session of any model too.
+		// Room for the model is room for a session of any model too: an
+		// account that has it neither rests nor is at a line of its own.
 		for _, m := range []string{model, ""} {
 			if _, open := b.noRoom[m]; open {
 				delete(b.noRoom, m)
@@ -42,11 +43,18 @@ func (b *Bindings) judgeRoom(w *Would, model string, now time.Time) {
 		w.NoRoomSince = &since
 		return
 	}
+	// With no room for a session of any model, the stretch is every
+	// model's: a rest of another model in it is not told again.
+	key, until := model, w.RoomAt
+	if _, noneAny := b.placeable("", now); noneAny && model != "" {
+		key = ""
+		_, until = b.firstRoom("", now)
+	}
 	if b.noRoom == nil {
 		b.noRoom = map[string]NoRoom{}
 	}
-	if _, known := b.noRoom[model]; known || len(b.noRoom) <= mostModels {
-		b.noRoom[model] = NoRoom{Since: now, Until: w.RoomAt}
+	if _, known := b.noRoom[key]; known || len(b.noRoom) <= mostModels {
+		b.noRoom[key] = NoRoom{Since: now, Until: until}
 		b.changed = true
 	}
 }
@@ -101,18 +109,14 @@ func (b *Bindings) firstRoom(model string, now time.Time) (string, int64) {
 	return first, when
 }
 
-// sweepNoRoom ends each stretch with no room that is over: an account has
-// room again for a new session of its model, or the first was to by now.
+// sweepNoRoom ends each stretch with no room that is over: an account read
+// has room again for a new session of its model, or the first was to by now.
 func (b *Bindings) sweepNoRoom(now time.Time) {
 	if b.Wait && !b.taken {
 		return
 	}
 	for m, s := range b.noRoom {
-		over := s.Until != 0 && s.Until <= now.Unix()
-		if !over {
-			_, none := b.placeable(m, now)
-			over = !none
-		}
+		over := s.Until != 0 && s.Until <= now.Unix() || b.readRoom(m, now)
 		if over {
 			delete(b.noRoom, m)
 			b.changed = true
@@ -120,13 +124,34 @@ func (b *Bindings) sweepNoRoom(now time.Time) {
 	}
 }
 
+// readRoom says whether an account read has room for a new session of
+// the model: one never read ends no stretch, as a meter that starts again
+// knows the accounts' rests before their readings.
+func (b *Bindings) readRoom(model string, now time.Time) bool {
+	for _, n := range b.candidates("", "", model, "", now) {
+		if _, until := b.resting(n, model, now); until != 0 {
+			continue
+		}
+		if has, known := b.room(n, model, now); has && known {
+			return true
+		}
+	}
+	return false
+}
+
 // restoreNoRoom takes up a stretch a rest or a line of a meter before
 // this found, where the table it kept does not have it.
+// One that found room ends the stretch of its model, as judgeRoom does.
 func (b *Bindings) restoreNoRoom(w Would, now time.Time) {
-	if w.NoRoom == nil || !*w.NoRoom || (w.RoomAt != 0 && w.RoomAt <= now.Unix()) {
+	if w.NoRoom != nil && !*w.NoRoom {
+		delete(b.noRoom, w.Model)
+		delete(b.noRoom, "")
 		return
 	}
-	if _, known := b.noRoom[w.Model]; known {
+	if w.NoRoom == nil || (w.RoomAt != 0 && w.RoomAt <= now.Unix()) {
+		return
+	}
+	if _, known := b.noRoomOf(w.Model, now); known {
 		return
 	}
 	since := w.At

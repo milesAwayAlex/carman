@@ -57,7 +57,7 @@ func RestLine(w meter.Would) string {
 	if w.NoRoom == nil || !*w.NoRoom {
 		return line
 	}
-	line += fmt.Sprintf(". No account has room for %s now: each rests or is at its line for it; ", sessionOf(w.Model))
+	line += fmt.Sprintf(". No account has room for %s now: each rests, or is at its line or the five-hour ceiling, for it; ", sessionOf(w.Model))
 	if w.RoomAt == 0 {
 		return line + "when one has room again is not known"
 	}

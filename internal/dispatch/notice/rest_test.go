@@ -36,7 +36,7 @@ func TestR10ARestIsToldOnlyWhenNoAccountHasRoom(t *testing.T) {
 	w.NoRoom, w.RoomOn, w.RoomAt = &yes, "b", first.Unix()
 	line, tell, why = Rest(w)
 	if !tell || why != "" || !strings.Contains(line, "account a was refused by the API for five_hour") ||
-		!strings.Contains(line, "No account has room for a new session of "+fable+" now: each rests or is at its line for it; the first to have room again is account b, at 2026-12-15 13:10 UTC") {
+		!strings.Contains(line, "No account has room for a new session of "+fable+" now: each rests, or is at its line or the five-hour ceiling, for it; the first to have room again is account b, at 2026-12-15 13:10 UTC") {
 		t.Errorf("no room: %v %q %q", tell, why, line)
 	}
 	w.RoomAt = 0
