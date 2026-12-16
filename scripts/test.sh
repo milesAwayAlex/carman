@@ -223,7 +223,7 @@ for c in refusing:65 failing:1; do
         { echo "deploy/agent/notify-owner: the installation's command ${c%:*} gave exit $rc (want ${c#*:}), printed '$out', said '$(cat "$fake/err")'" >&2; rm -rf "$fake"; exit 1; }
 done
 # The dispatcher's notice task bounds the installation's command
-# (NOTIFY_OWNER_TIMEOUT, ADR new-lost-notice): one cut there before it said
+# (NOTIFY_OWNER_TIMEOUT, ADR 0150): one cut there before it said
 # a way is not sent, 75, which the dispatcher tries again; one cut after it
 # said it sent is sent, 0, and is not sent again. Both are recorded, with
 # that exit code.

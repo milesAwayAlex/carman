@@ -145,7 +145,7 @@ type Given struct {
 	// Task is the notice task that sends it.
 	Task string `json:"task,omitempty"`
 	// Carries are the tasks of earlier notices that did not go out, which
-	// it names in a line of its own (ADR new-lost-notice).
+	// it names in a line of its own (ADR 0150).
 	Carries []string `json:"carries_unsent,omitempty"`
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.
@@ -489,7 +489,7 @@ func (n *Notifier) readWindows(ctx context.Context) error {
 
 func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	// A notice's own task's end: what did not go out is recorded and kept
-	// to be told, what went is forgotten (ADR new-lost-notice).
+	// to be told, what went is forgotten (ADR 0150).
 	if (r.Type == dispatch.TypeDone || r.Type == dispatch.TypeFailed) && n.isNotice(r.Subject) {
 		return n.noticeEnded(ctx, r)
 	}
@@ -646,7 +646,7 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		// A notice outlasts what fails it for a while: the egress proxy's
 		// restart (connection refused), the node's pressure, an outage of
 		// the cluster's DNS or of the messaging service (ADR
-		// new-lost-notice).
+		// 0150).
 		Retries: Retries, RetryAfter: RetryAfter, RetryDoubles: true,
 	}); err != nil {
 		return err
@@ -750,7 +750,7 @@ func (n *Notifier) damped(ctx context.Context, r dispatch.Record) (string, error
 // A notice's task is tried again Retries times when an attempt fails,
 // RetryAfter after the first and twice the wait before at each next: 2,
 // 4, 8, 16 and 32 minutes, about an hour in all with the attempts (ADR
-// new-lost-notice).
+// 0150).
 const (
 	Retries    = 5
 	RetryAfter = 2 * time.Minute

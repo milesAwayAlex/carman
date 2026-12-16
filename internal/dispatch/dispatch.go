@@ -99,7 +99,7 @@ type TaskSpec struct {
 	// RetryDoubles doubles the wait at each retry: RetryAfter before the
 	// second attempt, twice that before the third, and so on, so that a
 	// few retries outlast an outage of an hour (a notice: ADR
-	// new-lost-notice) without trying every few minutes.
+	// 0150) without trying every few minutes.
 	RetryDoubles bool `json:"retry_doubles,omitempty"`
 }
 

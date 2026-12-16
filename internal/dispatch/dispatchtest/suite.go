@@ -679,7 +679,7 @@ func testRetry(t *testing.T, f Factory) {
 	e.finish(d, attempt("again", 2), dispatch.OutcomeDone, nil)
 	e.waitState(d, "again", dispatch.Done)
 
-	// One whose wait doubles (a notice, ADR new-lost-notice) waits
+	// One whose wait doubles (a notice, ADR 0150) waits
 	// RetryAfter before its second attempt and twice that before its third.
 	s = spec("doubling", 0)
 	s.Retries, s.RetryAfter, s.RetryDoubles = 2, time.Second, true

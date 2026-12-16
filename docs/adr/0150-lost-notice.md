@@ -1,4 +1,4 @@
-# new-lost-notice: A notice that could not be sent is tried for about an hour, and one that still fails is recorded and told
+# 0150: A notice that could not be sent is tried for about an hour, and one that still fails is recorded and told
 
 Status: Proposed (2026-12-15). Changes ADR 0043 in one sentence ("A
 notice's failure is logged and not itself told") and ADR 0125's retries of

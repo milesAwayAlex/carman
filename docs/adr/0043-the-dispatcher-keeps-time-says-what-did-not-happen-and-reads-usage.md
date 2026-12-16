@@ -1,6 +1,6 @@
 # 0043: The dispatcher starts work on time, says what did not happen, and reads the account's usage
 
-Status: Accepted (2026-11-25; proposed 2026-11-25). The owner: "i scanned them, looks okay, let's test the system in practice". Its sentence "A notice's failure is logged and not itself told" is changed by ADR new-lost-notice: it is recorded and told in the next notice that goes.
+Status: Accepted (2026-11-25; proposed 2026-11-25). The owner: "i scanned them, looks okay, let's test the system in practice". Its sentence "A notice's failure is logged and not itself told" is changed by ADR 0150: it is recorded and told in the next notice that goes.
 
 ## Context
 

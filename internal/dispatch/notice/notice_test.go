@@ -165,7 +165,7 @@ func TestR10Notices(t *testing.T) {
 	}
 	// A notice outlasts an outage of the way to the owner: its task is
 	// tried again five times, the wait doubling from a minute or more, and
-	// the dispatcher takes it (ADR new-lost-notice).
+	// the dispatcher takes it (ADR 0150).
 	if s := f.submitted[0]; s.Retries != 5 || s.RetryAfter < time.Minute || !s.RetryDoubles || s.Check() != nil {
 		t.Errorf("the notice's task is tried again %d times, %s apart: %v", s.Retries, s.RetryAfter, s.Check())
 	}
@@ -856,7 +856,7 @@ func (e *explained) Explain(context.Context, string) (dispatch.TaskStatus, error
 // TestR10_ANoticeThatDidNotGoOutIsLoggedOnce: a notice's failed attempt is
 // a warning, since its task may be tried again; the notice is logged as not
 // gone out once its task ends failed, after an overrun too, and recorded
-// (notice.failed, ADR new-lost-notice). Neither is a notice, nor is another
+// (notice.failed, ADR 0150). Neither is a notice, nor is another
 // task's end.
 func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 	ctx := context.Background()
