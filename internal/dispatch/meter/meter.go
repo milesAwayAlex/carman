@@ -235,6 +235,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusPaymentRequired, "permission_error", NotAgents(ip))
 		return
 	}
+	// Who the account is: the meter's own fixed answer, never the API's,
+	// in whatever case or method it is asked (identity.go); counted as
+	// the API's refusal of it was.
+	if scopes, ok := accountCall(r); ok {
+		p.Ledger.add(who, "", func(t *Record) { t.Requests++; t.Side++; t.SideErrors++ })
+		answerAccount(w, scopes)
+		return
+	}
 	if why := unknown(r); why != "" {
 		p.Ledger.add(who, "", func(t *Record) { t.Requests++; t.Unpassed++ })
 		p.log().Warn("refused: not a request the meter passes", "agent", who.Agent, "pod", who.Pod, "method", r.Method, "path", r.URL.EscapedPath())

@@ -3074,6 +3074,19 @@ which are the weakest parts. Three things are meant to keep that manageable:
   meter, over a socket only the two share, whether the pod it came from
   is one of those agents', and puts on the request what the meter
   answers; every other request that asks is refused.
+  The harness's calls for who the account is (its profile, the bootstrap
+  it asks at each start, its roles in the organization) the meter
+  answers itself and sends none on (ADR new-harness-env, proposed): a
+  403 in the API's own words for a token without the profile's scope,
+  the same whatever account or credential it holds, counted as the
+  API's refusal was (`side_errors`). Sessions move between accounts at
+  the meter (ADR 0088), and the harness stops a conversation that goes
+  on under another account than it began on (Claude Code 2.1.339; `-p`
+  from 2.1.341) where it can tell the accounts apart. It cannot today
+  only because the setup-tokens lack the profile's scope; the meter's
+  answer keeps the identity absent if a credential of wider scope is
+  ever held, and it is why the harness's own switch for that check is
+  not set.
 - The queue (ADR 0079, proposed): where the
   installation turns it on, the dispatcher takes the next item of the
   owner's list that waits and sends it, as the owner, to its agent, as
@@ -3186,6 +3199,15 @@ which are the weakest parts. Three things are meant to keep that manageable:
   The value is off as shipped: the variable also stops the harness
   running a refused request again on another model, and compaction of a
   session answered on usage credits.
+- What every agent's harness is told whatever the installation says (ADR
+  new-harness-env, proposed): in every start the chart makes (a job, a
+  lifecycle session, a standing pod, the dreamer, and so a child-harness
+  from any of them), `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`.
+  From Claude Code 2.1.337 a headless turn in auto mode ends as an error
+  when auto mode's check gave an action no verdict (its call refused at
+  a limit, say); with it the action is refused and the turn goes on, as
+  before, so a lifecycle task is not recorded failed and escalated for a
+  step that was only refused.
 - A change of model by a harness is told (ADR 0092,
   proposed): the harness writes an entry of its own into the
   conversation's record when it changes a session's model by itself, and

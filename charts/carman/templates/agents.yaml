@@ -218,6 +218,7 @@ containers:
       - name: AGENT_MODE_RELEASED
         value: {{ keys . | sortAlpha | join " " | quote }}
       {{- end }}
+      {{- include "agent.harnessEnv" $root | nindent 6 }}
       {{- with (include "agent.noModelFallback" $root) }}
       # The harness changes no session's model by itself: it says so and stops.
       {{- . | trim | nindent 6 }}

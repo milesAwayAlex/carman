@@ -123,7 +123,11 @@ Built so far:
   model or ladder, the dreamer's, the queue's, `dispatcher task create
   --tier`, `priority add --tier`); runs, tasks, sessions and items record
   the tier asked and the tier that answered (`tier_asked`,
-  `tier_answered`). `agent.noModelFallback` (off unless set) tells every
+  `tier_answered`). Every agent's harness is started with
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` (ADR new-harness-env):
+  from Claude Code 2.1.337 a headless turn in auto mode fails where an
+  action got no verdict from auto mode's check; with it the action is
+  refused and the turn goes on. `agent.noModelFallback` (off unless set) tells every
   agent's harness not to change a session's model by itself: a job's
   attempt then ends and its ladder takes the next model openly; and a
   run's record says, with or without it, when its main conversation was
@@ -286,7 +290,11 @@ Built so far:
   harness and no model). It reads the account's standing from the
   answers' headers as `usage.observed`, so the reading job asks only a
   model nobody called, and holds an agent to its `proxyLimit` in weighted
-  tokens (`dispatcher limit`; ADR 0064). `pod` puts the credential back in the pods.
+  tokens (`dispatcher limit`; ADR 0064). It answers the harness's calls
+  for who the account is (profile, bootstrap, roles) itself, with the
+  API's 403 for a token without the profile's scope, and sends none on,
+  so a session moved between accounts is never seen to move (ADR
+  new-harness-env). `pod` puts the credential back in the pods.
 
 - The owner's attention (ADR 0036): an agent tells the owner with the
   installation's `notify-owner` command, and a job's conversation is kept

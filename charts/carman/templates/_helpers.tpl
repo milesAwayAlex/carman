@@ -187,6 +187,25 @@ on an error that says so. For every agent's harness. */ -}}
 {{- end }}
 {{- end -}}
 
+{{- /* What every agent's harness is told at each start, whatever the
+installation says (ADR new-harness-env): a job's, a lifecycle session's,
+a standing pod's and the dreamer's; a child-harness has its pod's
+environment. CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG (2.1.339) is not here:
+no start of the harness 2.1.348 that the pods make could be brought to
+the check it turns off, so its effect could not be shown; the meter's
+fixed answer to the account's profile keeps the check from having an
+account to compare. */ -}}
+{{- define "agent.harnessEnv" -}}
+# Claude Code 2.1.337 and later end a headless turn in auto mode as an
+# error (is_error, exit 1) when an action got no verdict from auto mode's
+# check (its call refused at an account's limit, say), where before the
+# action was refused and the turn went on: a lifecycle task's turn would be
+# recorded failed, tried again and escalated. This keeps the refusal
+# (tried on 2.1.348).
+- name: CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR
+  value: "1"
+{{- end -}}
+
 {{- /* The tiers (ADR 0106), checked, as JSON for the pods
 (AGENT_TIERS) and the dispatcher (DISPATCHER_TIERS); nothing where there
 are none. A tier names its harness (ADR 0148, decision 1): claude where
