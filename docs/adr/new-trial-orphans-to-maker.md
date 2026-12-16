@@ -56,8 +56,9 @@ them for as long as a listed object names the pod. Once the pod has gone:
   `trial.sh down` did not take is told `orphanAfter` after the trial went
   down, to its maker first (section 2).
 
-The owner carries `trial` (the workload's trial label) and `via` (the pod
-that made the object), for the words alone. Everything that decides
+The owner carries `workload` (the workload's `KIND/NAME`), `trial` (the
+workload's trial label, a claim) and `via` (the pod that made the
+object), for the words alone. Everything that decides
 ownership was written by the API server: the maker pod's UID, and the
 controller references that `top` follows only from objects no pod made.
 A label decides nothing, so another session cannot put its objects under
@@ -87,8 +88,13 @@ group (one owner in one namespace):
   agent's `sandbox/keep` reason where one is set;
 - that nothing was deleted, and the command that removes them all
   (`kubectl --context sandbox -n NS delete KIND/NAME ...`);
-- for a trial still up, its own `scripts/trial.sh sandbox down NAME`;
-- for each object made by a pod of a trial, that trial and the pod;
+- for each object made by a pod of the sandbox, the pod and its workload,
+  with the workload's trial label as a label (a claim), and, where the
+  workload is gone, since when;
+- for a trial label on a workload still listed, that the trial's own
+  `scripts/trial.sh sandbox down NAME` takes it all where the session
+  stood that trial up and is done with it: the label is a claim, so the
+  message names the trial without saying the session made it;
 - how to say why one stays (`sandbox/keep`);
 - from when the owner is told of what is still there (the first pass
   after that time);
@@ -100,9 +106,11 @@ What was sent, to whom, and the sessions passed are recorded as
 `asked` (when, which session, and whose the object was) in its mark for
 as long as the object is listed. An object whose owner has changed since
 (a trial stood up again by another session) is told to its new maker
-afresh. A session is sent at most one such message in `ownerAfter`. What
-it left that turns up in between (a controller of its still making
-objects) waits for the next message. The command that removes the objects
+afresh. The groups taken by one session in a pass are one message to
+it. A session is sent at most one such message in `ownerAfter`, and a
+group is told at most once in `ownerAfter`. What turns up in between (a
+controller of a gone session's still making objects) waits for the next
+message. The command that removes the objects
 leaves out those an agent marked to keep, and names them apart. Their
 reasons are quoted as an agent's words, not an instruction, on one line,
 200 characters at most: the message comes in the dispatcher's voice, and
@@ -149,7 +157,15 @@ as before.
   something listed, and for each leftover told to a session.
 - A session whose own controller keeps making objects after it ended (a
   trial whose maker ended while its dispatcher runs) is woken once an
-  hour at most. The owner is told hourly of what is still there.
+  hour at most. So is a session above many children's: it gets one
+  message for all of them. The owner is told hourly of what is still
+  there.
+- What remains forgeable: a session that may exec into a pod of the
+  sandbox (agents have `pods/exec` there) can act with that pod's token.
+  What it makes then names that pod as its maker, and is told to that
+  pod's workload's owner, not to the session that made it. This is ADR
+  0130's rule for a listed pod; this decision keeps it after the pod has
+  gone.
 
 ## Checks
 
@@ -169,7 +185,8 @@ as before.
     told to. What is removed in the hour is never his.
   - With no session to take a leftover, it is the owner's at once. With
     one session's makers not read, that session's alone is his.
-  - A session is told once in `ownerAfter`.
+  - A session is told once in `ownerAfter`. Two gone sessions' leftovers
+    taken to the session above are one message.
   - A new maker is told afresh.
   - The message names the trial's `down` while the trial is up, leaves
     what is marked to keep out of the command, and bounds its reason.

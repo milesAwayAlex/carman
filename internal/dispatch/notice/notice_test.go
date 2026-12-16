@@ -1140,3 +1140,20 @@ func TestR10_ALeftoverToldToItsMakerFirstSaysSo(t *testing.T) {
 		t.Errorf("none told first: %q", text)
 	}
 }
+
+// TestR10_ALeftoverOfAWorkloadGoneSaysSo (ADR new-trial-orphans-to-maker):
+// what a pod made whose workload has gone too, its session perhaps alive,
+// is not said to be left by a session that ended.
+func TestR10_ALeftoverOfAWorkloadGoneSaysSo(t *testing.T) {
+	n := &Notifier{Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	owner := owners.Owner{Kind: owners.KindSession, Agent: "lead", Session: "s-1", Task: "t1", Trial: "tx", Via: "tx-dispatcher-1-old",
+		Workload: "Deployment/tx-dispatcher", WorkloadGone: true, Ended: at.Add(-150 * time.Minute)}
+	b, _ := json.Marshal(owners.Orphans{After: "2h0m0s", At: at, Groups: []owners.Group{{Owner: owner, Namespace: "sb", Sandbox: true,
+		Entries: []owners.Entry{{Namespace: "sb", Kind: "PersistentVolumeClaim", Name: "session-a", Storage: 1 << 30, Sandbox: true, Owner: owner}}}}})
+	no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "sandbox.orphan/9", Type: owners.TypeOrphan, Data: b}})
+	if !ok || !strings.Contains(no.Text, "through its trial tx, now down, through pod tx-dispatcher-1-old of the sandbox, gone or ended by 2026-12-15 09:30 UTC") ||
+		strings.Contains(no.Text, "which ended at") {
+		t.Errorf("the notice: %q", no.Text)
+	}
+}

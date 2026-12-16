@@ -138,12 +138,12 @@ type Owner struct {
 	// was made by, whose own owner this is (a trial's dispatcher).
 	Pod string `json:"pod,omitempty"`
 	Via string `json:"via,omitempty"`
-	// Trial is the trial (its label on the workload) whose pod made it,
-	// a trial's dispatcher's Jobs and claims: for a person to read.
+	// Trial is the label trial on the workload whose pod made it (a
+	// trial's dispatcher's Jobs and claims): a claim, for a person to read.
 	Trial string `json:"trial,omitempty"`
-	// Workload is the workload (KIND/NAME) whose pod made it, said where
-	// that pod and the workload have both gone (WorkloadGone): the owner
-	// is then the workload's as the watch last saw it.
+	// Workload is the workload (KIND/NAME) whose pod of the sandbox made
+	// it; WorkloadGone says that pod and the workload have both gone: the
+	// owner is then the workload's as the watch last saw it.
 	Workload     string `json:"workload,omitempty"`
 	WorkloadGone bool   `json:"workload_gone,omitempty"`
 	// Ended is when it ended; zero while it is alive.
@@ -578,6 +578,9 @@ func (r *resolver) podOwner(uid string, o Object, depth int) Owner {
 		if got.Trial == "" {
 			got.Trial = w.Labels[labelTrial]
 		}
+		if got.Workload == "" && w.UID != p.UID {
+			got.Workload = w.Kind + "/" + w.Name
+		}
 		if got.Kind != KindNone {
 			// Kept while what it made is listed: what the pod's
 			// workload is, and whose, for when the pod has gone.
@@ -621,6 +624,9 @@ func (r *resolver) rememberedOwner(m PodMaker, uid, pod string, depth int) Owner
 		got.Via = pod
 		if got.Trial == "" {
 			got.Trial = m.Trial
+		}
+		if got.Workload == "" {
+			got.Workload = m.Name
 		}
 		return got
 	}
