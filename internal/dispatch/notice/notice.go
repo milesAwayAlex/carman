@@ -54,7 +54,13 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused}
+	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused, TypeRoutineNotRun}
+
+// TypeRoutineNotRun is a schedule's routine whose session the platform
+// held from starting until its time to start was over (ADR
+// new-scheduled-held): told once, as a run that did not run and why, not
+// as one that failed.
+const TypeRoutineNotRun = records.RoutineNotRun
 
 // TypeCodexRefused is the plan's host refusing the Codex sign-in a renewal
 // gave at the meter's ask, the host having refused the one before (the
@@ -972,6 +978,26 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			"Its task, with the session that holds the run's conversation: %s. What ran lately: %s.",
 			line(f.Scheduled, 80), line(f.Routine, 60), line(f.Agent, 60), r.Subject, line(f.First, 300),
 			n.deploy("dispatch task show "+r.Subject), n.deploy("dispatch status"))
+	case TypeRoutineNotRun:
+		var nr records.NotRun
+		if json.Unmarshal(r.Data, &nr) != nil || nr.Routine == "" {
+			return no, false
+		}
+		since, rest, next := "", "", ""
+		if !nr.Since.IsZero() {
+			since = " (since " + at(nr.Since) + ")"
+		}
+		if len(nr.Rest) > 0 {
+			rest = fmt.Sprintf(" Nor do the routines after it in this run (%s).", line(strings.Join(nr.Rest, ", "), 120))
+		}
+		if !nr.Next.IsZero() {
+			next = " The schedule's next run is at " + at(nr.Next) + "."
+		}
+		no.Title = fmt.Sprintf("The routine %s of %s did not run", line(nr.Routine, 60), line(nr.Agent, 60))
+		no.Text = fmt.Sprintf("The scheduled run %s did not run the routine %s of agent %s: its session never started, held by the platform: %s%s. "+
+			"It waited to start until %s (%s), and was then let go: nothing of it ran, and it did not fail.%s%s Its task: %s.",
+			line(nr.Scheduled, 80), line(nr.Routine, 60), line(nr.Agent, 60), line(nr.Why, 300), since,
+			at(nr.Until), line(nr.By, 20), rest, next, n.deploy("dispatch task show "+r.Subject))
 	case kube.TypeRunMissed:
 		var m kube.RunMissed
 		if json.Unmarshal(r.Data, &m) != nil {
@@ -1008,8 +1034,17 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 				by = " by " + at(*tr.StartBy)
 			}
 			no.Title = fmt.Sprintf("%s has not started", r.Subject)
-			no.Text = fmt.Sprintf("The task %s%s was to start%s and has not; it is still waiting to.%s See: %s.",
-				r.Subject, class, by, why, n.deploy("dispatch status "+r.Subject))
+			// A schedule's task has waited since its tick, which its ID
+			// names; it starts late rather than not at all (ADR 0059),
+			// its time running from its start.
+			waiting := ""
+			if i := strings.LastIndex(r.Subject, "@"); i > 0 {
+				if tick, err := time.Parse(time.RFC3339, r.Subject[i+1:]); err == nil {
+					waiting = " It has waited since its tick at " + at(tick) + ", and its time to run counts from when it starts."
+				}
+			}
+			no.Text = fmt.Sprintf("The task %s%s was to start%s and has not; it is still waiting to.%s%s See: %s.",
+				r.Subject, class, by, why, waiting, n.deploy("dispatch status "+r.Subject))
 		} else {
 			job := kube.JobName(r.Subject, attemptNumber(tr.Attempt))
 			no.Title = fmt.Sprintf("%s ran too long", r.Subject)

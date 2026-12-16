@@ -32,6 +32,10 @@ type Records interface {
 	// SessionEvent appends lifecycle.session.KIND about a session and
 	// changes its record, in one transaction.
 	SessionEvent(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error)
+	// Starting is SessionEvent's lifecycle.session.starting, as the
+	// dispatcher starts a pod for the session, which also begins its
+	// task's time where that runs from its start (Task.RunFor).
+	Starting(ctx context.Context, id string, detail any, change func(*Session) error) (Session, error)
 	// SessionNote appends lifecycle.session.KIND about a session and
 	// changes no record.
 	SessionNote(ctx context.Context, id, kind string, detail any) error
@@ -54,6 +58,9 @@ type Records interface {
 	CreateAs(ctx context.Context, creator, onBehalf string, in records.NewTask) (Task, error)
 	FinishAs(ctx context.Context, by, id, state string, r records.Result) (Task, error)
 	FinishOwn(ctx context.Context, session, state string, r records.Result) (Task, error)
+	// NotRun cancels, for the dispatcher, a routine's task whose run never
+	// began, its result first; refused once it has begun.
+	NotRun(ctx context.Context, id, first string) (Task, error)
 	// MessageWaits is what a session waits on in messaging: a wake open,
 	// wakes lost before its turn (review M1), a message asked for it at a
 	// time; QueuedTask whether a task is an item of the owner's queue.

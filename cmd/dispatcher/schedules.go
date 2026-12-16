@@ -165,6 +165,30 @@ func declareSchedules(ctx context.Context, d scheduleStore, want []dispatch.Sche
 type routineStarter struct {
 	next     dispatch.Starter
 	sessions *sessionRunning
+	// schedules are the installation's, by which a tick's routine knows
+	// the schedule's next run: not begun by then, it does not run (ADR
+	// new-scheduled-held).
+	schedules []dispatch.Schedule
+}
+
+// nextTick is the next tick after a scheduled task's own of the schedule
+// that submitted it, as its ID names them; zero where the task is no
+// schedule's, or its schedule is not among these.
+func nextTick(schedules []dispatch.Schedule, taskID string) time.Time {
+	at := strings.LastIndex(taskID, "@")
+	if at < 0 {
+		return time.Time{}
+	}
+	tick, err := time.Parse(time.RFC3339, taskID[at+1:])
+	if err != nil {
+		return time.Time{}
+	}
+	for _, s := range schedules {
+		if s.Name == taskID[:at] {
+			return s.Next(tick)
+		}
+	}
+	return time.Time{}
 }
 
 func (s routineStarter) Start(ctx context.Context, a dispatch.Attempt) error {
@@ -183,5 +207,6 @@ func (s routineStarter) Start(ctx context.Context, a dispatch.Attempt) error {
 	if r == nil {
 		return s.sessions.notReady()
 	}
+	run.Next = nextTick(s.schedules, a.Task.ID)
 	return r.StartRoutines(ctx, a, run)
 }

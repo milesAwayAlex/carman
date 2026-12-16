@@ -473,6 +473,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	}
 	if !t.Deadline.IsZero() {
 		fmt.Fprintf(w, "; deadline %s", t.Deadline.Format(time.RFC3339))
+	} else if t.RunFor > 0 {
+		// A schedule's routine not begun: its time runs from its start.
+		fmt.Fprintf(w, "; %s from its session's start", t.RunFor)
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  done when: %s\n", t.Done)
