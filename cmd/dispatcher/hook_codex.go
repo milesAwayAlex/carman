@@ -214,6 +214,9 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	}
 	take := func(how string) (message.Taken, error) {
 		var t message.Taken
+		if compactOnly() {
+			return t, nil
+		}
 		err := c.Do(ctx, http.MethodPost, "/v1/inbox/take", nil, api.TakeRequest{Session: session, How: how}, &t)
 		return t, err
 	}
