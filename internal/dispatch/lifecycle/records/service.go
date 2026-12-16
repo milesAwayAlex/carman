@@ -1524,8 +1524,11 @@ func (s *Service) Cancel(ctx context.Context, c message.Caller, session, id, why
 // its time to start was over): cancelled, not failed, its result first
 // what it says (ADR new-scheduled-held). A task whose run has begun
 // meanwhile is refused (ErrInvalid), so that a run that started is not
-// ended so.
-func (s *Service) NotRun(ctx context.Context, id, first string) (Task, error) {
+// ended so. In the same transaction it records lifecycle.routine.not-run
+// with what nr says (its ID the task's, so once), which the owner is told:
+// so that no run that began is told as not run, and none ended so goes
+// untold.
+func (s *Service) NotRun(ctx context.Context, id, first string, nr NotRun) (Task, error) {
 	first = strings.TrimSpace(strings.ReplaceAll(first, "\n", " "))
 	if first == "" {
 		return Task{}, fmt.Errorf("%w: a run not run says why", ErrInvalid)
@@ -1543,6 +1546,13 @@ func (s *Service) NotRun(ctx context.Context, id, first string) (Task, error) {
 		data := map[string]any{"first": first, "by": dispatch.Source, "parent": t.Parent, "not_run": true}
 		if t.Routine != "" {
 			data["routine"], data["scheduled"], data["agent"] = t.Routine, t.Scheduled, t.Agent
+		}
+		b, err := json.Marshal(nr)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := tx.Append(dispatch.Event{ID: RoutineNotRun + "/" + t.ID, Type: RoutineNotRun, Source: dispatch.Source, Subject: t.ID, Time: now, Data: b}); err != nil {
+			return "", nil, err
 		}
 		return TaskFinished, data, nil
 	})

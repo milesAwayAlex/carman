@@ -391,3 +391,53 @@ func TestR6AFollowUpOnPostgres(t *testing.T) {
 		t.Fatalf("after the follow-up: live %+v, task %+v", live, got)
 	}
 }
+
+// TestR2ARoutinesTimeBeginsAtItsStartOnPostgres (ADR new-scheduled-held):
+// on the Postgres records, a task made with a time from its start has no
+// deadline until its session's start, which sets it in the same
+// transaction (lifecycle.task.began); one not begun is ended as not run
+// with its event in one transaction, and one begun is refused.
+func TestR2ARoutinesTimeBeginsAtItsStartOnPostgres(t *testing.T) {
+	s, d := lifecycle(t)
+	ctx := context.Background()
+	mk := func(id string) records.Task {
+		t.Helper()
+		k, err := s.CreateAs(ctx, "owner", "", records.NewTask{ID: id, Title: id, Agent: "platform", RunFor: 2 * time.Hour, Routine: "r", Scheduled: "s@x"})
+		if err != nil || k.Begun() || !k.Deadline.IsZero() || len(k.Sessions) != 1 {
+			t.Fatalf("made: %+v %v", k, err)
+		}
+		return k
+	}
+	a := mk("tr-a")
+	if _, err := s.Starting(ctx, a.Sessions[0], map[string]any{"job": "j"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ = s.Task(ctx, a.ID)
+	if !a.Begun() || a.Deadline.Sub(a.DeadlineFrom) != 2*time.Hour {
+		t.Fatalf("begun: deadline %v from %v", a.Deadline, a.DeadlineFrom)
+	}
+	if _, err := s.NotRun(ctx, a.ID, "did not run: x", records.NotRun{Routine: "r"}); !errors.Is(err, records.ErrInvalid) {
+		t.Errorf("a begun run ended as not run: %v", err)
+	}
+	b := mk("tr-b")
+	if _, err := s.NotRun(ctx, b.ID, "did not run: held for disk", records.NotRun{Routine: "r", Why: "for disk"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _, _ = s.Task(ctx, b.ID)
+	if b.State != records.Cancelled || b.Result.First != "did not run: held for disk" {
+		t.Errorf("not run: %s %+v", b.State, b.Result)
+	}
+	types := map[string]int{}
+	recs, err := d.EventsOfTypes(ctx, 0, []string{records.TaskBegan, records.RoutineNotRun}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if r.Subject == a.ID || r.Subject == b.ID {
+			types[r.Type+" "+r.Subject]++
+		}
+	}
+	if types[records.TaskBegan+" tr-a"] != 1 || types[records.RoutineNotRun+" tr-b"] != 1 || types[records.RoutineNotRun+" tr-a"] != 0 || types[records.TaskBegan+" tr-b"] != 0 {
+		t.Errorf("events: %v", types)
+	}
+}

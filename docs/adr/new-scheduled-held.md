@@ -49,16 +49,21 @@ scheduled start is to be checked for the same fault.
   `dispatcher task show` says `2h10m0s from its session's start` until
   then. A task is made with `RunFor` or with a deadline, never both.
 - **Several routines in a tick** share one time, as they did in the one
-  Job that ran them all: it begins with the first's start, and those
-  after it are made with the deadline that start set (and are not run if
-  it has passed, as before).
-- **Its time to start.** The tick waits for the first routine's start
-  until the earlier of its `start_by` (the schedule's `startWithin`) and
-  the schedule's next tick (the starter reads it from the schedule the
-  tick's ID names). With neither known, or with that already past when
-  the routine's task is made (the tick's own task held in its pool past
-  its `start_by`, which the dispatcher told as not started and then
-  starts late as a Job's tick, ADR 0059), the routine has its own time
+  Job that ran them all, but a hold before any of them is not counted:
+  each routine after the first is made with what is left of the run's
+  time (the timeout less what those before it ran, each from its start
+  to its end) to run from its own start, and the same rule for its start
+  below. One with nothing left is not begun, and the tick fails as
+  before ("passed its time before the routine began"): that run started
+  and ran out of time.
+- **Its time to start.** The tick waits for a routine's start until the
+  earlier of its `start_by` (the schedule's `startWithin`) and the
+  schedule's next tick (the starter reads it from the schedule the
+  tick's ID names) of those still ahead when the routine's task is made.
+  With neither (none known; or both past: the tick's own task held in its
+  pool past its `start_by`, which the dispatcher told as not started and
+  then starts late as a Job's tick, ADR 0059, or routines before it that
+  ran long), the routine has its own time (what is left of the run's)
   from its making to start.
 - **The tick's wait.** Not begun, the tick waits for the routine's end
   until its time to start, or sooner, after the time the run would have
@@ -67,7 +72,11 @@ scheduled start is to be checked for the same fault.
   the deadline and the wrap-up's length, as before; woken past that, a run
   that started and ran out of time fails as before.
 - **Not run.** Not begun by its time to start, the routine did not run.
-  The runner records `lifecycle.routine.not-run` once (its ID the task's),
+  The records cancel its task and record `lifecycle.routine.not-run` in
+  one transaction (`records.Service.NotRun`), refused if its run began
+  since the tick read it (the tick then reads it again and waits for it):
+  so no run that began is told as not run, and none ended so goes untold.
+  The event is recorded once (its ID the task's),
   with the tick, the routine and agent, until when it waited and by what
   (`start_by`, the next run, its own time), why its session did not start
   and since when (the disk's hold in its own words, which say since when
@@ -75,13 +84,13 @@ scheduled start is to be checked for the same fault.
   admission rule's reason; a full pool; a start that failed), the
   schedule's next run, and the routines after it, which do not run in this
   tick. The owner is told once from that event ("The routine R of A did
-  not run": held by the platform, why, since when, until when, "nothing of
-  it ran, and it did not fail"). The routine's task is cancelled by the
-  dispatcher (`records.Service.NotRun`), its result `did not run: ...`,
-  which is not told again (a cancelled routine's end gives no notice);
-  the records refuse to end so a task whose run began meanwhile, and the
-  tick then reads it again. Its session ends with it, and its start, if
-  the hold later lets it go, is refused as any start of an ended session.
+  not run": its session never started, why, since when, until when,
+  "nothing of it ran, and it did not fail"). The routine's task's result
+  is `did not run: ...`, which is not told again (a cancelled routine's
+  end gives no notice). Its session ends with it, and its start's task,
+  still waiting in the dispatcher, is ended there (failed, as a start of
+  an ended session is refused), so that it is not shown held for disk
+  for the rest of the hold.
   The tick's own task in the dispatcher ends `failed` with the message
   `the routine R did not run: ...`: the dispatcher has no third end, its
   `task.failed` is not told, and adding one is a migration of the
@@ -128,6 +137,15 @@ stall). Sent to an agent whose runs are Jobs, it is a dispatcher's task
 whose time runs from its start, as in 2. So nothing counts a wait before
 its start against it, and nothing ends it for one; it needs no change.
 
+### 3a. The dreamer's questions to the answering agent: a deadline that is the owner's wait
+
+The dreamer's questions sent first to an answering agent (ADR 0121) are a
+task made at the message with a deadline past which the questions go on
+to the owner. That deadline is not the run's time but how long the owner
+waits for answers he might give himself: if the answering agent's session
+is held from starting until then, the questions going on to him is what
+is meant. It is left as it is.
+
 ### 4. What is not a hold of the platform's here
 
 The run begins as the dispatcher starts its session's pod: the Job is
@@ -167,15 +185,27 @@ run's, and counts.
   (`TestR2_TheNextRunBoundsAHeldRun`); a begun run is not ended as not run,
   and a task is not made with both a time from its start and a deadline
   (`TestR2_ARunThatBeganIsNotEndedAsNotRun`); the words of each hold
-  (`TestR2_AHeldRunWaitingForRoomOrThePoolSaysSo`); the existing routine
-  tests with the time begun by the start.
+  (`TestR2_AHeldRunWaitingForRoomOrThePoolSaysSo`); a run that began
+  between the tick's read and its end is not told and is waited for
+  (`TestR10_ARunThatBeganAsItWasEndedIsNotToldNotRun`); a tick's second
+  routine held past the run's whole time is not failed, has the time left
+  from its own start, and at its `start_by` did not run, its held start
+  ended in the dispatcher (`TestR2_ARoutineAfterTheFirstHeldIsNotFailed`);
+  a tick started again mid-wait waits on, and a task made before this
+  change fails past its deadline as before
+  (`TestR2_ATickStartedAgainMidWaitWaitsOn`); the existing routine tests
+  with the time begun by the start and the second routine given the rest.
+- `internal/dispatch/pgxdispatch`
+  (`TestR2ARoutinesTimeBeginsAtItsStartOnPostgres`): on the Postgres
+  records, the deadline set by the session's start, and a not-run's
+  cancel and event in one transaction, refused once begun.
 - `internal/dispatch/dispatchtest`
   (`R2_AHeldScheduledJobsTimeRunsFromItsStart`, on the in-memory and the
   Postgres dispatcher): a Job's tick held past its `start_by` and its
   timeout is told not started once, starts late, and overruns only its
   timeout after its start.
 - `cmd/dispatcher` (`scheduled_held_test.go`): a tick's next run read from
-  its schedule; a queue item's lifecycle task held for disk for a day
+  its schedule (cron, an interval, a name with an `@`); a queue item's lifecycle task held for disk for a day
   stays started, open and not stalled; task show's time from its start.
 - `internal/dispatch/notice`: the not-run notice's words, not a failure,
   its task's cancelled end not told again, the Job's not-started notice

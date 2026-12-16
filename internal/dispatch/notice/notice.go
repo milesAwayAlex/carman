@@ -994,7 +994,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			next = " The schedule's next run is at " + at(nr.Next) + "."
 		}
 		no.Title = fmt.Sprintf("The routine %s of %s did not run", line(nr.Routine, 60), line(nr.Agent, 60))
-		no.Text = fmt.Sprintf("The scheduled run %s did not run the routine %s of agent %s: its session never started, held by the platform: %s%s. "+
+		no.Text = fmt.Sprintf("The scheduled run %s did not run the routine %s of agent %s: its session never started: %s%s. "+
 			"It waited to start until %s (%s), and was then let go: nothing of it ran, and it did not fail.%s%s Its task: %s.",
 			line(nr.Scheduled, 80), line(nr.Routine, 60), line(nr.Agent, 60), line(nr.Why, 300), since,
 			at(nr.Until), line(nr.By, 20), rest, next, n.deploy("dispatch task show "+r.Subject))

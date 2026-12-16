@@ -59,8 +59,9 @@ type Records interface {
 	FinishAs(ctx context.Context, by, id, state string, r records.Result) (Task, error)
 	FinishOwn(ctx context.Context, session, state string, r records.Result) (Task, error)
 	// NotRun cancels, for the dispatcher, a routine's task whose run never
-	// began, its result first; refused once it has begun.
-	NotRun(ctx context.Context, id, first string) (Task, error)
+	// began, its result first, and records lifecycle.routine.not-run with
+	// nr in the same transaction; refused once it has begun.
+	NotRun(ctx context.Context, id, first string, nr records.NotRun) (Task, error)
 	// MessageWaits is what a session waits on in messaging: a wake open,
 	// wakes lost before its turn (review M1), a message asked for it at a
 	// time; QueuedTask whether a task is an item of the owner's queue.

@@ -1992,12 +1992,12 @@ tick's timeout) runs from its first routine's session's start, not from
 the tick (ADR new-scheduled-held, proposed): that task is made with
 `RunFor` and no deadline, which the records set as the dispatcher starts
 its session's pod (`lifecycle.task.began`), after whatever of the
-platform's held it (the disk, the pool, the admission rule, room); the
-routines after it share that deadline. Not begun, the tick waits until
-its `start_by` or the schedule's next run, whichever is first; never
-begun by then, the routine did not run: `lifecycle.routine.not-run`, told
-to the owner once with the hold and since when, its task cancelled, not
-failed. Begun, the tick waits until its deadline (which, passed, fails
+platform's held it (the disk, the pool, the admission rule, room); each
+routine after it has what is left of that time from its own start. Not
+begun, the tick waits until its `start_by` or the schedule's next run,
+whichever is first; never begun by then, the routine did not run: its
+task cancelled with `lifecycle.routine.not-run` in one transaction, told
+to the owner once with the hold and since when, not as a failure. Begun, the tick waits until its deadline (which, passed, fails
 the routine's task). The task's session's first turn
 is the routine, run by `run-routine` in the session's work directory as
 any scheduled run of it (the agent's image, limits and model ladder);
