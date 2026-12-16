@@ -170,3 +170,43 @@ func TestR2AMessageHeldAtAWakesEndGetsAWakeOfItsOwn(t *testing.T) {
 		t.Fatalf("a later message did not wait for the new wake: %+v", late)
 	}
 }
+
+// R2: a wake on its way is still the one a message waits for. The
+// session's last pod is not the wake's (it ended before the wake began),
+// so a message routed while the wake runs waits for it and makes no
+// second wake.
+func TestR2AWakeOnItsWayIsNotTakenForAnEndingOne(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	s.JobName = kube.JobName
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour}
+	old := pod("life", "life-pod-1")
+	cl.set(old.Pod, true)
+	if err := s.Present(ctx, old, message.Presence{Session: "sess-1", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Present(ctx, old, message.Presence{Session: "sess-1", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(old.Pod, false)
+	first, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "a timer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake := message.TaskPrefix + first.ID
+	eventually(t, "the wake runs", func() bool {
+		st, err := inst.Explain(ctx, wake)
+		return err == nil && st.State == dispatch.Running
+	})
+	second, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "your child has ended", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+second.ID); !errors.Is(err, dispatch.ErrNotFound) {
+		t.Fatalf("a second wake was made while one was on its way: %v", err)
+	}
+	if !waitedFor(t, inst, second.ID, wake) {
+		t.Fatalf("the message did not wait for the wake on its way: %+v", second)
+	}
+}
