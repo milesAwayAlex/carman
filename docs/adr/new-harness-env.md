@@ -61,9 +61,11 @@ The API's answers to the installation's setup-token on the same day:
    `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` (`agent.harnessEnv`, in
    every agent's pod and the dreamer's; a child-harness has its pod's
    environment), whatever the installation's values say. There is no
-   value to turn it off: no installation is better served by a turn that
-   fails for a step that was only refused. Reversible by removing the
-   line.
+   value to turn it off, and an `env` (`agent.env` or an entry's own)
+   that sets it fails the render, as one that sets what the chart derives
+   from an entry's tools does: no installation is better served by a
+   turn that fails for a step that was only refused. Reversible by
+   removing the line.
 2. `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` is not set. Its effect could not
    be shown on the version that names it, and a variable set on the
    strength of a release note alone is one nobody can tell is still
@@ -75,7 +77,8 @@ The API's answers to the installation's setup-token on the same day:
    case and by any method, from an agent's pod. The answer is the API's
    own refusal of a setup-token, as it was on 2026-12-16 (403,
    `permission_error`, `oauth_scope_insufficient`, the same scopes and
-   words, no request id), the same whatever account or credential the
+   words, `cache-control: no-store` and `x-should-retry: false`, no
+   request id), the same whatever account or credential the
    meter holds. It is counted as the API's refusal was, as a side request
    with an error. So the harness has no account to compare whatever the
    credential's scope, and goes on without one, as it has. The roles call
@@ -86,6 +89,12 @@ The API's answers to the installation's setup-token on the same day:
    Reversible: the table in `internal/dispatch/meter/identity.go`.
 
 ## Consequences
+
+- The meter's answer changes nothing the harness sees today (the API gave
+  the same 403, and with a token in the environment the harness does
+  not ask the profile at all): it is a precaution for a credential of
+  wider scope, resting on the release notes' account check, which was
+  not reproduced on 2.1.348.
 
 - A lifecycle turn in auto keeps going after a step the check could not
   judge; the step's refusal is in the run's denials, as before 2.1.337.

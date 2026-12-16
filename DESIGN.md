@@ -3080,13 +3080,16 @@ which are the weakest parts. Three things are meant to keep that manageable:
   403 in the API's own words for a token without the profile's scope,
   the same whatever account or credential it holds, counted as the
   API's refusal was (`side_errors`). Sessions move between accounts at
-  the meter (ADR 0088), and the harness stops a conversation that goes
-  on under another account than it began on (Claude Code 2.1.339; `-p`
-  from 2.1.341) where it can tell the accounts apart. It cannot today
-  only because the setup-tokens lack the profile's scope; the meter's
-  answer keeps the identity absent if a credential of wider scope is
-  ever held, and it is why the harness's own switch for that check is
-  not set.
+  the meter (ADR 0088), and by its release notes the harness stops a
+  conversation that goes on under another account than it began on
+  (Claude Code 2.1.339; `-p` from 2.1.341) where it can tell the
+  accounts apart; on 2.1.348 that stop could not be brought about here.
+  It could not tell them apart today anyway, the setup-tokens lacking
+  the profile's scope: the meter's answer is a precaution that keeps the
+  identity absent if a credential of wider scope is ever held. The
+  harness's own switch for that check
+  (`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`) is not set, its effect not
+  having been shown.
 - The queue (ADR 0079, proposed): where the
   installation turns it on, the dispatcher takes the next item of the
   owner's list that waits and sends it, as the owner, to its agent, as

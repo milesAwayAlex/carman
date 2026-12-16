@@ -1518,6 +1518,10 @@ if command -v helm >/dev/null; then
         [ "$(grep -A1 'name: CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR$' <<<"$starts" | grep -c 'value: "1"')" = "$(grep -c 'name: AGENT_NAME$' <<<"$starts")" ] &&
         ! grepq CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG <<<"$starts" ||
         { echo "not every agent's harness is told to refuse, not fail on, a step auto mode could not check (CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR)" >&2; exit 1; }
+    for said in "--set agent.env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=0" "--set-json agents[1].env={\"CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR\":\"0\"}"; do
+        # shellcheck disable=SC2086
+        if "${held[@]}" $said >/dev/null 2>&1; then echo "the chart lets an installation undo what every agent's harness is told ($said)" >&2; exit 1; fi
+    done
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.
