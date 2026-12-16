@@ -212,7 +212,7 @@ func compareShapes(api, stand shape) (wrong, behind []string) {
 	}
 	for event := range api.fields {
 		if _, ok := stand.fields[event]; !ok && event != "ping" {
-			behind = append(behind, fmt.Sprintf("the API sent the event %s", event))
+			behind = append(behind, fmt.Sprintf("the API sent the event %s, its fields %s", event, strings.Join(api.fields[event], " ")))
 		}
 	}
 	for _, h := range stand.headers {
