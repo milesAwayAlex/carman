@@ -464,6 +464,17 @@ func meterCmd(ctx context.Context) error {
 		log.Error("the plan's backend is not metered", "error", err)
 		codex = nil
 	}
+	if codex != nil {
+		var emitTo func() (*api.Client, error)
+		if du != "" && tf != "" {
+			emitTo = dispatcher
+		}
+		if codex.Renew, err = codexRenew(ctx, emitTo, log); err != nil {
+			// Said, and the plan's host metered as before: the renewal
+			// renews inside its margin alone.
+			log.Error("the renewal is not asked to renew a sign-in the plan's host refuses", "error", err)
+		}
+	}
 	ln, loopback, err := meter.ListenAt(listen)
 	if err != nil {
 		return err
@@ -988,7 +999,7 @@ func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, codex *mete
 		// trials' requests of the first provider.
 		ct := &meter.Codex{Upstream: codex.Upstream, Transport: codex.Transport, Credential: codex.Credential, Account: codex.Account,
 			Identify: taddrs.Lookup, Direct: true, Admit: limits.Admit, Spent: limits.Spent, Ledger: ledger, Log: log, Shapes: codex.Shapes,
-			Observer: codex.Observer, Sessions: &meter.CodexSessions{}, Heads: codex.Heads}
+			Observer: codex.Observer, Sessions: &meter.CodexSessions{}, Heads: codex.Heads, Renew: codex.Renew}
 		handler = meter.Trials(trials, ct)
 		log.Info("trials reach the plan's backend at the same listener", "provider", meter.ProviderCodex)
 	}
@@ -1069,6 +1080,63 @@ func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), lo
 			}
 		}
 	}
+}
+
+// codexRenew is what asks the renewal beside the proxy to renew the plan's
+// sign-in when the plan's host refuses it (ADR new-codex-refresh-on-
+// refusal), or nil where METER_CODEX_REFRESH_ASK names no file (a
+// credential no renewal keeps: a trial's stand-in, the meter for trials).
+// METER_CODEX_REFRESH_EVERY bounds the asks (a duration, 30m as shipped).
+// Each step is recorded in the dispatcher's log where there is one.
+func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), log *slog.Logger) (*meter.CodexRenew, error) {
+	file := os.Getenv("METER_CODEX_REFRESH_ASK")
+	if file == "" {
+		return nil, nil
+	}
+	every := meter.CodexRefreshEvery
+	if v := os.Getenv("METER_CODEX_REFRESH_EVERY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			return nil, fmt.Errorf("METER_CODEX_REFRESH_EVERY is a duration of a minute or more: %q", v)
+		}
+		every = d
+	}
+	if fi, err := os.Stat(filepath.Dir(file)); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("METER_CODEX_REFRESH_ASK %s: its directory is not there", file)
+	}
+	r := &meter.CodexRenew{AskFile: file, Every: every, Log: log}
+	if dispatcher != nil {
+		r.Emit = func(typ, id string, at time.Time, rec meter.CodexRefusal) {
+			// Asked again for a while where the dispatcher does not take it
+			// (its ID makes it one event): the refused step is the owner's
+			// notice.
+			go func() {
+				data, _ := json.Marshal(rec)
+				for try := 0; ; try++ {
+					c, err := dispatcher()
+					if err == nil {
+						cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+						err = c.Do(cctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
+							ID: id, Type: typ, Subject: meter.ProviderCodex, Source: "proxy", Time: at, Data: data}, nil)
+						cancel()
+					}
+					if err == nil {
+						return
+					}
+					if try == 9 || ctx.Err() != nil {
+						log.Error("a step of the plan's refused sign-in could not be recorded", "type", typ, "step", rec.Step, "error", err)
+						return
+					}
+					select {
+					case <-ctx.Done():
+					case <-time.After(30 * time.Second):
+					}
+				}
+			}()
+		}
+	}
+	log.Info("a sign-in the plan's host refuses is renewed at once", "ask", file, "at_most_every", every.String())
+	return r, nil
 }
 
 // codexProvider is the meter for the plan's backend Codex asks (ADR 0148,

@@ -1074,6 +1074,24 @@ if command -v helm >/dev/null; then
     grep -A1 'name: GOMEMLIMIT$' <<<"$meter" | grepq 'value: "204MiB"' && grep -A1 'name: GOMEMLIMIT$' <<<"$gi" | grepq 'value: "819MiB"' &&
         ! grep -q GOMEMLIMIT <<<"$off" ||
         { echo "the meter's GOMEMLIMIT is not four fifths of its container's limit with egress.codex on, or is set with it off" >&2; exit 1; }
+    # M8: a sign-in the plan's host refuses is renewed at once (ADR
+    # new-codex-refresh-on-refusal): the meter writes its ask in a volume
+    # in memory that it and the renewal's container alone mount, read-only
+    # there; the bound, 30 minutes as shipped, in both; 0 renders none of
+    # it, and what is not whole minutes of 5 or more fails the render.
+    grep -A1 'name: METER_CODEX_REFRESH_ASK$' <<<"$meter" | grepq 'value: /run/codex-ask/refresh' &&
+        grep -A1 'name: METER_CODEX_REFRESH_EVERY$' <<<"$meter" | grepq 'value: "30m"' &&
+        grep -A1 'name: CODEX_METER_ASK$' <<<"$renew" | grepq 'value: "/run/codex-ask/refresh"' &&
+        grep -A1 'name: CODEX_METER_ASK_EVERY$' <<<"$renew" | grepq 'value: "1800"' &&
+        grep -A2 -- '- name: codex-ask$' <<<"$renew" | grepq 'readOnly: true' && ! grep -A2 -- '- name: codex-ask$' <<<"$meter" | grepq 'readOnly' &&
+        [ "$(grep -c -- '- name: codex-ask$' <<<"$cx")" = 3 ] && grep -A1 -- '- name: codex-ask$' <<<"$cx" | grepq 'emptyDir: {medium: Memory, sizeLimit: 1Mi}' &&
+        ! grep -q 'codex-ask' <<<"$envoy" ||
+        { echo "egress.codex does not let the meter ask the renewal, alone, to renew a refused sign-in, bounded" >&2; exit 1; }
+    ! "${codex[@]}" --set egress.codex.enabled=true --set egress.codex.refreshOnRefusal=0 --show-only templates/egress.yaml | grepq 'codex-ask\|CODEX_METER_ASK\|METER_CODEX_REFRESH' ||
+        { echo "egress.codex.refreshOnRefusal: 0 still lets the meter ask the renewal" >&2; exit 1; }
+    err="$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.refreshOnRefusal=2 --show-only templates/egress.yaml 2>&1)" &&
+        { echo "egress.codex.refreshOnRefusal: 2 rendered" >&2; exit 1; }
+    grep -qF 'egress.codex.refreshOnRefusal: 2 is whole minutes, 5 or more (0: off)' <<<"$err" || { echo "egress.codex.refreshOnRefusal: 2 failed with: $err" >&2; exit 1; }
     ! "${codex[@]}" --show-only templates/egress.yaml | grepq 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
     [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.secret=other --show-only templates/egress.yaml | grep -c 'secretName: other')" = 1 ] ||
         { echo "egress.codex.secret does not name the secret the renewal takes the sign-in from" >&2; exit 1; }
@@ -1082,7 +1100,7 @@ if command -v helm >/dev/null; then
     up="$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.upstream=http://model:8080 --show-only templates/egress.yaml)"
     grep -A1 'name: METER_CODEX_UPSTREAM$' <<<"$up" | grepq 'value: "http://model:8080"' &&
         grep -A1 'name: METER_CODEX_CREDENTIAL$' <<<"$up" | grepq 'value: /etc/meter/credential/token' && ! grep -q 'METER_CODEX_ACCOUNT_ID' <<<"$up" &&
-        [ "$(grep -c 'name: METER_UPSTREAM_PLAIN$' <<<"$up")" = 1 ] && ! grep -q 'renew-codex\|renewed\|codex-sign-in\|seed-' <<<"$up" &&
+        [ "$(grep -c 'name: METER_UPSTREAM_PLAIN$' <<<"$up")" = 1 ] && ! grep -q 'renew-codex\|renewed\|codex-sign-in\|seed-\|codex-ask\|METER_CODEX_REFRESH' <<<"$up" &&
         grep -q 'hosts: "api.anthropic.com chatgpt.com"' <<<"$up" && grep -q 'cluster: answer-codex' <<<"$up" ||
         { echo "egress.codex.upstream does not send the plan's requests elsewhere, with the model's credential, in the clear, and no renewal" >&2; exit 1; }
     [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.upstream=http://model:8080 --set egress.model.upstream=http://model:8080 --show-only templates/egress.yaml | grep -c 'name: METER_UPSTREAM_PLAIN$')" = 1 ] ||

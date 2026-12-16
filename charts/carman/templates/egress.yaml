@@ -21,6 +21,9 @@ there is a renewal. */}}
 {{- $codex := include "egress.codex" . | fromJson }}
 {{- if $codex.enabled }}{{- $hosts = append $hosts "chatgpt.com" }}{{- end }}
 {{- $codexRenewed := and $codex.enabled (has "codex" $renewed) }}
+{{- /* The meter asks the renewal to renew a sign-in the plan's host
+refuses, at most once in so many minutes; 0: not asked. */}}
+{{- $codexAsk := 0 }}{{- if $codexRenewed }}{{- $codexAsk = int $codex.refreshEvery }}{{- end }}
 {{- /* What the proxy itself reads of the renewals: a credential of its own that is renewed. */}}
 {{- $ownRenewed := false }}{{- range $creds }}{{- if has .key $renewed }}{{- $ownRenewed = true }}{{- end }}{{- end }}
 {{- $trials := and $model .Values.egress.model.trials.enabled }}
@@ -304,6 +307,13 @@ spec:
               mountPath: /seed
               readOnly: true
             {{- end }}
+            {{- if and (eq .key "codex") $codexAsk }}
+            # Where the meter asks for a renewal at once, the plan's host
+            # having refused the token: read here, written there.
+            - name: codex-ask
+              mountPath: /run/codex-ask
+              readOnly: true
+            {{- end }}
             {{- if and $codexOn (eq .key "codex") $.Values.dispatcher.enabled }}
             # The pod's token for its renewals: this container's alone.
             - name: renewal-identity
@@ -360,6 +370,15 @@ spec:
               value: /etc/meter/renewed/codex.yaml
             - name: METER_CODEX_ACCOUNT_ID
               value: /etc/meter/renewed/codex-account.yaml
+            {{- if $codexAsk }}
+            # A sign-in the plan's host refuses: the renewal is asked to
+            # renew it at once, at most once in so long (ADR
+            # new-codex-refresh-on-refusal). The ask holds no token.
+            - name: METER_CODEX_REFRESH_ASK
+              value: /run/codex-ask/refresh
+            - name: METER_CODEX_REFRESH_EVERY
+              value: {{ printf "%dm" $codexAsk | quote }}
+            {{- end }}
             {{- else }}
             # Not the plan's own host: what stands for it takes the model's
             # credential, as a trial's stand-in does.
@@ -532,6 +551,10 @@ spec:
             - name: renewed
               mountPath: /etc/meter/renewed
               readOnly: true
+            {{- if $codexAsk }}
+            - name: codex-ask
+              mountPath: /run/codex-ask
+            {{- end }}
             {{- end }}
             # Where the proxy asks the meter: sockets in a directory the
             # two containers alone share, the model's and, where a
@@ -610,6 +633,12 @@ spec:
         - name: config
           configMap:
             name: egress
+        {{- if $codexAsk }}
+        # The meter's ask that the renewal renew the plan's sign-in at once:
+        # the two containers' alone, and no token in it.
+        - name: codex-ask
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        {{- end }}
         {{- if $renewals }}
         - name: renewed
           emptyDir: {medium: Memory}
