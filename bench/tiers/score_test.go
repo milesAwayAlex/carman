@@ -245,6 +245,9 @@ func TestM8ScoreTests(t *testing.T) {
 	}
 	head, _ := git(f.dir, "rev-parse", "HEAD")
 	kept.Work = []WorkBundle{{Bundle: "work/s-1/1.bundle", Path: "app", Refs: map[string]string{"refs/heads/slice/new": strings.TrimSpace(head)}}}
+	// The runs given by a relative path, as a caller may.
+	t.Chdir(filepath.Dir(sw.runDir))
+	sw.runDir = filepath.Base(sw.runDir)
 	if k := sw.score(t, kept, nil); k.Success == nil || !*k.Success || k.ResultCommit != strings.TrimSpace(head) {
 		t.Errorf("a result kept in the run's work: %+v\n%s", k, k.Log)
 	}

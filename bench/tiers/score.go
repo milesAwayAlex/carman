@@ -512,7 +512,12 @@ func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, 
 	}
 	defer os.RemoveAll(work)
 	dir := filepath.Join(work, "tree")
-	if _, err := git(work, "clone", "-q", "--no-checkout", filepath.Join(runDir, bundle), dir); err != nil {
+	// Its path as the scorer was given it, whatever directory git runs in.
+	from, err := filepath.Abs(filepath.Join(runDir, bundle))
+	if err != nil {
+		return false, false, "", "", err
+	}
+	if _, err := git(work, "clone", "-q", "--no-checkout", from, dir); err != nil {
 		return false, false, "", "", err
 	}
 	if _, err := git(dir, "checkout", "-q", "--detach", commit); err != nil {
