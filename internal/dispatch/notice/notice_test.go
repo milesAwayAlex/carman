@@ -1,7 +1,6 @@
 package notice
 
 import (
-	"carman/internal/dispatch/meter"
 	"context"
 	"encoding/json"
 	"fmt"
