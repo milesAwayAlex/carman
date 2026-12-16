@@ -57,7 +57,15 @@ Two more were found by running the rows on the change:
   (the meter reads a stream by its first bytes for that reason), and the
   comparison took it for a whole answer. It now reads a stream as the
   meter does, and a comparison that sets nothing side by side fails,
-  saying what each side answered.
+  saying what each side answered. Comparing at last, it found the
+  stand-in's text turn unlike the backend's: a message's fields in
+  another order, a sequence number on a text's delta (the backend's has
+  none), the plan's kind in a header (the meter takes it off every
+  answer, ADR 0148 A5), and no `response.metadata` event (the backend's
+  moderation notes, sent after the delta). The stand-in now answers in
+  the backend's shape, held by
+  `TestM8_TheStandInsCodexTextIsTheBackendsShape`; the comparison names
+  the fields of an event only the API sent.
 
 With the classifier answered, three faults of the checks' own showed,
 which an unanswered classifier had hidden:
