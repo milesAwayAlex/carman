@@ -68,14 +68,15 @@ work=".local/trial/$name/life"
 mkdir -p "$work"
 lbl="trial=$name"
 
-# The lifecycle's times, shortened (on Codex, whose child takes some five
-# minutes against the stand-in, the compaction's and the lapse's are
-# longer, so that the first compaction comes after the child, as here): a
-# pod ends 20 s after a turn; a hot
-# session with a prompt of 1000 tokens or more is compacted 3 minutes after
-# its last request (longer than its child takes), its cache taken as lapsed
-# at 4; it goes cold once lapsed and not woken for a minute; the hand-over
-# at the second compaction.
+# The lifecycle's times, shortened: a pod ends 20 s after a turn; a hot
+# session with a prompt of 1000 tokens or more is compacted 7 minutes after
+# its last request, its cache taken as lapsed at 8; it goes cold once
+# lapsed and not woken for a minute; the hand-over at the second
+# compaction. The compaction's time is longer than the child takes, on
+# either harness (some five minutes, each of its pods starting in two or
+# more), so that the first compaction comes after the child: one during
+# it, and another after the turn that collects it, would be the second
+# before the session went cold, and its hand-over would come first.
 cat > "$work/values.yaml" <<EOF
 backup:
   enabled: true
@@ -91,9 +92,9 @@ sessions:
   resources:
     requests: {memory: 256Mi, cpu: 50m}
     limits: {memory: 1Gi}
-  compactAfter: $([ "$HARNESS" = codex ] && echo 7m || echo 3m)
+  compactAfter: 7m
   compactAt: 1000
-  bindingLapse: $([ "$HARNESS" = codex ] && echo 8m || echo 4m)
+  bindingLapse: 8m
   coldAfter: 1m
   archiveAfter: 72h
   handover: {compactions: 2, wait: 10m}

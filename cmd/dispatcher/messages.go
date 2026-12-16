@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
 )
 
@@ -415,6 +416,18 @@ func hooksOff() bool {
 	return os.Getenv("CMEM_HOOK") == "off"
 }
 
+// compactOnly says whether this harness runs in a session's pod only to
+// compact it (ADR 0099: the runner's wake of kind compact, which its
+// supervisor tells by TASK_LIFECYCLE). Its one turn reads nothing of what
+// waits for the session, and the pod ends after it: the hooks take none
+// of it, and it stays for the session's next pod, which a message's wake
+// or the session's end routes it to. Taken here, it was lost (seen in
+// check-session-life.sh: the child's end, sent as the compaction began,
+// was marked delivered to that pod and never answered).
+func compactOnly() bool {
+	return os.Getenv("DISPATCHER_SUPERVISED") != "" && os.Getenv(runner.EnvLifecycle) == runner.Compact
+}
+
 // hook carries messages into a running session (ADR 0045), as a hook of
 // the harness: Claude Code's events SessionStart, UserPromptSubmit,
 // PostToolBatch, Stop and SessionEnd. With --wait it is the idle waiter, run
@@ -458,6 +471,9 @@ func hook(ctx context.Context, flags map[string][]string) error {
 	}
 	take := func(how string, wait time.Duration) (message.Taken, error) {
 		var t message.Taken
+		if compactOnly() {
+			return t, nil
+		}
 		req := api.TakeRequest{Session: in.SessionID, How: how}
 		if wait > 0 {
 			req.Wait = wait.String()

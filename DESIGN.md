@@ -2038,7 +2038,9 @@ seconds, from the records alone:
   wakes for work; within the window a refused or lost wake is asked again by
   the same name, and a pod that brought no request is followed by another,
   three in all; a compaction that brings no request before the lapse is
-  recorded as failed.
+  recorded as failed. Such a pod's hooks take nothing that waits for the
+  session (`TASK_LIFECYCLE=compact`): its one turn would not read it, and
+  a message that comes meanwhile stays for the wake after it.
 - **Cold.** Once its account binding has lapsed (65 minutes after its last
   request) and its task is finished (or the session has ended, its task
   gone on in another), or nothing woke it for 24 hours, its
