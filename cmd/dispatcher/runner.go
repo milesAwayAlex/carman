@@ -164,7 +164,7 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 			return "", fmt.Errorf("agent %s has no CronJob here to make its sessions' Jobs from", agent)
 		}
 	}
-	r.ModelTiers, r.Refuses = rec.Tiers, w.refuses
+	r.ModelTiers, r.Refuses, r.Log = rec.Tiers, w.refuses, logger
 	rec.Starter = r
 	w.records.Store(rec)
 	w.run.Store(r)

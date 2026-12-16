@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -241,6 +242,11 @@ type Runner struct {
 	// decision 12, slice C8; fallback.go), off where Refuses is nil.
 	ModelTiers modeltier.Set
 	Refuses    func(ctx context.Context, tier string) (Refusal, bool)
+	// Log is where the rule says why it leaves a failed turn where it is
+	// (nil: not said); passed, what it said last of each session.
+	Log      *slog.Logger
+	passedMu sync.Mutex
+	passed   map[string]string
 	// Kube is the dispatcher's client, Starter its starter (for an agent's
 	// job template).
 	Kube    *kube.Client

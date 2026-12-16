@@ -47,7 +47,7 @@ func firstRefusal(accounts func(context.Context) (meter.Logged, error), readings
 	return func(ctx context.Context, model string) (runner.Refusal, bool) {
 		l, err := accounts(ctx)
 		if err != nil {
-			return runner.Refusal{}, false
+			return runner.Refusal{Why: "the accounts cannot be read: " + err.Error()}, false
 		}
 		// Every account work of the model may go out on: those the log
 		// knows, the one held, and those the bindings may place it on
@@ -71,11 +71,12 @@ func firstRefusal(accounts func(context.Context) (meter.Logged, error), readings
 		for _, n := range names {
 			rs, err := readingsOn(ctx, n)
 			if err != nil {
-				return runner.Refusal{}, false
+				return runner.Refusal{Why: fmt.Sprintf("account %q's readings cannot be read: %v", n, err)}, false
 			}
 			until, limit, refused := refusedIn(rs, model, at)
 			if !refused {
-				return runner.Refusal{}, false
+				// Not refused; Why says which answers, for the rule's log.
+				return runner.Refusal{Why: fmt.Sprintf("account %q of %v answers %s (%d readings of it)", n, names, model, len(rs))}, false
 			}
 			if out.Until.IsZero() || until.Before(out.Until) {
 				out.Until = until
@@ -97,13 +98,13 @@ func secondRefusal(readings func(context.Context) ([]dispatch.Record, error), no
 	return func(ctx context.Context) (runner.Refusal, bool) {
 		rs, err := readings(ctx)
 		if err != nil || len(rs) == 0 {
-			return runner.Refusal{}, false
+			return runner.Refusal{Why: fmt.Sprintf("Codex's plan has no reading (%v)", err)}, false
 		}
 		var rd reading
 		_ = json.Unmarshal(rs[len(rs)-1].Data, &rd)
 		until, refused := rd.refusedUntil()
 		if !refused || !until.After(now()) {
-			return runner.Refusal{}, false
+			return runner.Refusal{Why: "Codex's plan answers"}, false
 		}
 		return runner.Refusal{Until: until, Why: fmt.Sprintf("Codex's plan refuses (%s)", rd.refusedLimit())}, true
 	}

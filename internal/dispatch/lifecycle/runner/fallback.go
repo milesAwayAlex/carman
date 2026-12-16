@@ -31,7 +31,8 @@ import (
 
 // Refusal is what the rule reads of a tier's provider: every account its
 // work may go out on refuses the tier's model, until Until (the earliest
-// reset among them; zero where none said one), Why in words.
+// reset among them; zero where none said one), Why in words. Where it does
+// not refuse, Why may say why not (which account answers), for the log.
 type Refusal struct {
 	Until time.Time
 	Why   string
@@ -48,9 +49,12 @@ type fallbackRecords interface {
 type refusals struct {
 	r    *Runner
 	seen map[string]*Refusal
+	not  map[string]string // why a tier's provider does not refuse
 }
 
-func (r *Runner) refusals() *refusals { return &refusals{r: r, seen: map[string]*Refusal{}} }
+func (r *Runner) refusals() *refusals {
+	return &refusals{r: r, seen: map[string]*Refusal{}, not: map[string]string{}}
+}
 
 // of is the refusal of a tier's provider, nil where one account answers or
 // nothing is known.
@@ -59,8 +63,11 @@ func (f *refusals) of(ctx context.Context, tier string) *Refusal {
 		return x
 	}
 	var out *Refusal
-	if ref, refused := f.r.Refuses(ctx, tier); refused {
+	ref, refused := f.r.Refuses(ctx, tier)
+	if refused {
 		out = &ref
+	} else {
+		f.not[tier] = cmp.Or(ref.Why, "its provider answers")
 	}
 	f.seen[tier] = out
 	return out
@@ -160,6 +167,12 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 		tier := cmp.Or(s.Profile.TierAsked, t.TierAsked)
 		other, ref := pass.elseNow(ctx, tier)
 		why := ""
+		if other == "" && !cutOut(s) && r.ModelTiers.Else(tier) != "" {
+			// A failed turn of a tier with an else that stays: said once
+			// for each reason, so that an operator sees why.
+			r.fallbackPassed(s.ID, fmt.Sprintf("tier %s: %s; its else %s: %s", tier, cmp.Or(pass.not[tier], "refused"),
+				r.ModelTiers.Else(tier), cmp.Or(pass.not[r.ModelTiers.Else(tier)], "refused, or not read")))
+		}
 		switch {
 		case other != "" && (ref.Until.IsZero() || ref.Until.After(nextWake(s))):
 			why = fmt.Sprintf("its last turn failed and tier %s's provider refuses past its next wake: %s, %s", tier, ref.Why, ref.until())
@@ -258,6 +271,24 @@ func (r *Runner) fallbackHeld(ctx context.Context, task, tier, other string, err
 // TypeFallbackHeld is the rule's record of work it could not send to a
 // tier's else.
 const TypeFallbackHeld = "fallback.held"
+
+// fallbackPassed logs, once for each session and reason, why the rule
+// leaves a failed turn of a tier with an else where it is.
+func (r *Runner) fallbackPassed(session, why string) {
+	if r.Log == nil {
+		return
+	}
+	r.passedMu.Lock()
+	defer r.passedMu.Unlock()
+	if r.passed == nil {
+		r.passed = map[string]string{}
+	}
+	if r.passed[session] == why {
+		return
+	}
+	r.passed[session] = why
+	r.Log.Info("the fallback by rule leaves a failed turn where it is", "session", session, "why", why)
+}
 
 // tellOwner tells the owner a line from the dispatcher.
 func (r *Runner) tellOwner(ctx context.Context, line string) {
