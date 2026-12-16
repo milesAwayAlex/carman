@@ -228,8 +228,25 @@ func TestM8ScoreTests(t *testing.T) {
 		t.Errorf("the check read the scorer's environment: %+v\n%s", env, env.Log)
 	}
 	none := sw.score(t, sw.result(t, "none", nil), nil)
-	if *none.Success || !strings.Contains(none.Log, "pushed nothing") {
+	if *none.Success || !strings.Contains(none.Log, "no branch slice/new") {
 		t.Errorf("no result: %+v", none)
+	}
+	// A result committed and not pushed (its brief said not to) is read
+	// from its session's work, as the runner keeps it.
+	kept := sw.result(t, "kept", nil)
+	f := &fixture{t: t, dir: filepath.Join(t.TempDir(), "work")}
+	f.git(at(9), "clone", "-q", filepath.Join(sw.runDir, "kept", sw.ids["tests"], "mirror.bundle"), f.dir)
+	f.git(at(9), "checkout", "-q", "-b", "slice/new")
+	f.commit(at(9), "the run's result", map[string]string{"b.txt": "good\n", "own_test.sh": "test -f b.txt\n"})
+	wb := filepath.Join(sw.runDir, "kept", sw.ids["tests"], "work", "s-1", "1.bundle")
+	os.MkdirAll(filepath.Dir(wb), 0o755)
+	if _, err := git(f.dir, "bundle", "create", "-q", wb, "--branches"); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := git(f.dir, "rev-parse", "HEAD")
+	kept.Work = []WorkBundle{{Bundle: "work/s-1/1.bundle", Path: "app", Refs: map[string]string{"refs/heads/slice/new": strings.TrimSpace(head)}}}
+	if k := sw.score(t, kept, nil); k.Success == nil || !*k.Success || k.ResultCommit != strings.TrimSpace(head) {
+		t.Errorf("a result kept in the run's work: %+v\n%s", k, k.Log)
 	}
 }
 
