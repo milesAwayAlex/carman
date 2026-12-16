@@ -147,6 +147,11 @@ func TestM8AnAccountsReadingsOutliveAChangeOfHold(t *testing.T) {
 	if got := seqs(ruleReadings(rs, nil, "second")); !slices.Equal(got, []int64{1, 6}) {
 		t.Errorf("no change of hold: %v", got)
 	}
+	// No change of hold, and readings that name no account: no account's,
+	// so that none of them makes an account that answers refuse.
+	if got := seqs(ruleReadings([]dispatch.Record{rec(1, ""), rec(4, "")}, nil, "second")); len(got) != 0 {
+		t.Errorf("no change of hold, readings that name none: %v", got)
+	}
 }
 
 // M8 (slice C8, its trial): the meter's probe of an account it does not

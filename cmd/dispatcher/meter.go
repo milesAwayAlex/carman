@@ -801,8 +801,13 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 // answer's status, so that a refusal (429) is told from an answer on
 // extra usage (2xx, rejected) as an agent's call's reading tells it.
 func probeReading(model, account string, li meter.LimitInfo, code int, at time.Time) meter.Reading {
-	return meter.Reading{Model: model, Info: li, Account: account, Agent: "proxy", Seen: at,
+	rd := meter.Reading{Model: model, Info: li, Account: account, Agent: "proxy", Seen: at,
 		Code: code, Over: code/100 == 2 && li.Status == "rejected"}
+	if code == http.StatusTooManyRequests && li.Status == "rejected" {
+		// Refused, as an agent's call's reading says it.
+		rd.Refused = &meter.Refusal{Limit: li.RateLimitType, ResetsAt: li.ResetsAt, Message: "refused by the model's API (429), as the meter's reading of the account saw it"}
+	}
+	return rd
 }
 
 // probeAccount asks the model one small thing with one account's

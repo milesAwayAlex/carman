@@ -151,6 +151,7 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 	pass := r.refusals()
 	n := 0
 	var errs []error
+	defer r.passedOnly(tasks)
 	for _, t := range tasks {
 		if !r.Runs(t.Agent) || t.State != records.Open || t.Routine != "" || t.Conversation() || len(t.Sessions) == 0 {
 			continue
@@ -288,6 +289,27 @@ func (r *Runner) fallbackPassed(session, why string) {
 	}
 	r.passed[session] = why
 	r.Log.Info("the fallback by rule leaves a failed turn where it is", "session", session, "why", why)
+}
+
+// passedOnly forgets what the log said of sessions no longer the latest
+// of an open task, so that what it keeps stays small.
+func (r *Runner) passedOnly(tasks []Task) {
+	r.passedMu.Lock()
+	defer r.passedMu.Unlock()
+	if len(r.passed) == 0 {
+		return
+	}
+	live := map[string]bool{}
+	for _, t := range tasks {
+		if t.State == records.Open && len(t.Sessions) > 0 {
+			live[t.Sessions[len(t.Sessions)-1]] = true
+		}
+	}
+	for s := range r.passed {
+		if !live[s] {
+			delete(r.passed, s)
+		}
+	}
 }
 
 // tellOwner tells the owner a line from the dispatcher.

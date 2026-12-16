@@ -76,7 +76,7 @@ func firstRefusal(accounts func(context.Context) (meter.Logged, error), readings
 			until, limit, refused := refusedIn(rs, model, at)
 			if !refused {
 				// Not refused; Why says which answers, for the rule's log.
-				return runner.Refusal{Why: fmt.Sprintf("account %q of %v answers %s (%d readings of it)", n, names, model, len(rs))}, false
+				return runner.Refusal{Why: fmt.Sprintf("account %q of %v answers %s (%s)", n, names, model, readSaid(len(rs)))}, false
 			}
 			if out.Until.IsZero() || until.Before(out.Until) {
 				out.Until = until
@@ -175,7 +175,10 @@ func sessionTier(ctx context.Context, sessions *sessionRunning, task dispatch.Ta
 // every reading that names it, whenever it was taken (an account's latest
 // reading is its standing, whether or not the meter has held it since),
 // and, for the account held now, those that name none since it was held
-// (a meter's from before readings named their account). With no account
+// (a meter's from before readings named their account). Where no change
+// of hold is recorded, a reading that names none is no account's: it
+// could not make one that answers refuse (review of slice C8's late
+// fixes, which found the case; the cautious way is kept). With no account
 // named, the readings of the one held, as readingsOn has them.
 // readingsOn itself keeps only those since the hold changed for the held
 // account, so that a refusal read just before the meter moved its hold to
@@ -198,4 +201,14 @@ func ruleReadings(rs, changed []dispatch.Record, account string) []dispatch.Reco
 		}
 	}
 	return out
+}
+
+// readSaid says whether an account has readings, without their number:
+// the rule's log says a reason once, and a count would make it new at
+// each reading (review of slice C8's late fixes).
+func readSaid(n int) string {
+	if n == 0 {
+		return "no reading of it"
+	}
+	return "by its latest reading"
 }
