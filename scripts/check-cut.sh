@@ -101,8 +101,9 @@ await_peer() {  # WORDS [NOT-WORDS] [SECONDS]
 cuts() { owner log --type session.cut --last 20 2>/dev/null | grep -c '"cuts"' || true; }
 told() { owner log --type message.sent --last 40 2>/dev/null | grep -F '"from":"dispatcher"' | grep -F 'cut by an error' || true; }
 screen() { in_pod 't() { "$(cat /tmp/agent-tmux)" -S "/tmp/tmux-$(id -u)/default" "$@"; }; t capture-pane -p -t main:=cut' 2>/dev/null | grep -v '^$' | tail -n 12; }
-# What the window shows since the session was last woken by a message.
-answer() { screen | awk '/A message arrived through the dispatcher/ { n = 0; delete l } { l[++n] = $0 } END { for (i = 1; i <= n; i++) print l[i] }'; }
+# What the window shows since the session was last woken by a message;
+# nothing if the wake is no longer in view.
+answer() { screen | awk '/A message arrived through the dispatcher/ { n = 0; delete l; woke = 1 } woke { l[++n] = $0 } END { for (i = 1; i <= n; i++) print l[i] }'; }
 await_peer "idle" "$quiet" 90 >/dev/null
 
 # 1. Every answer of the turn is cut. On the first harness twenty: more
