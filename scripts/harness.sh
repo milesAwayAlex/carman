@@ -54,13 +54,17 @@ harness_check_name="$(basename "$0")"
 harness_bad_part=""
 
 # The environment as it was, kept aside (in this shell, not exported) for
-# harness_installation, then cleared. PATH comes back with it.
+# harness_installation, then cleared. PATH comes back with it; the shell's
+# own read-only names (SHELLOPTS, exported to trace a check) are never
+# cleared, and are not given back.
 harness_kept_names=()
 harness_kept_values=()
 for harness_name in $(compgen -e); do
+    case "$(declare -p "$harness_name" 2>/dev/null)" in "declare -"*r*" $harness_name="*) continue ;; esac
     harness_kept_names+=("$harness_name")
     harness_kept_values+=("${!harness_name}")
 done
+harness_notified_was="${CHECK_NOTIFIED-unset}"
 unset harness_name
 . "$(dirname "${BASH_SOURCE[0]}")/clean-env.sh"
 
@@ -70,6 +74,7 @@ harness_installation() {
     for i in "${!harness_kept_names[@]}"; do
         export "${harness_kept_names[$i]}=${harness_kept_values[$i]}"
     done
+    [ "$harness_notified_was" != unset ] || unset CHECK_NOTIFIED
 }
 
 # Whether HARNESS was set by whoever ran the check, rather than taken as

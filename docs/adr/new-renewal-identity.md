@@ -103,18 +103,38 @@ label that makes a pod the meter's. The third is taken.
 - The events' ID and source are `renewal/codex/SINCE/KIND` and
   `renewal/codex-credential` (they were `agent/renewal/...` and
   `agent/codex-credential`); the notices are composed as before.
-- The chart changes the proxy's pod and the dispatcher together. While
-  one is newer than the other, a renewal's tell is refused: the renewal
+- Rollout: the dispatcher first, then the proxy's pod (one chart upgrade
+  changes both; the order is which comes up first). A new proxy's pod with
+  an old dispatcher has its renewal token refused (401: not for the
+  dispatcher); an old one with a new dispatcher tells with the shared
+  token, refused (403) and recorded. Neither tells the owner anything
+  false; in both a real failure is not told while it lasts: the renewal
   says on its log and in its status that the owner could not be told, and
-  tells again after its wait (`CODEX_RENEW_RETRY`). A tell lost so is at
-  most one wait late.
+  tells again after its wait (`CODEX_RENEW_RETRY`), so a tell is at most
+  one wait late once both are new. A new renewal given a dispatcher's
+  address and no `DISPATCHER_TOKEN_FILE` (a chart of before this) says so
+  on its log once in a row of failures.
+- A refused `renewal.*` is recorded once a minute for each sender and
+  type, with how many more were refused since, and with what the caller
+  said cut short (its data up to 4 KiB, the rest to 200 characters).
+- The record names a pod only where the caller showed its pod's own
+  token. `dispatcher emit` shows the shared token, so a stray tell from
+  an agent's pod, as on 2026-12-15, is recorded as the shared token's; its
+  ID, source and data say what sent it.
+- Who may make a pod labelled `dispatcher-role: meter` in the
+  dispatcher's namespace rests on that namespace's access rules, as the
+  meter's identity does.
 - The trust put in the label `dispatcher-role: meter` is the meter's
   already: whoever can make a pod in the dispatcher's namespace so
   labelled is the meter now, and can be the renewal. Agents make no pods
   there.
 - A check of an installation by design still has the environment it is run
-  in; keeping its stand-ins apart from it is its own care. A check run by
-  hand leaves a small directory for the stand-in of `notify-owner` in the
-  temporary directory.
+  in, all of it; keeping its stand-ins apart from it is its own care. So do
+  the benchmarks and `consolidate.sh`, which `scripts/test.sh` does not
+  hold to naming `CONTEXT`. `scripts/check-parity.sh` sources no
+  `harness.sh` (each row it runs clears its own), and `kubectl` still reads
+  the user's own configuration. A check run by hand leaves a small
+  directory for the stand-in of `notify-owner` in the temporary directory,
+  removed by a later run after a day.
 - The owner can still emit `renewal.failed` (to try a notice); the owner's
   machine cannot.

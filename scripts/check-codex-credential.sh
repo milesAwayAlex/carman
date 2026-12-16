@@ -219,6 +219,11 @@ json.dump(s, open(p, "w"))' "$dir/store/state.json" "$1" "$2"
 rm -rf "$dir/store"; seed 300 refresh-gone -3300
 out="$(DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN=shared-agent-token run token 2>&1)" && die "a refused renewal handed on a token: $out"
 [ "$(tries)" = 0 ] || die "a renewal told the dispatcher with the agents' shared token: $(cat "$dir/emitted" 2>/dev/null)"
+# That is said, once in the row, not passed over.
+grep -q '^log: codex-credential: the owner is not told of the failed renewal: DISPATCHER_URL is set and DISPATCHER_TOKEN_FILE is not' <<<"$out" ||
+    die "a renewal with a dispatcher named and no token for the renewals said: $out"
+out="$(DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN=shared-agent-token run token 2>&1)" || true
+! grep -q 'DISPATCHER_TOKEN_FILE is not' <<<"$out" || die "a renewal with no token for the renewals said so twice: $out"
 # A token file that is not there: said, and the owner not told.
 rm -rf "$dir/store"; seed 300 refresh-gone -3300
 out="$(DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN_FILE="$dir/no-token" run token 2>&1)" && die "a refused renewal handed on a token: $out"
