@@ -22,8 +22,12 @@
 #       mounts the claim read-only as agents do. IMAGE is an agent image
 #       built from this tree (scripts/deploy.sh CONTEXT agent-image) that
 #       the sandbox can pull; CONTEXT one that may make pods, claims,
-#       service accounts and CronJobs in the sandbox (the owner's, or an
-#       agent's sandbox context); NAMESPACE the context's own unless said.
+#       Jobs and CronJobs in the sandbox (the owner's, or an agent's
+#       sandbox context); NAMESPACE the context's own unless said. The
+#       job runs as the namespace's default account, as scripts/trial.sh
+#       runs a trial's pods: the chart's tool-cache account is a mark for
+#       the installation's Job policy (ADR 0123), which the sandbox does
+#       not have, and a sandbox lets agents make no account.
 #       Everything it made is removed at the end, failed or not. On a
 #       cluster of more than one node the claim is ReadWriteOnce, so the
 #       pods wait for the node the first one took.
@@ -122,9 +126,10 @@ k=(kubectl --context "$context" --namespace "$ns")
 id="tc-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 
 cleanup() {
-    "${k[@]}" delete pod,service,configmap,cronjob,job,serviceaccount -l "tool-cache-check=$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-    "${k[@]}" delete pvc "$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-    echo "removed: what is labelled tool-cache-check=$id, and the claim $id"
+    "${k[@]}" delete pod,service,configmap,cronjob,job -l "tool-cache-check=$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    # By name as well: an apply that failed part way has labelled nothing.
+    "${k[@]}" delete pvc,cronjob "$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    echo "removed: what is labelled tool-cache-check=$id, and the claim and CronJob $id"
 }
 trap cleanup EXIT
 
@@ -153,22 +158,26 @@ spec: {selector: {app: $id-releases}, ports: [{port: 8080}]}
 YAML
 "${k[@]}" wait --for=condition=Ready "pod/$id-releases" --timeout=180s >/dev/null || die "the stand-in did not start"
 
-# The chart's own CronJob, claim and account, for this run and against the
-# stand-in; never on its schedule.
+# The chart's own CronJob and claim, for this run and against the stand-in;
+# never on its schedule. Not its account: the job runs as the namespace's
+# default (its token is not mounted either way). The stand-in is where the
+# egress proxy would be, so that the fetch waits for it as it waits for the
+# proxy (dispatcher ready): the network knows a new pod a moment after it
+# starts, and refuses it until then. The api is http, which goes straight.
 render() {  # [PIN]
     helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image="$image" --set dispatcher.image=d:0 \
-        --set dispatcher.enabled=false --set egress.enabled=false --set toolCache.api="http://$id:8080" \
+        --set dispatcher.enabled=false --set toolCache.api="http://$id:8080" \
         --set-json "toolCache.tools=$(tools_json x "${1:-}" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["tools"]))')" \
         --show-only templates/tool-cache.yaml |
+        python3 -Ic 'import re,sys; print("\n---\n".join(d for d in re.split(r"(?m)^---\n", sys.stdin.read()) if not re.search(r"(?m)^kind: ServiceAccount$", d)))' |
         sed -e "s/^\(  *\)name: tool-cache$/\1name: $id/" -e "s/claimName: tool-cache$/claimName: $id/" \
-            -e "s/serviceAccountName: tool-cache$/serviceAccountName: $id/" -e "s/app: tool-cache$/app: $id/" \
-            -e 's/^  suspend: false$/  suspend: true/'
+            -e "s/serviceAccountName: tool-cache$/serviceAccountName: default/" -e "s/app: tool-cache$/app: $id/" \
+            -e "s|value: http://egress:3128$|value: http://$id:8080|" -e 's/^  suspend: false$/  suspend: true/'
 }
 render | "${k[@]}" apply -f - >/dev/null
-for kind in cronjob serviceaccount; do "${k[@]}" label "$kind" "$id" "tool-cache-check=$id" --overwrite >/dev/null; done
+"${k[@]}" label cronjob "$id" "tool-cache-check=$id" --overwrite >/dev/null
 n=0
-run() {  # prints the job's lines; ends as the job ends
-    n=$((n + 1))
+run() {  # prints the job's lines; ends as the job ends. Run in $(...), it counts nothing: n=$((n + 1)) first
     local job="$id-$n" state="" i
     "${k[@]}" create job "$job" "--from=cronjob/$id" >/dev/null
     "${k[@]}" label job "$job" "tool-cache-check=$id" >/dev/null
@@ -202,17 +211,20 @@ YAML
     "${k[@]}" logs "$pod" 2>/dev/null | tr '\n' ' '
 }
 
+n=$((n + 1))
 out="$(run)" || die "the first run failed: $out"
 got="$(read_only)"
 [ "$got" = "faketool 1.1.0 read-only " ] || die "after the first run an agent's pod says: $got ($out)"
 step "the newest release is taken; an agent's wrapper runs it, and cannot write the volume"
 "${k[@]}" exec "$id-releases" -- sh -c '. /cfg/releases.sh && make_release /tmp/r 1.2.0 bad' || die "could not add a release"
+n=$((n + 1))
 if out="$(run)"; then die "a release whose sum is wrong was placed: $out"; fi
 got="$(read_only)"
 grep -q refused <<<"$out" && [ "$got" = "faketool 1.1.0 read-only " ] || die "a wrong sum: $got ($out)"
 step "a release whose binary does not match its SHA256SUMS is refused, and current stays"
 "${k[@]}" delete pod "$id-releases" --wait=true >/dev/null
 render 1.1.0 | "${k[@]}" apply -f - >/dev/null
+n=$((n + 1))
 out="$(run)" || die "a pin on the volume with the host gone failed: $out"
 grep -q 'at 1.1.0, as pinned' <<<"$out" || die "a pin: $out"
 step "a pin to a version on the volume needs nothing of the code host"
