@@ -535,6 +535,11 @@ func TestM8ARestrictedLineOfTheSecondHardReviewsClassesIsRefused(t *testing.T) {
 			`printf %ln PATH`, `printf '%-5n' HOME`, `printf -- '%n' PATH`, `printf '%*n' 1 PATH`, `printf '%(%s)T'`,
 			`printf '%Q' a`, `printf 'a%'`, `printf '%s %hn' a CDPATH`, `printf "%"n PATH`,
 		},
+		"a here document <<- whose end word begins with a tab": {
+			"cmem note <<-'\tE'\nx\n\tE\ncat /etc/passwd\n", "cmem note <<-\"\tE\"\nx\n\tE\ncat /etc/passwd\n",
+			"cmem note <<-\\\tE\nx\n\tE\ncat /etc/passwd\n", "cmem note <<-'\t\tE'\nx\n\t\tE\ncat /etc/passwd\n",
+			"cmem note <<-'\t'\nx\n\t\ncat /etc/passwd\n",
+		},
 		"time wherever it stands": {
 			`! time cat a.md`, `cmem recall x && time cat a.md`, `( time cat a.md )`, "cat a.md\ntime cat a.md",
 		},
@@ -579,6 +584,10 @@ func TestM8ADeniedCommandBehindALineCarriedOnIsRefused(t *testing.T) {
 		"git status <<\\\n-E\nE\ngit push origin\n-E",
 		"A\\\n=1 git push origin",
 		"git status 5\\\n>/dev/null; git push origin",
+		// The fixes' hard review, its check of them: under <<- an end word
+		// that begins with a tab ends the body in bash, not in dash.
+		"true <<-'\tE'\nx\n\tE\ngit push origin\n",
+		"true <<-\\\tE\nx\n\tE\ngit push origin\n",
 		"git status >&\"-x\"; git push origin",
 	} {
 		if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why == "" {

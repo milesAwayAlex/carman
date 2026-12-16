@@ -1414,14 +1414,16 @@ flag. What it names:
   before a redirection (a descriptor to bash where an int holds it, a
   word to dash); a quoted word after `>&` or `<&` (to bash a quoted `-`
   names a file and a quoted number is a descriptor; dash refuses both).
-  The hard review of these fixes found three more of the same kind, refused
+  The hard review of these fixes found four more of the same kind, refused
   alike: a word right after `>&-` or `<&-` (bash closes the descriptor
   and reads `#...` there as a comment, hiding the next line's command;
   dash refuses it), a here document's end word holding a new line (bash
   takes the lines for one word, dash ends the body at the first), and a
   line carried on in the body of a here document whose end word is not
-  quoted (bash joins it before it looks for the end word, dash after).
-  These six are the reader's, so a deny rule's hold refuses them too
+  quoted (bash joins it before it looks for the end word, dash after),
+  and under `<<-` an end word that begins with a tab or is empty (bash
+  matches the line as written, dash with its tabs taken off).
+  These seven are the reader's, so a deny rule's hold refuses them too
   (`>& "file"` with a quoted name among them: say `> "file" 2>&1`).
   The restricted hold alone refuses `time` wherever it stands (a
   program to dash, to bash after a pipe, and one that runs others), an

@@ -1382,6 +1382,11 @@ func (p *shellParser) simple(t shellTok) error {
 					// body at the first of them.
 					return errors.New("a here document whose end word holds a new line is not parsed")
 				}
+				if t.op == "<<-" && (target.word.Text == "" || strings.HasPrefix(target.word.Text, "\t")) {
+					// bash matches the line as written against the word,
+					// dash with its tabs taken off first.
+					return errors.New("a here document <<- whose end word begins with a tab, or is empty, is not parsed")
+				}
 				if cmd.input == nil {
 					cmd.input = &shellInput{}
 				}
