@@ -149,7 +149,7 @@ rm -rf "$work" && mkdir -p "$work"
 lbl="trial=$name"
 # The model part's conversation is on the first Claude model the
 # installation lets trials use, its cheapest (scripts/trial.sh allowance;
-# ADR new-parity-check-models), or TRIAL_CLAUDE_MODEL; the stand-in, which
+# ADR 0157), or TRIAL_CLAUDE_MODEL; the stand-in, which
 # answers the rest, takes any name.
 model=claude-haiku-5-5
 if [ "$part" = model ]; then
@@ -218,7 +218,7 @@ sessions:
   attended: {grace: 20s, maxRunning: 2}
 EOF
 # On the model, the harness's local classifier, should it fall back to
-# it, is named the same model (ADR new-parity-check-models).
+# it, is named the same model (ADR 0157).
 TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_CLASSIFIER_MODEL="$([ "$part" = model ] && echo "$model")" \
     TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward="" term="director-$name" durl=""

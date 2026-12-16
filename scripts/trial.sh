@@ -36,7 +36,7 @@
 # A check that calls the model through the meter for trials names no model
 # of its own: it takes `allowance` (TRIAL_CLASSIFIER_MODEL and the checks'
 # own variables say another), so that the installation's list, not a name
-# written here, says which model it is (ADR new-parity-check-models).
+# written here, says which model it is (ADR 0157).
 #
 # TRIAL_DEFINITION=DIR, a git repository standing for an installation's
 # definition: `up` puts its bundle in the trial as a deploy does, and runs a
@@ -840,7 +840,7 @@ up)
     fi
     # The model the harness's local classifier asks, where the stand-in
     # sends its requests on: named, not the harness's own (ADR
-    # new-parity-check-models). Asked before the builds, which take minutes.
+    # 0157). Asked before the builds, which take minutes.
     classifier="${TRIAL_CLASSIFIER_MODEL:-}" forward_models="${TRIAL_FORWARD_MODELS:-}"
     if [ -n "${TRIAL_PROXY:-}" ] && [ -n "${TRIAL_FORWARD:-}" ] && [ -n "${TRIAL_MODEL:-}" ]; then
         # Sent on: every Claude model the trials may use, so that one the

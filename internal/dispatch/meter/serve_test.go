@@ -181,7 +181,7 @@ func TestR10TrialsCapOutlivesRestart(t *testing.T) {
 // TestR10TrialsRefusalNamesTheModelsAllowed: a model trials may not use is
 // refused before anything is counted, naming every model the installation
 // lists, in its order: scripts/trial.sh allowance reads that sentence to
-// learn which models a check may ask (ADR new-parity-check-models), so its
+// learn which models a check may ask (ADR 0157), so its
 // form is held here.
 func TestR10TrialsRefusalNamesTheModelsAllowed(t *testing.T) {
 	trial := message.Caller{Agent: "trial/t1/allowance"}

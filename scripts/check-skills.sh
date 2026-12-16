@@ -92,7 +92,7 @@ skills:
 YAML
 else
 # The first Claude model the installation lets trials use, its cheapest
-# (scripts/trial.sh allowance; ADR new-parity-check-models), or
+# (scripts/trial.sh allowance; ADR 0157), or
 # TRIAL_CLAUDE_MODEL.
 model="${TRIAL_CLAUDE_MODEL:-}"
 [ -n "$model" ] || { model="$(scripts/trial.sh "$context" allowance claude)" && model="${model%%$'\n'*}"; } ||

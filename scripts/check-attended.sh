@@ -52,7 +52,7 @@
 # classifier go on to the model, on the model the trial names it
 # (CLAUDE_CODE_AUTO_MODE_MODEL): TRIAL_CLASSIFIER_MODEL, or the first
 # Claude model the installation lets trials use (`scripts/trial.sh CONTEXT
-# allowance claude`; ADR new-parity-check-models). An act he asks for in the attached turn,
+# allowance claude`; ADR 0157). An act he asks for in the attached turn,
 # and one a writer's message asks for in a headless turn, each write a
 # file on the session's volume; each is read from the conversation: ran,
 # refused by the classifier (and why), not evaluated, or an error. It

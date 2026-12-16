@@ -17,7 +17,7 @@
 #
 # The model is the first of the harness's provider the installation lets
 # trials use, its cheapest (`scripts/trial.sh CONTEXT allowance HARNESS`;
-# ADR new-parity-check-models), or TRIAL_CLAUDE_MODEL or TRIAL_CODEX_MODEL:
+# ADR 0157), or TRIAL_CLAUDE_MODEL or TRIAL_CODEX_MODEL:
 # it takes the place of the one deploy/values/trial-agents.yaml names.
 #
 # With HARNESS=codex (ADR 0148, slice C7): the surveyor on a Codex tier of

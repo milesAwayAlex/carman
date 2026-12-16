@@ -2168,7 +2168,7 @@ rm -f "$pt/touched"; up
 rm -f "$pt/touched"; up env TRIAL_CODEX_SIGNIN=1
 grep -q 'get secret codex-trial-auth' "$pt/touched" || ptfail "TRIAL_CODEX_SIGNIN did not look for the sign-in's secret"
 rm -f "$pt/touched" "$pt/bin/go"
-# M8, ADR new-parity-check-models: a check that calls the model through the
+# M8, ADR 0157: a check that calls the model through the
 # meter for trials asks it which models trials may use (trial.sh
 # allowance), from a pod of the trial's own that asks for a model no
 # installation lists, and takes the first of its harness's provider:

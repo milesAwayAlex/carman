@@ -652,7 +652,7 @@ Built so far:
   model the trial names it (`CLAUDE_CODE_AUTO_MODE_MODEL`). A check that
   calls the model there names none of its own: `scripts/trial.sh CONTEXT
   allowance [claude|codex]` says which the installation lets trials use,
-  the first of a provider its cheapest (ADR new-parity-check-models). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
+  the first of a provider its cheapest (ADR 0157). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
   standing read from headers, a limit at the proxy and a credential's
   reload there. `scripts/check-stand-in.sh CONTEXT` sets the stand-in's
   answers beside the API's, a real harness asking both, and fails where

@@ -539,7 +539,7 @@ model is the trial's to name, not the harness's (`CLAUDE_CODE_AUTO_MODE_MODEL`
 to every agent).
 
 A check that calls the model through the meter for trials names no model
-of its own (ADR new-parity-check-models): `scripts/trial.sh CONTEXT
+of its own (ADR 0157): `scripts/trial.sh CONTEXT
 allowance [claude|codex]` asks that meter, from a pod of the trial's,
 for a model no installation lists, and its refusal, made before anything
 is counted, names the models trials may use in the installation's order;

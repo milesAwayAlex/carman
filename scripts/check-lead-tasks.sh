@@ -177,7 +177,7 @@ $sessions
 EOF
 fi
 # The model the classifier is named, in the model part: the installation's
-# to say (ADR new-parity-check-models).
+# to say (ADR 0157).
 named=""
 if [ "$part" = model ]; then
     named="${TRIAL_CLASSIFIER_MODEL:-}"

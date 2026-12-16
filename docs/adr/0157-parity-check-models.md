@@ -1,4 +1,4 @@
-# new-parity-check-models: The model a check asks is the installation's to say
+# 0157: The model a check asks is the installation's to say
 
 Status: Proposed (2026-12-16). Adds to ADR 0065 (a trial's agents reach
 the model), ADR 0117 (the lead's model part, `TRIAL_FORWARD`) and ADR 0148
