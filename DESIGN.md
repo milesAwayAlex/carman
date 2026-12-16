@@ -860,7 +860,28 @@ file names, the entry's MCP servers from the first harness's JSON, a
 server Codex cannot take skipped and said), the image's placeholder
 sign-in and the home's own `~/.claude/CLAUDE.md` linked as its
 `AGENTS.md`; `agent_skills` links the installation's skills into its
-`skills` as into the first harness's. `child-harness` takes a tier
+`skills` as into the first harness's. An entry's plugins (slice C5,
+decision 10) are installed by the first harness's CLI as for any start,
+and Codex's home is laid out after them: of each plugin the entry names
+(`AGENT_PLUGINS`), as `installed_plugins.json` records it, its skills
+(`skills/`, and the paths its manifest adds) are linked into Codex's
+`skills` as `PLUGIN:SKILL`, which is how Codex names a skill it finds
+beside a plugin's manifest, as the first harness does (PLUGIN is the
+entry's name for it, never the manifest's, and nothing outside the
+plugin, links followed, is read); its MCP servers
+(`.mcp.json`, and its manifest's) are written as `plugin_PLUGIN_SERVER`,
+whose tools are then `mcp__plugin_PLUGIN_SERVER__TOOL` on either
+harness, `${CLAUDE_PLUGIN_ROOT}` put in and given in the server's
+environment, an entry's own server keeping a name a plugin's would take.
+Links of ours are those into the plugins' directory, taken away when the
+entry no longer names their plugin; a skill of the home's own keeps its
+name. Hooks, commands, agents, output styles and LSP servers are not
+carried: `codex-home` says, of each plugin that has any, which it goes
+without (and any server or skill of a kind Codex takes that it was not
+given), and a session's supervisor on Codex puts that on the session's
+record beside the plugins that could not be installed
+(`PLUGIN's hooks (not on Codex)`), said when he goes in. Codex's own
+plugins stay off. `child-harness` takes a tier
 (`dispatcher harness child`): a tier of the first harness gives its
 model and effort; a Codex tier starts `codex exec` in bypass, from a pod
 whose entry's effective mode (`AGENT_EFFECTIVE_MODE`, the chart's
@@ -1215,7 +1236,8 @@ is given a turn by a line typed into its window where nobody is at it
 most once a minute; a message that comes before his first line waits for
 it, or for his leaving. `check-session-attach.sh`, `check-attended.sh` and
 `check-attended-director.sh` try it with `HARNESS=codex`, but for auto
-mode (A7), the plugins (C5) and a restricted routine's session (C7).
+mode (A7) and a restricted routine's session (C7); the plugins are
+slice C5's (below).
 What Codex's own asking does with no sandbox, and what each mode that
 asks a person would become, is ADR 0148's answer (decision 9); those
 modes are still refused.
@@ -2471,7 +2493,12 @@ pool, and restores a cold conversation, on the stand-in, with a plugin
 from a marketplace served in the trial (`scripts/git-http-stand-in.py`),
 and prints where each wait for a pod went; `model` has its acts in auto
 judged by the classifier on the model, at his terminal and headless. A
-pod's set-up says how long its plugins took.
+pod's set-up says how long its plugins took. With `HARNESS=codex` its
+plugin has a skill and an MCP server (`scripts/mcp-stand-in.py`) too:
+Codex lists the skill to the model (the stand-in counts the skills
+Codex's requests list), calls the server's tool at his line, does not
+run the plugin's hook, and the record names that hook beside the plugin
+that is not there (ADR 0148, slice C5).
 
 ### Whose words a task traces to (ADR 0127, proposed)
 

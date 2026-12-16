@@ -1581,6 +1581,59 @@ session did not get, as a plugin that could not be installed is said
 today. Codex's own plugins and their marketplace stay closed at the
 proxy (ADR 0147).
 
+Slice C5 built it (`internal/harness/plugins.go`, through `dispatcher
+harness codex-home`) and tried it on Codex 0.177.4 against the stand-in
+(`check-attended.sh`, its plugin part, Codex column). What it settled on
+the way, each reversible:
+
+- **Which plugins.** Those the entry names (`AGENT_PLUGINS`), as the
+  first harness's `installed_plugins.json` records them; not others a
+  home has installed by hand. One the entry names that is not installed
+  is already said by set-up. Codex's home is laid out after the plugins
+  are installed (`agent_setup`), at every start that lays it out (a
+  pod's, a standing session's, `child-harness`).
+- **The names.** The names given on Codex are made of the entry's name
+  for the plugin (before `@`), never its manifest's, each word held to
+  letters, digits, `.`, `_` and `-`. A skill (`skills/NAME/SKILL.md`,
+  and the paths the manifest's `skills` adds) is linked into
+  `$CODEX_HOME/skills` as `PLUGIN:NAME`. Codex, following the link, finds the plugin's manifest
+  beside the skill and names it `PLUGIN:SKILL` itself, as the first
+  harness does (tried: a copy of the same skill is named `SKILL` alone).
+  An MCP server (`.mcp.json`, and the manifest's `mcpServers`: a file,
+  files or the servers) is written as `plugin_PLUGIN_SERVER`, so that its
+  tools are `mcp__plugin_PLUGIN_SERVER__TOOL` on either harness and a
+  deny rule on one by name is held on both. `${CLAUDE_PLUGIN_ROOT}` is
+  put in, and given in a server's environment; any other `${VAR}` is
+  left as written, as in an entry's own servers, and said in the pod's
+  log (the first harness fills it from its environment). An entry's own
+  server keeps a name a plugin's would take, and of two servers or skills
+  that are one name on Codex the first is given. A path, a skill or a
+  file of servers that is outside the plugin, links followed, is not
+  read, and a plugin installed outside the plugins' directory is not
+  given.
+- **Whose links.** Ours are the links into the plugins' directory
+  (`~/.claude/plugins`), taken away when the entry no longer names their
+  plugin and moved to a new version's directory; a skill of the home's
+  own (or the installation's) by that name keeps it, the plugin's said.
+- **What is said.** Of a plugin with hooks, commands, agents, output
+  styles or LSP servers, `codex-home` says which it goes without; a task
+  session's supervisor on Codex puts that on the session's record beside
+  the plugins that could not be installed (`PLUGIN's hooks (not on
+  Codex)`), and `dispatcher attach` says it; so too a server or a skill
+  of the plugin's that Codex is not given (another has its name, or
+  Codex has no such transport: `MCP server NAME`, `skill NAME`). What a
+  plugin's files say is said on one line each, so that no line of them
+  is taken for one of set-up's own. A record of installed plugins that
+  does not read leaves the links of the last start as they were. A standing session or a
+  child on Codex is given the same parts and has it said in its pod's
+  log only, as a plugin that could not be installed is today.
+- **The check's evidence.** The stand-in counts the skills Codex's
+  requests list for the model (`/stand-in/seen`, `skills`, read from
+  Codex's skills' instructions); the plugin's server
+  (`scripts/mcp-stand-in.py`) notes in the pod when it is started and
+  each call of its tool, which the stand-in's script asks Codex for by
+  the tool's name.
+
 ### 11. Jobs, routines and the dreamer
 
 `cmem routine` starts its attempt through the seam, so a ladder's rung
@@ -2245,7 +2298,7 @@ What decision 1's list refuses, and the slice that takes each off it:
 | A hand-over or a move that names another harness | C1 (done: the row is gone) |
 | A standing agent's session | C2 |
 | A task's session at the owner's terminal; an attended conversation | C3 (done: held by its mode, as a task's session) |
-| An entry with plugins (started without them, said, from B1; with their parts from C5) | C5 |
+| An entry with plugins | C5 (done: their skills and MCP servers given, the rest said on the session's record) |
 | An entry whose effective mode is `auto` | A7, or the entry's release |
 | A mode that asks a person | A later record (C3's answer: decision 9) |
 

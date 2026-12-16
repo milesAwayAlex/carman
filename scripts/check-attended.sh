@@ -7,8 +7,10 @@
 # when-lines given to it (POST /stand-in/script) and, for the tasks of
 # news and lead, by their briefs. A plugin marketplace is served in the
 # trial, by smart HTTP (scripts/git-http-stand-in.py), with one plugin
-# whose SessionStart hook marks the pod; the agent is given that plugin
-# and one the marketplace does not have.
+# whose SessionStart hook marks the pod, with a skill and an MCP server
+# (scripts/mcp-stand-in.py, which marks the pod when it is started and
+# when its tool is called); the agent is given that plugin and one the
+# marketplace does not have.
 #
 # Tried, in order:
 #   1. carman go --new plan opens a conversation and attaches him: its pod
@@ -65,9 +67,15 @@
 # headless turns `codex exec`, on the conversation Codex chose at the first
 # line he typed (kept on the session's record). A new Codex conversation
 # is not registered until a line is typed in it, so the check types once
-# his screen has settled. Not yet on Codex: the plugin part (C5; the entry
-# names no plugin, and part 1 tries the pool and the grace alone); the
-# model part, auto mode (A7: Codex's sandbox does not start in a pod).
+# his screen has settled. The plugin part on Codex (slice C5, decision
+# 10): the plugin installed by the first harness's CLI, its skill linked
+# into Codex's home and its MCP server in Codex's configuration (the
+# pod's log says both); Codex lists the skill to the model (the
+# stand-in's seen) and, at the line he types, calls the server's tool,
+# which the server notes in the pod; its hook does not run, and the
+# session's record names it beside the plugin that is not there. Not yet
+# on Codex: the model part, auto mode (A7: Codex's sandbox does not start
+# in a pod).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
@@ -102,12 +110,12 @@ if [ "$part" = model ]; then
     plugins=""
 elif [ "$HARNESS" = codex ]; then
     # aide's mode is auto, which Codex has not (A7): released for its tier.
-    # Its plugins are not carried to Codex yet (C5).
+    # Its plugins' skills and MCP servers are given on Codex (C5).
     models="[work-codex]"
     tiers="tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}"
     mode="permissionModeFor: {work-codex: bypassPermissions}"
-    plugins=""
+    plugins="plugins: [trial@trial-market, absent@trial-market]"
 else
     mode=""
     plugins="plugins: [trial@trial-market, absent@trial-market]"
@@ -179,13 +187,17 @@ image="$("${kube[@]}" get cronjobs -l "$lbl" -o 'jsonpath={range .items[*]}{.met
 mkdir -p "$work/market"
 cp scripts/restic-store-stand-in.py "$work/market/store.py"
 cp scripts/git-http-stand-in.py "$work/market/serve.py"
+cp scripts/mcp-stand-in.py "$work/market/mcp.py"
 cat > "$work/market/market.sh" <<'EOF'
 set -e
 export HOME=/tmp
-mkdir -p /tmp/src/.claude-plugin /tmp/src/plugins/trial/.claude-plugin /tmp/src/plugins/trial/hooks && cd /tmp/src
-printf '%s\n' '{"name": "trial-market", "owner": {"name": "trial"}, "plugins": [{"name": "trial", "source": "./plugins/trial", "description": "The trial plugin: a hook at the start of each session."}]}' > .claude-plugin/marketplace.json
+mkdir -p /tmp/src/.claude-plugin /tmp/src/plugins/trial/.claude-plugin /tmp/src/plugins/trial/hooks /tmp/src/plugins/trial/skills/trial-note && cd /tmp/src
+printf '%s\n' '{"name": "trial-market", "owner": {"name": "trial"}, "plugins": [{"name": "trial", "source": "./plugins/trial", "description": "The trial plugin: a hook at the start of each session, a skill and an MCP server."}]}' > .claude-plugin/marketplace.json
 printf '%s\n' '{"name": "trial", "version": "1.0.0", "description": "The trial plugin"}' > plugins/trial/.claude-plugin/plugin.json
 printf '%s\n' '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "date -u +%FT%TZ >> /tmp/trial-plugin-started"}]}]}}' > plugins/trial/hooks/hooks.json
+printf '%s\n' '---' 'name: trial-note' 'description: Keep a note of the trial plugin.' '---' 'Write a note.' > plugins/trial/skills/trial-note/SKILL.md
+cp /etc/market/mcp.py plugins/trial/ping.py
+printf '%s\n' '{"mcpServers": {"ping": {"command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/ping.py"]}}}' > plugins/trial/.mcp.json
 git init -q && git config user.email trial@localhost && git config user.name trial
 git add -A && git commit -qm "the trial marketplace"
 mkdir -p /tmp/www && git clone -q --bare /tmp/src /tmp/www/market.git
@@ -576,6 +588,45 @@ $(grep -F 'agent:' <<<"$logs" | tail -10)"
     [ "$missing" = absent@trial-market ] || die "the session's record does not say absent@trial-market could not be installed: '$missing'"
     shown="$(screen a 300 | grep -F "could not install" | head -1 | tr -s ' ' | cut -c1-200 || true)"
     step "the plugin was installed (${setup#agent: }) and the harness started it (its SessionStart hook ran); the session's record names the one the marketplace has not ($missing)${shown:+, and he was told: $shown}"
+else
+    # The plugin on Codex (slice C5): installed by the first harness's
+    # CLI; its skill and MCP server laid out for Codex, its hook said.
+    logs="$("${kube[@]}" logs "$pod" --all-containers 2>/dev/null || true)"
+    grep -qF "agent: plugin trial@trial-market" <<<"$logs" || die "the pod's log does not say the plugin was installed:
+$(grep -F 'agent:' <<<"$logs" | tail -10)"
+    setup="$(grep -o 'agent: plugins set up in [0-9]*s' <<<"$logs" | tail -1)"
+    [ -n "$setup" ] || die "the pod's log does not say how long the plugins took"
+    grep -qF "agent: the plugins' skills for Codex: trial:trial-note" <<<"$logs" || die "the pod's log does not say the plugin's skill was linked for Codex:
+$(grep -F 'agent:' <<<"$logs" | tail -10)"
+    grep -E "agent: Codex's MCP servers: .*plugin_trial_ping" <<<"$logs" | grepq . || die "the pod's log does not say the plugin's MCP server was given to Codex:
+$(grep -F 'agent:' <<<"$logs" | tail -10)"
+    missing=""
+    for _ in $(seq 20); do
+        missing="$(owner task show "$task" --json | json '" | ".join(s.get("missing") or []) if isinstance((s := j["sessions"][0]), dict) else ""')"
+        [ -n "$missing" ] && break
+        sleep 2
+    done
+    [ "$missing" = "absent@trial-market | trial@trial-market's hooks (not on Codex)" ] ||
+        die "the session's record does not say absent@trial-market could not be installed and trial@trial-market's hooks are not on Codex: '$missing'"
+    step "the plugin was installed (${setup#agent: }); its skill and MCP server were laid out for Codex; the session's record says: $missing"
+    # At the line he types, Codex calls the plugin server's tool, by the
+    # name the first harness gives it.
+    printf '%s\n' '[{"when": "PLUGIN-PARTS", "use": "mcp__plugin_trial_ping__ping", "input": {}}]' > "$work/script.json"
+    curl -fsS -X POST "$surl/stand-in/script" --data-binary @"$work/script.json" >/dev/null || die "the stand-in took no script"
+    n="$(count lifecycle.session.idle "$session")"
+    ready a
+    typed a "PLUGIN-PARTS: ask the trial plugin's server."
+    after 120 lifecycle.session.idle "$session" "$n" >/dev/null
+    for _ in $(seq 20); do in_pod "$pod" 'grep -q "called ping" /tmp/trial-plugin-mcp' 2>/dev/null && break; sleep 2; done
+    in_pod "$pod" 'grep -q "called ping" /tmp/trial-plugin-mcp' || die "Codex did not call the plugin's MCP tool; the server noted: $(in_pod "$pod" 'cat /tmp/trial-plugin-mcp' 2>&1 | tail -3); his screen shows:
+$(screen a 20)"
+    listed="$(seen | json '(j.get("skills") or {}).get("trial:trial-note", 0)')"
+    [ "${listed:-0}" -gt 0 ] || die "Codex did not list the plugin's skill trial:trial-note to the model; it listed: $(seen | json 'sorted((j.get("skills") or {}).keys())')"
+    # The record's line above is what says the hook is not carried; this
+    # is only that nothing carried it into Codex's hooks.
+    ! in_pod "$pod" 'test -e /tmp/trial-plugin-started' || die "the plugin's hook ran on Codex, which the session's record says it goes without"
+    shown="$(screen a 80 | grep -cF "PLUGIN-PONG" || true)"
+    step "Codex listed the plugin's skill trial:trial-note to the model (in $listed requests), started its MCP server and called its tool at his line (the server noted: $(in_pod "$pod" 'tail -1 /tmp/trial-plugin-mcp'); its answer on his screen: $([ "${shown:-0}" -gt 0 ] && echo yes || echo no)); the plugin's hook did not run"
 fi
 
 # 2. He talks; the turn asks for a timed message; he leaves.
@@ -590,9 +641,10 @@ script \
     "SELF-CHILD-DONE" "$(collect "a child of its own")" \
     "PLATFORM-WORDS" "$(printf 'set -e\necho "platform $(date -u +%%FT%%TZ)" >> /session/work/mark\ndispatcher task create "for the lead" --agent lead --done "the lead finishes it" --brief - <<'"'"'BRIEF'"'"'\nThe trial child for the lead, scripted for the stand-in.\n%s\nBRIEF\n' "$child_lead")" \
     "LEAD-CHILD-DONE" "$(collect "for the lead")"
+n="$(count lifecycle.session.idle "$session")"
 ready a
 typed a "AIDE-TALK: keep a mark, and wake yourself in two minutes."
-await 120 lifecycle.session.idle "$session" >/dev/null
+after 120 lifecycle.session.idle "$session" "$n" >/dev/null
 for _ in $(seq 20); do in_pod "$pod" 'grep -q ^talk /session/work/mark' 2>/dev/null && break; sleep 2; done
 in_pod "$pod" 'grep -q ^talk /session/work/mark' || die "the turn he typed did not run"
 await 60 message.timed "$session" >/dev/null
@@ -722,7 +774,7 @@ done
 step "carman go --close finished the three conversations"
 if [ "$HARNESS" = codex ]; then
     harness_part 'the owner'\''s conversations on a Codex tier (C3)' pass
-    harness_part 'the plugin part, with a plugin'\''s skills and MCP servers (C5)' 'not yet'
+    harness_part 'the plugin part, with a plugin'\''s skills and MCP servers (C5)' pass
     harness_part 'model, auto mode'\''s classifier on the model (A7)' 'not yet'
     echo "check-attended: the owner's conversations with an attended agent on Codex, at his terminal and while he is away, in the trial $name"
     harness_end

@@ -31,7 +31,10 @@ import (
 //     (the egress proxy puts the real one on: decision 2);
 //   - AGENTS.md: a link to the home's own instruction file
 //     (~/.claude/CLAUDE.md) where there is one, given beside a
-//     repository's; never over a file of the home's own.
+//     repository's; never over a file of the home's own;
+//   - of the entry's plugins as the first harness installed them, their
+//     skills linked into skills/ and their MCP servers in config.toml
+//     (decision 10, slice C5: plugins.go).
 //
 // CODEX_HOME is the platform's directory for Codex (~/.codex unless a
 // start names another): config.toml is written whole each time, and what
@@ -50,6 +53,11 @@ type CodexHome struct {
 	Placeholder string
 	// Instructions is the home's own instruction file (~/.claude/CLAUDE.md).
 	Instructions string
+	// Plugins are the entry's plugins as it names them (PLUGIN@MARKETPLACE),
+	// and PluginsDir where the first harness installed them
+	// (~/.claude/plugins): their skills and MCP servers are given.
+	Plugins    []string
+	PluginsDir string
 }
 
 // CodexWritten says what Write did, for the start's log.
@@ -60,6 +68,21 @@ type CodexWritten struct {
 	Skipped []string
 	// Instructions says whether AGENTS.md links to the home's own.
 	Instructions bool
+	// PluginSkills are the plugins' skills linked, by the link's name
+	// (PLUGIN:SKILL); PluginServers the plugins' MCP servers written (among
+	// Servers).
+	PluginSkills, PluginServers []string
+	// NotCarried are the plugins whose parts a start on Codex goes without
+	// (hooks, commands, agents, output styles, LSP servers), each with them.
+	NotCarried []PluginParts
+	// PluginSkipped are what of the plugins was not given, each with why.
+	PluginSkipped []string
+}
+
+// PluginParts names a plugin and kinds of its parts.
+type PluginParts struct {
+	Plugin string
+	Parts  []string
 }
 
 // mcpServer is one server as the first harness takes it.
@@ -199,6 +222,28 @@ func tomlTable(m map[string]string) string {
 
 // ConfigTOML is the start's config.toml.
 func (h CodexHome) ConfigTOML() (string, CodexWritten, error) {
+	plugins, said, _ := CodexPlugins(h.PluginsDir, h.Plugins)
+	config, w, err := h.configTOML(plugins)
+	w.PluginSkipped = append(said, w.PluginSkipped...)
+	return config, w, err
+}
+
+// notGiven adds parts of a plugin a start on Codex goes without, after
+// those it has said of the plugin.
+func (w *CodexWritten) notGiven(plugin string, parts ...string) {
+	if len(parts) == 0 {
+		return
+	}
+	for i := range w.NotCarried {
+		if w.NotCarried[i].Plugin == plugin {
+			w.NotCarried[i].Parts = append(w.NotCarried[i].Parts, parts...)
+			return
+		}
+	}
+	w.NotCarried = append(w.NotCarried, PluginParts{Plugin: plugin, Parts: parts})
+}
+
+func (h CodexHome) configTOML(plugins []CodexPlugin) (string, CodexWritten, error) {
 	var w CodexWritten
 	if h.Effort != "" && !Codex.TakesEffort(h.Effort) {
 		return "", w, fmt.Errorf("effort %q is not one Codex takes: %s", h.Effort, strings.Join(Efforts[Codex], ", "))
@@ -222,6 +267,40 @@ func (h CodexHome) ConfigTOML() (string, CodexWritten, error) {
 	}
 	b.WriteString(servers)
 	w.Servers, w.Skipped = written, skipped
+	// The plugins' servers after the entry's own, whose names win.
+	taken := map[string]bool{}
+	for _, n := range written {
+		taken[n] = true
+	}
+	for _, s := range skipped {
+		n, _, _ := strings.Cut(s, ":")
+		taken[n] = true
+	}
+	raw, clash, of, clashed := pluginServersJSON(plugins, taken)
+	pservers, pwritten, pskipped, err := codexServers(raw)
+	if err != nil {
+		return "", w, err
+	}
+	b.WriteString(pservers)
+	w.Servers = append(w.Servers, pwritten...)
+	w.PluginServers = pwritten
+	for _, p := range plugins {
+		w.notGiven(p.Name, p.NotCarried...)
+		w.notGiven(p.Name, p.NotGiven...)
+		w.notGiven(p.Name, clashed[p.Name]...)
+		for _, s := range p.Skipped {
+			w.PluginSkipped = append(w.PluginSkipped, p.Name+": "+s)
+		}
+	}
+	for _, s := range clash {
+		w.PluginSkipped = append(w.PluginSkipped, "the MCP server "+s)
+	}
+	for _, s := range pskipped {
+		// A server Codex cannot take (its transport): NAME: WHY.
+		w.PluginSkipped = append(w.PluginSkipped, "the MCP server "+s)
+		name, _, _ := strings.Cut(s, ":")
+		w.notGiven(of[name], "MCP server "+name)
+	}
 	return b.String(), w, nil
 }
 
@@ -230,7 +309,9 @@ func (h CodexHome) Write() (CodexWritten, error) {
 	if h.Dir == "" {
 		return CodexWritten{}, errors.New("no CODEX_HOME")
 	}
-	config, w, err := h.ConfigTOML()
+	plugins, said, read := CodexPlugins(h.PluginsDir, h.Plugins)
+	config, w, err := h.configTOML(plugins)
+	w.PluginSkipped = append(said, w.PluginSkipped...)
 	if err != nil {
 		return w, err
 	}
@@ -252,7 +333,25 @@ func (h CodexHome) Write() (CodexWritten, error) {
 		}
 	}
 	w.Instructions, err = h.linkInstructions()
-	return w, err
+	if err != nil {
+		return w, err
+	}
+	// The plugins' skills; with no plugins directory named, or a record of
+	// them that does not read, links there are left as they are.
+	if h.PluginsDir != "" && read {
+		linked, skipped, notLinked, err := linkPluginSkills(filepath.Join(h.Dir, "skills"), h.PluginsDir, plugins)
+		w.PluginSkills = linked
+		for _, s := range skipped {
+			w.PluginSkipped = append(w.PluginSkipped, "the skill "+s)
+		}
+		for _, p := range plugins {
+			w.notGiven(p.Name, notLinked[p.Name]...)
+		}
+		if err != nil {
+			return w, fmt.Errorf("the plugins' skills: %v", err)
+		}
+	}
+	return w, nil
 }
 
 // linkInstructions makes AGENTS.md in CODEX_HOME a link to the home's own

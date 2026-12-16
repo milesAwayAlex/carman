@@ -216,6 +216,37 @@ func codexConversation(input []codexItem) []standInMsg {
 	return msgs
 }
 
+// codexSkillLine is a skill as Codex lists it for the model, in its
+// skills' instructions (0.177.4): "- NAME: (file: ROOT/PATH/SKILL.md)",
+// or with the skill's description before the file.
+var codexSkillLine = regexp.MustCompile(`^- ([^\s:][^\s]*?): .*\(file: [^)]*SKILL\.md\)\s*$`)
+
+// codexSkills are the skills a request's context lists for the model, by
+// name, from Codex's <skills_instructions> (ADR 0148, slice C5: a plugin's
+// skill on Codex is told the model).
+func codexSkills(input []codexItem) []string {
+	var out []string
+	for _, it := range input {
+		if it.Type != "message" && it.Type != "" {
+			continue
+		}
+		in := false
+		for _, line := range strings.Split(codexText(it.Content), "\n") {
+			line = strings.TrimSpace(line)
+			switch {
+			case strings.Contains(line, "<skills_instructions>"):
+				in = true
+			case strings.Contains(line, "</skills_instructions>"):
+				in = false
+			}
+			if m := codexSkillLine.FindStringSubmatch(line); in && m != nil {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
 // codexText is the text of a message's content: a string, or parts with a
 // text each.
 func codexText(raw json.RawMessage) string {
@@ -323,6 +354,12 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 			s.bySession = map[string]int{}
 		}
 		s.bySession[session] += in
+	}
+	if s.skills == nil {
+		s.skills = map[string]int{}
+	}
+	for _, name := range codexSkills(req.Input) {
+		s.skills[name]++
 	}
 	given := s.given
 	s.mu.Unlock()

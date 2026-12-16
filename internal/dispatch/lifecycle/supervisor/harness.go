@@ -62,7 +62,7 @@ func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 	if err := setup.Run(); err != nil {
 		fmt.Fprintf(e.Out, "supervisor: set-up did not finish (%v); going on\n", err)
 	}
-	missing := notInstalled(said.String())
+	missing := notInstalled(said.String(), e.Kind == harness.Codex)
 	if e.Kind == harness.Codex {
 		// A session on Codex (ADR 0148, decision 8): its version, and the
 		// flag of the one mode it is started in (decision 9: the mode it
@@ -97,11 +97,20 @@ func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 // notInstalled are the plugins, and the marketplaces, that agent_setup
 // said it could not install (agent-env), in the words it said them; and
 // each settings file of the harness's it said did not load, without which
-// the harness runs with none of its hooks (agent_harness_check).
-func notInstalled(said string) []string {
+// the harness runs with none of its hooks (agent_harness_check). On Codex
+// too the parts of each plugin its start goes without (ADR 0148, decision
+// 10: dispatcher harness codex-home), as PLUGIN's PARTS (not on Codex).
+func notInstalled(said string, codex bool) []string {
 	var out []string
 	for _, line := range strings.Split(said, "\n") {
 		line = strings.TrimSpace(line)
+		if p, ok := strings.CutPrefix(line, harness.NotCarriedSaid); ok && codex {
+			if name, parts, ok := strings.Cut(p, " goes without its "); ok {
+				parts, _, _ = strings.Cut(parts, " (")
+				out = append(out, name+"'s "+parts+" (not on Codex)")
+			}
+			continue
+		}
 		if p, ok := strings.CutPrefix(line, "agent: the harness's settings did not load, so it runs without their hooks and permission rules: "); ok {
 			out = append(out, "the harness's settings, "+p+" (it runs without their hooks)")
 			continue

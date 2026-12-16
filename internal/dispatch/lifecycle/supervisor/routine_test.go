@@ -268,6 +268,39 @@ func TestR6_ExecSaysWhatSetUpCouldNotInstall(t *testing.T) {
 	}
 }
 
+// M8, R6 (ADR 0148, decision 10, slice C5): a session on Codex has on
+// its record, beside the plugins set-up could not install, the parts of
+// each plugin its start goes without, as Codex's home's set-up said them;
+// a session on the first harness, which has them all, has not.
+func TestM8_ExecOnCodexSaysWhatPluginPartsItGoesWithout(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '2.1.323 (Claude Code)'\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\necho 'codex-cli 0.177.4'\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "cmem"), []byte("#!/bin/sh\necho \"--permission-mode bypassPermissions\"\n"), 0o755)
+	agentEnv := filepath.Join(bin, "agent-env")
+	os.WriteFile(agentEnv, []byte("PATH="+bin+":$PATH\nagent_setup() {\n"+
+		"  echo 'agent: plugin trial@market'\n"+
+		"  echo 'agent: the plugin absent@market could not be installed; the agent goes on without it' >&2\n"+
+		"  echo 'agent: the plugins'\"'\"' skills for Codex: trial:note'\n"+
+		"  echo 'agent: on Codex, the plugin trial@market goes without its hooks, commands (ADR 0148, decision 10)' >&2\n}\n"), 0o644)
+	codex := &Exec{AgentEnv: agentEnv, Dir: t.TempDir(), Kind: harness.Codex}
+	set, err := codex.Setup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"absent@market", "trial@market's hooks, commands (not on Codex)"}; !slices.Equal(set.Missing, want) {
+		t.Errorf("on Codex, missing %q, want %q", set.Missing, want)
+	}
+	claude := &Exec{AgentEnv: agentEnv, Dir: t.TempDir()}
+	set, err = claude.Setup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"absent@market"}; !slices.Equal(set.Missing, want) {
+		t.Errorf("on the first harness, missing %q, want %q", set.Missing, want)
+	}
+}
+
 // R2 (ADR 0045), R10: a settings file of the harness's that agent_setup
 // said did not load is on what set-up could not put in place, so that the
 // pod's record says its session runs without its hooks: no message

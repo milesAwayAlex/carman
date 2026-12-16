@@ -477,3 +477,34 @@ func TestM8_TheStandInCutsALaterMessagesTurn(t *testing.T) {
 		t.Errorf("the third answer was cut too: %+v", got)
 	}
 }
+
+// M8 (ADR 0148, slice C5): the stand-in says which skills Codex's
+// requests listed for the model, from its skills' instructions as Codex
+// 0.177.4 writes them (a plugin's skill linked into its home is listed by
+// PLUGIN:SKILL); a line of that shape outside them is not a skill.
+func TestM8_TheStandInSaysTheSkillsCodexListed(t *testing.T) {
+	srv := httptest.NewServer(newStandIn(""))
+	t.Cleanup(srv.Close)
+	developer := map[string]any{"type": "message", "role": "developer", "content": []any{
+		map[string]any{"type": "input_text", "text": "<skills_instructions>\n## Skills\nA skill is a set of local instructions.\n### Skill roots\n- `r0` = `/home/agent/.codex/skills`\n### Available skills\n- imagegen: (file: r1/imagegen/SKILL.md)\n- trial:trial-note: (file: r0/trial:trial-note/SKILL.md)\n</skills_instructions>"},
+		map[string]any{"type": "input_text", "text": "- outside: (file: r0/outside/SKILL.md)"},
+	}}
+	for range 2 {
+		resp, raw := codexAsk(t, srv.URL, "", map[string]any{"model": "m", "stream": true, "input": []any{developer, codexUser("Hello.")}})
+		if resp.StatusCode != 200 {
+			t.Fatalf("%d %s", resp.StatusCode, raw)
+		}
+	}
+	r, err := http.Get(srv.URL + "/stand-in/seen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var seen struct {
+		Skills map[string]int `json:"skills"`
+	}
+	json.NewDecoder(r.Body).Decode(&seen)
+	if len(seen.Skills) != 2 || seen.Skills["trial:trial-note"] != 2 || seen.Skills["imagegen"] != 2 {
+		t.Errorf("skills seen: %v", seen.Skills)
+	}
+}

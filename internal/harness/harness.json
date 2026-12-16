@@ -6,7 +6,6 @@
     "codex": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
   },
   "notBuilt": [
-    {"harness": "codex", "start": "plugins", "reason": "an entry's plugins are not carried yet", "until": "C5"},
     {"harness": "codex", "start": "auto", "reason": "auto mode needs Codex's sandbox, which does not start in a pod yet; an entry may release the tier with permissionModeFor: {TIER: bypassPermissions}", "until": "A7"},
     {"harness": "codex", "start": "asks-person", "reason": "a mode that asks a person has no counterpart yet (ADR 0148, decision 9, says what slice C3 found and what each would become)", "until": "a later record"}
   ],
