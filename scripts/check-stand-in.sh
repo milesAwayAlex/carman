@@ -27,8 +27,11 @@
 #             for trials (TRIAL_MODEL; it knows the second provider where the
 #             installation has egress.codex on, ADR 0148, slice A5) and the
 #             stand-in, and their shapes are set side by side, as for the
-#             first harness (dispatcher stand-in compare --harness codex);
-#             without TRIAL_MODEL it is not run, and says why (n/a)
+#             first harness (dispatcher stand-in compare --harness codex),
+#             on TRIAL_CODEX_MODEL (gpt-6-luna unless said: a model the
+#             meter for trials lets trials use; the turn, which reaches no
+#             meter, is on the stand-in's own); without TRIAL_MODEL it is
+#             not run, and says why (n/a)
 #
 # It ends 0 when every part passes, 1 when one fails, and 3 (not yet) when
 # none fails and one is not built.
@@ -66,7 +69,7 @@ codex=()
 env ${codex[@]+"${codex[@]}"} TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
-template="$("${kube[@]}" get cronjob "${pre}agent-compare" -o json)"
+template="$("${kube[@]}" get cronjob "${pre}agent-compare" -o json)" pod="$(mktemp)"
 # A pod the installation's meter knows as an agent of this trial, with the
 # credential the trial made up for its stand-in, and what the chart lays
 # for Codex in the entry's own pods (/etc/codex: its rules for the managed
@@ -76,12 +79,12 @@ template="$("${kube[@]}" get cronjob "${pre}agent-compare" -o json)"
 python3 -I -c '
 import json, sys
 t = json.load(sys.stdin)["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-pre, name, place = sys.argv[1:4]
+pre, name, place, harness, context = sys.argv[1:6]
 main = t["containers"][0]
 mounts = [m for m in main.get("volumeMounts", []) if m["name"].startswith("codex-")]
 volumes = [v for v in t.get("volumes", []) if v["name"].startswith("codex-")]
-if not any(m["mountPath"] == "/etc/codex/permit.json" for m in mounts):
-    sys.exit("check-stand-in: the entry compare has no /etc/codex/permit.json in its template")
+if harness == "codex" and not any(m["mountPath"] == "/etc/codex/permit.json" for m in mounts):
+    sys.exit("check-stand-in: the entry compare has no /etc/codex/permit.json in its template, so Codex would run no tool; the trial %s is left up: scripts/trial.sh %s down" % (name, context))
 print(json.dumps({
     "apiVersion": "v1", "kind": "Pod",
     "metadata": {"name": pre + "compare", "labels": {"made-by/place": place, "trial": name, "app": pre + "compare", "agent": "compare", "reaches-the-model": "true"}},
@@ -96,7 +99,9 @@ print(json.dumps({
         "volumes": volumes,
     },
 }))
-' "$pre" "$name" "${DISPATCHER_PLACE:-host}" <<<"$template" | "${kube[@]}" apply -f - >/dev/null
+' "$pre" "$name" "${DISPATCHER_PLACE:-host}" "$harness" "$context" <<<"$template" >"$pod"
+"${kube[@]}" apply -f "$pod" >/dev/null
+rm -f "$pod"
 "${kube[@]}" wait --for=condition=ready "pod/${pre}compare" --timeout=120s >/dev/null
 if [ "$harness" = codex ]; then
     # The parts, each with its state; the pod goes whatever they come to.

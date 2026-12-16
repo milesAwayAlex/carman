@@ -236,10 +236,10 @@ say "the managed hooks ran with no trust asked, at: $events"
 cmp -s "$CODEX_HOME/auth.json" /usr/local/lib/codex/auth.json || fail "Codex's sign-in is no longer the placeholder after the turn"
 say "the sign-in is still the placeholder after the turn"
 
-# From a pod in auto, or restricted where the pod's rules do not say what
-# its tools name (this entry's have every tool; slice C4): refused, with
-# the reason.
-for refused in "AGENT_EFFECTIVE_MODE=auto:auto mode" "AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory:held to what its tools name"; do
+# From a pod in auto, or restricted where the pod's rules (there: this
+# entry's, which have every tool) do not say what its tools name (slice
+# C4): refused, with the reason; a pod with no rules is refused otherwise.
+for refused in "AGENT_EFFECTIVE_MODE=auto:auto mode" "AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory:do not say what that is"; do
     said="$(env AGENT_TIERS="$tiers" AGENT_EFFECTIVE_MODE=bypassPermissions AGENT_DENIED_TOOLS= AGENT_PERMISSIONS= AGENT_INTERACTIVE= CMEM_ROUTINE_TOOLS=all ${refused%%:*} child-harness work-codex x 2>&1 >/dev/null)"
     rc=$?
     [ "$rc" = 2 ] && grep -q "${refused#*:}" <<<"$said" || fail "child-harness with ${refused%%:*}: exit $rc, said: $said"
