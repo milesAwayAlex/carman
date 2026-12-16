@@ -141,6 +141,14 @@ the mirror (`GOPROXY`), since the trial reaches no module proxy: what
 that commit builds with, and no list of a module's versions. Other
 ecosystems' packages are not served.
 
+**A build's result** is its branch on the mirror, or, where the run
+committed it and did not push (a brief that says not to push), its
+branch as its sessions' own work left it: the runner keeps the branches
+of every repository in each session's work as a bundle beside the run
+(`work/SESSION/N.bundle`, made in the trial's pod with none of a
+repository's own config run), and the scorer reads the branch from the
+last session that has it.
+
 Each run's record (`run.json`) has its result, the trial's task state,
 weighted tokens, tokens and list-price dollars by model and kind, wall
 time (a stop at the plan's limit is run again from the start and counts

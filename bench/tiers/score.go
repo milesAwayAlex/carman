@@ -49,9 +49,20 @@ type Run struct {
 	// run with any of the latter may have read the world (review S8, S10).
 	OtherModels []string          `json:"other_models,omitempty"`
 	ServerTools map[string]int64  `json:"server_tools,omitempty"`
-	Refs        map[string]string `json:"refs"`                 // the mirror's branches after the run
-	Bundle      string            `json:"bundle,omitempty"`     // the mirror after the run, as a git bundle, beside run.json
-	Transcript  string            `json:"transcript,omitempty"` // beside run.json
+	Refs        map[string]string `json:"refs"`             // the mirror's branches after the run
+	Bundle      string            `json:"bundle,omitempty"` // the mirror after the run, as a git bundle, beside run.json
+	// The branches of the repositories in its sessions' own work, kept
+	// as bundles beside run.json: a result committed and not pushed (a
+	// brief that says not to push) is read from there.
+	Work       []WorkBundle `json:"work,omitempty"`
+	Transcript string       `json:"transcript,omitempty"` // beside run.json
+}
+
+// WorkBundle is one repository of a session's work after the run.
+type WorkBundle struct {
+	Bundle string            `json:"bundle"` // beside run.json
+	Path   string            `json:"path"`   // where it was in the session's work
+	Refs   map[string]string `json:"refs"`
 }
 
 // Protocol says whether the run kept the task protocol: it said its
@@ -482,9 +493,18 @@ func parseFindingsAll(report string) []Finding {
 // check on it, then again with the reference result's tests laid over it.
 func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, string, string, error) {
 	res := sc.Result
-	commit := r.Refs["refs/heads/"+res.Branch]
-	if commit == "" || r.Bundle == "" {
-		return false, false, "", "no result: the run pushed nothing to " + res.Branch, nil
+	commit, bundle := r.Refs["refs/heads/"+res.Branch], r.Bundle
+	if commit == "" {
+		// Not pushed: its branch as its sessions' work left it, the last
+		// session's that has it.
+		for _, w := range r.Work {
+			if c := w.Refs["refs/heads/"+res.Branch]; c != "" {
+				commit, bundle = c, w.Bundle
+			}
+		}
+	}
+	if commit == "" || bundle == "" {
+		return false, false, "", "no result: the run has no branch " + res.Branch + ", pushed or in its work", nil
 	}
 	work, err := os.MkdirTemp(cfg.Work, "result-")
 	if err != nil {
@@ -492,7 +512,7 @@ func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, 
 	}
 	defer os.RemoveAll(work)
 	dir := filepath.Join(work, "tree")
-	if _, err := git(work, "clone", "-q", "--no-checkout", filepath.Join(runDir, r.Bundle), dir); err != nil {
+	if _, err := git(work, "clone", "-q", "--no-checkout", filepath.Join(runDir, bundle), dir); err != nil {
 		return false, false, "", "", err
 	}
 	if _, err := git(dir, "checkout", "-q", "--detach", commit); err != nil {

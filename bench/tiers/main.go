@@ -197,7 +197,7 @@ func run(args []string) error {
 			// it was closed) stays.
 			var prev Run
 			if json.Unmarshal(old, &prev) == nil {
-				r.Refs, r.Bundle, r.Transcript, r.Closed, r.Note = prev.Refs, prev.Bundle, prev.Transcript, prev.Closed, prev.Note
+				r.Refs, r.Bundle, r.Transcript, r.Closed, r.Note, r.Work = prev.Refs, prev.Bundle, prev.Transcript, prev.Closed, prev.Note, prev.Work
 			}
 		}
 		return writeJSON(out, r)

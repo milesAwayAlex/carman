@@ -1499,7 +1499,8 @@ requests and weighted tokens a day.
   claim naming the fault's file and a line within ten of it, one claim
   to one fault) and no more claims both judges call no fault than faults
   found; a build, where the reference's check passes on the run's
-  branch, alone and with the reference's test files laid over it, run
+  branch (pushed to the mirror, or as its sessions' work left it where
+  the brief said not to push), alone and with the reference's test files laid over it, run
   with none of the scorer's environment. Every success needs the budget
   kept. The rank is by dollars, by points where every eligible arm has a
   factor of medium or high confidence; the screen's drop rule is

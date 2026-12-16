@@ -668,6 +668,15 @@ EOF
         if "${kube[@]}" wait --for=condition=Ready "pod/${pre}reader" --timeout=180s >/dev/null; then
             mkdir -p "$d/transcripts/$s"
             "${kube[@]}" exec "${pre}reader" -- tar -C /session --exclude=./work -cf - . 2>/dev/null | tar -C "$d/transcripts/$s" -xf - 2>/dev/null || true
+            # The branches of the repositories in its work, as bundles (made
+            # in the trial's pod, with nothing of a repository's config run):
+            # a result committed and not pushed is read from there.
+            mkdir -p "$d/work/$s"
+            "${kube[@]}" exec "${pre}reader" -- sh -c 'mkdir -p /tmp/b && i=0 && for g in $(find /session/work -maxdepth 4 -name .git 2>/dev/null); do
+                r="${g%/.git}"; i=$((i + 1))
+                git -c safe.directory="*" -c core.fsmonitor= -c core.hooksPath=/dev/null -C "$r" bundle create -q /tmp/b/$i.bundle --branches 2>/dev/null &&
+                    echo "${r#/session/work/}" > /tmp/b/$i.path
+            done; tar -C /tmp/b -cf - .' 2>/dev/null | tar -C "$d/work/$s" -xf - 2>/dev/null || true
         fi
         "${kube[@]}" delete pod "${pre}reader" --wait=true >/dev/null 2>&1 || true
     done
@@ -678,14 +687,24 @@ EOF
     closed="$probe"
     [ ! -s "$d/unclosed.txt" ] || closed="$probe, not closed: pods without the label: $(sort -u "$d/unclosed.txt" | tr '\n' ' ')"
     python3 - "$d/run.json" "$closed" "$d/mirror.bundle" "$note" <<'PY'
-import json, subprocess, sys
-refs = {}
-out = subprocess.run(["git", "bundle", "list-heads", sys.argv[3]], capture_output=True, text=True).stdout
-for line in out.splitlines():
-    oid, _, ref = line.partition(" ")
-    if ref.startswith("refs/"):
-        refs[ref] = oid
-json.dump({"closed": sys.argv[2], "refs": refs, "bundle": "mirror.bundle", "transcript": "transcripts", "note": sys.argv[4]}, open(sys.argv[1], "w"))
+import glob, json, os, subprocess, sys
+def heads(b):
+    refs = {}
+    out = subprocess.run(["git", "bundle", "list-heads", b], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        oid, _, ref = line.partition(" ")
+        if ref.startswith("refs/"):
+            refs[ref] = oid
+    return refs
+here = os.path.dirname(sys.argv[1])
+work = []
+# In the order the sessions were read (the task's tree), each's in its order.
+for b in sorted(glob.glob(os.path.join(here, "work", "*", "*.bundle")),
+                key=lambda b: (os.path.getmtime(os.path.dirname(b)), int(os.path.basename(b).split(".")[0]))):
+    p = b[:-len(".bundle")] + ".path"
+    work.append({"bundle": os.path.relpath(b, here), "path": open(p).read().strip() if os.path.exists(p) else "", "refs": heads(b)})
+json.dump({"closed": sys.argv[2], "refs": heads(sys.argv[3]), "bundle": "mirror.bundle", "transcript": "transcripts", "note": sys.argv[4],
+           "work": work}, open(sys.argv[1], "w"))
 PY
     "$tiers" collect --case "$c" --arm-json "$(arm_of "$(field "$c" kind)")" --task "$d/task.json" --log "$d/log.txt" --transcripts "$d/transcripts" \
         --limit-stops "$stops" ${prices:+--prices "$prices"} --out "$d/run.json"
