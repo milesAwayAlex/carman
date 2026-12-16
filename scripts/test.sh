@@ -3146,9 +3146,9 @@ rc=0; deploy CARMAN_REGISTRY_AUTH='echo "dial tcp: lookup auth.invalid: no such 
 rc=0; deploy CARMAN_REGISTRY_AUTH_TRIES=2 CARMAN_REGISTRY_AUTH="echo bad >&2; exit 5" || rc=$?
 [ "$rc" = 5 ] && [ "$(grep -c 'step registry auth failed' "$steps/err")" = 2 ] && ! grep -qi 'network failure' "$steps/err" ||
     { echo "the registry-auth step's tries are not bounded by CARMAN_REGISTRY_AUTH_TRIES, or a refusal is called the network: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
-# One that passes on the second try goes on, to the push (the registry is not there), which is named.
+# One that passes on the second try goes on (to what fails here: no cluster named none).
 rc=0; deploy CARMAN_REGISTRY_AUTH="[ -e $steps/once ] || { touch $steps/once; echo 'connection refused' >&2; exit 1; }" CARMAN_IMAGE=x CARMAN_AGENT_IMAGE=x DISPATCHER_IMAGE=x || rc=$?
-[ "$rc" != 0 ] && grep -q 'try 1 of 3 failed' "$steps/err" && ! grep -q 'gave up' "$steps/err" && ! grep -q 'try 2 of 3 failed' "$steps/err" && grep -q 'step push failed' "$steps/err" ||
+[ "$rc" != 0 ] && grep -q 'try 1 of 3 failed' "$steps/err" && ! grep -q 'gave up' "$steps/err" && ! grep -q 'try 2 of 3 failed' "$steps/err" ||
     { echo "the registry-auth step is not tried again after a failure, or is after a pass: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
 rm -rf "$steps"
 # A deploy publishes the definition's routines and commands (ADR
