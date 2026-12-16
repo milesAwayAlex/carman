@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-var shellAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=`)
-
 // A command line read as the shell reads it (ADR 0148, decision 9,
 // condition 3): a rule on a command is held on every simple command of a
 // line, so the line is parsed (lists, pipes, subshells, groups, the
@@ -805,14 +803,11 @@ func (p *shellParser) heredocBodies() error {
 			line := string(p.src[p.pos:end])
 			p.pos = min(end+1, len(p.src))
 			// In an unquoted one bash joins a line carried on with the next
-			// before it looks for the end word.
-			for !d.quoted && carriedOn(line) && !p.eof() {
-				end = p.pos
-				for end < len(p.src) && p.src[end] != '\n' {
-					end++
-				}
-				line = line[:len(line)-1] + string(p.src[p.pos:end])
-				p.pos = min(end+1, len(p.src))
+			// before it looks for the end word, and dash looks for it
+			// first: refused rather than read either way (C4's third hard
+			// review).
+			if !d.quoted && carriedOn(line) && !p.eof() {
+				return errors.New("a line carried on in a here document whose end word is not quoted is not parsed: quote the end word (<<'EOF')")
 			}
 			check := line
 			if d.strip {
@@ -1382,6 +1377,11 @@ func (p *shellParser) simple(t shellTok) error {
 				if target.word.Dynamic {
 					return errors.New("a here document whose end word is not plain")
 				}
+				if strings.Contains(target.word.Text, "\n") {
+					// bash takes the lines for one end word, dash ends the
+					// body at the first of them.
+					return errors.New("a here document whose end word holds a new line is not parsed")
+				}
 				if cmd.input == nil {
 					cmd.input = &shellInput{}
 				}
@@ -1397,7 +1397,6 @@ func (p *shellParser) simple(t shellTok) error {
 				}
 			case "<&", ">&":
 				// A descriptor's copy (2>&1, <&-) is no file; >&FILE is.
-				// >&-word closes the descriptor, and word is the command's.
 				w := target.word
 				if !target.plain && !w.Dynamic {
 					// bash takes a quoted - for a file's name, a quoted
@@ -1405,16 +1404,16 @@ func (p *shellParser) simple(t shellTok) error {
 					return fmt.Errorf("a quoted word after %s is not parsed: the shells differ on it", t.op)
 				}
 				// A descriptor (3, 3- to move it) or - to close: 1-2 is a
-				// file, and -1 closes, the 1 a word of the command's.
+				// file.
 				number := !w.Dynamic && shellFd.MatchString(w.Text)
 				switch {
 				case number:
-				case strings.HasPrefix(w.Text, "-") && !named && shellAssign.MatchString(strings.TrimPrefix(w.raw, "-")):
-					// >&-NAME=value before the command's name: an assignment.
-					cmd.Assigned = true
-				case strings.HasPrefix(w.Text, "-"):
-					named = true
-					cmd.Words = append(cmd.Words, ShellWord{Text: w.Text[1:], Dynamic: w.Dynamic, raw: strings.TrimPrefix(w.raw, "-")})
+				case strings.HasPrefix(w.raw, "-"):
+					// bash closes the descriptor at the - and reads what
+					// follows it as a new word, or a comment (>&-# ...); dash
+					// refuses it. Refused rather than read either way (C4's
+					// third hard review).
+					return fmt.Errorf("a word right after %s- is not parsed: put a blank after the -", t.op)
 				default:
 					cmd.Redirs = append(cmd.Redirs, ShellRedir{Write: t.op == ">&", Target: w})
 				}

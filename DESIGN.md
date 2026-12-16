@@ -944,7 +944,9 @@ read as bash and as dash, and anything the shell works out, an
 assignment or a command named by a path refuses it, as does what the
 shells read otherwise than one another or than the hold would (a line
 carried on next to an operator, a descriptor of more than one digit, a
-quoted word after `>&`, `time`, an unquoted `$PWD`, a `printf`
+quoted word or a word right after `-` after `>&`, a here document's
+end word with a new line or an unquoted one's body with a line carried
+on, `time`, an unquoted `$PWD`, a `printf`
 conversion that does not print, such as bash's `%n`, which sets a
 variable: ADR 0148, decision 9). The hook tells the
 session its limits at `SessionStart`. `child-harness` from such a pod

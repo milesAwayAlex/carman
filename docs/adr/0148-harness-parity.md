@@ -1400,8 +1400,8 @@ flag. What it names:
   runs a `cd` more often than it is written (its first hard review).
   In the dash reading `&>` is `&` and then `>`, a command in the
   background and a new one; a descriptor after `>&` or `<&` is digits
-  (`1-2` is a file, and `-1` closes one and gives the command the word
-  `1`); a word with `=~` or `:~`, which bash may take for the home, is
+  (`1-2` is a file; `-1`, which bash reads as a closing and then a
+  word, or a comment in `>&-#`, is refused since the fixes' hard review); a word with `=~` or `:~`, which bash may take for the home, is
   worked out, a line carried on inside it too (its second and third
   reviews). Its second hard review found lines the shells read
   otherwise than the hold did; for each the hold takes the safer rule,
@@ -1414,7 +1414,15 @@ flag. What it names:
   before a redirection (a descriptor to bash where an int holds it, a
   word to dash); a quoted word after `>&` or `<&` (to bash a quoted `-`
   names a file and a quoted number is a descriptor; dash refuses both).
-  These three are the reader's, so a deny rule's hold refuses them too.
+  The hard review of these fixes found three more of the same kind, refused
+  alike: a word right after `>&-` or `<&-` (bash closes the descriptor
+  and reads `#...` there as a comment, hiding the next line's command;
+  dash refuses it), a here document's end word holding a new line (bash
+  takes the lines for one word, dash ends the body at the first), and a
+  line carried on in the body of a here document whose end word is not
+  quoted (bash joins it before it looks for the end word, dash after).
+  These six are the reader's, so a deny rule's hold refuses them too
+  (`>& "file"` with a quoted name among them: say `> "file" 2>&1`).
   The restricted hold alone refuses `time` wherever it stands (a
   program to dash, to bash after a pipe, and one that runs others), an
   unquoted `$PWD` (split at blanks and matched as a pattern; `"$PWD"`
