@@ -123,8 +123,9 @@ const notRunFirst = "did not run: "
 // routine's session's start, not from the tick (ADR new-scheduled-held):
 // that routine's task is made with that time to run (records.Task.RunFor)
 // and no deadline, which the records set as the dispatcher starts its
-// session's pod; the routines after it have what is left of it, as they
-// had in the one Job that ran them all. What holds the
+// session's pod; each routine after it has what is left of that time
+// (less what those before it ran, each from its start to its end), from
+// its own start, and the same rule for its start. What holds the
 // start before (the disk, the sessions' pool, the admission rule, an
 // account, room among the agent's sessions) is the platform's and is not
 // counted against it. Until it begins, the tick waits for it until its
@@ -147,22 +148,23 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 	now := r.now()
 	byDeadline := a.Wake != nil && a.Wake.Event == nil
 	var failed []string
-	// tickEnds is the run's deadline once its first routine has begun.
-	var tickEnds time.Time
+	// used is the run's time the routines before this one ran, each from
+	// its start to its end.
+	var used time.Duration
 	for i, name := range run.Routines {
 		id := RoutineTask(a.Task.ID, name)
 		t, ok, err := r.Records.Task(ctx, id)
 		if err != nil {
 			return err
 		}
-		if ok && i == 0 && !t.Deadline.IsZero() {
-			tickEnds = t.Deadline
-		}
 		if ok && t.State == records.Cancelled && t.Result != nil && strings.HasPrefix(t.Result.First, notRunFirst) {
 			// Not run, and said so (a start of the attempt again).
 			return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, notRunWords(name, t.Result.First, run.Routines[i+1:]))
 		}
 		if ok && records.Finished(t.State) {
+			if !t.DeadlineFrom.IsZero() && t.Finished.After(t.DeadlineFrom) {
+				used += t.Finished.Sub(t.DeadlineFrom)
+			}
 			if t.State != records.Done {
 				failed = append(failed, fmt.Sprintf("%s %s: %s", name, t.State, resultFirst(t)))
 			}
@@ -193,30 +195,27 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 			return r.endAttempt(ctx, a, dispatch.OutcomeWaiting, &dispatch.Wait{Type: TaskFinishedType, Subject: id, Deadline: end},
 				fmt.Sprintf("the routine %s runs in task %s", name, id))
 		}
-		if !ok && i > 0 && !tickEnds.IsZero() {
-			// The run has begun with its first routine: the routines
-			// after it have what is left of its time, as they had in
-			// the one Job that ran them all.
-			if !now.Before(tickEnds) {
-				// No pod for a routine that could not run before the end.
-				return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, fmt.Sprintf("the scheduled run %s passed its time (%s) before the routine %s began", a.Task.ID, a.Task.AttemptTimeout, name))
-			}
-			if err := r.makeRoutine(ctx, a, run, i, tickEnds); err != nil {
-				return err
-			}
-			return r.endAttempt(ctx, a, dispatch.OutcomeWaiting, &dispatch.Wait{Type: TaskFinishedType, Subject: id, Deadline: tickEnds.Add(r.landing())},
-				fmt.Sprintf("the routine %s runs in task %s", name, id))
+		// What is left of the run's time: all of it for the first routine;
+		// for one after it, less what those before it ran, each from its
+		// start, so that a hold before any of them is not counted.
+		left := a.Task.AttemptTimeout - used
+		if ok {
+			left = t.RunFor
+		}
+		if !ok && left <= 0 {
+			// No pod for a routine that could not run before the end.
+			return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, fmt.Sprintf("the scheduled run %s passed its time (%s) before the routine %s began", a.Task.ID, a.Task.AttemptTimeout, name))
 		}
 		made := now
 		if ok {
 			made = t.Created
 		}
-		until, by := startBy(a.Task, run, made)
+		until, by := startBy(a.Task, run, made, left)
 		if ok && !now.Before(until) {
 			return r.notRun(ctx, a, run, i, t, until, by)
 		}
 		if !ok {
-			if err := r.makeRoutine(ctx, a, run, i, time.Time{}); err != nil {
+			if err := r.makeRoutine(ctx, a, run, i, left); err != nil {
 				return err // not started: the dispatcher starts it again
 			}
 		}
@@ -224,7 +223,7 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 		// again whether it has begun and so has a deadline, once the time
 		// it would have had from now is over (its deadline can be no
 		// earlier than that from any start after now).
-		wake := now.Add(a.Task.AttemptTimeout + r.landing())
+		wake := now.Add(left + r.landing())
 		if until.Before(wake) {
 			wake = until
 		}
@@ -244,41 +243,41 @@ const (
 	ByItsTime = "its time"     // neither known, or past already: its own time from its making
 )
 
-// startBy is when a tick's first routine, its task made at made, is to
-// have begun at the latest, and by what: the earlier of the tick's
-// start_by and the schedule's next tick; with neither, or with that past
-// when it was made (the tick's own task held past its start_by, which the
-// dispatcher told as not started, and which then starts late as a Job's
-// tick does: ADR 0059), its own time from its making.
-func startBy(tick dispatch.TaskSpec, run RoutineRun, made time.Time) (time.Time, string) {
-	until, by := tick.StartBy, ByStartBy
-	if !run.Next.IsZero() && (until.IsZero() || run.Next.Before(until)) {
-		until, by = run.Next, ByNextRun
+// startBy is when a tick's routine, its task made at made with left of
+// the run's time, is to have begun at the latest, and by what: the earlier
+// of the tick's start_by and the schedule's next tick that are after its
+// making; with neither (none known, or both past: the tick's own task held
+// in its pool past its start_by, which the dispatcher told as not started
+// and then starts late as a Job's tick does, ADR 0059; or the routines
+// before it ran long), its own time from its making.
+func startBy(tick dispatch.TaskSpec, run RoutineRun, made time.Time, left time.Duration) (time.Time, string) {
+	var until time.Time
+	by := ByItsTime
+	for _, c := range []struct {
+		at time.Time
+		by string
+	}{{tick.StartBy, ByStartBy}, {run.Next, ByNextRun}} {
+		if c.at.After(made) && (until.IsZero() || c.at.Before(until)) {
+			until, by = c.at, c.by
+		}
 	}
-	if own := made.Add(tick.AttemptTimeout); until.IsZero() || (!made.Before(until) && own.After(until)) {
-		until, by = own, ByItsTime
+	if until.IsZero() {
+		until = made.Add(left)
 	}
 	return until, by
 }
 
-// makeRoutine makes the task of a tick's routine i, once: the first with
-// the tick's time to run from its start, one after it with the run's
-// deadline.
-func (r *Runner) makeRoutine(ctx context.Context, a dispatch.Attempt, run RoutineRun, i int, deadline time.Time) error {
+// makeRoutine makes the task of a tick's routine i, once, with left of
+// the run's time to run from its start.
+func (r *Runner) makeRoutine(ctx context.Context, a dispatch.Attempt, run RoutineRun, i int, left time.Duration) error {
 	name := run.Routines[i]
 	brief := fmt.Sprintf("Run the routine %s of agent %s, for the schedule's run %s (routine %d of %d). "+
 		"Its first turn is the routine itself, run as every scheduled run of it is (cmem routine, with the agent's models and limits); "+
 		"the session's pod finishes this task when that run ends. A session that takes it over after a hand-over runs the routine again, "+
 		"given the hand-over to go on from.", name, run.Agent, a.Task.ID, i+1, len(run.Routines))
-	in := records.NewTask{ID: RoutineTask(a.Task.ID, name), Title: "the routine " + name + " (" + a.Task.ID + ")",
-		Brief: brief, Done: "The routine " + name + " has run to its end.", Agent: run.Agent, Budget: run.Budget,
-		Routine: name, Scheduled: a.Task.ID}
-	if deadline.IsZero() {
-		in.RunFor = a.Task.AttemptTimeout
-	} else {
-		in.Deadline = deadline
-	}
-	_, err := r.Records.CreateAs(ctx, message.Owner, "", in)
+	_, err := r.Records.CreateAs(ctx, message.Owner, "", records.NewTask{ID: RoutineTask(a.Task.ID, name), Title: "the routine " + name + " (" + a.Task.ID + ")",
+		Brief: brief, Done: "The routine " + name + " has run to its end.", Agent: run.Agent, Budget: run.Budget, RunFor: left,
+		Routine: name, Scheduled: a.Task.ID})
 	return err
 }
 
@@ -295,14 +294,11 @@ func (r *Runner) notRun(ctx context.Context, a dispatch.Attempt, run RoutineRun,
 	if !run.Next.IsZero() && run.Next.After(r.now()) {
 		n.Next = run.Next.UTC()
 	}
-	data, _ := json.Marshal(n)
-	if err := r.Emit(ctx, dispatch.Event{ID: records.RoutineNotRun + "/" + t.ID, Type: records.RoutineNotRun, Source: Source,
-		Subject: t.ID, Time: r.now(), Data: data}); err != nil {
-		return err
-	}
-	first := fmt.Sprintf("%sits session never started: %s (since %s); it waited to start until %s (%s)",
-		notRunFirst, n.Why, since.UTC().Format("15:04 UTC"), until.UTC().Format(time.RFC3339), by)
-	if _, err := r.Records.NotRun(ctx, t.ID, clip(first, 600)); err != nil {
+	first := clip(fmt.Sprintf("%sits session never started: %s (since %s); it waited to start until %s (%s)",
+		notRunFirst, n.Why, since.UTC().Format("15:04 UTC"), until.UTC().Format(time.RFC3339), by), 600)
+	// The task's end and the event the owner is told of are one
+	// transaction, refused if the run began since it was read.
+	if _, err := r.Records.NotRun(ctx, t.ID, first, n); err != nil {
 		if errors.Is(err, dispatch.ErrInvalid) {
 			// Begun as it was ended, or ended meanwhile: the
 			// dispatcher starts the attempt again, which reads it anew.
@@ -310,7 +306,32 @@ func (r *Runner) notRun(ctx context.Context, a dispatch.Attempt, run RoutineRun,
 		}
 		return err
 	}
-	return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, notRunWords(name, clip(first, 600), run.Routines[i+1:]))
+	r.endStart(ctx, session, first)
+	return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, notRunWords(name, first, run.Routines[i+1:]))
+}
+
+// endStart ends the dispatcher's task of a session's start that still
+// waits, its session ended as its routine did not run, so that it does
+// not stay held for disk (or a place) in the dispatcher's list until the
+// hold ends; its start would be refused then all the same. What cannot be
+// read or ended stays for that refusal.
+func (r *Runner) endStart(ctx context.Context, session, why string) {
+	if session == "" || r.Explain == nil {
+		return
+	}
+	s, ok, err := r.Records.Session(ctx, session)
+	if err != nil || !ok {
+		return
+	}
+	id := startTask(s)
+	st, err := r.Explain(ctx, id)
+	if err != nil || st.State != dispatch.Pending {
+		return
+	}
+	a := dispatch.Attempt{Task: st.Spec, Number: max(st.Attempt, 1)}
+	a.Task.ID = id
+	a.Name = dispatch.AttemptName(id, a.Number)
+	_ = r.refuse(ctx, a, fmt.Errorf("session %s has ended: its routine's task %s", session, why))
 }
 
 func notRunWords(name, first string, rest []string) string {

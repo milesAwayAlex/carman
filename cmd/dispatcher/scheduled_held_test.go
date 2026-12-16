@@ -32,6 +32,11 @@ func TestR2ATicksRoutineKnowsItsSchedulesNextRun(t *testing.T) {
 	if got := nextTick(ss, dispatch.ScheduledTaskID("hourly", time.Date(2026, 12, 16, 14, 5, 0, 0, time.UTC))); !got.Equal(time.Date(2026, 12, 16, 15, 5, 0, 0, time.UTC)) {
 		t.Errorf("the hourly schedule's next run: %v", got)
 	}
+	// An interval's schedule, and a name with an @ of its own.
+	ss = append(ss, dispatch.Schedule{Name: "every@10m", Interval: 10 * time.Minute})
+	if got := nextTick(ss, dispatch.ScheduledTaskID("every@10m", tick)); !got.Equal(tick.Add(10 * time.Minute)) {
+		t.Errorf("the interval schedule's next run: %v", got)
+	}
 	for _, id := range []string{"lifecycle-start/x", "gone@2026-12-16T14:00:00Z", "assistant@not-a-time"} {
 		if got := nextTick(ss, id); !got.IsZero() {
 			t.Errorf("%s: next run %v; want none known", id, got)

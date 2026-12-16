@@ -43,14 +43,18 @@ func (h *scheduling) heldForDisk(t *testing.T, sid string) {
 }
 
 // wakeBy wakes the tick's attempt n by its wait's deadline, at it.
-func (h *scheduling) wakeBy(t *testing.T, n int) dispatch.Finished {
+func (h *scheduling) wakeBy(t *testing.T, n int, runs ...RoutineRun) dispatch.Finished {
 	t.Helper()
+	run := newsletter
+	if len(runs) > 0 {
+		run = runs[0]
+	}
 	f := h.ended[RoutineEvent(heldAttempt(n-1, nil).Name)]
 	if f.Wait == nil {
 		t.Fatalf("attempt %d ended %+v; want waiting", n-1, f)
 	}
 	h.now = f.Wait.Deadline
-	if err := h.runner.StartRoutines(context.Background(), heldAttempt(n, &dispatch.Wake{Wait: *f.Wait}), newsletter); err != nil {
+	if err := h.runner.StartRoutines(context.Background(), heldAttempt(n, &dispatch.Wake{Wait: *f.Wait}), run); err != nil {
 		t.Fatal(err)
 	}
 	return h.ended[RoutineEvent(heldAttempt(n, nil).Name)]
@@ -80,8 +84,8 @@ func TestR2_AHeldRunsTimeRunsFromItsStart(t *testing.T) {
 	// 16:25 in the incident: the tick is woken and waits on.
 	f2 := h.wakeBy(t, 2)
 	task, _, _ = h.records.Task(ctx, id)
-	if f2.Outcome != dispatch.OutcomeWaiting || task.State != records.Open || len(h.notRun) != 0 {
-		t.Fatalf("woken past the run's time, never begun: attempt %+v, task %s, not run %v; want waiting on", f2, task.State, h.notRun)
+	if f2.Outcome != dispatch.OutcomeWaiting || task.State != records.Open || len(h.notRuns()) != 0 {
+		t.Fatalf("woken past the run's time, never begun: attempt %+v, task %s, not run %v; want waiting on", f2, task.State, h.notRuns())
 	}
 	if want := h.now.Add(145 * time.Minute); !f2.Wait.Deadline.Equal(want) {
 		t.Errorf("waits until %v; want %v", f2.Wait.Deadline, want)
@@ -105,7 +109,7 @@ func TestR2_AHeldRunsTimeRunsFromItsStart(t *testing.T) {
 	// Started, and out of its time: failed as before.
 	f4 := h.wakeBy(t, 4)
 	task, _, _ = h.records.Task(ctx, id)
-	if f4.Outcome != dispatch.OutcomeFailed || task.State != records.Failed || !strings.Contains(task.Result.First, "passed its time") || len(h.notRun) != 0 {
+	if f4.Outcome != dispatch.OutcomeFailed || task.State != records.Failed || !strings.Contains(task.Result.First, "passed its time") || len(h.notRuns()) != 0 {
 		t.Errorf("past the time it began: attempt %+v, task %s %+v; want failed as a run that ran out of time", f4, task.State, task.Result)
 	}
 }
@@ -150,10 +154,10 @@ func TestR10_ARunNeverStartedDidNotRun(t *testing.T) {
 	if s, _, _ := h.records.Session(ctx, task.Sessions[0]); s.Ended.IsZero() {
 		t.Error("its session goes on; want it ended, so that its start is refused when the hold ends")
 	}
-	if len(h.notRun) != 1 {
-		t.Fatalf("not run recorded %d times; want once", len(h.notRun))
+	if len(h.notRuns()) != 1 {
+		t.Fatalf("not run recorded %d times; want once", len(h.notRuns()))
 	}
-	for _, nr := range h.notRun {
+	for _, nr := range h.notRuns() {
 		if nr.Routine != "newsletter" || nr.Scheduled != heldTick.ID || nr.Agent != "builder" || nr.By != ByStartBy || !nr.Until.Equal(heldTick.StartBy) ||
 			!nr.Since.Equal(heldSince) || !strings.HasPrefix(nr.Why, "for disk: ") || !strings.Contains(nr.Why, "held since") || !nr.Next.Equal(newsletter.Next) {
 			t.Errorf("not run: %+v", nr)
@@ -167,8 +171,8 @@ func TestR10_ARunNeverStartedDidNotRun(t *testing.T) {
 	if err := h.runner.StartRoutines(ctx, heldAttempt(n+1, &dispatch.Wake{}), newsletter); err != nil {
 		t.Fatal(err)
 	}
-	if again := h.ended[RoutineEvent(heldAttempt(n+1, nil).Name)]; again.Outcome != dispatch.OutcomeFailed || !strings.Contains(again.Message, "did not run") || len(h.notRun) != 1 {
-		t.Errorf("started again: %+v, not run %d", again, len(h.notRun))
+	if again := h.ended[RoutineEvent(heldAttempt(n+1, nil).Name)]; again.Outcome != dispatch.OutcomeFailed || !strings.Contains(again.Message, "did not run") || len(h.notRuns()) != 1 {
+		t.Errorf("started again: %+v, not run %d", again, len(h.notRuns()))
 	}
 }
 
@@ -178,21 +182,25 @@ func TestR10_ARunNeverStartedDidNotRun(t *testing.T) {
 func TestR2_TheNextRunBoundsAHeldRun(t *testing.T) {
 	made := time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)
 	hourly := RoutineRun{Next: made.Add(time.Hour)}
-	if until, by := startBy(heldTick, hourly, made); !until.Equal(hourly.Next) || by != ByNextRun {
+	if until, by := startBy(heldTick, hourly, made, heldTick.AttemptTimeout); !until.Equal(hourly.Next) || by != ByNextRun {
 		t.Errorf("hourly: until %v by %s; want the next run", until, by)
 	}
-	if until, by := startBy(heldTick, newsletter, made); !until.Equal(heldTick.StartBy) || by != ByStartBy {
+	if until, by := startBy(heldTick, newsletter, made, heldTick.AttemptTimeout); !until.Equal(heldTick.StartBy) || by != ByStartBy {
 		t.Errorf("daily: until %v by %s; want its start_by", until, by)
 	}
 	bare := heldTick
 	bare.StartBy = time.Time{}
-	if until, by := startBy(bare, RoutineRun{}, made); !until.Equal(made.Add(130*time.Minute)) || by != ByItsTime {
+	if until, by := startBy(bare, RoutineRun{}, made, heldTick.AttemptTimeout); !until.Equal(made.Add(130*time.Minute)) || by != ByItsTime {
 		t.Errorf("neither: until %v by %s; want its own time", until, by)
 	}
 	// The tick's own task started past its start_by (told as not started
 	// by the dispatcher, and run late as a Job's is): its own time.
-	if until, by := startBy(heldTick, newsletter, heldTick.StartBy.Add(time.Minute)); !until.Equal(heldTick.StartBy.Add(131*time.Minute)) || by != ByItsTime {
-		t.Errorf("made late: until %v by %s; want its own time from its making", until, by)
+	late := heldTick.StartBy.Add(time.Minute)
+	if until, by := startBy(heldTick, newsletter, late, heldTick.AttemptTimeout); !until.Equal(newsletter.Next) || by != ByNextRun {
+		t.Errorf("made past its start_by: until %v by %s; want the next run, still ahead", until, by)
+	}
+	if until, by := startBy(heldTick, RoutineRun{Next: heldTick.StartBy}, late, time.Hour); !until.Equal(late.Add(time.Hour)) || by != ByItsTime {
+		t.Errorf("made past both: until %v by %s; want its own time (what is left of the run's) from its making", until, by)
 	}
 
 	h := newScheduling(t)
@@ -221,7 +229,7 @@ func TestR2_ARunThatBeganIsNotEndedAsNotRun(t *testing.T) {
 	id := RoutineTask(heldTick.ID, "newsletter")
 	task, _, _ := h.records.Task(ctx, id)
 	h.begin(t, task.Sessions[0])
-	if _, err := h.records.NotRun(ctx, id, "did not run: x"); !errors.Is(err, dispatch.ErrInvalid) {
+	if _, err := h.records.NotRun(ctx, id, "did not run: x", records.NotRun{Routine: "newsletter"}); !errors.Is(err, dispatch.ErrInvalid) {
 		t.Errorf("a begun run ended as not run: %v", err)
 	}
 	if task, _, _ := h.records.Task(ctx, id); task.State != records.Open {
@@ -235,8 +243,8 @@ func TestR2_ARunThatBeganIsNotEndedAsNotRun(t *testing.T) {
 	if err := h.runner.StartRoutines(ctx, soon, newsletter); err != nil {
 		t.Fatal(err)
 	}
-	if f := h.ended[RoutineEvent(heldAttempt(2, nil).Name)]; f.Outcome != dispatch.OutcomeWaiting || len(h.notRun) != 0 {
-		t.Errorf("a begun run at its start_by: %+v, not run %d; want waiting for its end", f, len(h.notRun))
+	if f := h.ended[RoutineEvent(heldAttempt(2, nil).Name)]; f.Outcome != dispatch.OutcomeWaiting || len(h.notRuns()) != 0 {
+		t.Errorf("a begun run at its start_by: %+v, not run %d; want waiting for its end", f, len(h.notRuns()))
 	}
 	if _, err := h.records.CreateAs(ctx, "owner", "", records.NewTask{ID: "both", Title: "t", Agent: "builder", RunFor: time.Hour, Deadline: h.now.Add(time.Hour)}); !errors.Is(err, records.ErrInvalid) {
 		t.Errorf("a task with a time from its start and a deadline: %v", err)
@@ -270,5 +278,130 @@ func TestR2_AHeldRunWaitingForRoomOrThePoolSaysSo(t *testing.T) {
 	waiting := records.Task{Created: h.now, RoomSince: roomAt, Waits: "for room: agent builder has 2 sessions with a pod, its most"}
 	if why, since, _ := h.runner.heldWhy(ctx, waiting); why != waiting.Waits || !since.Equal(roomAt) {
 		t.Errorf("a task with no session yet, waiting for room: %q since %v", why, since)
+	}
+}
+
+// TestR10_ARunThatBeganAsItWasEndedIsNotToldNotRun (review, must 1): the
+// tick read its routine as not begun, and its session started before the
+// tick ended it: nothing is told, the task is not ended, and the tick's
+// next start reads it begun and waits for it.
+func TestR10_ARunThatBeganAsItWasEndedIsNotToldNotRun(t *testing.T) {
+	h := newScheduling(t)
+	ctx := context.Background()
+	h.runner.StartRoutines(ctx, heldAttempt(1, nil), newsletter)
+	id := RoutineTask(heldTick.ID, "newsletter")
+	stale, _, _ := h.records.Task(ctx, id)
+	h.now = heldTick.StartBy.Add(-time.Minute)
+	h.begin(t, stale.Sessions[0])
+	h.now = heldTick.StartBy
+	if err := h.runner.notRun(ctx, heldAttempt(2, &dispatch.Wake{}), newsletter, 0, stale, heldTick.StartBy, ByStartBy); !errors.Is(err, dispatch.ErrInvalid) {
+		t.Fatalf("ending a run that began since it was read: %v", err)
+	}
+	if task, _, _ := h.records.Task(ctx, id); task.State != records.Open || len(h.notRuns()) != 0 {
+		t.Fatalf("task %s, not run %v; want open, nothing told", task.State, h.notRuns())
+	}
+	if err := h.runner.StartRoutines(ctx, heldAttempt(3, &dispatch.Wake{}), newsletter); err != nil {
+		t.Fatal(err)
+	}
+	if f := h.ended[RoutineEvent(heldAttempt(3, nil).Name)]; f.Outcome != dispatch.OutcomeWaiting || len(h.notRuns()) != 0 {
+		t.Errorf("read again: %+v; want waiting for the run that began", f)
+	}
+}
+
+// TestR2_ARoutineAfterTheFirstHeldIsNotFailed (review, must 2): of a
+// tick's two routines, the first runs an hour of the run's 2h10m; the
+// second's session is then held for disk past the run's whole time. It is
+// not failed: it has the 1h10m left from its own start, and, held until
+// its time to start is over, it did not run; the first routine's own
+// session's start is ended in the dispatcher with it.
+func TestR2_ARoutineAfterTheFirstHeldIsNotFailed(t *testing.T) {
+	h := newScheduling(t)
+	ctx := context.Background()
+	var ended []dispatch.Event
+	emit := h.runner.Emit
+	h.runner.Emit = func(ctx context.Context, e dispatch.Event) error {
+		ended = append(ended, e)
+		return emit(ctx, e)
+	}
+	h.runner.Explain = func(_ context.Context, id string) (dispatch.TaskStatus, error) {
+		return dispatch.TaskStatus{Spec: dispatch.TaskSpec{ID: id, Class: "agent-builder"}, State: dispatch.Pending,
+			Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: "for disk: held since 08:59 UTC"}}, nil
+	}
+	two := RoutineRun{Agent: "builder", Routines: []string{"tidy", "digest"}, Next: newsletter.Next}
+	h.runner.StartRoutines(ctx, heldAttempt(1, nil), two)
+	first, _, _ := h.records.Task(ctx, RoutineTask(heldTick.ID, "tidy"))
+	h.begin(t, first.Sessions[0])
+	h.now = h.now.Add(time.Hour)
+	if _, err := h.records.FinishAs(ctx, "dispatcher", first.ID, records.Done, records.Result{First: "tidied"}); err != nil {
+		t.Fatal(err)
+	}
+	f1 := h.ended[RoutineEvent(heldAttempt(1, nil).Name)]
+	if err := h.runner.StartRoutines(ctx, heldAttempt(2, &dispatch.Wake{Wait: *f1.Wait, Event: &dispatch.Event{Type: TaskFinishedType}}), two); err != nil {
+		t.Fatal(err)
+	}
+	second, _, _ := h.records.Task(ctx, RoutineTask(heldTick.ID, "digest"))
+	if second.RunFor != 70*time.Minute || !second.Deadline.IsZero() {
+		t.Fatalf("the second: runs for %v, deadline %v; want the 1h10m left, from its start", second.RunFor, second.Deadline)
+	}
+	h.heldForDisk(t, second.Sessions[0])
+	// Past the run's whole time from the tick, and from the first's start.
+	f := h.wakeBy(t, 3, two)
+	if second, _, _ = h.records.Task(ctx, second.ID); f.Outcome != dispatch.OutcomeWaiting || second.State != records.Open {
+		t.Fatalf("held past the run's time: %+v, %s; want waiting on", f, second.State)
+	}
+	for n := 4; f.Outcome == dispatch.OutcomeWaiting; n++ {
+		if n > 20 {
+			t.Fatal("still waiting")
+		}
+		f = h.wakeBy(t, n, two)
+	}
+	second, _, _ = h.records.Task(ctx, second.ID)
+	if second.State != records.Cancelled || !strings.Contains(f.Message, "the routine digest did not run") || len(h.notRuns()) != 1 || !h.now.Equal(heldTick.StartBy) {
+		t.Errorf("at its start_by: %s %+v, tick %+v, not run %d", second.State, second.Result, f, len(h.notRuns()))
+	}
+	var refused bool
+	for _, e := range ended {
+		refused = refused || (e.Type == dispatch.TypeFinished && e.Subject == "lifecycle-start/"+second.Sessions[0])
+	}
+	if !refused {
+		t.Errorf("the session's start, still held, was not ended in the dispatcher: %+v", ended)
+	}
+}
+
+// TestR2_ATickStartedAgainMidWaitWaitsOn (review, should 5c and 5d): the
+// dispatcher started again while a begun run waits (no wake) waits for it
+// until its deadline and the wrap-up's; a routine's task made before this
+// change (a deadline from its making, no time from its start) is taken as
+// begun and fails past that deadline as before.
+func TestR2_ATickStartedAgainMidWaitWaitsOn(t *testing.T) {
+	h := newScheduling(t)
+	ctx := context.Background()
+	h.runner.StartRoutines(ctx, heldAttempt(1, nil), newsletter)
+	id := RoutineTask(heldTick.ID, "newsletter")
+	task, _, _ := h.records.Task(ctx, id)
+	h.begin(t, task.Sessions[0])
+	task, _, _ = h.records.Task(ctx, id)
+	h.now = h.now.Add(time.Hour)
+	if err := h.runner.StartRoutines(ctx, heldAttempt(1, nil), newsletter); err != nil {
+		t.Fatal(err)
+	}
+	if f := h.ended[RoutineEvent(heldAttempt(1, nil).Name)]; f.Outcome != dispatch.OutcomeWaiting {
+		t.Errorf("started again: %+v", f)
+	}
+
+	old := newScheduling(t)
+	old.runner.StartRoutines(ctx, heldAttempt(1, nil), RoutineRun{Agent: "builder", Routines: []string{"tidy"}}) // makes nothing of "legacy"
+	made, err := old.records.CreateAs(ctx, "owner", "", records.NewTask{ID: RoutineTask(heldTick.ID, "legacy"), Title: "legacy", Agent: "builder",
+		Deadline: old.now.Add(130 * time.Minute), Routine: "legacy", Scheduled: heldTick.ID})
+	if err != nil || !made.Begun() {
+		t.Fatalf("a task made as before: %+v, %v", made, err)
+	}
+	old.now = made.Deadline.Add(15 * time.Minute)
+	legacy := RoutineRun{Agent: "builder", Routines: []string{"legacy"}}
+	if err := old.runner.StartRoutines(ctx, heldAttempt(2, &dispatch.Wake{}), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if f := old.ended[RoutineEvent(heldAttempt(2, nil).Name)]; f.Outcome != dispatch.OutcomeFailed || !strings.Contains(f.Message, "passed its time") || len(old.notRuns()) != 0 {
+		t.Errorf("a task made as before, past its deadline: %+v", f)
 	}
 }
