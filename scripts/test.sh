@@ -1103,11 +1103,13 @@ if command -v helm >/dev/null; then
     # in memory that it and the renewal's container alone mount, read-only
     # there; the bound, 30 minutes as shipped, in both; 0 renders none of
     # it, and what is not whole minutes of 5 or more fails the render.
-    grep -A1 'name: METER_CODEX_REFRESH_ASK$' <<<"$meter" | grepq 'value: /run/codex-ask/refresh' &&
-        grep -A1 'name: METER_CODEX_REFRESH_EVERY$' <<<"$meter" | grepq 'value: "30m"' &&
+    # (The meter's container alone: $meter above begins at the proxy's cluster of that name.)
+    mc="$(sed -n '/^        - name: renew-codex$/,/^        - name: envoy$/p' <<<"$cx" | sed -n '/^        - name: meter$/,$p')"
+    grep -A1 'name: METER_CODEX_REFRESH_ASK$' <<<"$mc" | grepq 'value: /run/codex-ask/refresh' &&
+        grep -A1 'name: METER_CODEX_REFRESH_EVERY$' <<<"$mc" | grepq 'value: "30m"' &&
         grep -A1 'name: CODEX_METER_ASK$' <<<"$renew" | grepq 'value: "/run/codex-ask/refresh"' &&
         grep -A1 'name: CODEX_METER_ASK_EVERY$' <<<"$renew" | grepq 'value: "1800"' &&
-        grep -A2 -- '- name: codex-ask$' <<<"$renew" | grepq 'readOnly: true' && ! grep -A2 -- '- name: codex-ask$' <<<"$meter" | grepq 'readOnly' &&
+        grep -A2 -- '- name: codex-ask$' <<<"$renew" | grepq 'readOnly: true' && grep -q -- '- name: codex-ask$' <<<"$mc" && ! grep -A2 -- '- name: codex-ask$' <<<"$mc" | grepq 'readOnly' &&
         [ "$(grep -c -- '- name: codex-ask$' <<<"$cx")" = 3 ] && grep -A1 -- '- name: codex-ask$' <<<"$cx" | grepq 'emptyDir: {medium: Memory, sizeLimit: 1Mi}' &&
         ! grep -q 'codex-ask' <<<"$envoy" ||
         { echo "egress.codex does not let the meter ask the renewal, alone, to renew a refused sign-in, bounded" >&2; exit 1; }
