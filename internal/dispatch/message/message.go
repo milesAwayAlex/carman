@@ -290,6 +290,12 @@ type Session struct {
 	// pod's next start opens again (ADR 0129). Any word
 	// from the session after clears it.
 	WentWithPod string `json:"went_with_pod,omitempty"`
+	// Reroute is when its end's routing of what waits for it began, while
+	// that routing has not been done: put on record with its end, so
+	// that a routing that fails (the runner not ready, the database or
+	// the cluster not answering) is tried again by the sweep, for
+	// RerouteFor at most. Zero once done or given up.
+	Reroute time.Time `json:"reroute,omitzero"`
 }
 
 const (
@@ -1070,7 +1076,7 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 	case Owner:
 		return "for the owner: a notice, sent unless notices are off, when it is withheld; the owner reads it with dispatch inbox", nil
 	case "agent":
-		return s.start(ctx, m, rest, "", lifted)
+		return s.start(ctx, m, rest, "", "", lifted)
 	}
 	x, ok, err := s.Store.GetSession(ctx, rest)
 	if err != nil {
@@ -1167,7 +1173,7 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 			return s.waitForOpen(ctx, m, x)
 		}
 	}
-	return s.start(ctx, m, x.Agent, x.ID, lifted)
+	return s.start(ctx, m, x.Agent, x.ID, x.Pod, lifted)
 }
 
 // toRunning is a message for a session that runs: it takes it, and the
@@ -1185,8 +1191,9 @@ func (s *Service) toRunning(ctx context.Context, m Message, x Session) (string, 
 }
 
 // start submits the task that has the message taken: the session resumed
-// as its agent, or a new conversation of the agent.
-func (s *Service) start(ctx context.Context, m Message, agent, session string, lifted bool) (string, error) {
+// as its agent, or a new conversation of the agent. lastPod is the pod the
+// session last ran in, which has ended or is ending.
+func (s *Service) start(ctx context.Context, m Message, agent, session, lastPod string, lifted bool) (string, error) {
 	agents, err := s.agents(ctx)
 	if err != nil {
 		return "", err
@@ -1216,7 +1223,7 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	// first's and waits on it before any Job is made.
 	var reason string
 	err = s.Store.Exclusive(ctx, WakeLock(session), func(ctx context.Context) error {
-		open, ok, err := s.openTaskFor(ctx, session)
+		open, ok, err := s.openTaskFor(ctx, session, lastPod)
 		if err != nil {
 			return err
 		}
@@ -1468,8 +1475,12 @@ func (s *Service) waiting(msg, key string, w Wait) dispatch.Event {
 }
 
 // openTaskFor is a task that is taking a session's messages and has not
-// ended.
-func (s *Service) openTaskFor(ctx context.Context, session string) (string, bool, error) {
+// ended. A wake whose attempt's pod is ended, the session's last (its
+// pod says the session has ended while its Job runs on, or it is found
+// gone before its Job's end is), is not: it takes nothing more, and a
+// message that waited for it would wait for nothing (a new pod, which
+// waits for the ending one's volume, takes it).
+func (s *Service) openTaskFor(ctx context.Context, session, ended string) (string, bool, error) {
 	recs, err := s.Store.OfTypeAbout(ctx, "message.task", SessionAddress(session))
 	if err != nil {
 		return "", false, err
@@ -1485,6 +1496,9 @@ func (s *Service) openTaskFor(ctx context.Context, session string) (string, bool
 		}
 		if err != nil {
 			return "", false, err
+		}
+		if st.State == dispatch.Running && ended != "" && s.jobOf(ended, t.Task, dispatch.AttemptName(t.Task, st.Attempt)) {
+			continue
 		}
 		if st.State == dispatch.Pending || st.State == dispatch.Running || st.State == dispatch.Waiting {
 			return t.Task, true, nil
@@ -1518,7 +1532,7 @@ func (s *Service) Waits(ctx context.Context, session string) (SessionWaits, erro
 			w.Timer = t.At
 		}
 	}
-	if _, w.Open, err = s.openTaskFor(ctx, session); err != nil || w.Open {
+	if _, w.Open, err = s.openTaskFor(ctx, session, ""); err != nil || w.Open {
 		return w, err
 	}
 	recs, err := s.Store.Unmarked(ctx, []string{SessionAddress(session)}, "delivered", 50)
@@ -1535,7 +1549,8 @@ func (s *Service) Waits(ctx context.Context, session string) (SessionWaits, erro
 			// No wake of its own: it waited for another's, which has
 			// ended (no wake of the session is open) without its pod
 			// taking it, as a pod gone after its first message was
-			// taken (ADR 0136); or it is held, and waits.
+			// taken (ADR 0136), or its routing was given up; or it is
+			// held, and waits.
 			if lost, err := s.waitedForAWake(ctx, m.ID); err != nil {
 				return w, err
 			} else if lost {
@@ -1554,13 +1569,18 @@ func (s *Service) Waits(ctx context.Context, session string) (SessionWaits, erro
 }
 
 // waitedForAWake says whether a message waited for another's wake of its
-// session (start: the task already open for it) that has since ended.
+// session (start: the task already open for it) that has since ended, or
+// its routing was given up (the router's tries, or the sweep's after its
+// session's end): no pod is on its way to it.
 func (s *Service) waitedForAWake(ctx context.Context, msg string) (bool, error) {
 	recs, err := s.Store.OfTypeAbout(ctx, TypeWaiting, msg)
 	if err != nil {
 		return false, err
 	}
 	for _, r := range recs {
+		if r.ID == TypeWaiting+"/"+msg+"/routing" {
+			return true, nil
+		}
 		var wt Wait
 		if json.Unmarshal(r.Data, &wt) != nil || wt.Task == "" {
 			continue

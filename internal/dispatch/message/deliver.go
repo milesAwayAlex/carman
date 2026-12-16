@@ -3,6 +3,7 @@ package message
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -405,6 +406,10 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		}
 		s.opened(ctx, c, p, &x, before)
 	}
+	if state == Ended {
+		// Its end is on record with what waits for it still to be routed.
+		s.endedNow(&x)
+	}
 	did := p.Compacted != "" && s.compacted(&x)
 	// When it went idle: at this word, unless it was idle already.
 	if state == Idle {
@@ -573,37 +578,90 @@ func (s *Service) setState(ctx context.Context, c Caller, session, state string)
 	_, _, _ = s.Store.PutSession(ctx, x)
 }
 
-// ended records that a session is not running, and routes what waits for it.
+// ended records that a session is not running, and routes what waits for
+// it. Its caller has put its end on record with Reroute set (endedNow):
+// where the routing fails, the sweep routes again (Router.Sweep).
 func (s *Service) ended(ctx context.Context, x Session, why string) error {
 	data, _ := json.Marshal(map[string]any{"session": x, "why": why})
 	if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionEnded + "/" + x.ID + "/" + x.PodUID + "/" + s.now().UTC().Format(time.RFC3339),
 		Type: TypeSessionEnded, Source: Source, Subject: x.ID, Data: data}); err != nil {
 		return err
 	}
-	return s.routeWaiting(ctx, x.ID)
+	return s.rerouted(ctx, x.ID, s.routeWaiting(ctx, x.ID))
+}
+
+// endedNow marks a session's record as ended, its routing of what waits
+// for it to be done (Session.Reroute), in the write that ends it.
+func (s *Service) endedNow(x *Session) {
+	x.State, x.Reroute = Ended, s.now().UTC()
+}
+
+// rerouted takes the mark to route again off a session whose routing
+// went well; where it failed, it leaves it, or puts it there for a
+// session that has none (a routing asked by the lifecycle), so that the
+// sweep tries again.
+func (s *Service) rerouted(ctx context.Context, session string, err error) error {
+	if err != nil {
+		_, _, merr := s.Store.AmendSession(ctx, session, func(y *Session) {
+			if y.Reroute.IsZero() {
+				y.Reroute = s.now().UTC()
+			}
+		})
+		return errors.Join(err, merr)
+	}
+	_, _, err = s.Store.AmendSession(ctx, session, func(y *Session) { y.Reroute = time.Time{} })
+	return err
 }
 
 // RouteWaiting routes again what waits for a session: for one that handed
-// its task over, once the session that took it is there.
+// its task over, once the session that took it is there; for one whose
+// follow-up ended. Where it fails, the sweep tries again.
 func (s *Service) RouteWaiting(ctx context.Context, session string) error {
-	return s.routeWaiting(ctx, session)
+	return s.rerouted(ctx, session, s.routeWaiting(ctx, session))
 }
 
+// routeWaiting routes each message that waits for a session; one that
+// fails does not hold back those after it.
 func (s *Service) routeWaiting(ctx context.Context, session string) error {
+	_, err := s.routeEach(ctx, session)
+	return err
+}
+
+// routeEach routes each message that waits for a session, and gives the
+// messages whose routing failed.
+func (s *Service) routeEach(ctx context.Context, session string) ([]Message, error) {
 	recs, err := s.Store.Unmarked(ctx, []string{SessionAddress(session)}, "delivered", 50)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var failed []Message
+	var errs []error
 	for _, r := range recs {
 		var m Message
 		if json.Unmarshal(r.Data, &m) != nil {
 			continue
 		}
 		if _, err := s.Route(ctx, m); err != nil {
+			failed = append(failed, m)
+			errs = append(errs, fmt.Errorf("message %s: %w", m.ID, err))
+		}
+	}
+	return failed, errors.Join(errs...)
+}
+
+// giveUpRouting puts on record, for each message whose routing to a
+// session that ended has failed for RerouteFor, that it could not be
+// routed: its sender is told after the wait (ADR 0075), and the
+// lifecycle's runner takes it as a lost wake (Waits).
+func (s *Service) giveUpRouting(ctx context.Context, session string, failed []Message, cause error) error {
+	for _, m := range failed {
+		reason := fmt.Sprintf("its session %s ended and it could not be routed to a pod, tried for %s: %v", short(session), RerouteFor, cause)
+		if _, err := s.Store.Claim(ctx, s.waiting(m.ID, "routing", Wait{Reason: reason})); err != nil {
 			return err
 		}
 	}
-	return nil
+	_, _, err := s.Store.AmendSession(ctx, session, func(y *Session) { y.Reroute = time.Time{} })
+	return err
 }
 
 // Watch asks to be told, once, when a session next goes idle.
