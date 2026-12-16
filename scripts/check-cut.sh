@@ -158,8 +158,9 @@ else
     # stand-in cuts an answer after its first words, and from a release
     # after 2.1.323 (seen on 2.1.345) the harness keeps and shows what came
     # of the last cut answer ("● ok" above the API error), so the screen
-    # has it long before this turn ends. The turn ends after the stand-in's last cuts and the harness's
-    # waits between its tries: some minutes.
+    # has it long before this turn ends. The turn ends after the
+    # stand-in's last cuts and the harness's waits between its tries:
+    # some minutes.
     await_peer "idle" "not listening" 180 >/dev/null
     has "$(answer)" "● ok"
 fi
