@@ -671,3 +671,58 @@ func TestR10AStorageStepsJobEndSaysItsSession(t *testing.T) {
 		t.Fatalf("the Job's end: %+v", ended)
 	}
 }
+
+// TestR6_AJobTheDispatcherMakesIsKeptNoLongerThanTheInstallationSays: a Job
+// made from a template that sets no ttlSecondsAfterFinished, or a longer
+// one than KeepFinished (agent.keepFinishedSeconds), is given
+// KeepFinished; a shorter one (a watch's hour) and 0 stay as they are; and
+// a Job a starter with no KeepFinished makes is its template's, as before.
+// The dispatcher's Jobs have no owner: without a TTL nothing removes them
+// or their pods, which keep their images on the node (ADR
+// new-finished-pods-ttl).
+func TestR6_AJobTheDispatcherMakesIsKeptNoLongerThanTheInstallationSays(t *testing.T) {
+	ctx := context.Background()
+	for i, c := range []struct {
+		template any // nil: the template sets none
+		keep     int64
+		want     any
+	}{
+		{nil, 43200, float64(43200)},
+		{1209600, 43200, float64(43200)},
+		{86400, 43200, float64(43200)},
+		{43200, 43200, float64(43200)},
+		{3600, 43200, float64(3600)},
+		{0, 43200, float64(0)},
+		{-5, 43200, float64(43200)},
+		{1209600, 0, float64(1209600)},
+		{nil, 0, nil},
+	} {
+		f, cl := newFakeAPI(t)
+		cj := cronJob("sleeper")
+		if c.template != nil {
+			cj["spec"].(map[string]any)["jobTemplate"].(map[string]any)["spec"].(map[string]any)["ttlSecondsAfterFinished"] = c.template
+		}
+		f.cronjobs["sleeper"] = cj
+		s := &Starter{Client: cl, KeepFinished: c.keep}
+		if err := s.Start(ctx, attempt("t", 1, "")); err != nil {
+			t.Fatal(err)
+		}
+		if got := dig(f.jobs["t-1"], "spec", "ttlSecondsAfterFinished"); got != c.want {
+			t.Errorf("%d: template %v, keep %d: the Job is kept %v after it ends, not %v", i, c.template, c.keep, got, c.want)
+		}
+	}
+
+	// What an Amend gives the Job (a session's) is held to it too.
+	f, cl := newFakeAPI(t)
+	f.cronjobs["sleeper"] = cronJob("sleeper")
+	s := &Starter{Client: cl, KeepFinished: 600, Amend: func(_ context.Context, _ dispatch.Attempt, job map[string]any) error {
+		job["spec"].(map[string]any)["ttlSecondsAfterFinished"] = 86400
+		return nil
+	}}
+	if err := s.Start(ctx, attempt("a", 1, "")); err != nil {
+		t.Fatal(err)
+	}
+	if got := dig(f.jobs["a-1"], "spec", "ttlSecondsAfterFinished"); got != float64(600) {
+		t.Errorf("an amended Job is kept %v after it ends, not 600", got)
+	}
+}

@@ -588,6 +588,9 @@ func TestR6_Volumes(t *testing.T) {
 	}
 
 	h.api.cronjobs["session-tier"] = cronJob("session-tier")
+	// Kept no longer than the installation keeps a finished run, as every
+	// Job the dispatcher makes (ADR new-finished-pods-ttl).
+	h.starter.KeepFinished = 600
 	j := VolumeJob{Name: "copy-1", Session: sid, Volume: second, ReadOnly: true, Env: map[string]string{"BACKUP_REPOSITORY": "s3:x"},
 		Command: []string{"session-tier", "copy"}}
 	if err := h.runner.RunOnVolume(ctx, j); err != nil {
@@ -597,6 +600,9 @@ func TestR6_Volumes(t *testing.T) {
 		t.Fatalf("again: %v", err)
 	}
 	job := h.api.jobs["copy-1"]
+	if ttl := kube.Dig(job, "spec", "ttlSecondsAfterFinished"); ttl != float64(600) {
+		t.Errorf("a volume job is kept %v after it ends; want 600, the installation's", ttl)
+	}
 	c := asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
 	e := env(c)
 	mounts, _ := json.Marshal(c["volumeMounts"])
