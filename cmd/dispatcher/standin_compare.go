@@ -19,9 +19,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"carman/internal/dispatch/meter"
 )
 
-// dispatcher stand-in compare --api URL --stand-in URL [--model M]
+// dispatcher stand-in compare --api URL --stand-in URL --model M [--harness claude|codex]
+//
+// M is a model the API's door lets the harness ask (where the door is an
+// installation's meter for trials, the first of the harness's provider it
+// allows: scripts/trial.sh CONTEXT allowance HARNESS); no model is named
+// here, so that a list that moves on does not leave this asking for a
+// model the door refuses.
 //
 // The stand-in answers in shapes written from what the meter reads of the
 // model's API, and falls behind as the API changes. This runs the harness
@@ -101,15 +109,35 @@ func fieldPaths(raw []byte) []string {
 	return out
 }
 
+// streamed says whether an answer is a stream as the meter reads one: by
+// its first bytes, whatever its Content-Type says (the plan's backend sends
+// none on a turn's stream, or one that is not a stream's; Codex reads any
+// answer as one), and by its Content-Type only where they say nothing.
+func streamed(resp *http.Response, raw []byte) bool {
+	head := bytes.TrimLeft(raw, " \t\r\n")
+	switch {
+	case bytes.HasPrefix(head, []byte("event:")) || bytes.HasPrefix(head, []byte("data:")):
+		return true
+	case bytes.HasPrefix(head, []byte("{")) || bytes.HasPrefix(head, []byte("[")):
+		return false
+	}
+	return strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+}
+
 func shapeOf(resp *http.Response, raw []byte) shape {
 	s := shape{status: resp.StatusCode, fields: map[string][]string{}}
-	for name := range resp.Header {
+	// The API's answers come through the meter, which takes the plan's
+	// kind, credits and offers off; the stand-in stands behind a meter in a
+	// trial and says them, so they are not compared.
+	h := resp.Header.Clone()
+	meter.CodexStripHeaders(h)
+	for name := range h {
 		if n := strings.ToLower(name); strings.HasPrefix(n, "anthropic-ratelimit-unified-") || strings.HasPrefix(n, "x-codex-") {
 			s.headers = append(s.headers, n)
 		}
 	}
 	sort.Strings(s.headers)
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+	if !streamed(resp, raw) {
 		s.fields["message"] = fieldPaths(raw)
 		return s
 	}
@@ -193,7 +221,7 @@ func compareShapes(api, stand shape) (wrong, behind []string) {
 	}
 	for event := range api.fields {
 		if _, ok := stand.fields[event]; !ok && event != "ping" {
-			behind = append(behind, fmt.Sprintf("the API sent the event %s", event))
+			behind = append(behind, fmt.Sprintf("the API sent the event %s, its fields %s", event, strings.Join(api.fields[event], " ")))
 		}
 	}
 	for _, h := range stand.headers {
@@ -217,6 +245,7 @@ type recorder struct {
 	shapes   map[bool]*shape // by whether the answer was a stream
 	asked    int
 	sessions []string // the sessions the requests through it named (session-id)
+	answers  []string // each answer kept: its content type and size, for a comparison that could not be made
 }
 
 // add folds an answer's shape into what is kept of its kind.
@@ -280,7 +309,10 @@ func (r *recorder) serve(ctx context.Context, upstream *url.URL, credential stri
 				io.Closer
 			}{io.TeeReader(body, &kept), closer(func() error {
 				if resp.StatusCode/100 == 2 {
-					r.add(strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"), shapeOf(resp, kept.Bytes()))
+					r.mu.Lock()
+					r.answers = append(r.answers, fmt.Sprintf("%d %q, %d bytes", resp.StatusCode, resp.Header.Get("Content-Type"), kept.Len()))
+					r.mu.Unlock()
+					r.add(streamed(resp, kept.Bytes()), shapeOf(resp, kept.Bytes()))
 				} else {
 					fmt.Fprintf(os.Stderr, "%s answered %d: %s\n", upstream, resp.StatusCode, strings.TrimSpace(kept.String()[:min(kept.Len(), 300)]))
 				}
@@ -314,15 +346,14 @@ type closer func() error
 func (c closer) Close() error { return c() }
 
 func standInCompare(ctx context.Context, flags map[string][]string) error {
-	api, stand := one(flags, "api", ""), one(flags, "stand-in", "")
-	if api == "" || stand == "" {
-		return errors.New("say: dispatcher stand-in compare --api URL --stand-in URL [--model M]")
+	api, stand, model := one(flags, "api", ""), one(flags, "stand-in", ""), one(flags, "model", "")
+	if api == "" || stand == "" || model == "" {
+		return errors.New("say: dispatcher stand-in compare --api URL --stand-in URL --model M [--harness claude|codex]: M a model the API's door lets a trial ask (scripts/trial.sh CONTEXT allowance HARNESS)")
 	}
 	harness := one(flags, "harness", "claude")
 	if harness != "claude" && harness != "codex" {
 		return errors.New("--harness is claude or codex")
 	}
-	model := one(flags, "model", map[string]string{"claude": "claude-haiku-5-5", "codex": standInCodexModel}[harness])
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// One run of the harness against each, through a door that keeps the shapes.
@@ -378,7 +409,7 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 		return err
 	}
 	fmt.Printf("the harness asked the API %d time(s) and the stand-in %d\n", a.asked, s.asked)
-	failed := false
+	failed, compared := false, false
 	for _, stream := range []bool{false, true} {
 		kind := map[bool]string{false: "a whole answer", true: "a streamed answer"}[stream]
 		theirs, ours := a.shapes[stream], s.shapes[stream]
@@ -389,6 +420,7 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 			fmt.Printf("not compared, %s: the harness asked for one of only one of the two\n", kind)
 			continue
 		}
+		compared = true
 		wrong, behind := compareShapes(*theirs, *ours)
 		for _, w := range wrong {
 			failed = true
@@ -403,6 +435,11 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 	}
 	if failed {
 		os.Exit(4)
+	}
+	if !compared {
+		// Nothing set side by side is no pass: say what each answered.
+		return fmt.Errorf("no answer of the API's had one of the stand-in's of its kind to set beside it: the API answered %s; the stand-in %s",
+			strings.Join(a.answers, "; "), strings.Join(s.answers, "; "))
 	}
 	return nil
 }

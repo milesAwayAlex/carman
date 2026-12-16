@@ -12,7 +12,9 @@
 # TRIAL_MODEL is the installation's listener for trials (ADR 0065), and
 # TRIAL_AGENT_BASE an image with the harness. The harness asks, because the
 # API takes a plan's credential from it alone; its one run makes a request
-# or two of the cheapest model, counted there as trial/NAME/compare. To run when the API or the
+# or two of the cheapest model, counted there as trial/NAME/compare: the
+# first of the harness's provider the installation lets trials use
+# (`scripts/trial.sh CONTEXT allowance HARNESS`), or COMPARE_MODEL. To run when the API or the
 # harness has changed, and before trusting a check that passed on the
 # stand-in alone.
 #
@@ -28,9 +30,9 @@
 #             installation has egress.codex on, ADR 0148, slice A5) and the
 #             stand-in, and their shapes are set side by side, as for the
 #             first harness (dispatcher stand-in compare --harness codex),
-#             on TRIAL_CODEX_MODEL (gpt-6-luna unless said: a model the
-#             meter for trials lets trials use; the turn, which reaches no
-#             meter, is on the stand-in's own); without TRIAL_MODEL it is
+#             on the model the comparison takes above (the first of Codex's
+#             the meter for trials lets trials use; the turn, which reaches
+#             no meter, is on the stand-in's own); without TRIAL_MODEL it is
 #             not run, and says why (n/a)
 #
 # It ends 0 when every part passes, 1 when one fails, and 3 (not yet) when
@@ -54,6 +56,14 @@ else
 fi
 name="$(scripts/trial.sh "$context" name)"
 pre="$name-"
+# The model the comparison asks: the installation's to say, not this
+# check's (ADR 0157).
+model=""
+if [ -n "$api" ]; then
+    model="${COMPARE_MODEL:-}"
+    [ -n "$model" ] || { model="$(scripts/trial.sh "$context" allowance "$harness")" && model="${model%%$'\n'*}"; } ||
+        die "the installation's meter for trials did not say which model of $harness's a trial may use (above)"
+fi
 namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
 kube=(kubectl --context "$context" --namespace "$namespace")
 
@@ -111,9 +121,7 @@ if [ "$harness" = codex ]; then
     if [ -n "$api" ]; then
         # The plan's backend as the installation's meter for trials passes
         # it (counted there as trial/NAME/compare), and the stand-in.
-        # On a model the installation's meter for trials lets trials use
-        # (TRIAL_CODEX_MODEL, as check-trial-agents.sh), not the stand-in's own.
-        "${kube[@]}" exec "${pre}compare" -- dispatcher stand-in compare --harness codex --model "${TRIAL_CODEX_MODEL:-gpt-6-luna}" --api "$api" --stand-in "http://${pre}model:8080" || status=$?
+        "${kube[@]}" exec "${pre}compare" -- dispatcher stand-in compare --harness codex --model "$model" --api "$api" --stand-in "http://${pre}model:8080" || status=$?
         compare=pass
         [ "$status" -eq 0 ] || compare=fail
     fi
@@ -132,7 +140,7 @@ if [ "$harness" = codex ]; then
     exit 0
 fi
 status=0
-"${kube[@]}" exec "${pre}compare" -- dispatcher ready -- dispatcher stand-in compare --api "$api" --stand-in "http://${pre}model:8080" || status=$?
+"${kube[@]}" exec "${pre}compare" -- dispatcher ready -- dispatcher stand-in compare --model "$model" --api "$api" --stand-in "http://${pre}model:8080" || status=$?
 "${kube[@]}" delete pod "${pre}compare" --wait=false >/dev/null
 [ "$status" -ne 4 ] || die "the stand-in says something the API does not (above); change cmd/dispatcher/standin.go to the API's shape"
 [ "$status" -eq 0 ] || die "the two could not be compared (above)"

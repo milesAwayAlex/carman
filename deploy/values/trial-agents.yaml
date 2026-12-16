@@ -1,7 +1,9 @@
 # On top of the trial's values (TRIAL_VALUES), for a trial whose agents
 # reach the model (TRIAL_AGENT_BASE and TRIAL_MODEL, scripts/trial.sh;
 # scripts/check-trial-agents.sh tries it). Everything runs on the cheapest
-# model, which is what an installation lets trials use unless it says more.
+# model, which is what an installation lets trials use unless it says more;
+# the check puts in its place the first model of its harness the
+# installation's meter for trials allows (scripts/trial.sh allowance).
 agents:
   # Held to one command (ADR 0061), with a routine of the image's own, and
   # started by a rule when a page changes (ADR 0063).

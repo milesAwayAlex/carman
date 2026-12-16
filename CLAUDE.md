@@ -369,7 +369,7 @@ Built so far:
   the end of every Job in the namespace, whoever started it. Every Job it
   makes, as every template's, is kept no longer than
   `agent.keepFinishedSeconds` after it ends (a watch's an hour at most):
-  a finished pod keeps its image on the node (ADR 0157,
+  a finished pod keeps its image on the node (ADR 0158,
   proposed). Its dump is in the nightly backup. `scripts/deploy.sh CONTEXT dispatch
   status|log|submit|dump|restore`.
 - Schedules, notices and usage (ADR 0043): the dispatcher starts
@@ -651,7 +651,11 @@ Built so far:
   give it a script) or, with `TRIAL_MODEL`, chained to the installation's meter for
   trials; with `TRIAL_FORWARD` as well, the stand-in answers the sessions
   and sends on only requests shaped as the harness's local auto-mode
-  classifier's, the meter for trials their bound (ADR 0117). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
+  classifier's, the meter for trials their bound (ADR 0117), on the
+  model the trial names it (`CLAUDE_CODE_AUTO_MODE_MODEL`). A check that
+  calls the model there names none of its own: `scripts/trial.sh CONTEXT
+  allowance [claude|codex]` says which the installation lets trials use,
+  the first of a provider its cheapest (ADR 0157). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
   standing read from headers, a limit at the proxy and a credential's
   reload there. `scripts/check-stand-in.sh CONTEXT` sets the stand-in's
   answers beside the API's, a real harness asking both, and fails where

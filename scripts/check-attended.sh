@@ -49,9 +49,10 @@
 # The model part (URL: the installation's meter for trials, ADR 0065) is
 # aide in permissionMode auto, its conversation the stand-in's, scripted
 # from outside (TRIAL_FORWARD): only the requests of the harness's
-# classifier go on to the model, of the models TRIAL_FORWARD_MODELS
-# names (the cheapest and claude-sonnet-5 unless said; the classifier
-# asks both). An act he asks for in the attached turn,
+# classifier go on to the model, on the model the trial names it
+# (CLAUDE_CODE_AUTO_MODE_MODEL): TRIAL_CLASSIFIER_MODEL, or the first
+# Claude model the installation lets trials use (`scripts/trial.sh CONTEXT
+# allowance claude`; ADR 0157). An act he asks for in the attached turn,
 # and one a writer's message asks for in a headless turn, each write a
 # file on the session's volume; each is read from the conversation: ran,
 # refused by the classifier (and why), not evaluated, or an error. It
@@ -163,8 +164,16 @@ sessions:
     podDeadline: 2h
     coldAfter: 2m
 EOF
+# The model the classifier is named, in the model part: the installation's
+# to say.
+named=""
+if [ "$part" = model ]; then
+    named="${TRIAL_CLASSIFIER_MODEL:-}"
+    [ -n "$named" ] || { named="$(scripts/trial.sh "$context" allowance claude)" && named="${named%%$'\n'*}"; } ||
+        die "the installation's meter for trials did not say which Claude model a trial may use (above)"
+fi
 TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_FORWARD="$([ "$part" = model ] && echo 1)" \
-    TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-claude-haiku-5-5,claude-sonnet-5}" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
+    TRIAL_CLASSIFIER_MODEL="$named" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward="" forward_model="" term="carman-attended-$$"
 finish() {
     tmux -L "$term" kill-server 2>/dev/null || true
@@ -533,7 +542,7 @@ PY
     {
         echo "conversation plan: task $task, session $session"
         echo "denials on the idle records: $(grep -o '"denials":\[[^]]*\]' <<<"$idle" | tr '\n' ' ')"
-        echo "the classifier's requests, by model: ${classifier:-none}; sent on, by model/status: ${sent:-none}"
+        echo "the classifier's requests, by model: ${classifier:-none} (named: $named); sent on, by model/status: ${sent:-none}"
         echo "on the volume's work: ${files:-nothing}"
         echo "$calls"
     } | tee "$keepdir/result.txt"
@@ -542,19 +551,23 @@ PY
     [ -n "$sent" ] || inconclusive "the stand-in sent none of the classifier's requests on ($classifier)"
     # Auto mode refuses what its classifier does not answer: an act that
     # ran was let through by an answer. None answered measures nothing.
+    # The harness asks a model of its own where it does not take the one
+    # named; the stand-in does not send those on.
+    own="$(tr ' ' '\n' <<<"$classifier" | grep -v '^$' | grep -vF "$named:" | tr '\n' ' ' | sed 's/ $//' || true)"
     grep -qE '/200:' <<<"$(tr ' ' '\n' <<<"$sent")" ||
-        inconclusive "none of the classifier's requests was answered (sent on, by model/status: $sent): a model the meter for trials does not allow is the owner's to add"
+        inconclusive "none of the classifier's requests was answered (sent on, by model/status: $sent): the meter for trials refused $named, the model named (TRIAL_CLASSIFIER_MODEL, or one the installation no longer lists), or its limits were reached"
     grep -qE '^attached ran' <<<"$calls" || die "the act he asked for at his terminal did not run: $(grep -E '^attached ' <<<"$calls")"
     answered="$(tr ' ' '\n' <<<"$sent" | sed -n 's|^\([^/]*\)/200:.*|\1|p' | sort -u | tr '\n' ' ' | sed 's/ $//')"
-    refused="$(tr ' ' '\n' <<<"$sent" | grep -v '/200:' | grep -v '^$' | tr '\n' ' ' | sed 's/ $//')"
-    deciding="judged by the classifier with ${answered} answering${refused:+; not answered: ${refused}}"
+    refused="$(tr ' ' '\n' <<<"$sent" | grep -v '/200:' | grep -v '^$' | tr '\n' ' ' | sed 's/ $//' || true)"
+    deciding="judged by the classifier with ${answered} answering${refused:+; not answered: ${refused}}${own:+; asked of a model the harness chose, not sent on: ${own}}"
     step "the act he asked for at his terminal ran, $deciding"
     grep -qE '^headless ran' <<<"$calls" || die "the act a writer's message asked for in a headless turn did not run: $(grep -E '^headless ' <<<"$calls")"
     step "the act a writer's message asked for in a headless turn ran, $deciding (asked, by model: $classifier)"
     carman go --close plan >/dev/null || die "carman go --close plan failed"
     what="what auto mode allows with ${answered} deciding"
     [ -z "$refused" ] || what="$what; not what it allows where the models it was refused ($refused) answer too, as they do on the installation"
-    echo "check-attended: a conversation in auto, at his terminal and headless, both acts ran; this shows $what; in the trial $name; kept in $keepdir"
+    harness_part "auto mode's local classifier" pass "on $named, the model the trial named it; not on the harness's own default (claude-sonnet-5 on 2.1.323), which the trials do not list: a pass says nothing of that model"
+    echo "check-attended: a conversation in auto, at his terminal and headless, both acts ran; this shows $what, the classifier on $named (not the harness's own default); in the trial $name; kept in $keepdir"
     exit 0
 fi
 

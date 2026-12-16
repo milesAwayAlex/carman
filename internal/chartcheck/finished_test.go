@@ -29,7 +29,7 @@ var finishedEverything = []string{"--set", "backup.enabled=true", "--set", "back
 // to it. As shipped, with a value smaller than every template's own, and
 // with one of a million seconds or more, which a template would print as
 // 1.2096e+06 unless it says it as a whole number (ADR
-// 0157).
+// 0158).
 func TestR6_EveryJobIsKeptNoLongerThanTheInstallationKeepsFinishedRuns(t *testing.T) {
 	for _, keep := range []int{0, 43200, 600, 1209600} {
 		args := append([]string{}, finishedEverything...)

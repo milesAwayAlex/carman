@@ -66,7 +66,7 @@ import (
 // cuts it comes after.
 //
 //	dispatcher stand-in                     the service
-//	dispatcher stand-in compare --api URL --stand-in URL [--harness claude|codex]
+//	dispatcher stand-in compare --api URL --stand-in URL --model M [--harness claude|codex]
 //	                                        the stand-in's shapes beside the API's (standin_compare.go)
 //	dispatcher stand-in try --harness codex --stand-in URL
 //	                                        a real harness completes a scripted turn against it (standin_try.go)
@@ -83,7 +83,8 @@ import (
 // with STAND_IN_FORWARD=URL, sends on to URL a request shaped as the
 // classifier's: that system prompt, no tools, a model named in
 // STAND_IN_FORWARD_MODELS (a list, by commas) and max_tokens of at most
-// 8192 (its two stages ask 64 and 8192). Any other is answered here. What
+// 16384 (its two stages ask 64 and 8192 of Sonnet 5, 64 and 10240 of
+// claude-haiku-5-5, on 2.1.323). Any other is answered here. What
 // it sends on is passed back without the account's standing (the
 // anthropic-ratelimit- headers). The bound on what is sent is the
 // address's: the installation's meter for trials.
@@ -141,8 +142,10 @@ type standIn struct {
 	// the status they were answered with.
 	classifier map[string]int
 	forwarded  map[string]int
-	forward    string
-	models     []string // a model of the classifier's, to send on
+	// keptWhy says, by model, why a classifier's request was not sent on.
+	keptWhy map[string]int
+	forward string
+	models  []string // a model of the classifier's, to send on
 	// when-lines given by POST /stand-in/script.
 	given []standInWhen
 	// What the second API was asked (responses, websocket_refused, models,
@@ -157,10 +160,12 @@ type standIn struct {
 
 // standInClassifier is what the system prompt of the auto-mode
 // classifier's requests says (harness 2.1.332), and standInClassifierMax
-// the most tokens its requests ask for.
+// the most tokens its requests ask for: what a classifier's stage asks,
+// with room for a model whose stage asks more (Haiku's second asks 10240,
+// above Sonnet 5's 8192: 2026-12-16).
 const (
 	standInClassifier    = "security monitor for autonomous AI coding agents"
-	standInClassifierMax = 8192
+	standInClassifierMax = 16384
 )
 
 // standAccount is one account's standing, where there are several.
@@ -221,7 +226,7 @@ func standInFromEnv() *standIn {
 
 func newStandIn(tokenFile string) *standIn {
 	return &standIn{tokenFile: tokenFile, now: time.Now, status: "allowed", byModel: map[string]int{}, tokens: map[string]map[string]int{},
-		classifier: map[string]int{}, forwarded: map[string]int{},
+		classifier: map[string]int{}, forwarded: map[string]int{}, keptWhy: map[string]int{},
 		windows: map[string]standWindow{"5h": {Utilization: 0.1, ResetIn: 3 * 3600}, "7d": {Utilization: 0.2, ResetIn: 4 * 86400}}}
 }
 
@@ -356,7 +361,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"requests": s.requests, "by_model": s.byModel, "tokens": s.tokens, "refused_for_the_credential": s.denied, "last_user_agent": s.lastUA, "by_account": s.byAccount, "by_account_and_model": s.byAccountModel, "readings_refused": s.bare, "cut": s.cuts,
 			"by_class": s.byClass, "compactions": s.compactions, "main_hour": s.mainHour,
-			"classifier": s.classifier, "forwarded": s.forwarded, "by_api": s.byAPI, "last_session": s.lastSession, "input_tokens_by_session": s.bySession, "skills": s.skills})
+			"classifier": s.classifier, "forwarded": s.forwarded, "kept_why": s.keptWhy, "by_api": s.byAPI, "last_session": s.lastSession, "input_tokens_by_session": s.bySession, "skills": s.skills})
 		return
 	case r.URL.Path == "/stand-in/script" && r.Method == http.MethodPost:
 		var lines []struct {
@@ -459,6 +464,17 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			(len(req.Tools) == 0 || string(req.Tools) == "null" || string(req.Tools) == "[]")
 		if s.forward != "" && !shaped {
 			s.forwarded[req.Model+" kept"]++
+			why := []string{}
+			if !slices.Contains(s.models, req.Model) {
+				why = append(why, "a model not named")
+			}
+			if req.MaxTokens <= 0 || req.MaxTokens > standInClassifierMax {
+				why = append(why, fmt.Sprintf("max_tokens %d", req.MaxTokens))
+			}
+			if !(len(req.Tools) == 0 || string(req.Tools) == "null" || string(req.Tools) == "[]") {
+				why = append(why, "tools")
+			}
+			s.keptWhy[req.Model+": "+strings.Join(why, ", ")]++
 		}
 		s.mu.Unlock()
 		if shaped {

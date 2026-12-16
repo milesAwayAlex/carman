@@ -1518,7 +1518,9 @@ egress:
       # sandbox that names a trial, held to these limits and models (a
       # Codex model must be listed for a turn to pass).
       # The models a trial may ask for: the usage reading's own, the
-      # cheapest, unless others are listed.
+      # cheapest, unless others are listed. List each provider's cheapest
+      # first: a check takes the first of its harness's provider
+      # (scripts/trial.sh allowance; ADR 0157).
       models: []
       # How many requests to the model all trials together may make in 24
       # hours; the meter counts, and forgets when it restarts. A routine's

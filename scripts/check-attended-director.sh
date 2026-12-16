@@ -147,7 +147,16 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 work=".local/trial/$name/director"
 rm -rf "$work" && mkdir -p "$work"
 lbl="trial=$name"
+# The model part's conversation is on the first Claude model the
+# installation lets trials use, its cheapest (scripts/trial.sh allowance;
+# ADR 0157), or TRIAL_CLAUDE_MODEL; the stand-in, which
+# answers the rest, takes any name.
 model=claude-haiku-5-5
+if [ "$part" = model ]; then
+    model="${TRIAL_CLAUDE_MODEL:-}"
+    [ -n "$model" ] || { model="$(scripts/trial.sh "$context" allowance claude)" && model="${model%%$'\n'*}"; } ||
+        die "the installation's meter for trials did not say which Claude model a trial may use (above)"
+fi
 
 # The director in auto for the model part (as the installation has it);
 # on the stand-in in bypass, as its script runs what auto would send to a
@@ -208,7 +217,10 @@ sessions:
   maxRunning: 4
   attended: {grace: 20s, maxRunning: 2}
 EOF
-TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
+# On the model, the harness's local classifier, should it fall back to
+# it, is named the same model (ADR 0157).
+TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_CLASSIFIER_MODEL="$([ "$part" = model ] && echo "$model")" \
+    TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward="" term="director-$name" durl=""
 keepdir=".local/trial-keep/$name-director-$(date -u +%Y%m%d-%H%M%S)"
 mkdir -p "$keepdir"

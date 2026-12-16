@@ -218,7 +218,7 @@ spec:
             - name: DISPATCHER_MAX_RUNNING
               value: {{ .Values.dispatcher.maxRunning | quote }}
             # Every Job it makes is kept no longer than the installation's
-            # finished runs (ADR 0157).
+            # finished runs (ADR 0158).
             - name: DISPATCHER_KEEP_FINISHED
               value: {{ int64 .Values.agent.keepFinishedSeconds | quote }}
             # Places kept for scheduled work, of so high a priority (ADR 0059).

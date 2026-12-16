@@ -91,12 +91,18 @@ skills:
     for: [desk]
 YAML
 else
-cat > "$values" <<'YAML'
+# The first Claude model the installation lets trials use, its cheapest
+# (scripts/trial.sh allowance; ADR 0157), or
+# TRIAL_CLAUDE_MODEL.
+model="${TRIAL_CLAUDE_MODEL:-}"
+[ -n "$model" ] || { model="$(scripts/trial.sh "$context" allowance claude)" && model="${model%%$'\n'*}"; } ||
+    die "the installation's meter for trials did not say which Claude model a trial may use (above)"
+cat > "$values" <<YAML
 backup: {enabled: false}
 agents:
   - name: desk
     interactive: true
-    model: claude-haiku-5-5
+    model: $model
     storage: 1Gi
     resources:
       requests: {cpu: 100m, memory: 256Mi}
@@ -104,11 +110,11 @@ agents:
   - name: worker
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: [$model]
     deadlineSeconds: 300
   - name: held
     takesMessages: true
-    models: [claude-haiku-5-5]
+    models: [$model]
     deadlineSeconds: 300
 skills:
   desk-words:
@@ -250,7 +256,7 @@ stand-in: when \"SKILL-ASKED-AGAIN\" use Bash {\"command\": \"$cmd\"}"
     exit 0
 fi
 in_pod 'mkdir -p "$HOME/.claude/skills/mine" && echo "the user'"'"'s" > "$HOME/.claude/skills/mine/SKILL.md"'
-in_pod 'agent-open --model claude-haiku-5-5 words "$HOME/work"' >/dev/null
+in_pod "agent-open --model $model words \"\$HOME/work\"" >/dev/null
 for _ in $(seq 30); do in_pod 'test -L "$HOME/.claude/skills/trial-words" && test -L "$HOME/.claude/skills/desk-words"' 2>/dev/null && break; sleep 2; done
 in_pod 'test -f "$HOME/.claude/skills/trial-words/second.md" && test -f "$HOME/.claude/skills/desk-words/SKILL.md"' ||
     die "the session's home does not have the skills linked: $(in_pod 'ls -la "$HOME/.claude/skills"' 2>&1)"
@@ -303,7 +309,7 @@ said="$(publish)"
 has "$said" "agents have the skill trial-words (changed)"
 has "$said" "agents no longer have the skill desk-words: the definition has none"
 for _ in $(seq 60); do in_pod 'grep -q PALIMPSEST /etc/agent/skills/all/trial-words__SKILL.md && ! test -e /etc/agent/skills/own/desk-words__SKILL.md' 2>/dev/null && break; sleep 3; done
-in_pod 'agent-open --model claude-haiku-5-5 after "$HOME/work"' >/dev/null
+in_pod "agent-open --model $model after \"\$HOME/work\"" >/dev/null
 for _ in $(seq 30); do in_pod 'grep -q PALIMPSEST "$HOME/.claude/skills/trial-words/SKILL.md" && ! test -e "$HOME/.claude/skills/desk-words" && ! test -L "$HOME/.claude/skills/desk-words"' 2>/dev/null && break; sleep 2; done
 in_pod 'grep -q PALIMPSEST "$HOME/.claude/skills/trial-words/SKILL.md" && ! test -L "$HOME/.claude/skills/desk-words" && test -f "$HOME/.claude/skills/mine/SKILL.md"' ||
     die "a session opened after the change does not have it, or the dropped skill is still in the home: $(in_pod 'ls -la "$HOME/.claude/skills"; cat "$HOME/.claude/skills/trial-words/SKILL.md"' 2>&1)"

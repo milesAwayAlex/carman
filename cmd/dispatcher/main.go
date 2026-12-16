@@ -878,7 +878,7 @@ func serve(ctx context.Context) error {
 		}
 	}
 	// How long the cluster keeps a finished Job the dispatcher makes, at
-	// most (agent.keepFinishedSeconds; ADR 0157).
+	// most (agent.keepFinishedSeconds; ADR 0158).
 	var keepFinished int64
 	if v := os.Getenv("DISPATCHER_KEEP_FINISHED"); v != "" {
 		if keepFinished, err = strconv.ParseInt(v, 10, 64); err != nil || keepFinished < 0 {

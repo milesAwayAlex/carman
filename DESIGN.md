@@ -534,7 +534,17 @@ the API's), or on to the installation's meter for trials
 check gives it outside their conversations, and sends on only requests
 shaped as the harness's local auto-mode classifier's (its system prompt,
 no tools, its models, its max_tokens at most), the caller there being the
-stand-in and the meter for trials their bound (ADR 0117).
+stand-in and the meter for trials their bound (ADR 0117). The classifier's
+model is the trial's to name, not the harness's (`CLAUDE_CODE_AUTO_MODE_MODEL`
+to every agent).
+
+A check that calls the model through the meter for trials names no model
+of its own (ADR 0157): `scripts/trial.sh CONTEXT
+allowance [claude|codex]` asks that meter, from a pod of the trial's,
+for a model no installation lists, and its refusal, made before anything
+is counted, names the models trials may use in the installation's order;
+the check takes the first of its harness's provider as the cheapest, and
+the classifier the first Claude one.
 
 The stand-in speaks the second harness's API too (ADR 0148, slice A4):
 the plan's backend that Codex asks, at its own paths
@@ -2976,7 +2986,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   renders says it (a watch's an hour at most), and the dispatcher gives
   it to a Job it makes, a session's and a volume job too, whose template
   says none or more. It deletes no finished pod itself (ADR
-  0157).
+  0158).
 - Agents leave the cluster only through the egress proxy, which holds every
   credential and puts it on the request for its own host (ADR 0031, 0035),
   calling that host with the post-quantum key exchange offered first and

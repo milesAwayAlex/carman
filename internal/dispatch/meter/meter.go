@@ -1067,6 +1067,8 @@ func (l *TrialLimits) Admit(who message.Caller, model string, metered bool) erro
 		allowed = allowed || model == m || strings.HasPrefix(model, m+"-") || strings.HasPrefix(model, m+"[")
 	}
 	if !allowed {
+		// Before anything is counted, and in this form: scripts/trial.sh
+		// allowance reads which models a check may ask from it.
 		return fmt.Errorf("a trial may use %s, not %s; the installation lists the models trials may use (egress.model.trials.models)", orNone(strings.Join(l.Models, ", ")), model)
 	}
 	now, per := time.Now(), l.Per

@@ -177,3 +177,22 @@ func TestR10TrialsCapOutlivesRestart(t *testing.T) {
 		t.Error("a cap of none passed a request")
 	}
 }
+
+// TestR10TrialsRefusalNamesTheModelsAllowed: a model trials may not use is
+// refused before anything is counted, naming every model the installation
+// lists, in its order: scripts/trial.sh allowance reads that sentence to
+// learn which models a check may ask (ADR 0157), so its
+// form is held here.
+func TestR10TrialsRefusalNamesTheModelsAllowed(t *testing.T) {
+	trial := message.Caller{Agent: "trial/t1/allowance"}
+	l := &TrialLimits{Models: []string{"claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-luna"}, Requests: 1}
+	err := l.Admit(trial, "no-model-of-any-installation", true)
+	if err == nil || !strings.Contains(err.Error(), "a trial may use claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna, not no-model-of-any-installation;") {
+		t.Fatalf("the refusal of a model no installation lists: %v", err)
+	}
+	// Nothing was counted: the one request of the day is still there.
+	must(t, l.Admit(trial, "claude-haiku-5-5", true))
+	if err := (&TrialLimits{}).Admit(trial, "no-model-of-any-installation", true); err == nil || !strings.Contains(err.Error(), "a trial may use no model, not no-model-of-any-installation;") {
+		t.Errorf("the refusal where no model is listed: %v", err)
+	}
+}
