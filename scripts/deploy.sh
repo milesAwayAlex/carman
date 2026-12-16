@@ -105,6 +105,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "deploy: $*" >&2; exit 1; }
 . scripts/egress-certs.sh
+. scripts/deploy-steps.sh
+trap deploy_steps_report EXIT
 
 # Local, git-ignored settings, such as where build files go on this machine.
 if [ -f .local/bench.env ]; then
@@ -177,7 +179,25 @@ build_root="${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/build"
 # images exist only in the runtime they were built into.
 registry="${CARMAN_REGISTRY:+${CARMAN_REGISTRY%/}/}"
 publish() {
-    [ -z "$registry" ] || docker push -q "$1" >/dev/null 2>&1 || die "could not push $1 to the registry"
+    [ -z "$registry" ] || run_step push docker push -q "$1" >/dev/null
+}
+# CARMAN_REGISTRY_AUTH is the installation's own command that signs this
+# machine in to the registry (for one that needs a token: the cloud's login
+# command, say). It is tried CARMAN_REGISTRY_AUTH_TRIES times (3), CARMAN_REGISTRY_AUTH_WAIT
+# seconds apart (10): a passing outage of the network ends in that time.
+registry_auth() {
+    [ -n "$registry" ] && [ -n "${CARMAN_REGISTRY_AUTH:-}" ] || return 0
+    local tries="${CARMAN_REGISTRY_AUTH_TRIES:-3}" wait="${CARMAN_REGISTRY_AUTH_WAIT:-10}" n=1 rc=0
+    while :; do
+        rc=0
+        try_step "registry auth" bash -c "$CARMAN_REGISTRY_AUTH" >/dev/null || rc=$?
+        [ "$rc" != 0 ] || return 0
+        [ "$n" -lt "$tries" ] || { echo "deploy: step registry auth gave up after $n tries" >&2; exit "$rc"; }
+        echo "deploy: step registry auth: try $n of $tries failed; again in ${wait}s" >&2
+        deploy_step_reported=""
+        sleep "$wait"
+        n=$((n + 1))
+    done
 }
 # Builds the binary into the directory given, named for the architecture
 # the cluster's runtime builds for, which is how the Dockerfiles take it.
@@ -189,7 +209,7 @@ linux_cmem() {
     rm -f "$1"/cmem-*
     # The same source gives the same file, and so the same image: without
     # this the commit is written into it, and every commit restarts the pods.
-    CGO_ENABLED=0 GOOS=linux GOARCH="$arch" "${build[@]}" -buildvcs=false -trimpath -o "$1/cmem-$arch" ./cmd/cmem
+    CGO_ENABLED=0 GOOS=linux GOARCH="$arch" "${build[@]}" -buildvcs=false -trimpath -o "$1/cmem-$arch" ./cmd/cmem || return
     # The agent image carries the dispatcher's client as well.
     [ "${2:-}" != with-dispatcher ] ||
         CGO_ENABLED=0 GOOS=linux GOARCH="$arch" "${build[@]}" -buildvcs=false -trimpath -o "$1/dispatcher-$arch" ./cmd/dispatcher
@@ -204,11 +224,10 @@ build_dispatcher() {
     arch="$(docker info --format '{{.Architecture}}')"
     case "$arch" in aarch64 | arm64) arch=arm64 ;; x86_64 | amd64) arch=amd64 ;; *) die "unknown architecture $arch" ;; esac
     command -v go >/dev/null || build=(nix develop -c go build)
-    CGO_ENABLED=0 GOOS=linux GOARCH="$arch" "${build[@]}" -buildvcs=false -trimpath -o "$root/dispatcher-$arch" ./cmd/dispatcher
+    run_step "image build" env CGO_ENABLED=0 GOOS=linux GOARCH="$arch" "${build[@]}" -buildvcs=false -trimpath -o "$root/dispatcher-$arch" ./cmd/dispatcher
     cp deploy/dispatcher/Dockerfile "$root/"
     DISPATCHER_IMAGE="${registry}carman-dispatcher:$(cat "$root/dispatcher-$arch" "$root/Dockerfile" | shasum -a 256 | cut -c1-12)"
-    docker image inspect "$DISPATCHER_IMAGE" >/dev/null 2>&1 || docker build -q --label built-by=deploy -t "$DISPATCHER_IMAGE" "$root" >/dev/null ||
-        die "the dispatcher's image did not build"
+    docker image inspect "$DISPATCHER_IMAGE" >/dev/null 2>&1 || run_step "image build" docker build -q --label built-by=deploy -t "$DISPATCHER_IMAGE" "$root" >/dev/null
     publish "$DISPATCHER_IMAGE"
     echo "built $DISPATCHER_IMAGE" >&2
 }
@@ -738,7 +757,7 @@ build_agent() {
     [ -z "${CARMAN_AGENT_IMAGE:-}" ] || return 0
     local root="$build_root/agent"
     rm -rf "$root" && mkdir -p "$root"
-    linux_cmem "$root" with-dispatcher
+    run_step "image build" linux_cmem "$root" with-dispatcher
     cp deploy/agent/Dockerfile deploy/agent/run-routine deploy/agent/usage-reading deploy/agent/backup-state deploy/agent/session-tier deploy/agent/warm-harness deploy/agent/agent-env deploy/agent/agent-tool deploy/agent/build-slot deploy/agent/notify-owner deploy/agent/agent-session deploy/agent/agent-attach deploy/agent/agent-resume deploy/agent/agent-open deploy/agent/agent-definition deploy/agent/agent-view deploy/agent/agent-wake deploy/agent/agent-share deploy/agent/child-harness deploy/agent/oauth-credential deploy/agent/attention.md deploy/agent/renew-credential deploy/agent/settings.json deploy/agent/codex-credential deploy/agent/codex-fetch deploy/agent/codex-check deploy/agent/codex-release deploy/agent/codex-placeholder.json deploy/agent/codex-managed-config.toml deploy/agent/codex-hooks.json deploy/agent/codex-requirements.toml "$root/"
     cp -R routines "$root/routines"
     # A new tag whenever anything in it changes.
@@ -754,10 +773,12 @@ build_agent() {
         echo "the base image $CARMAN_AGENT_BASE is gone; making it again" >&2
         $CARMAN_AGENT_BASE_BUILD >/dev/null || die "$CARMAN_AGENT_BASE_BUILD did not make the base image"
     fi
-    docker image inspect "$CARMAN_AGENT_IMAGE" >/dev/null 2>&1 || docker build -q --label built-by=deploy "${base[@]}" -t "$CARMAN_AGENT_IMAGE" "$root" >/dev/null || {
+    # (A build's output is not kept by -q: a failure runs it again to show it.)
+    docker image inspect "$CARMAN_AGENT_IMAGE" >/dev/null 2>&1 || try_step "image build" docker build -q --label built-by=deploy "${base[@]}" -t "$CARMAN_AGENT_IMAGE" "$root" >/dev/null || {
+        rc=$?
         echo "deploy: the agent image did not build; the build again, with its output:" >&2
         docker build --label built-by=deploy "${base[@]}" -t "$CARMAN_AGENT_IMAGE" "$root" >&2 || true
-        exit 1
+        exit "$rc"
     }
     publish "$CARMAN_AGENT_IMAGE"
     echo "built $CARMAN_AGENT_IMAGE" >&2
@@ -1062,15 +1083,16 @@ deploy)
     [ -z "$pre" ] || die "the chart is applied with its own names; a trial with a prefix applies it with scripts/trial.sh"
     # Before anything is built or changed: every routine the values name is there to be had.
     check_definition_files
+    registry_auth
     if [ -z "${CARMAN_IMAGE:-}" ]; then
         root="$build_root/service"
         mkdir -p "$root"
         rm -f "$root/cmem"
-        linux_cmem "$root"
+        run_step "image build" linux_cmem "$root"
         cp deploy/Dockerfile "$root/Dockerfile"
         # A new tag whenever the binary changes, so the cluster rolls it out.
         CARMAN_IMAGE="${registry}carman-cmem:$(cat "$root"/cmem-* "$root/Dockerfile" | shasum -a 256 | cut -c1-12)"
-        docker build -q --label built-by=deploy -t "$CARMAN_IMAGE" "$root" >/dev/null
+        run_step "image build" docker build -q --label built-by=deploy -t "$CARMAN_IMAGE" "$root" >/dev/null
         publish "$CARMAN_IMAGE"
         echo "built $CARMAN_IMAGE"
     fi
@@ -1096,6 +1118,7 @@ EOF
     esac
     # What the egress proxy is to hold a credential for, from the values.
     # Images with a registry: a warm image (agent.warm) refuses one without.
+    step render
     egress="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" --set memory.image=registry.invalid/m:0 --set agent.image=registry.invalid/a:0 --set dispatcher.image=registry.invalid/d:0 --show-only templates/egress.yaml)" ||
         die "the egress proxy's settings do not render; see above"
     egress_hosts="$(printf '%s\n' "$egress" | sed -n 's/^  hosts: "\(.*\)"$/\1/p')"
@@ -1141,10 +1164,10 @@ EOF
     else
         echo "deploy: the cluster does not serve MutatingAdmissionPolicy v1, so what agents make in the sandbox does not name its maker (agent.sandbox.makers)" >&2
     fi
-    rendered="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" \
+    rendered="$(try_step render helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" \
         --set "memory.image=$CARMAN_IMAGE" --set "agent.image=$CARMAN_AGENT_IMAGE" --set "dispatcher.image=$DISPATCHER_IMAGE" --set "egress.renewalImage=$renewal_image" --set "dreamer.suspend=${dreaming:-true}" \
         --set "dispatcher.notices.context=$context")" ||
-        die "the chart did not render"
+        { rc=$?; deploy_step_reported=1; exit "$rc"; }
     # With a warm image, agents' jobs start from a tag the warm job moves.
     # One made on the agent image this deploy replaces would start them with
     # that image's scripts: point the tag at the new image first, so the
@@ -1170,7 +1193,7 @@ EOF
         [ "$at_proxy" = "$(cat "$model_account_file")" ] ||
             echo "deploy: the proxy holds ${at_proxy:-a credential of no listed account}, and the installation's definition chooses $(cat "$model_account_file"); to put it there: scripts/deploy.sh $context model-account $(cat "$model_account_file")" >&2
     fi
-    printf '%s\n' "$rendered" | kubectl --context "$context" apply -f -   # every object names its namespace; one is not this one
+    printf '%s\n' "$rendered" | run_step apply kubectl --context "$context" apply -f -   # every object names its namespace; one is not this one
     # Applying does not remove what the values no longer ask for.
     [ -n "$warm_ref" ] || "${kube[@]}" delete cronjob/agent-warm networkpolicy/warm-job-reaches-the-registry serviceaccount/agent-warm --ignore-not-found >/dev/null
     # The meter's right to read pods, where the proxy no longer holds the
@@ -1178,12 +1201,12 @@ EOF
     # (grep reads to the end: one that stops early fails the pipe.)
     printf '%s\n' "$rendered" | grep '^  name: egress-meter$' >/dev/null ||
         "${kube[@]}" delete rolebinding/egress-meter role/egress-meter --ignore-not-found >/dev/null
-    "${kube[@]}" rollout status statefulset/${pre}cmem --timeout=120s
+    run_step "wait for rollout" "${kube[@]}" rollout status statefulset/${pre}cmem --timeout=120s
     if "${kube[@]}" get deployment ${pre}dispatcher >/dev/null 2>&1; then
-        ! "${kube[@]}" get statefulset ${pre}dispatcher-db >/dev/null 2>&1 || "${kube[@]}" rollout status statefulset/${pre}dispatcher-db --timeout=180s
+        ! "${kube[@]}" get statefulset ${pre}dispatcher-db >/dev/null 2>&1 || run_step "wait for rollout" "${kube[@]}" rollout status statefulset/${pre}dispatcher-db --timeout=180s
         # Its tokens are read when it starts.
         [ "${dispatcher_restart:-0}" = 0 ] || "${kube[@]}" rollout restart deployment/${pre}dispatcher >/dev/null
-        "${kube[@]}" rollout status deployment/${pre}dispatcher --timeout=180s
+        run_step "wait for rollout" "${kube[@]}" rollout status deployment/${pre}dispatcher --timeout=180s
     fi
     if "${kube[@]}" get deployment egress >/dev/null 2>&1; then
         "${kube[@]}" annotate deployment egress "renewal-source=$renewal_source" --overwrite >/dev/null
@@ -1194,8 +1217,9 @@ EOF
         if [ -n "$leaf" ] && [ "$("${kube[@]}" get deployment egress -o 'jsonpath={.spec.template.metadata.annotations.egress/leaf}')" != "$leaf" ]; then
             "${kube[@]}" patch deployment egress --type merge -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"egress/leaf\":\"$leaf\"}}}}}" >/dev/null
         fi
-        "${kube[@]}" rollout status deployment/egress --timeout=120s
+        run_step "wait for rollout" "${kube[@]}" rollout status deployment/egress --timeout=120s
     fi
+    step ""
     sleep 3 # a port forward to this machine, if there is one, takes a moment
     if answers; then
         echo "the service answers at $url"
@@ -1207,6 +1231,7 @@ EOF
     # back from a change that broke something is to deploy the one before
     # (deploy/RECOVERY.md). A commit is named only when nothing was changed
     # beside it; the installation's own definition has its commit too.
+    step record
     now="$(git rev-parse HEAD 2>/dev/null || echo unknown)$([ -z "$(git status --porcelain 2>/dev/null)" ] || echo " with changes not committed")"
     theirs=""
     [ ! -e "${CARMAN_INSTALLATION:-.local}/.git" ] || theirs="$(git -C "${CARMAN_INSTALLATION:-.local}" rev-parse HEAD 2>/dev/null)$([ -z "$(git -C "${CARMAN_INSTALLATION:-.local}" status --porcelain 2>/dev/null)" ] || echo " with changes not committed")"
@@ -1215,7 +1240,7 @@ EOF
     if [ "$was" != "$now" ] || [ "$was_theirs" != "$theirs" ]; then
         "${kube[@]}" create configmap deployed --from-literal="commit=$now" --from-literal="installation=$theirs" \
             --from-literal="at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --from-literal="previous=$was" --from-literal="previous-installation=$was_theirs" \
-            --dry-run=client -o json | "${kube[@]}" apply -f - >/dev/null || echo "deploy: what was deployed could not be recorded in the cluster" >&2
+            --dry-run=client -o json | "${kube[@]}" apply -f - >/dev/null || echo "deploy: step record: what was deployed could not be recorded in the cluster" >&2
         # And in the dispatcher's log (ADR 0058), with the subjects of the
         # commits since the one before: what reads the log for what should
         # be improved then knows what is merged and deployed, where a
@@ -1225,7 +1250,7 @@ EOF
             range="$now"
             ! git merge-base --is-ancestor "${was%% *}" "$now" 2>/dev/null || range="${was%% *}..$now"
             (git log --format='%h %s' --max-count=200 "$range" | dispatch_client deployed "$now" ${was:+--previous "${was%% *}"}) ||
-                echo "deploy: what was deployed could not be recorded in the dispatcher's log" >&2
+                echo "deploy: step record: what was deployed could not be recorded in the dispatcher's log" >&2
         fi
     fi
     # Every deploy that changes a binary makes a new image tag. Where images

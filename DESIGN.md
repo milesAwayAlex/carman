@@ -2927,6 +2927,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   `deploy/README.md`). Today that is the local cluster, where the laptop
   reaches it at `http://127.0.0.1:8377` and pods at
   `http://cmem.carman.svc:8377`.
+- A deploy that fails says which step it was, with the command's exit code
+  and a hint when it was the network; the registry sign-in alone is tried
+  again, a bounded few times (ADR new-deploy-step-errors, proposed).
 - On a shared, managed cluster (ADR 0033, built in the chart, not yet run
   there): published images, every pod under the restricted standard, the
   namespace closed to others, tokens made in the cluster, and workers

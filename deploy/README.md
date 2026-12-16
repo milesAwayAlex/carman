@@ -117,6 +117,14 @@ from the flake's `cmem-claude-code-settings` package given to `claude
   there. Without one the images exist only in the runtime they were built
   into, and a node that removes an image to make room cannot get it back
   for the next scheduled run.
+- **Signing in to that registry.** `CARMAN_REGISTRY_AUTH` is a command that
+  signs this machine in (for a registry that needs a token), run first and
+  tried again, `CARMAN_REGISTRY_AUTH_TRIES` times (3) and
+  `CARMAN_REGISTRY_AUTH_WAIT` seconds apart (10), so a passing network
+  outage does not fail a deploy. A failed deploy says which step it was
+  (registry auth, image build, push, render, apply, wait for rollout,
+  record), the command's exit code, and whether its output was a DNS or
+  connection error (ADR new-deploy-step-errors, proposed).
 - **Deploy to a cluster with a registry.** Set `CARMAN_IMAGE` and
   `CARMAN_AGENT_IMAGE` to pushed images, and add a values file that says how
   the service is reached. See "A shared, managed cluster" below.
