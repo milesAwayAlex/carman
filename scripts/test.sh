@@ -3074,20 +3074,11 @@ stand-in: tell results' >"$tools/events.jsonl" 2>"$tools/stderr.txt" </dev/null)
 print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/requests.jsonl"
         echo "the pinned Codex starts no session in this pod (root's requirements): its tools are held by their record, $record" >&2
     fi
-    # A pod whose entry is under a deny rule has root's requirements switch
-    # unified_exec off (decision 9, slice B5): the release offers no
-    # write_stdin there, and the record is held to it without that one.
-    needs="exec_command apply_patch write_stdin"
-    if [ -n "$asked" ] && grep -qsE '^[[:space:]]*unified_exec[[:space:]]*=[[:space:]]*false' /etc/codex/requirements.toml; then
-        recorded="$(tr ' ' '\n' <<<"$recorded" | grep -vx write_stdin | tr '\n' ' ' | sed 's/ $//')"
-        needs="exec_command apply_patch"
-        echo "this pod's requirements switch unified_exec off (a deny rule): the pinned Codex's write_stdin is held by its record, $record" >&2
-    fi
     offered="$("$child/dispatcher" harness codex-tools "$tools/requests.jsonl" 2>"$tools/unnamed")" ||
         { echo "the pinned Codex ($codex_pin) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/stderr.txt" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
     [ -z "$asked" ] || [ "$offered" = "$recorded" ] ||
         { echo "$record is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
-    for need in $needs; do
+    for need in exec_command apply_patch write_stdin; do
         grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
     done
     # And a tool it does not name is said: the table is what is held to.
