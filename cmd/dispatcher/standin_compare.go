@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"carman/internal/dispatch/meter"
 )
 
 // dispatcher stand-in compare --api URL --stand-in URL --model M [--harness claude|codex]
@@ -122,7 +124,12 @@ func streamed(resp *http.Response, raw []byte) bool {
 
 func shapeOf(resp *http.Response, raw []byte) shape {
 	s := shape{status: resp.StatusCode, fields: map[string][]string{}}
-	for name := range resp.Header {
+	// The API's answers come through the meter, which takes the plan's
+	// kind, credits and offers off; the stand-in stands behind a meter in a
+	// trial and says them, so they are not compared.
+	h := resp.Header.Clone()
+	meter.CodexStripHeaders(h)
+	for name := range h {
 		if n := strings.ToLower(name); strings.HasPrefix(n, "anthropic-ratelimit-unified-") || strings.HasPrefix(n, "x-codex-") {
 			s.headers = append(s.headers, n)
 		}

@@ -38,10 +38,9 @@ import (
 	"time"
 )
 
-// standInCodexPlan is the plan's kind the stand-in's bodies name where the
-// backend's do; made up. Its header (x-codex-plan-type) the stand-in does
-// not send: the meter takes it off every answer (ADR 0148, A5), so no pod
-// has it.
+// standInCodexPlan is the plan's kind the stand-in's answers name, as the
+// backend's do (x-codex-plan-type); made up. The meter in front of it takes
+// the header off (ADR 0148, A5), which check-trial-proxy.sh holds.
 const standInCodexPlan = "plus"
 
 // codexWindows are the windows of the first API's names as the backend
@@ -85,6 +84,7 @@ func (s *standIn) codexHeaders(h http.Header, account string) (refused bool, min
 			any, anyMin, anyAt = w.Utilization, cw.minutes, at
 		}
 	}
+	h.Set("x-codex-plan-type", standInCodexPlan)
 	switch {
 	case own >= 0:
 		return true, ownMin, ownAt
@@ -436,7 +436,10 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 	send := func(kind, data string) {
 		// Every event carries its place in the stream, after its type,
 		// but a text's delta, which the backend sends without it (as the
-		// comparison of check-stand-in.sh saw, 2026-12-16).
+		// comparison of check-stand-in.sh saw, 2026-12-16). The delta
+		// still takes a place: whether the backend's next number skips it
+		// is not known (the comparison reads names, not values), and Codex
+		// reads no number.
 		if kind != "response.output_text.delta" {
 			data = strings.Replace(data, `{"type":"`+kind+`",`, fmt.Sprintf(`{"type":%q,"sequence_number":%d,`, kind, seq), 1)
 		}
