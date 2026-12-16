@@ -318,7 +318,7 @@ func (s *Service) inMakers(ctx context.Context, c Caller, session, to string) (b
 
 // TakerOf is the session that takes what the dispatcher has to tell a
 // session about what it did (what it left in the sandbox, ADR
-// new-trial-orphans-to-maker): that session, or, where it is gone
+// 0154): that session, or, where it is gone
 // (closed, forgotten, a run that ended), the first session above its task
 // that is not, by ADR 0138's path; a session whose task finished is
 // resumed for a message as for any. self is the session as a maker

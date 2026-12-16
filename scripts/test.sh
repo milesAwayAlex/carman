@@ -223,7 +223,7 @@ for c in refusing:65 failing:1; do
         { echo "deploy/agent/notify-owner: the installation's command ${c%:*} gave exit $rc (want ${c#*:}), printed '$out', said '$(cat "$fake/err")'" >&2; rm -rf "$fake"; exit 1; }
 done
 # The dispatcher's notice task bounds the installation's command
-# (NOTIFY_OWNER_TIMEOUT, ADR new-lost-notice): one cut there before it said
+# (NOTIFY_OWNER_TIMEOUT, ADR 0152): one cut there before it said
 # a way is not sent, 75, which the dispatcher tries again; one cut after it
 # said it sent is sent, 0, and is not sent again. Both are recorded, with
 # that exit code.
@@ -1030,7 +1030,7 @@ if command -v helm >/dev/null; then
     # A renewal that fails is told through the dispatcher's log: the
     # renewal's container alone has the dispatcher's address and the pod's
     # token for its renewals (audience dispatcher-renewal, ADR
-    # new-renewal-identity), and not the agent role's shared token nor the
+    # 0153), and not the agent role's shared token nor the
     # meter's; the proxy's pod may reach the dispatcher; with no
     # dispatcher, neither (ADR 0148).
     pol="$(sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$cx")"
@@ -2024,7 +2024,7 @@ for f in scripts/check-*.sh scripts/bench-transfer.sh scripts/stream.sh scripts/
     [ "$got" = "$want" ] || ptfail "$s, asked first (PARITY_PROBE) as claude, codex and unsaid, ended $got; its row's kind, ${kind%% *}, wants $want"
 done
 [ ! -e "$pt/touched" ] || ptfail "a check asked first touched something: $(cat "$pt/touched")"
-# R10 (ADR new-renewal-identity): a check run by hand reaches nothing of the
+# R10 (ADR 0153): a check run by hand reaches nothing of the
 # installation it is run beside. Every check sources scripts/harness.sh
 # before anything else, which takes out of the environment what names the
 # installation (scripts/clean-env.sh) and puts the stand-in for
@@ -2267,7 +2267,7 @@ rm -rf "$cs"
 # against a stand-in for the sign-in service. R10: run as by hand in an
 # agent's pod (the installation's dispatcher and its shared token named,
 # its client on PATH), it tells that dispatcher nothing (ADR
-# new-renewal-identity: on 2026-12-15 its refusals reached the owner as
+# 0153: on 2026-12-15 its refusals reached the owner as
 # the real sign-in's).
 if command -v python3 >/dev/null; then
     inpod="$(mktemp -d)"

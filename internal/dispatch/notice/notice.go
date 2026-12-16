@@ -60,7 +60,7 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 // 0035) whose renewal failed, as the renewal says itself
 // (deploy/agent/codex-credential, by the proxy's pod's token for its
 // renewals; the dispatcher takes it from nobody else but the owner, ADR
-// new-renewal-identity): one for each kind of failure in a row of them, the refusal
+// 0153): one for each kind of failure in a row of them, the refusal
 // that ends the sign-in at once and the others once they have kept on.
 // The renewal counts and names them; the notice is its word.
 const TypeRenewalFailed = "renewal.failed"
@@ -148,7 +148,7 @@ type Given struct {
 	// Task is the notice task that sends it.
 	Task string `json:"task,omitempty"`
 	// Carries are the tasks of earlier notices that did not go out, which
-	// it names in a line of its own (ADR new-lost-notice).
+	// it names in a line of its own (ADR 0152).
 	Carries []string `json:"carries_unsent,omitempty"`
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.
@@ -178,7 +178,7 @@ type Given struct {
 	PodDeadline string `json:"pod_deadline,omitempty"`
 	// Rest, on one withheld, says why a rest or a line of an account was
 	// not told: an account still has room, or the owner was told that none
-	// has (ADR new-account-rest-notice).
+	// has (ADR 0150).
 	Rest string `json:"rest,omitempty"`
 	// CameBack, on one withheld, says why: the node's disk came back
 	// above a line that is not the last (or the hold ended) within
@@ -503,7 +503,7 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		return n.rest(ctx, r)
 	}
 	// A notice's own task's end: what did not go out is recorded and kept
-	// to be told, what went is forgotten (ADR new-lost-notice).
+	// to be told, what went is forgotten (ADR 0152).
 	if (r.Type == dispatch.TypeDone || r.Type == dispatch.TypeFailed) && n.isNotice(r.Subject) {
 		return n.noticeEnded(ctx, r)
 	}
@@ -710,7 +710,7 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		// A notice outlasts what fails it for a while: the egress proxy's
 		// restart (connection refused), the node's pressure, an outage of
 		// the cluster's DNS or of the messaging service (ADR
-		// new-lost-notice).
+		// 0152).
 		Retries: Retries, RetryAfter: RetryAfter, RetryDoubles: true,
 	}); err != nil {
 		return err
@@ -814,7 +814,7 @@ func (n *Notifier) damped(ctx context.Context, r dispatch.Record) (string, error
 // A notice's task is tried again Retries times when an attempt fails,
 // RetryAfter after the first and twice the wait before at each next: 2,
 // 4, 8, 16 and 32 minutes, about an hour in all with the attempts (ADR
-// new-lost-notice).
+// 0152).
 const (
 	Retries    = 5
 	RetryAfter = 2 * time.Minute
@@ -1477,7 +1477,7 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 		for _, e := range g.Entries {
 			if e.Maker != "" {
 				// Told first to the session that made it (ADR
-				// new-trial-orphans-to-maker), and still there.
+				// 0154), and still there.
 				asked++
 				if first.IsZero() || e.MakerAt.Before(first) {
 					first = e.MakerAt
@@ -1556,7 +1556,7 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 			ended := "which ended at"
 			if own.WorkloadGone {
 				// The workload its pod ran in went, or its owner ended,
-				// whichever came first (ADR new-trial-orphans-to-maker).
+				// whichever came first (ADR 0154).
 				ended = "gone or ended by"
 			}
 			w += fmt.Sprintf("left by %s, %s %s", line(own.Words(), 120), ended, at(own.Ended))

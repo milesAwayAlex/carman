@@ -9,7 +9,7 @@
 # newer than the one kept, and keeps the one it replaces aside; as shipped it
 # renews two days before the token runs out. Its part `refusal`: a refused
 # renewal is told to the owner once, with the time left and no secret, by
-# the token for the renewals alone (ADR new-renewal-identity).
+# the token for the renewals alone (ADR 0153).
 #
 # It reaches nothing of the installation it is run beside: harness.sh
 # clears the environment that names it (scripts/clean-env.sh), and the
@@ -200,7 +200,7 @@ run token >/dev/null
 # once it has kept on; repeated tries, a person's ask and a dispatcher that
 # did not take it the first time tell nothing twice.
 # Told with the token for the renewals, in the file DISPATCHER_TOKEN_FILE
-# names (the egress proxy's pod's, ADR new-renewal-identity).
+# names (the egress proxy's pod's, ADR 0153).
 printf 'renewal-token\n' > "$dir/renewal-token"
 told() { DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN_FILE="$dir/renewal-token" run "$@"; }
 emitted() { [ -e "$dir/emitted" ] && wc -l < "$dir/emitted" | tr -d ' ' || echo 0; }

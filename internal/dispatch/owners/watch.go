@@ -28,7 +28,7 @@ const (
 	// told first to that session, or past one that is gone to the first
 	// session above it that is not (ADR 0138's path), by a message
 	// from the dispatcher; recorded, not told to the owner, who is told of
-	// what is still there OwnerAfter later (ADR new-trial-orphans-to-maker).
+	// what is still there OwnerAfter later (ADR 0154).
 	TypeLeftover = "sandbox.leftover"
 
 	Source   = "sandbox"
@@ -148,7 +148,7 @@ type Watch struct {
 	// days when zero.
 	KeepPods time.Duration
 	// Makers, where set, is told first of what a session left over (ADR
-	// new-trial-orphans-to-maker); the owner is told of it only where no
+	// 0154); the owner is told of it only where no
 	// session can take it, or it is still there OwnerAfter later. Nil:
 	// the owner at once, as before.
 	Makers Makers
@@ -519,7 +519,7 @@ func sortedKeys(groups map[string]*Group) []string {
 
 // tellMakers tells each group of leftovers to the session that takes it:
 // the session that made it, or the first above it that can (ADR
-// new-trial-orphans-to-maker), each session one message for all the
+// 0154), each session one message for all the
 // groups it takes, at most one in OwnerAfter (what waits goes in the
 // next); records what was told in one event and marks it, before the
 // owner's notice. A group no session can take, or whose sessions cannot

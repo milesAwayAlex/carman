@@ -274,7 +274,7 @@ spec:
             # Where Codex's renewal tells of a renewal that failed
             # (renewal.failed, ADR 0148), which the dispatcher's notices
             # tell the owner: with this pod's token for its renewals (ADR
-            # new-renewal-identity), which the dispatcher takes from the
+            # 0153), which the dispatcher takes from the
             # meter's pod alone and as nothing but a renewal's word that it
             # failed. Not the agent role's shared token, which every agent's
             # pod has and which the dispatcher refuses renewal.failed from;
@@ -690,7 +690,7 @@ spec:
                   expirationSeconds: 3600
                   path: token
         {{- if $codexOn }}
-        # Another, for its renewals (ADR new-renewal-identity): the
+        # Another, for its renewals (ADR 0153): the
         # dispatcher knows it as the renewal beside the proxy, which may
         # only say that a renewal failed.
         - name: renewal-identity

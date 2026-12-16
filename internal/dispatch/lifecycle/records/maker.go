@@ -139,7 +139,7 @@ func before(t Task) []string {
 }
 
 // Self is a session as a maker of what it did itself (what it left in
-// the sandbox, ADR new-trial-orphans-to-maker), described as Makers
+// the sandbox, ADR 0154), described as Makers
 // describes those above it: its agent and name, known to the lifecycle,
 // and gone where its conversation is forgotten. A session the lifecycle
 // has no record of is bare, for messaging to say.

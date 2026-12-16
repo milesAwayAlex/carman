@@ -145,7 +145,7 @@ func TestR10_AWaitOutlivesARestartAndAPartialReading(t *testing.T) {
 	}
 }
 
-// TestR10_TheHoldIsToldAfterAnHourToo (ADR new-disk-line-after-hour): a
+// TestR10_TheHoldIsToldAfterAnHourToo (ADR 0151): a
 // hold that begins with no crossing told acts at once, and is told with
 // the crossing told after the hour, or on its own once it has held that
 // long; one that ends sooner is recorded withheld; one whose disk falls

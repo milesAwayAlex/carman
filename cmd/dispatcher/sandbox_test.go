@@ -81,7 +81,7 @@ func TestR10_TheSandboxWatchIsToldTheOwnersCredentials(t *testing.T) {
 }
 
 // TestR10_TheSandboxWatchIsToldWhenTheOwnerHearsOfALeftover (ADR
-// new-trial-orphans-to-maker): DISPATCHER_SANDBOX_OWNER_AFTER is how long
+// 0154): DISPATCHER_SANDBOX_OWNER_AFTER is how long
 // after a session was told of what it left the owner is told of what is
 // still there; an hour unset; one that is no duration turns the watch
 // off with the variable named.

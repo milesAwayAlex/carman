@@ -799,7 +799,7 @@ its task, with the command that removes it (`sandbox.leftover`), and to
 you only where no session can take it, or an hour later
 (`dispatcher.sandbox.ownerAfter`) if it is still there; what a trial's
 dispatcher made stays the trial's maker's when its pod is replaced (ADR
-new-trial-orphans-to-maker). It deletes nothing. It watches the installation's own namespace too.
+0154). It deletes nothing. It watches the installation's own namespace too.
 
 What you make by hand from your machine, there or in the sandbox (a
 probe, a measurement), says so with the label `made-by/place`, naming

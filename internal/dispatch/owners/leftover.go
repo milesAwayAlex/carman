@@ -30,7 +30,7 @@ func keepWords(k string) string {
 
 // LeftoverWords is the message that tells the session that made them (or
 // the one above it) what it left in the sandbox (ADR
-// new-trial-orphans-to-maker): whose they are and since when, each object
+// 0154): whose they are and since when, each object
 // and its size, the command that removes those not marked to keep (and,
 // for a trial still up, the trial's own `down`), what is marked to keep
 // (its reason quoted as an agent's words, bounded), how to say why one is

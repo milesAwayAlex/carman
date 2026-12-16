@@ -43,7 +43,7 @@ const jwksPath = "/openid/v1/jwks"
 const Audience = "dispatcher"
 
 // RenewalAudience is what the egress proxy's pod's token for its
-// renewals is made for (ADR new-renewal-identity): a container of that pod
+// renewals is made for (ADR 0153): a container of that pod
 // that renews a credential (renew-codex) mounts it, and no other. The
 // dispatcher takes it from the meter's pod alone, as a renewal, which may
 // say only that a renewal failed (renewal.failed); the meter's own token
@@ -164,7 +164,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (message.Caller, er
 		// agent's pod (one made with that audience) it proves nothing.
 		return message.Caller{}, fmt.Errorf("%w: a token for the renewals (audience %s) from pod %s, which is not the egress proxy's", ErrIdentity, RenewalAudience, pod.Metadata.Name)
 	case slices.Contains(cl.Aud, RenewalAudience):
-		// The renewal beside the proxy (ADR new-renewal-identity): it may
+		// The renewal beside the proxy (ADR 0153): it may
 		// only say that a renewal failed, and has none of the meter's ways.
 		who.Agent, who.Renewal = "", true
 	case meter:

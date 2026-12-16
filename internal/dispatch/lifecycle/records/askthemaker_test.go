@@ -127,7 +127,7 @@ func TestAskTheMakerLeavesTheOwnersTasksAsTheyAre(t *testing.T) {
 }
 
 // TestR10_ASessionIsItsOwnFirstMakerOfWhatItLeft (ADR
-// new-trial-orphans-to-maker): what a session left in the sandbox is
+// 0154): what a session left in the sandbox is
 // told first to that session, described as a maker is (its agent, its
 // task's name, known), gone once its conversation is forgotten; one the
 // lifecycle does not know is bare, for messaging to say.

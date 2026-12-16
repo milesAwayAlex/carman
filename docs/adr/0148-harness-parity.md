@@ -213,7 +213,7 @@ kind.
   the token runs out, through what the platform has for notices (ADRs 0043
   and 0096), not a new way: the renewal's container (Codex's alone, where
   the dispatcher is on) has the dispatcher's address and the agent role's
-  shared token (amended by ADR new-renewal-identity: the proxy's pod's
+  shared token (amended by ADR 0153: the proxy's pod's
   token for its renewals instead, from which alone the dispatcher takes
   `renewal.failed`), the one dispatched jobs and the dreamer carry to record
   their use; the proxy's pod may reach the dispatcher. That token adds

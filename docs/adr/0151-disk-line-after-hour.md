@@ -1,4 +1,4 @@
-# new-disk-line-after-hour: The hold's notice waits as the first disk line does
+# 0151: The hold's notice waits as the first disk line does
 
 Status: Proposed (2026-12-15). Adds to ADR 0124 (the disk watch) and ADR
 0141 (the hold on new sessions under a line).

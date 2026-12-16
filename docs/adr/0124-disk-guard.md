@@ -172,7 +172,7 @@ each line of `dispatcher.disk.below` (`25Gi`, `15Gi`).
   watch could not read does not end it, and a reading that lacks a
   filesystem does not end it either (the filesystem it lacks may be the
   one under the line). The hold's notice waits likewise (ADR
-  new-disk-line-after-hour). What was told is kept in a mark
+  0151). What was told is kept in a mark
   of the log, as the lines themselves (so that lines changed in the
   values neither break the watch nor tell a crossing again), and each
   event's ID is made from the line and the count of crossings: a restart

@@ -97,7 +97,7 @@ func TestR2Identity(t *testing.T) {
 	if who, err := v.Verify(ctx, token(t, key, "k1", podClaims("dispatcher", "carman", "pod-both", "u-b", soon))); err != nil || who.Meter || who.Agent != "trial" {
 		t.Errorf("an agent's pod labelled as the meter: %+v, %v", who, err)
 	}
-	// R10 (ADR new-renewal-identity): the egress proxy's pod's token for its
+	// R10 (ADR 0153): the egress proxy's pod's token for its
 	// renewals is the renewal, not the meter, and from any other pod it
 	// proves nothing (an agent's pod with that audience; one that says it
 	// is the meter but is an agent's).

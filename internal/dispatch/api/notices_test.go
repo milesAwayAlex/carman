@@ -251,7 +251,7 @@ func TestAskTheMakerNotifyOwnerAsksFirst(t *testing.T) {
 }
 
 // TestR10TheOwnerIsToldOfARestOnlyWhenNoAccountHasRoom (ADR
-// new-account-rest-notice): the meter's rest of an account while another
+// 0150): the meter's rest of an account while another
 // has room sends the owner nothing; one with no account left sends the
 // line, saying when the first has room again; another in that stretch
 // sends nothing.

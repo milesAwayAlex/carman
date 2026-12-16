@@ -56,7 +56,7 @@ esac
 # error as it is, once it has ended.
 #
 # With NOTIFY_OWNER_TIMEOUT (seconds; the dispatcher's notice task sets it,
-# within its Job's deadline: ADR new-lost-notice) the command is bounded,
+# within its Job's deadline: ADR 0152) the command is bounded,
 # and one cut there is said for what it is: sent, where the way it says
 # names one (exit 0, the dispatcher sends nothing again), or else not
 # sent, 75 (sysexits' EX_TEMPFAIL), which the dispatcher tries again. A

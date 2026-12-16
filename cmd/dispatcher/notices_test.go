@@ -65,7 +65,7 @@ func TestR10NoticesAreListedWithWhoRaisedThem(t *testing.T) {
 // TestR10_ANoticeThatDidNotGoOutIsListedAsFailed: `dispatcher notices`
 // says of a notice handed on that did not go out that it failed, after how
 // many attempts and why, and whether it may have gone; and of the notice
-// that named it, that it did (ADR new-lost-notice).
+// that named it, that it did (ADR 0152).
 func TestR10_ANoticeThatDidNotGoOutIsListedAsFailed(t *testing.T) {
 	at := time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC)
 	given := notice.Given{Notice: notice.Notice{Title: "agent-warm failed"}, About: "job.ended", RaisedBy: "dispatcher",

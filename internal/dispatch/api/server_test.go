@@ -382,7 +382,7 @@ func TestR10AgentsCannotWriteWhatTheDispatcherTrusts(t *testing.T) {
 	}
 }
 
-// TestR10_OnlyTheRenewalRaisesARenewalFailed (ADR new-renewal-identity): a
+// TestR10_OnlyTheRenewalRaisesARenewalFailed (ADR 0153): a
 // renewal.failed is an alarm to the owner (a person must sign in again), so
 // it is taken from the renewal beside the egress proxy, by that pod's token
 // for its renewals, and from the owner. From the agents' shared token (what

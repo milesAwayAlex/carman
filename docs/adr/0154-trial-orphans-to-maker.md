@@ -1,4 +1,4 @@
-# new-trial-orphans-to-maker: What a trial's dispatcher made stays its maker's, and what is left over goes to its maker first
+# 0154: What a trial's dispatcher made stays its maker's, and what is left over goes to its maker first
 
 Status: Proposed (2026-12-15). The owner asked for it built ("leftover
 alerts attributed to the trial and sent to its maker first"). Amends

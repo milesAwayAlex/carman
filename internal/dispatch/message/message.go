@@ -441,7 +441,7 @@ type Caller struct {
 	Meter bool
 	// Renewal is a container of the egress proxy's pod that renews a
 	// credential, by the pod's token for its renewals (ADR
-	// new-renewal-identity): it may only say that a renewal failed.
+	// 0153): it may only say that a renewal failed.
 	Renewal bool
 	Agent   string
 	Pod     string

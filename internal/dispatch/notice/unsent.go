@@ -12,7 +12,7 @@ import (
 )
 
 // A notice the dispatcher handed on that did not go out (ADR
-// new-lost-notice). Its task is tried again, with a wait that doubles, for
+// 0152). Its task is tried again, with a wait that doubles, for
 // about an hour: an outage of the way to the owner (the proxy, the
 // cluster's DNS, the messaging service) is ridden out. One that still
 // fails is recorded as notice.failed, which `dispatcher notices` shows,

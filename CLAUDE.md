@@ -190,7 +190,7 @@ Built so far:
   told to the owner only when no account has room for a new session of
   its model, once until one has, saying when the first has room again;
   else it is `notice.withheld` with why (a rest on extra usage told as
-  before; ADR new-account-rest-notice, proposed). `dispatcher account` shows it,
+  before; ADR 0150, proposed). `dispatcher account` shows it,
   `dispatcher account replay` checks the rule on the log's refusals
   (`scripts/check-binding.sh CONTEXT`). `extraUsage` says what is done
   about an account answered past a limit on paid extra usage: `avoid`
@@ -313,7 +313,7 @@ Built so far:
   within its Job's deadline and tried again for about an hour, its wait
   doubling; one that still fails is `notice.failed` (`failed` in the
   list) and named in the next notice that goes, or one of its own after
-  15 minutes, and never sent again (ADR new-lost-notice, proposed). In a conversation of its that the owner resumed, the
+  15 minutes, and never sent again (ADR 0152, proposed). In a conversation of its that the owner resumed, the
   dreamer records his answers as his word (`cmem note --human`), memory
   asking the dispatcher, with the pod's own token, who opened that
   conversation; refused in a scheduled run or a run for a message (ADR
@@ -345,7 +345,7 @@ Built so far:
   leaves in the sandbox is told to that session first (or the one above
   it, ADR 0138's path), and to the owner only where none can take it or
   an hour later (`dispatcher.sandbox.ownerAfter`; ADR
-  new-trial-orphans-to-maker, proposed).
+  0154, proposed).
 
 - The dispatcher (ADR 0039, 0042): `cmd/dispatcher`, a service
   on the cluster with its own Postgres. It starts a task as a Job made from
@@ -668,7 +668,7 @@ Built so far:
   the dispatcher's log (`renewal.failed`, by the proxy's pod's token for
   its renewals, mounted in the renewal's container alone; the dispatcher
   takes it from nobody else but the owner, and records a refusal as
-  `renewal.refused`, ADR new-renewal-identity; the notice composed
+  `renewal.refused`, ADR 0153; the notice composed
   there): once for each kind in a row of failures, a refusal of
   the sign-in at once as one that needs a new sign-in, the others once
   they have kept on six hours or half the margin is left, each with the
@@ -822,7 +822,7 @@ Built so far:
   run beside (`scripts/clean-env.sh`), so a check run by hand in a pod
   reaches none of it; a check of an installation by design names
   `CONTEXT` and says `harness_installation 'WHY'` next, to have the
-  environment back (ADR new-renewal-identity).
+  environment back (ADR 0153).
 
 - Triggers (ADR 0063, proposed): `dispatcher.rules` start a task of a
   class when an event of a kind is in the log (`internal/dispatch/trigger`):

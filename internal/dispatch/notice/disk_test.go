@@ -164,7 +164,7 @@ func TestDiskAdmission_TheDiskNoticesFitWithARealContext(t *testing.T) {
 }
 
 // TestR10_TheFirstDiskLineIsToldAfterAnHourOrWithheld (ADR 0124, ADR
-// new-disk-line-after-hour): a crossing told after it stayed under the
+// 0151): a crossing told after it stayed under the
 // line says since when and for how long; one that came back within
 // dispatcher.disk.after is recorded withheld, with why, as is a hold that
 // ended within it; a hold whose notice waits is not told at its start,

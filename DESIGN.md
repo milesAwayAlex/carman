@@ -75,7 +75,7 @@ clock ─────────────┘       │                      
 | Component | Responsibility | State |
 |---|---|---|
 | **Memory service** | Section 6 | Built |
-| **Dispatcher** | Keeps a durable log of events; turns events into tasks; starts work, routes later events to the task waiting for them, and records what did not happen (an overrun, a missed deadline or tick); decides what runs now. Its state is in tables of its own in a Postgres database it owns (ADR 0039). It runs as a service on the cluster: it starts a task as a Job made from the job template of the CronJob its class names, and records the end of every Job in its namespace, whoever started it (ADR 0042). It starts work on schedules by time of day from the values, expects a Job at each tick of the CronJobs it does not start and records a tick without one, tells the owner of what failed or did not happen through a task of class `notify` (withheld until switched on; a failed attempt of it is tried again five times, two minutes after and each wait twice the last, so that a notice outlasts an outage of an hour of the way to the owner: a task's `retries` and `retry_doubles`, ADR 0125, new-lost-notice; one that still fails is recorded as `notice.failed` and named in the next notice that goes), and keeps readings of the account's usage, for each model its agents use, and each routine run's cost (ADR 0043, 0052). It carries messages between sessions, agents and the owner as events in its log, delivered into a running session by the harness's hooks and starting a session that is not running again as its agent (ADR 0045) | Built and running on the local cluster (`cmd/dispatcher`, `internal/dispatch`); schedules the usage reading, and the dreamer, the backup, the warm job and agents where their values say (ADR 0059); notices withheld; admission rule built, off |
+| **Dispatcher** | Keeps a durable log of events; turns events into tasks; starts work, routes later events to the task waiting for them, and records what did not happen (an overrun, a missed deadline or tick); decides what runs now. Its state is in tables of its own in a Postgres database it owns (ADR 0039). It runs as a service on the cluster: it starts a task as a Job made from the job template of the CronJob its class names, and records the end of every Job in its namespace, whoever started it (ADR 0042). It starts work on schedules by time of day from the values, expects a Job at each tick of the CronJobs it does not start and records a tick without one, tells the owner of what failed or did not happen through a task of class `notify` (withheld until switched on; a failed attempt of it is tried again five times, two minutes after and each wait twice the last, so that a notice outlasts an outage of an hour of the way to the owner: a task's `retries` and `retry_doubles`, ADR 0125, 0152; one that still fails is recorded as `notice.failed` and named in the next notice that goes), and keeps readings of the account's usage, for each model its agents use, and each routine run's cost (ADR 0043, 0052). It carries messages between sessions, agents and the owner as events in its log, delivered into a running session by the harness's hooks and starting a session that is not running again as its agent (ADR 0045) | Built and running on the local cluster (`cmd/dispatcher`, `internal/dispatch`); schedules the usage reading, and the dreamer, the backup, the warm job and agents where their values say (ADR 0059); notices withheld; admission rule built, off |
 | **Task ledger** | One row per task: trigger, state, what it is waiting for, session ID, branch, cost, verifier result, handoff note. State, waits and attempts are the dispatcher's tasks table; the rest is to come | Partly built, in the dispatcher |
 | **Worker** | One pod per task. Runs the agent, then the verifier, then records the episode | Proposed |
 | **Verifier** | A check separate from the agent's own claim. On failure the task continues with the result | Proposed |
@@ -168,7 +168,7 @@ token's labels name), the notice goes to that maker as a message, and
 nothing to the owner; otherwise, or where the dispatcher cannot say, the
 command runs as before. `notice.*` is the dispatcher's to write.
 A notice the dispatcher hands on that does not go out is not lost
-silently (ADR new-lost-notice, proposed): its task's command bounds the
+silently (ADR 0152, proposed): its task's command bounds the
 pod's setup and the installation's command within its Job's deadline,
 the wrapper saying of a command it cut whether the notice went (a way
 written: exit 0) or not (75), so an attempt that hangs ends on its own
@@ -600,7 +600,7 @@ tries the alarm against a stand-in, with no cluster. A renewal that
 fails tells the owner itself, before the token runs out: the renewal's
 container has the dispatcher's address and the proxy's pod's token for
 its renewals (audience `dispatcher-renewal`, mounted there alone; ADR
-new-renewal-identity), which the dispatcher takes from the meter's pod
+0153), which the dispatcher takes from the meter's pod
 alone and only for `renewal.failed`; from anyone else (an agent's pod,
 the agents' shared token, the meter) `renewal.failed` is refused and the
 refusal recorded (`renewal.refused`, nobody told). It records
@@ -760,7 +760,7 @@ and puts a stand-in for `notify-owner` first on the path, so that a check
 run by hand in an agent's pod reaches none of it; a check of an
 installation by design (it names `CONTEXT`), a benchmark on the owner's
 account and `consolidate.sh` say `harness_installation` and have the
-environment back (ADR new-renewal-identity). Each says, before it touches
+environment back (ADR 0153). Each says, before it touches
 anything, which harnesses its side is built for, naming on the others
 each of its parts with the slice that builds it; the runner asks each
 that first, so a side not built costs nothing and is `not yet` with its
@@ -1295,7 +1295,7 @@ answered with what its sessions left in the sandbox (listed then), and
 how to say why it stays.
 
 What a pod of the sandbox made stays its workload's when the pod has
-gone (ADR new-trial-orphans-to-maker, proposed): the watch keeps in its
+gone (ADR 0154, proposed): the watch keeps in its
 mark, for each maker pod a listed object names, the workload it was part
 of and that workload's owner, so a trial's dispatcher's Jobs and claims
 are the trial's maker's after a rollout, alive while the Deployment is
@@ -1397,7 +1397,7 @@ with the hold: it stays until the watch reads, or admitBelow is set to
 null), and the held starts' reason says so. A restarted dispatcher holds
 new starts until the watch's first pass has read. A hold that begins with a crossing told is told in that crossing's
 notice; else it acts at once and its notice waits `dispatcher.disk.after`
-(ADR new-disk-line-after-hour): told with the first crossing told on its
+(ADR 0151): told with the first crossing told on its
 filesystem meanwhile, or on its own once it has held that long
 (`disk.held.after`), and recorded withheld if it ends sooner. A release is
 recorded. The dispatcher's admission
@@ -2895,7 +2895,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   it, how many sessions were bound to it, and which account has room
   again first and when. While another account has room, or in a stretch
   already told, it is recorded as `notice.withheld` with why; a rest on
-  extra usage is told as before (ADR new-account-rest-notice, amending
+  extra usage is told as before (ADR 0150, amending
   ADR 0096). Codex's plan is not in the bindings, and its refusal is
   told as before.
   Which account it should hold is computed by the dispatcher from the
