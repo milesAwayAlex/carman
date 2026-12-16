@@ -85,11 +85,8 @@ echo "$also" | grepq '"conversations"' || fail "the chart does not copy the kept
 
 # Nothing of the installation this is run beside: the script that makes
 # the copy waits for the dispatcher and the memory the environment names,
-# and would take the library from that memory.
-stubs_were="${CHECK_NOTIFIED:-}"
-. scripts/clean-env.sh
-# The stand-in made here, when run alone, goes with the rest.
-[ -n "$stubs_were" ] || trap 'rm -rf "$t" "$(dirname "$CHECK_NOTIFIED")"' EXIT
+# and would take the library from that memory; harness.sh has taken them
+# out of the environment (scripts/clean-env.sh).
 # backup-state as the checkout has it, less the image's agent-env, which
 # puts the installation's own commands (its notify-owner) first on PATH:
 # the checks' stand-in stays first (scripts/clean-env.sh).

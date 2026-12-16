@@ -56,7 +56,9 @@ func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
 	// Slice C2 took standing sessions off: such a start is held by its
 	// mode alone (StandingMode); slice C3 a session at the owner's
 	// terminal and his conversations, held the same way (SessionMode).
-	want := []Start{RestrictedRoutine, Across, Plugins, Auto, AsksPerson}
+	// Slices C1 and C7 took the move across harnesses and restricted
+	// routines off.
+	want := []Start{Plugins, Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))

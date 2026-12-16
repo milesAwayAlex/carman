@@ -315,3 +315,42 @@ func (s *Service) inMakers(ctx context.Context, c Caller, session, to string) (b
 	}
 	return false, nil
 }
+
+// TakerOf is the session that takes what the dispatcher has to tell a
+// session about what it did (what it left in the sandbox, ADR
+// 0154): that session, or, where it is gone
+// (closed, forgotten, a run that ended), the first session above its task
+// that is not, by ADR 0138's path; a session whose task finished is
+// resumed for a message as for any. self is the session as a maker
+// (records.Service.Self; a bare one where the lifecycle has none). It says
+// "" where none can take it (the owner's then, the caller's to tell), and
+// why each passed was. The caller sends (FromDispatcher).
+func (s *Service) TakerOf(ctx context.Context, self Maker) (string, []string, error) {
+	if self.Session == "" {
+		return "", nil, nil
+	}
+	chain := []Maker{self}
+	if s.Makers != nil {
+		above, err := s.Makers(ctx, self.Session)
+		if err != nil {
+			return "", nil, err
+		}
+		chain = append(chain, above...)
+	}
+	var passed []string
+	for _, k := range chain {
+		if k.Session == "" {
+			continue
+		}
+		gone, err := s.makerGone(ctx, &k)
+		if err != nil {
+			return "", nil, err
+		}
+		if gone != "" {
+			passed = append(passed, k.Words()+": "+gone)
+			continue
+		}
+		return k.Session, passed, nil
+	}
+	return "", passed, nil
+}

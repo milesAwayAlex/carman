@@ -30,6 +30,7 @@
 # side: an entry that names no tier is on the first harness.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_side claude codex
 
 cd "$(dirname "$0")/.."

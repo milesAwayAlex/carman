@@ -140,7 +140,7 @@ func TestR6AFollowUpForAnEarlierSessionIsAnsweredByTheLatest(t *testing.T) {
 	pa := agent("platform")
 	tk := top(t, s, owner, "long")
 	first := running(t, s, tk, "session-vol-1")
-	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half."))
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half.", ""))
 	second := tk.Sessions[1]
 	tk = finishOwn(t, s, tk, "all done")
 	to, ok, err := s.FollowUpFor(ctx, first.ID, message.Owner, true, false, "m1")
@@ -262,11 +262,11 @@ func TestN5WhatWaitsWhileATaskIsHeldGoesOnWhenItIsExtended(t *testing.T) {
 	pa := agent("platform")
 	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000}))
 	first := running(t, s, tk, "session-vol-1")
-	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: a quarter."))
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: a quarter.", ""))
 	second := tk.Sessions[1]
 	spend(t, s, second, 1200)
 	askAll(t, s)
-	tk = must[Task](t)(s.Handover(ctx, pa, second, tk.ID, "Done: most."))
+	tk = must[Task](t)(s.Handover(ctx, pa, second, tk.ID, "Done: most.", ""))
 	if tk.State != Escalated {
 		t.Fatalf("held: %+v", tk)
 	}
@@ -299,7 +299,7 @@ func TestN5ASuccessorIsRestoredFromTheColdCopyOfTheSessionBefore(t *testing.T) {
 	first := running(t, s, tk, "session-vol-1")
 	spend(t, s, first.ID, 1200)
 	askAll(t, s)
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: most."))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: most.", ""))
 	must[Session](t)(s.SessionEvent(ctx, first.ID, "cold", nil, func(x *Session) error {
 		x.Tier, x.Volume, x.Pod = TierCold, "", ""
 		x.Cold = &Copy{Repository: "s3:x", Snapshot: "c01d", At: time.Now()}

@@ -1,8 +1,8 @@
 package runner
 
 import (
+	seam "carman/internal/harness"
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +10,6 @@ import (
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
-	seam "carman/internal/harness"
 )
 
 // M8: the id Codex chose for a session's conversation (ADR 0148,
@@ -250,7 +249,8 @@ func TestM8ALimitWithNoResetSaidWaitsAndAnotherFailureIsNoLimit(t *testing.T) {
 // Codex (decision 9: auto not releasing the tier) is refused at its
 // making with the reason, before any pod; one in bypass is made, under a
 // deny rule too: the managed hook holds it from a file only its pod can
-// read (slice B5), so that is the pod's to say.
+// read (slice B5), so that is the pod's to say. A hand-over or a move to
+// such a tier is refused the same (AdmitsTier, slice C1).
 func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -276,6 +276,37 @@ func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
 			t.Errorf("%v: %+v %v", c.env, p, err)
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%v: %v, want refused for %s", c.env, err, c.want)
+		}
+		// C1: a hand-over or a move to the tier is asked the same before
+		// the session it would end has ended (records.Admitter); a tier of
+		// the first harness is admitted whatever the mode.
+		aerr := h.runner.AdmitsTier(ctx, "builder", "work-codex", seam.Codex)
+		if (c.want == "") != (aerr == nil) || (aerr != nil && !strings.Contains(aerr.Error(), c.want)) {
+			t.Errorf("%v: a hand-over to work-codex admitted: %v, want %q", c.env, aerr, c.want)
+		}
+		if err := h.runner.AdmitsTier(ctx, "builder", "work", seam.Claude); err != nil {
+			t.Errorf("%v: a hand-over to the first harness's tier: %v", c.env, err)
+		}
+	}
+}
+
+// M8 (ADR 0148, slice C7): a routine with a ladder of its own (the
+// dreamer's modelsFor) runs on that ladder's harness, named by its tier
+// (AGENT_TIER_NAME), not by the entry's first tier; a restricted entry's
+// session (the dreamer's: dontAsk, its tools not all) on a Codex tier is
+// made, its hold the pod's to say.
+func TestM8ARoutinesOwnLadderNamesItsSessionsHarness(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	ct := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	ct["env"] = append(asList(ct["env"]),
+		map[string]any{"name": "AGENT_TIERS", "value": `{"work":{"model":"claude-opus-5-5"},"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`},
+		map[string]any{"name": "AGENT_TIER", "value": "work"}, map[string]any{"name": "AGENT_EFFECTIVE_MODE", "value": "dontAsk"},
+		map[string]any{"name": "CMEM_ROUTINE_MODELS_TIDY", "value": "gpt-6.3-astra"}, map[string]any{"name": "AGENT_TIER_TIDY", "value": "work-codex"})
+	for routine, want := range map[string]string{"tidy": "codex", "look": "claude", "": "claude"} {
+		p, err := h.runner.freeze(ctx, "agent-builder", Task{Routine: routine})
+		if err != nil || p.HarnessName != want {
+			t.Errorf("routine %q: %+v %v, want on %s", routine, p, err, want)
 		}
 	}
 }
@@ -327,11 +358,11 @@ func TestM8TheReleaseOfTheTierIsOnRecord(t *testing.T) {
 
 // M8, C1 (ADR 0148, decisions 1 and 12; review S4): a session that takes a
 // task over on another harness than the session before's (its tier changed
-// harness since that one started) is a move across harnesses, refused while
-// the list has the row "across", in both directions, before any session is
-// made; on the same harness it starts, the first harness's own path as it
-// was.
-func TestM8ATakeOverOnAnotherHarnessIsRefused(t *testing.T) {
+// harness since that one started) starts afresh on its own harness, in
+// both directions, as a hand-over that names another tier does; on the
+// same harness it starts, the first harness's own path as it was. (Until
+// C1 the list's row "across" refused it.)
+func TestM8ATakeOverOnAnotherHarnessStartsAfresh(t *testing.T) {
 	ctx := context.Background()
 	tierOf := map[string]string{"claude": "work", "codex": "work-codex"}
 	for _, c := range []struct{ was, now string }{{"claude", "claude"}, {"codex", "codex"}, {"claude", "codex"}, {"codex", "claude"}} {
@@ -365,18 +396,8 @@ func TestM8ATakeOverOnAnotherHarnessIsRefused(t *testing.T) {
 			setTier(tierOf[c.now])
 			next, err := h.runner.Begin(ctx, task.ID)
 			after, _, _ := h.records.Task(ctx, task.ID)
-			if c.was == c.now {
-				if err != nil || next.ID == first.ID || next.Profile.HarnessName != c.now || len(after.Sessions) != 2 {
-					t.Fatalf("taken over on %s: %+v %v", c.now, next.Profile, err)
-				}
-				return
-			}
-			var refusal *seam.Refusal
-			if !errors.As(err, &refusal) || refusal.Start != seam.Across || !strings.Contains(err.Error(), "ran on "+c.was+", and the next would on "+c.now) {
-				t.Fatalf("taken over from %s on %s: %v, want refused as across", c.was, c.now, err)
-			}
-			if len(after.Sessions) != 1 {
-				t.Fatalf("a session was made: %v", after.Sessions)
+			if err != nil || next.ID == first.ID || next.Profile.HarnessName != c.now || len(after.Sessions) != 2 {
+				t.Fatalf("taken over from %s on %s: %+v %v", c.was, c.now, next.Profile, err)
 			}
 		})
 	}

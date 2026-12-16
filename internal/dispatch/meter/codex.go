@@ -104,6 +104,10 @@ type Codex struct {
 	// Heads is the room turns' heads take while their model is read,
 	// shared by the meter's listeners; nil: one of this Codex's own.
 	Heads *CodexHeads
+	// Renew asks the renewal beside the proxy to renew the sign-in when the
+	// host refuses it, shared by the listeners that put the renewal's
+	// sign-in on; nil asks nothing (a credential no renewal keeps).
+	Renew *CodexRenew
 
 	once sync.Once
 	rp   *httputil.ReverseProxy
@@ -427,7 +431,17 @@ func (c *Codex) build() {
 			codexStripHeaders(resp.Header)
 			var refusal *Refusal
 			if resp.StatusCode >= 400 {
-				refusal = codexCleanError(resp)
+				var signIn bool
+				status, code := resp.StatusCode, ""
+				refusal, signIn, code = codexCleanError(resp, header)
+				if signIn {
+					// The host refuses the sign-in itself: the renewal is
+					// asked to renew it (ADR 0155).
+					c.log().Warn("the plan's host refused the sign-in", "status", status, "code", code, "path", rq.path, "agent", rq.who.Agent)
+					c.Renew.Refused(rq.token, status, code, rq.path)
+				}
+			} else if resp.StatusCode/100 == 2 {
+				c.Renew.Passed(rq.token, rq.path)
 			}
 			if rq.usage {
 				// The plan's standing, for the reading job: its windows,
@@ -555,10 +569,13 @@ func (c *Codex) build() {
 var codexErrorKeys = []string{"type", "code", "message", "param", "resets_at", "limit_window_minutes", "resets_in_seconds"}
 
 // codexCleanError cuts an error the backend answered to what Codex reads
-// of it, and reads the plan's own refusal from it: nil when it is not one.
-// A refused sign-in (401) is the meter's own final refusal: Codex would
-// renew a sign-in its pod does not hold.
-func codexCleanError(resp *http.Response) *Refusal {
+// of it, and reads the plan's own refusal from it: nil when it is not one;
+// and says whether it is the host's refusal of the sign-in
+// (codexCredentialRefused, by the answer's own headers, before they are
+// cut) and its code. A refused sign-in (a 401, or a 403 that is the
+// sign-in's) is the meter's own final refusal: Codex would renew a sign-in
+// its pod does not hold, or ask a 403 again five times.
+func codexCleanError(resp *http.Response, header http.Header) (*Refusal, bool, string) {
 	put := func(v any) {
 		b, _ := json.Marshal(v)
 		resp.Body = io.NopCloser(bytes.NewReader(b))
@@ -573,11 +590,11 @@ func codexCleanError(resp *http.Response) *Refusal {
 		raw, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
+	if signIn, code := codexCredentialRefused(resp.StatusCode, header, raw); signIn {
 		resp.StatusCode, resp.Status = http.StatusForbidden, "403 Forbidden"
 		put(map[string]any{"error": map[string]string{"type": CodexRefusalCode, "code": CodexRefusalCode,
 			"message": refusalPrefix + "the plan's backend refused the egress proxy's sign-in; the proxy's renewal holds it, and no pod can renew it"}})
-		return nil
+		return nil, true, code
 	}
 	var body struct {
 		Error map[string]any `json:"error"`
@@ -595,14 +612,14 @@ func codexCleanError(resp *http.Response) *Refusal {
 	}
 	put(map[string]any{"error": e})
 	if resp.StatusCode != http.StatusTooManyRequests {
-		return nil
+		return nil, false, ""
 	}
 	kind, _ := e["type"].(string)
 	if kind == "" {
 		kind, _ = e["code"].(string)
 	}
 	if kind != "usage_limit_reached" {
-		return nil
+		return nil, false, ""
 	}
 	ref := &Refusal{Limit: "a usage limit", Message: "refused by the plan's backend (429 usage_limit_reached), as seen at the egress proxy"}
 	if m, ok := e["limit_window_minutes"].(float64); ok && m > 0 {
@@ -611,7 +628,7 @@ func codexCleanError(resp *http.Response) *Refusal {
 	if at, ok := e["resets_at"].(float64); ok {
 		ref.ResetsAt = int64(at)
 	}
-	return ref
+	return ref, false, ""
 }
 
 // codexOnlyWindows cuts the plan's standing to its windows: what the

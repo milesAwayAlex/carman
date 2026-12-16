@@ -127,7 +127,7 @@ func TestR7AtItsLimitATopLevelTaskReachesTheOwnerWithItsStatus(t *testing.T) {
 		t.Fatalf("the owner told %d times before the hand-over", n)
 	}
 	status := "Done: the parser. Left: the tests. Needs 500 more: the tests are long. Pushed: branch x."
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), ss.ID, tk.ID, status))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), ss.ID, tk.ID, status, ""))
 	if tk.State != Escalated {
 		t.Fatalf("a top-level task at its limit: %s", tk.State)
 	}
@@ -157,7 +157,7 @@ func TestR7AChildAtItsLimitGoesToItsParentNotTheOwner(t *testing.T) {
 	if w := asked(t, tl, ks.ID); !strings.Contains(w, "It goes to the session of your parent task "+root.ID) {
 		t.Fatalf("the child's request: %q", w)
 	}
-	k = must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "Done: A. Left: B. Needs 2000 more."))
+	k = must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "Done: A. Left: B. Needs 2000 more.", ""))
 	if k.State != Waiting || !strings.HasPrefix(k.Waits, WaitsMore) || !strings.Contains(k.Waits, "the session of task "+root.ID) {
 		t.Fatalf("the held child: %s %q", k.State, k.Waits)
 	}
@@ -480,12 +480,12 @@ func TestR7ACappedChildWaitsForItsParent(t *testing.T) {
 	rs := running(t, s, root, "vol-r")
 	k := must[Task](t)(child(t, s, root, "k", NewTask{}))
 	ks := running(t, s, k, "vol-k")
-	k = must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "first"))
+	k = must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "first", ""))
 	if k.State != Open || len(k.Sessions) != 2 {
 		t.Fatalf("the first hand-over: %s", k.State)
 	}
 	k2 := running(t, s, k, "vol-k")
-	k = must[Task](t)(s.Handover(ctx, pa, k2.ID, k.ID, "Done: most. Left: a little."))
+	k = must[Task](t)(s.Handover(ctx, pa, k2.ID, k.ID, "Done: most. Left: a little.", ""))
 	if k.State != Waiting || !strings.HasPrefix(k.Waits, WaitsMore) || !strings.Contains(k.Waits, "sessions.handover.max: 1") {
 		t.Fatalf("the capped child: %s %q", k.State, k.Waits)
 	}
@@ -518,8 +518,8 @@ func TestR7AGrandchildHeldByItsOwnIsToldToItsParent(t *testing.T) {
 	spend(t, s, gs.ID, 2000)
 	spend(t, s, ks.ID, 1000)
 	s.Handovers(ctx)
-	must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "k: done some."))
-	must[Task](t)(s.Handover(ctx, pa, gs.ID, g.ID, "g: Done: half. Left: half."))
+	must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "k: done some.", ""))
+	must[Task](t)(s.Handover(ctx, pa, gs.ID, g.ID, "g: Done: half. Left: half.", ""))
 	before := len(toldTo(tl, message.SessionAddress(rs.ID)))
 	k = must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 6000}))
 	if k.State != Open || len(k.Sessions) != 2 {

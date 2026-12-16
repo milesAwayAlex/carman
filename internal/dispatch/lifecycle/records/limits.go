@@ -702,7 +702,10 @@ func (s *Service) tellHeld(ctx context.Context, t Task, words string, h Handover
 		return
 	}
 	how := "Its session wrapped up and wrote this hand-over, its status:"
-	if h.By == "dispatcher" {
+	switch {
+	case h.Why == ByMove:
+		how = fmt.Sprintf("Its session was ended by a move %s made; the hand-over is the platform's, from its records:", h.By)
+	case h.By == "dispatcher":
 		how = "Its session gave no hand-over; the dispatcher's, from its records:"
 	}
 	what := fmt.Sprintf("Task %s (%s) %s, and waits for you.", t.ID, t.Title, words)

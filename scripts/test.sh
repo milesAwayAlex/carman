@@ -10,15 +10,23 @@ set -euo pipefail
 # The node's build slots (ADR 0133): in an agent's pod where
 # the installation keeps them, the whole run is one heavy command, in one
 # slot, taken before anything is cleared from the environment; the go
-# test and go vet it runs are part of it.
+# test and go vet it runs are part of it. Asked once: the wrapper execs
+# this script again in this process (the same $$) wherever it does not
+# hold the slot for it, and a wrapper of an older image does so without
+# saying it ran without a slot (BUILD_SLOT_PID), so this process's own
+# ask is kept too (for older images alone: it can go once none is left),
+# and taken out of what the run starts.
 case "${AGENT_BUILD_SLOTS:-off}" in
     ""|off|0) ;;
     *)
-        if ! { [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; } && command -v dispatcher >/dev/null 2>&1; then
+        if ! { [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; } &&
+            [ "${BUILD_SLOT_ASKED_BY:-}" != "$$" ] && command -v dispatcher >/dev/null 2>&1; then
+            export BUILD_SLOT_ASKED_BY=$$
             exec dispatcher slot run --as scripts/test.sh --always -- "$0" "$@"
         fi
         ;;
 esac
+unset BUILD_SLOT_ASKED_BY
 
 cd "$(dirname "$0")/.."
 # What the place the checks are run in is set up with is not theirs to
@@ -222,6 +230,22 @@ for c in refusing:65 failing:1; do
     [ "$rc" = "${c#*:}" ] && [ "$out" = sent ] && grep -q '^notify-owner: ' "$fake/err" ||
         { echo "deploy/agent/notify-owner: the installation's command ${c%:*} gave exit $rc (want ${c#*:}), printed '$out', said '$(cat "$fake/err")'" >&2; rm -rf "$fake"; exit 1; }
 done
+# The dispatcher's notice task bounds the installation's command
+# (NOTIFY_OWNER_TIMEOUT, ADR 0152): one cut there before it said
+# a way is not sent, 75, which the dispatcher tries again; one cut after it
+# said it sent is sent, 0, and is not sent again. Both are recorded, with
+# that exit code.
+printf '#!/bin/sh\nsleep 30\n' > "$fake/hanging"
+printf '#!/bin/sh\nprintf "way=slack-app\\n" > "$NOTIFY_OWNER_RESULT"\nsleep 30\n' > "$fake/hanging-after"
+chmod +x "$fake/hanging" "$fake/hanging-after"
+for c in hanging:75 hanging-after:0; do
+    rm -f "$fake/recorded"; rc=0
+    env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/${c%:*}" NOTIFY_OWNER_TIMEOUT=1 DISPATCHER_URL=http://dispatcher.invalid TASK_ID=notice/e2 \
+        deploy/agent/notify-owner --urgency today --importance high t x >/dev/null 2>"$fake/err" || rc=$?
+    [ "$rc" = "${c#*:}" ] && grep -q "^notify-owner: cut after 1s" "$fake/err" && grep -q "^ notice --exit ${c#*:} " "$fake/recorded" ||
+        { echo "deploy/agent/notify-owner: a command ${c%:*} cut at NOTIFY_OWNER_TIMEOUT gave exit $rc (want ${c#*:}), said '$(cat "$fake/err")', recorded '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
+done
+rm -f "$fake/recorded"
 # Its help says, where the pod shares a folder with the owner's machine,
 # that a document for the owner goes there and is named as the owner sees
 # it (R9, ADR 0098); agent-share says what is wrong with the
@@ -1012,13 +1036,19 @@ if command -v helm >/dev/null; then
         grep -A2 -- '- name: seed-codex$' <<<"$renew" | grepq 'readOnly: true' ||
         { echo "egress.codex does not mount the sign-in's secret in the renewal's container alone" >&2; exit 1; }
     # A renewal that fails is told through the dispatcher's log: the
-    # renewal's container alone has the agent role's token and the
-    # dispatcher's address, and the proxy's pod may reach the dispatcher;
-    # with no dispatcher, neither (ADR 0148).
+    # renewal's container alone has the dispatcher's address and the pod's
+    # token for its renewals (audience dispatcher-renewal, ADR
+    # 0153), and not the agent role's shared token nor the
+    # meter's; the proxy's pod may reach the dispatcher; with no
+    # dispatcher, neither (ADR 0148).
     pol="$(sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$cx")"
-    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grepq 'value: http://dispatcher\.' && grep -A4 'name: DISPATCHER_TOKEN$' <<<"$renew" | grepq 'key: agent' &&
-        [ "$(grep -c 'name: DISPATCHER_TOKEN$' <<<"$cx")" = 1 ] && grep -B1 'app: dispatcher' <<<"$pol" | grepq 'matchLabels' ||
-        { echo "egress.codex does not give the renewal what it tells of a failure with" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grepq 'value: http://dispatcher\.' &&
+        grep -A1 'name: DISPATCHER_TOKEN_FILE$' <<<"$renew" | grepq 'value: /var/run/secrets/dispatcher-renewal/token' &&
+        grep -A1 -- '- name: renewal-identity$' <<<"$renew" | grepq 'mountPath: /var/run/secrets/dispatcher-renewal' &&
+        [ "$(grep -c -- '- name: renewal-identity$' <<<"$cx")" = 2 ] && grep -A5 -- '- name: renewal-identity$' <<<"$cx" | grepq 'audience: dispatcher-renewal' &&
+        ! grep -q 'name: DISPATCHER_TOKEN$\|key: agent$' <<<"$cx" && ! grep -q 'dispatcher-identity' <<<"$renew" &&
+        grep -B1 'app: dispatcher' <<<"$pol" | grepq 'matchLabels' ||
+        { echo "egress.codex does not give the renewal what it tells of a failure with, or gives it the agents' or the meter's token" >&2; exit 1; }
     cxoff="$("${codex[@]}" --set egress.codex.enabled=true --set dispatcher.enabled=false --show-only templates/egress.yaml)"
     ! grep -q 'DISPATCHER_\|app: dispatcher' <<<"$cxoff" || { echo "egress.codex with no dispatcher gives the renewal a way to it" >&2; exit 1; }
     # Nor does a renewal of the installation's own that is called codex, with
@@ -1026,8 +1056,8 @@ if command -v helm >/dev/null; then
     # which egress.codex needs since slice A5, and has its own token file).
     own="$("${codex[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"codex"}]' --set-json 'egress.renewals=[{"key":"codex","command":["true"]}]' --show-only templates/egress.yaml)"
     ownrenew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$own")"
-    grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$ownrenew" && ! grep -q 'name: DISPATCHER_TOKEN$' <<<"$own" ||
-        { echo "a renewal named codex with egress.codex off is given the agent role's token" >&2; exit 1; }
+    grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$ownrenew" && ! grep -q 'name: DISPATCHER_TOKEN$\|renewal-identity' <<<"$own" ||
+        { echo "a renewal named codex with egress.codex off is given a token for the dispatcher" >&2; exit 1; }
     # The route: a tunnel to chatgpt.com:443 ends at answer-codex.
     grep -B1 -A6 'string_match: {exact: "chatgpt.com:443"}' <<<"$cx" | grepq 'cluster: answer-codex' &&
         grep -A8 -- '- name: answer-codex$' <<<"$cx" | grepq 'server_listener_name: answer-codex' ||
@@ -1068,6 +1098,26 @@ if command -v helm >/dev/null; then
     grep -A1 'name: GOMEMLIMIT$' <<<"$meter" | grepq 'value: "204MiB"' && grep -A1 'name: GOMEMLIMIT$' <<<"$gi" | grepq 'value: "819MiB"' &&
         ! grep -q GOMEMLIMIT <<<"$off" ||
         { echo "the meter's GOMEMLIMIT is not four fifths of its container's limit with egress.codex on, or is set with it off" >&2; exit 1; }
+    # M8: a sign-in the plan's host refuses is renewed at once (ADR
+    # 0155): the meter writes its ask in a volume
+    # in memory that it and the renewal's container alone mount, read-only
+    # there; the bound, 30 minutes as shipped, in both; 0 renders none of
+    # it, and what is not whole minutes of 5 or more fails the render.
+    # (The meter's container alone: $meter above begins at the proxy's cluster of that name.)
+    mc="$(sed -n '/^        - name: renew-codex$/,/^        - name: envoy$/p' <<<"$cx" | sed -n '/^        - name: meter$/,$p')"
+    grep -A1 'name: METER_CODEX_REFRESH_ASK$' <<<"$mc" | grepq 'value: /run/codex-ask/refresh' &&
+        grep -A1 'name: METER_CODEX_REFRESH_EVERY$' <<<"$mc" | grepq 'value: "30m"' &&
+        grep -A1 'name: CODEX_METER_ASK$' <<<"$renew" | grepq 'value: "/run/codex-ask/refresh"' &&
+        grep -A1 'name: CODEX_METER_ASK_EVERY$' <<<"$renew" | grepq 'value: "1800"' &&
+        grep -A2 -- '- name: codex-ask$' <<<"$renew" | grepq 'readOnly: true' && grep -q -- '- name: codex-ask$' <<<"$mc" && ! grep -A2 -- '- name: codex-ask$' <<<"$mc" | grepq 'readOnly' &&
+        [ "$(grep -c -- '- name: codex-ask$' <<<"$cx")" = 3 ] && grep -A1 -- '- name: codex-ask$' <<<"$cx" | grepq 'emptyDir: {medium: Memory, sizeLimit: 1Mi}' &&
+        ! grep -q 'codex-ask' <<<"$envoy" ||
+        { echo "egress.codex does not let the meter ask the renewal, alone, to renew a refused sign-in, bounded" >&2; exit 1; }
+    ! "${codex[@]}" --set egress.codex.enabled=true --set egress.codex.refreshOnRefusal=0 --show-only templates/egress.yaml | grepq 'codex-ask\|CODEX_METER_ASK\|METER_CODEX_REFRESH' ||
+        { echo "egress.codex.refreshOnRefusal: 0 still lets the meter ask the renewal" >&2; exit 1; }
+    err="$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.refreshOnRefusal=2 --show-only templates/egress.yaml 2>&1)" &&
+        { echo "egress.codex.refreshOnRefusal: 2 rendered" >&2; exit 1; }
+    grep -qF 'egress.codex.refreshOnRefusal: 2 is whole minutes, 5 or more (0: off)' <<<"$err" || { echo "egress.codex.refreshOnRefusal: 2 failed with: $err" >&2; exit 1; }
     ! "${codex[@]}" --show-only templates/egress.yaml | grepq 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
     [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.secret=other --show-only templates/egress.yaml | grep -c 'secretName: other')" = 1 ] ||
         { echo "egress.codex.secret does not name the secret the renewal takes the sign-in from" >&2; exit 1; }
@@ -1076,7 +1126,7 @@ if command -v helm >/dev/null; then
     up="$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.upstream=http://model:8080 --show-only templates/egress.yaml)"
     grep -A1 'name: METER_CODEX_UPSTREAM$' <<<"$up" | grepq 'value: "http://model:8080"' &&
         grep -A1 'name: METER_CODEX_CREDENTIAL$' <<<"$up" | grepq 'value: /etc/meter/credential/token' && ! grep -q 'METER_CODEX_ACCOUNT_ID' <<<"$up" &&
-        [ "$(grep -c 'name: METER_UPSTREAM_PLAIN$' <<<"$up")" = 1 ] && ! grep -q 'renew-codex\|renewed\|codex-sign-in\|seed-' <<<"$up" &&
+        [ "$(grep -c 'name: METER_UPSTREAM_PLAIN$' <<<"$up")" = 1 ] && ! grep -q 'renew-codex\|renewed\|codex-sign-in\|seed-\|codex-ask\|METER_CODEX_REFRESH' <<<"$up" &&
         grep -q 'hosts: "api.anthropic.com chatgpt.com"' <<<"$up" && grep -q 'cluster: answer-codex' <<<"$up" ||
         { echo "egress.codex.upstream does not send the plan's requests elsewhere, with the model's credential, in the clear, and no renewal" >&2; exit 1; }
     [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.upstream=http://model:8080 --set egress.model.upstream=http://model:8080 --show-only templates/egress.yaml | grep -c 'name: METER_UPSTREAM_PLAIN$')" = 1 ] ||
@@ -1374,10 +1424,11 @@ if command -v helm >/dev/null; then
     # chart, says allow_local = false; a job in bypass and
     # an entry releasing a tier have none (a restricted job has its own,
     # slice C4), and every pod says its effective
-    # mode (AGENT_EFFECTIVE_MODE) and the tiers it releases.
+    # mode (AGENT_EFFECTIVE_MODE) and the tiers it releases. The dreamer, a
+    # restricted routine, has its own (slice C7).
     codexed="$("${known[@]}" --set-json 'tiers={"work":{"model":"m"}}' --set-json 'agents=[{"name":"desk","interactive":true},{"name":"free","interactive":true,"permissionModeFor":{"work":"bypassPermissions"}},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"},{"name":"plain","routines":["x"],"tools":"all"},{"name":"held","routines":["x"]},{"name":"jobdont","routines":["x"],"tools":"all","permissionMode":"dontAsk"}]')" ||
         { echo "the chart does not render entries in each mode" >&2; exit 1; }
-    [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/codex\/requirements.toml$/ { print name }' <<<"$codexed" | sort | tr '\n' ' ')" = "agent-desk agent-held agent-jobdont agent-lead " ] &&
+    [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/codex\/requirements.toml$/ { print name }' <<<"$codexed" | sort | tr '\n' ' ')" = "agent-desk agent-held agent-jobdont agent-lead dreamer " ] &&
         grep -A8 'name: agent-codex-requirements$' <<<"$codexed" | grepq -x '    allow_local = false' ||
         { echo "the chart does not refuse Codex in the pods of entries not in bypass (and only there): $(awk '/^---/ { name = "" } /^  name: / { name = $2 } /requirements.toml$/ { print name }' <<<"$codexed")" >&2; exit 1; }
     # Every requirements file a pod mounts is one the chart lays, under an
@@ -1401,8 +1452,8 @@ if command -v helm >/dev/null; then
     done
     [[ "$(said free AGENT_MODE_RELEASED)" == *'value: "work"'* ]] ||
         { echo "an entry's pods do not say the tiers its permissionModeFor releases" >&2; exit 1; }
-    ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"}]' | grepq 'agent-codex-requirements' ||
-        { echo "the chart makes Codex's requirements where no entry needs them" >&2; exit 1; }
+    [ "$("${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"}]' | awk '/^  name: agent-codex-requirements$/ { on = 1 } on && /^---/ { on = 0 } on && /^  [_a-z]*\.toml: \|$/ { print $1 }')" = "_dreamer.toml:" ] ||
+        { echo "the chart makes Codex's requirements where no entry needs them (the dreamer's alone)" >&2; exit 1; }
     # M8: a deny rule, the installation's or an entry's own, does not
     # refuse Codex in a pod with a free shell (ADR 0148, decision 9, slice
     # B5): the managed hook holds it. Every agent's pod is given its deny
@@ -1416,9 +1467,9 @@ if command -v helm >/dev/null; then
     denied="$("${known[@]}" --set-json 'tiers={"work":{"model":"m"}}' --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agent.permissions={"deny":["Bash(git push *)"]}' --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissions":{"deny":["Edit(/held/**)","Bash(rm -rf /)","Bash(curl:*)"]}},{"name":"free","interactive":true,"permissionModeFor":{"work":"bypassPermissions"}},{"name":"held","routines":["x"]},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"}]')" ||
         { echo "the chart does not render entries under deny rules" >&2; exit 1; }
     mounts() { awk -v path="$1" '/^---/ { name = "" } /^  name: / { name = $2 } $0 ~ "mountPath: " path "$" { getline; print name ":" $2 }' | sort | tr '\n' ' '; }
-    [ "$(mounts /etc/codex/requirements.toml <<<"$denied")" = "agent-free:free.toml agent-held:held.toml agent-lead:_refused.toml agent-plain:plain.toml " ] ||
+    [ "$(mounts /etc/codex/requirements.toml <<<"$denied")" = "agent-free:free.toml agent-held:held.toml agent-lead:_refused.toml agent-plain:plain.toml dreamer:_dreamer.toml " ] ||
         { echo "the chart does not give the entries under a deny rule Codex's requirements of their own (and one not in bypass the refusal): $(mounts /etc/codex/requirements.toml <<<"$denied")" >&2; exit 1; }
-    [ "$(mounts /etc/codex/permit.json <<<"$denied")" = "agent-free:free.json agent-held:held.json agent-lead:lead.json agent-plain:plain.json agent-usage:_platform.json notify:_platform.json " ] ||
+    [ "$(mounts /etc/codex/permit.json <<<"$denied")" = "agent-free:free.json agent-held:held.json agent-lead:lead.json agent-plain:plain.json agent-usage:_platform.json dreamer:_dreamer.json notify:_platform.json " ] ||
         { echo "the chart does not give every agent's pod its deny rules for Codex's hook: $(mounts /etc/codex/permit.json <<<"$denied")" >&2; exit 1; }
     grep -qF 'plain.json: "{\"deniedTools\":[\"WebFetch\"],\"deny\":[\"Bash(git push *)\",\"Edit(/held/**)\",\"Bash(rm -rf /)\",\"Bash(curl:*)\"]}"' <<<"$denied" &&
         grep -qF 'free.json: "{\"deniedTools\":[\"WebFetch\"],\"deny\":[\"Bash(git push *)\"]}"' <<<"$denied" &&
@@ -1434,14 +1485,14 @@ if command -v helm >/dev/null; then
     # refusal, the platform's jobs) are ones no entry can take.
     named="$("${known[@]}" --set-json 'agent.permissions={"deny":["Bash(git push *)"]}' --set-json 'agents=[{"name":"refused","routines":["x"],"tools":"all"},{"name":"platform","routines":["x"],"tools":"all"},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"}]')" ||
         { echo "the chart does not render entries named as its own keys are" >&2; exit 1; }
-    [ "$(mounts /etc/codex/requirements.toml <<<"$named")" = "agent-lead:_refused.toml agent-platform:platform.toml agent-refused:refused.toml " ] &&
-        [ "$(grep -c '^  [_a-z]*\.toml: |$' <<<"$named")" = 3 ] && [ "$(grep -c '^  [_a-z]*\.json: ' <<<"$named")" = 4 ] ||
+    [ "$(mounts /etc/codex/requirements.toml <<<"$named")" = "agent-lead:_refused.toml agent-platform:platform.toml agent-refused:refused.toml dreamer:_dreamer.toml " ] &&
+        [ "$(grep -c '^  [_a-z]*\.toml: |$' <<<"$named")" = 4 ] && [ "$(grep -c '^  [_a-z]*\.json: ' <<<"$named")" = 5 ] ||
         { echo "an entry named refused or platform takes the chart's own key: $(mounts /etc/codex/requirements.toml <<<"$named"); $(grep '^  [_a-z]*\.\(toml\|json\): ' <<<"$named")" >&2; exit 1; }
     ! "${known[@]}" --set-json 'agents=[{"name":"_platform","routines":["x"],"tools":"all"}]' >/dev/null 2>&1 ||
         { echo "the chart renders an agent whose name begins with _, as its own keys do" >&2; exit 1; }
     none="$("${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissions":{"deny":["Bash(make deploy)"]}},{"name":"other","routines":["x"],"tools":"all"}]')"
-    [ "$(mounts /etc/codex/requirements.toml <<<"$none")" = "agent-plain:plain.toml " ] && grep -qF 'other.json: "{\"deniedTools\":[],\"deny\":[]}"' <<<"$none" &&
-        ! grep -q 'allowed_web_search_modes\|prefix_rules' <<<"$none" ||
+    [ "$(mounts /etc/codex/requirements.toml <<<"$none")" = "agent-plain:plain.toml dreamer:_dreamer.toml " ] && grep -qF 'other.json: "{\"deniedTools\":[],\"deny\":[]}"' <<<"$none" &&
+        ! sed -n '/^  plain.toml: |$/,/^  [_a-z]*\.toml: |$/p' <<<"$none" | grep -q 'allowed_web_search_modes\|prefix_rules' ||
         { echo "an entry's own deny rule reaches another entry's pods, or switches off the search no rule denies" >&2; exit 1; }
     # The harness changes no session's model by itself (ADR
     # 0090): nothing is said unless the installation
@@ -1536,6 +1587,12 @@ if command -v helm >/dev/null; then
     refused 'harness "openai" is not one of claude, codex' --set tiers.work.harness=openai
     refused 'effort "ultra" is not one the claude harness takes' --set tiers.work.effort=ultra
     refused 'effort "minimal" is not one the codex harness takes' "${cx[@]}" --set tiers.work-codex.effort=minimal
+    # A tier's else (decision 12, slice C8): another tier, on the other
+    # harness, given to the dispatcher and the pods with the tier.
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work.else=work-codex | grep -A1 'name: DISPATCHER_TIERS$' | grepq -F '\"else\":\"work-codex\"' ||
+        { echo "a tier's else does not reach the dispatcher" >&2; exit 1; }
+    refused 'else "gone" is no tier' --set tiers.work.else=gone
+    refused 'else check is on the claude harness too' --set tiers.work.else=check
     # A standing agent on a Codex tier (slice C2): held by its mode alone,
     # auto (a standing agent's default) refused until the sandbox or the
     # entry's release of the tier, bypass rendered.
@@ -1586,9 +1643,8 @@ if command -v helm >/dev/null; then
     grep -qxF 'chart_values+=(--set trial=false)' scripts/deploy.sh && grep -qF -- '--set trial=true' scripts/trial.sh ||
         { echo "scripts/deploy.sh does not hold an installation's release to no trial, or scripts/trial.sh does not mark a trial's" >&2; exit 1; }
     # A job's rung on a Codex tier runs there (slice B4): the ladder as
-    # written beside its models, its effort in Codex's words; a
-    # restricted job's routine is refused still (C7), and one under a deny
-    # rule runs there held by the platform's hook (slice B5).
+    # written beside its models, its effort in Codex's words; one under a
+    # deny rule runs there held by the platform's hook (slice B5).
     job="$("${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work-codex","work"]}]')" &&
         grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$job" | grepq 'value: "work-codex,work"' &&
         grep -A1 'name: CMEM_ROUTINE_MODELS$' <<<"$job" | grepq 'value: "gpt-6.3-astra,' &&
@@ -1599,13 +1655,14 @@ if command -v helm >/dev/null; then
     # A restricted entry (slice C4): held by the platform's hook to what its
     # tools name, its allowance in its rules' file and Codex's requirements
     # of its own (no typed shell, no hosted search, the managed hooks
-    # alone); its routines wait on C7, and one that runs none renders.
-    refused "restricted routines and the dreamer are not built yet (until slice C7" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]}]'
+    # alone); its routines on a Codex rung too (C7).
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]},{"name":"k","routines":["x"],"tools":{"run":["dispatcher improve"]},"lifecycle":"sessions","models":["work-codex"]}]' >/dev/null ||
+        { echo "a restricted entry's routine on a Codex rung is refused at the render" >&2; exit 1; }
     held="$("${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agents=[{"name":"m","takesMessages":true,"models":["work-codex"]},{"name":"n","takesMessages":true,"models":["work-codex"],"tools":{"run":["dispatcher improve"],"commands":["gh pr view"],"read":["/srv/notes"],"mcp":{"tracker":["get_issue"]}},"mcp":{"tracker":"https://tracker.example/mcp"}}]')" &&
         grep -qF 'm.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[],\"mcp\":[],\"memory\":true,\"messages\":true,\"read\":[\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[],\"write\":[]}}"' <<<"$held" &&
         grep -qF 'n.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[\"gh pr view\"],\"mcp\":[\"mcp__tracker__get_issue\"],\"memory\":false,\"messages\":false,\"read\":[\"/srv/notes\",\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[\"dispatcher improve\"],\"write\":[]}}"' <<<"$held" &&
-        grep -q '^  m.toml: |' <<<"$held" && grep -q '^  n.toml: |' <<<"$held" && [ "$(grep -cx '    allowed_web_search_modes = \["disabled"\]' <<<"$held")" = 2 ] &&
-        [ "$(grep -cx '    unified_exec = false' <<<"$held")" = 2 ] && [ "$(grep -cx '    allow_managed_hooks_only = true' <<<"$held")" = 2 ] ||
+        grep -q '^  m.toml: |' <<<"$held" && grep -q '^  n.toml: |' <<<"$held" && [ "$(grep -cx '    allowed_web_search_modes = \["disabled"\]' <<<"$held")" = 3 ] &&
+        [ "$(grep -cx '    unified_exec = false' <<<"$held")" = 3 ] && [ "$(grep -cx '    allow_managed_hooks_only = true' <<<"$held")" = 3 ] ||
         { echo "a restricted entry on a Codex tier does not render with its allowance for the hook and Codex's requirements of its own" >&2; exit 1; }
     all_json="$("${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"],"tools":"all"}]')" &&
         grep -qF 'a.json: "{\"deniedTools\":[],\"deny\":[]}"' <<<"$all_json" || { echo "an entry with every tool is given a restricted allowance" >&2; exit 1; }
@@ -1614,7 +1671,28 @@ if command -v helm >/dev/null; then
         grep -qx '    allowed_web_search_modes = \["disabled"\]' <<<"$job" && grep -qx '    allow_managed_hooks_only = true' <<<"$job" ||
         { echo "a job under a deny rule whose ladder has a Codex tier does not render with its rules for the hook and Codex's requirements of its own" >&2; exit 1; }
     refused 'effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","effort":"ultra","models":["work","work-codex"]}]'
-    refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
+    # M8: the dreamer on a Codex rung (slice C7): its pods hold Codex to its
+    # allowance (the memory's commands, messages, its commands and
+    # definitions, the skills) by root's rules and requirements of its
+    # own; its ladders as written; its effort in its first tier's
+    # harness's words; under lifecycle: sessions, its ladders on one
+    # harness.
+    dreamer_cx="$("${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'dreamer.models=["work-codex","work"]' --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}' --set-json 'dreamer.commands=["gh pr view"]' --set dreamer.definitions=true)" &&
+        grep -qF '_dreamer.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[\"gh pr view\"],\"mcp\":[],\"memory\":true,\"messages\":true,\"read\":[\"/etc/agent/definitions\",\"/etc/agent/installation\",\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[],\"write\":[]}}"' <<<"$dreamer_cx" &&
+        grep -q '^  _dreamer.toml: |' <<<"$dreamer_cx" &&
+        grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$dreamer_cx" | grepq 'value: "work-codex,work"' &&
+        grep -A1 'name: CMEM_ROUTINE_LADDER_CONSOLIDATE$' <<<"$dreamer_cx" | grepq 'value: "work-codex"' &&
+        grep -A1 'name: AGENT_EFFORT$' <<<"$dreamer_cx" | grepq 'value: "ultra"' &&
+        awk '/^kind: CronJob/ { c = 0 } /^  name: dreamer$/ { c = 1 } c && /subPath: _dreamer\.(json|toml)$/ { n++ } c && /name: AGENT_EFFECTIVE_MODE$/ { getline; if ($0 ~ /dontAsk/) m = 1 } END { exit !(n == 2 && m) }' <<<"$dreamer_cx" ||
+        { echo "the dreamer on a Codex rung does not render held: its allowance, requirements, mode and ladders as written" >&2; exit 1; }
+    ! "${all[@]}" | grepq 'name: CMEM_ROUTINE_LADDER' || { echo "a dreamer with no Codex rung is given its ladder as written" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set-json 'dreamer.models=["work-codex"]' --set-json 'dreamer.modelsFor={"distill":["work-codex"]}' >/dev/null ||
+        { echo "the dreamer of sessions on a Codex tier is refused" >&2; exit 1; }
+    # An installation's deny rule the seam cannot translate fails the
+    # render of a dreamer on a Codex tier, as an entry's (C7).
+    refused "dreamer: work-codex is a tier of harness codex, and the deny rule \"Publish\" is about a tool the seam cannot translate" "${cx[@]}" --set-json 'agent.deniedTools=["Publish"]' --set-json 'dreamer.models=["work-codex"]'
+    refused "dreamer: lifecycle: sessions, and its ladders (models, modelsFor) are on two harnesses (claude: claude-haiku-5-5; codex: work-codex)" "${cx[@]}" --set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set-json 'dreamer.models=["work-codex"]' --set-json 'dreamer.modelsFor={"distill":["claude-haiku-5-5"]}'
+    refused 'dreamer.effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set dreamer.effort=ultra
     # The queue's model and the strongest on a Codex tier: its tasks'
     # sessions and jobs are built (B3b, B4).
     for q in "--set dispatcher.queue.model=work-codex" "--set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra" "--set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra"; do
@@ -1983,6 +2061,36 @@ for f in scripts/check-*.sh scripts/bench-transfer.sh scripts/stream.sh scripts/
     [ "$got" = "$want" ] || ptfail "$s, asked first (PARITY_PROBE) as claude, codex and unsaid, ended $got; its row's kind, ${kind%% *}, wants $want"
 done
 [ ! -e "$pt/touched" ] || ptfail "a check asked first touched something: $(cat "$pt/touched")"
+# R10 (ADR 0153): a check run by hand reaches nothing of the
+# installation it is run beside. Every check sources scripts/harness.sh
+# before anything else, which takes out of the environment what names the
+# installation (scripts/clean-env.sh) and puts the stand-in for
+# notify-owner first; only a check of an installation by design gets it
+# back, by saying harness_installation, and such a check names CONTEXT.
+for f in scripts/check-*.sh; do
+    s="$(basename "$f")"
+    [ "$s" != check-parity.sh ] || continue
+    first="$(grep -vE '^[[:space:]]*(#|$)' "$f" | sed -n '2p')"
+    [ "$first" = '. "$(dirname "$0")/harness.sh"' ] ||
+        ptfail "$s does not source scripts/harness.sh before anything else (it begins: $first)"
+    if grep -q '^harness_installation' "$f"; then
+        grep '^harness_installation' "$f" | grepq CONTEXT && grep -qE 'say:? [^"]*CONTEXT' "$f" ||
+            ptfail "$s says it is a check of the installation (harness_installation) and names no CONTEXT"
+    fi
+done
+printf '#!/usr/bin/env bash\nset -euo pipefail\n. "%s/scripts/harness.sh"\n[ -z "${1:-}" ] || harness_installation "the cluster CONTEXT names"\nharness_none\n' "$PWD" > "$pt/env.sh"
+printf 'for v in DISPATCHER_URL DISPATCHER_TOKEN CMEM_URL CMEM_TOKEN KUBECONFIG HTTPS_PROXY AGENT_NAME CLAUDE_CODE_OAUTH_TOKEN; do echo "$v=${!v:-}"; done\necho "notify=$(command -v notify-owner)"\n' >> "$pt/env.sh"
+mkdir "$pt/installation"
+printf '#!/bin/sh\nexit 0\n' > "$pt/installation/notify-owner"
+chmod +x "$pt/env.sh" "$pt/installation/notify-owner"
+inst=(env DISPATCHER_URL=http://d.invalid DISPATCHER_TOKEN=t CMEM_URL=http://m.invalid CMEM_TOKEN=t KUBECONFIG=/k HTTPS_PROXY=http://p.invalid
+    AGENT_NAME=a CLAUDE_CODE_OAUTH_TOKEN=t PATH="$pt/installation:$pt/bin:$PATH")
+cleared="$("${inst[@]}" "$pt/env.sh")" || ptfail "a made-up check that sources harness.sh failed"
+[ "$(grep -c '=$' <<<"$cleared")" = 8 ] && grep -qxF "notify=$(dirname "$CHECK_NOTIFIED")/notify-owner" <<<"$cleared" ||
+    ptfail "a check run by hand keeps what names the installation, or the installation's notify-owner: $cleared"
+kept="$("${inst[@]}" "$pt/env.sh" sandbox)" || ptfail "a made-up check of the installation failed"
+grep -qx 'DISPATCHER_URL=http://d.invalid' <<<"$kept" && grep -qx 'HTTPS_PROXY=http://p.invalid' <<<"$kept" && grep -qxF "notify=$pt/installation/notify-owner" <<<"$kept" ||
+    ptfail "a check of the installation (harness_installation) did not have its environment back: $kept"
 code=0
 table="$(PATH="$pt/bin:$PATH" PARITY_OUT="$pt/out" scripts/check-parity.sh none codex 2>"$pt/err")" || code=$?
 [ "$code" = 3 ] || ptfail "check-parity.sh none codex ended $code, not 3 (not yet): $(tail -5 "$pt/err")"
@@ -2017,7 +2125,7 @@ grep -q 'get secret codex-trial-auth' "$pt/touched" || ptfail "TRIAL_CODEX_SIGNI
 rm -f "$pt/touched" "$pt/bin/go"
 # Made-up checks, each ending one way, and a made-up trial.sh that keeps
 # what it was asked.
-cp scripts/harness.sh "$pt/checks/"
+cp scripts/harness.sh scripts/clean-env.sh "$pt/checks/"
 mk() {  # NAME, then the body after the source line
     local n="$1"; shift
     { printf '#!/usr/bin/env bash\nset -euo pipefail\n. "$(dirname "$0")/harness.sh"\n'; printf '%s\n' "$@"; } > "$pt/checks/$n"
@@ -2105,21 +2213,108 @@ code=0; PARITY_ONLY='bench.sh' parity scripts/check-parity.sh ctx claude --bench
 rm -rf "$pt"
 # M8: the transfer benchmark on Codex (ADR 0148, slice E1), with a
 # made-up codex and no model: the arms as Codex's own files, what a session
-# is given and not given, its own use and the plan's standing, the refusals.
+# is given and not given, its own use and the plan's standing, the refusals;
+# and consolidate's session held as the dreamer is (slice C7).
 if command -v python3 >/dev/null; then
     e1="$(mktemp -d)"
-    CGO_ENABLED=0 go build -o "$e1/cmem" ./cmd/cmem
-    CARMAN_CMEM_BIN="$e1/cmem" python3 -B bench/transfer/test_codex.py || { rm -rf "$e1"; exit 1; }
+    # Built to read no requirements of Codex's but none: in an agent's pod
+    # /etc/codex/requirements.toml is the pod's own (in a pod under a deny
+    # rule, managed hooks only, under which cmem routine refuses to hold a
+    # Codex by hooks of its own), not the tests'.
+    CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.RequirementsFile=/nonexistent/codex/requirements.toml" -o "$e1/cmem" ./cmd/cmem
+    CGO_ENABLED=0 go build -o "$e1/dispatcher" ./cmd/dispatcher
+    CARMAN_CMEM_BIN="$e1/cmem" CARMAN_DISPATCHER_BIN="$e1/dispatcher" python3 -B bench/transfer/test_codex.py || { rm -rf "$e1"; exit 1; }
     # The first harness the same way, in a trial's pod with no container.
     CARMAN_CMEM_BIN="$e1/cmem" python3 -B bench/transfer/test_trial_claude.py || { rm -rf "$e1"; exit 1; }
     rm -rf "$e1"
 else
     skip "the transfer benchmark on Codex and in a trial's pod (bench/transfer/test_codex.py, test_trial_claude.py): no python3"
 fi
+# M8: scripts/consolidate.sh on either harness (ADR 0148, slice C7), with a
+# made-up codex and claude on PATH: the session holds the consolidation
+# credential with the hooks off, starts in an empty directory, and is held
+# to the dreamer's allowance by cmem routine's one reckoning: on Codex the
+# managed hook (dispatcher hook codex --permit) given as its own hooks,
+# reading the allowance written for the run, in bypass, with what passes no
+# hook off; on the first harness the restricted flags. Whatever the shell
+# says of a routine's tools or the dispatcher.
+cs="$(mktemp -d)"
+mkdir -p "$cs/bin"
+# Built to read no requirements of Codex's, as the benchmark's above.
+CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.RequirementsFile=/nonexistent/codex/requirements.toml" -o "$cs/bin/cmem" ./cmd/cmem
+CGO_ENABLED=0 go build -o "$cs/bin/dispatcher" ./cmd/dispatcher
+for h in codex claude; do
+    # Each records what it was given, and the allowance its hook would read.
+    cat > "$cs/bin/$h" <<FAKE
+#!/bin/sh
+printf '%s\n' "\$@" > "$cs/$h.args"
+pwd > "$cs/$h.cwd"; ls -A > "$cs/$h.ls"; env > "$cs/$h.env"
+[ "$h" = claude ] || head -n 1 > "$cs/$h.stdin"
+rules="\$(sed -n "s|.*hook codex --permit --rules '\\([^']*\\)'.*|\\1|p" "$cs/$h.args" | head -n 1)"
+[ -z "\$rules" ] || cp "\$rules" "$cs/$h.allowance"
+FAKE
+    chmod +x "$cs/bin/$h"
+done
+csfail() { echo "scripts/consolidate.sh: $*" >&2; rm -rf "$cs"; exit 1; }
+csrun() {
+    env "$@" PATH="$cs/bin:$PATH" CMEM_URL=http://127.0.0.1:9 CMEM_DREAMER_TOKEN=the-dreamers CMEM_TOKEN=the-owners \
+        CMEM_ROUTINE_TOOLS=all DISPATCHER_URL=http://dispatcher.invalid scripts/consolidate.sh ${csargs[@]+"${csargs[@]}"} >/dev/null 2>"$cs/err" ||
+        csfail "${csargs[*]-} ended badly: $(tail -c 400 "$cs/err")"
+}
+csargs=(--harness codex --model gpt-x)
+csrun -u HARNESS CMEM_ROUTINE_READ=/defs
+grep -qx 'exec' "$cs/codex.args" && grep -qx -- --dangerously-bypass-approvals-and-sandbox "$cs/codex.args" &&
+    grep -qx -- --dangerously-bypass-hook-trust "$cs/codex.args" && grep -qx 'features.unified_exec_tty=false' "$cs/codex.args" &&
+    grep -qx 'web_search="disabled"' "$cs/codex.args" && grep -qx 'gpt-x' "$cs/codex.args" && [ "$(tail -n 1 "$cs/codex.args")" = - ] ||
+    csfail "codex was started as: $(tr '\n' ' ' < "$cs/codex.args")"
+grep -qF "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"'$cs/bin/dispatcher' hook codex --permit --rules '" "$cs/codex.args" &&
+    grep -q "^hooks.PreToolUse=.*'$cs/bin/dispatcher' hook codex --permit --rules '.*onFailure=\"block\"" "$cs/codex.args" ||
+    csfail "codex was not given the managed hook as its own: $(grep '^hooks' "$cs/codex.args")"
+python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1]))["restricted"]
+sys.exit(not (r["memory"] and not r["messages"] and r["read"] == ["/defs"] and not r["run"] and not r["write"] and not r["mcp"]))' "$cs/codex.allowance" ||
+    csfail "the allowance on Codex is $(cat "$cs/codex.allowance" 2>/dev/null)"
+grep -qx 'CMEM_TOKEN=the-dreamers' "$cs/codex.env" && grep -qx 'CMEM_HOOK=off' "$cs/codex.env" && grep -qx 'DISPATCHER_HOOK=off' "$cs/codex.env" &&
+    ! grep -q '^DISPATCHER_URL=' "$cs/codex.env" || csfail "codex's session was given: $(grep -E '^(CMEM|DISPATCHER)_' "$cs/codex.env" | tr '\n' ' ')"
+[ ! -s "$cs/codex.ls" ] && [ "$(cat "$cs/codex.cwd")" != "$PWD" ] && grep -qx '# Consolidate the long-term memory' "$cs/codex.stdin" ||
+    csfail "codex's session did not start in an empty directory of its own on the routine"
+# A dispatcher with no permit hook, which lets every call through, is
+# found out before codex starts: the hook is all that holds it.
+mkdir "$cs/old"
+printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$cs/old/dispatcher"
+chmod +x "$cs/old/dispatcher"
+rm -f "$cs/codex.args"
+code=0
+env PATH="$cs/old:$cs/bin:$PATH" CMEM_URL=x CMEM_DREAMER_TOKEN=y scripts/consolidate.sh --harness codex >/dev/null 2>"$cs/err" || code=$?
+[ "$code" != 0 ] && [ ! -e "$cs/codex.args" ] && grep -q 'did not refuse' "$cs/err" ||
+    csfail "codex was started under a dispatcher that refuses nothing (exit $code): $(cat "$cs/err")"
+csargs=()
+csrun HARNESS=claude
+grep -qx 'Bash(cmem consolidate \*)' "$cs/claude.args" && ! grep -qx 'Bash(cmem \*)' "$cs/claude.args" && grep -qx dontAsk "$cs/claude.args" &&
+    grep -qx -- '--setting-sources' "$cs/claude.args" && grep -qx project "$cs/claude.args" && grep -qx sonnet "$cs/claude.args" &&
+    ! grep -q '^Bash(dispatcher' "$cs/claude.args" && grep -q '^You are tidying a long-term memory' "$cs/claude.args" ||
+    csfail "claude was started as: $(tr '\n' ' ' < "$cs/claude.args" | tail -c 600)"
+grep -qx 'CMEM_TOKEN=the-dreamers' "$cs/claude.env" && grep -qx 'CMEM_HOOK=off' "$cs/claude.env" && [ ! -s "$cs/claude.ls" ] ||
+    csfail "claude's session was given the wrong credential or directory"
+code=0
+env PATH="$cs/bin:$PATH" HARNESS=claude CMEM_URL=x CMEM_DREAMER_TOKEN=y scripts/consolidate.sh --harness codex >/dev/null 2>&1 || code=$?
+[ "$code" != 0 ] || csfail "--harness codex with HARNESS=claude was taken"
+rm -rf "$cs"
 # M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
-# against a stand-in for the sign-in service.
+# against a stand-in for the sign-in service. R10: run as by hand in an
+# agent's pod (the installation's dispatcher and its shared token named,
+# its client on PATH), it tells that dispatcher nothing (ADR
+# 0153: on 2026-12-15 its refusals reached the owner as
+# the real sign-in's).
 if command -v python3 >/dev/null; then
-    scripts/check-codex-credential.sh
+    inpod="$(mktemp -d)"
+    printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/reached"\nexit 0\n' "$inpod" > "$inpod/dispatcher"
+    cp "$inpod/dispatcher" "$inpod/notify-owner"; cp "$inpod/dispatcher" "$inpod/cmem"; chmod +x "$inpod/"*
+    env PATH="$inpod:$PATH" DISPATCHER_URL=http://dispatcher.invalid:8379 DISPATCHER_TOKEN=the-agents-shared-token \
+        DISPATCHER_TOKEN_FILE="$inpod/dispatcher" CMEM_URL=http://cmem.invalid:8377 CMEM_TOKEN=a-token \
+        scripts/check-codex-credential.sh
+    [ ! -e "$inpod/reached" ] || { echo "scripts/check-codex-credential.sh, run as in an agent's pod, reached the installation's clients: $(cat "$inpod/reached")" >&2; exit 1; }
+    rm -rf "$inpod"
 else
     skip "Codex's renewal (scripts/check-codex-credential.sh): no python3"
 fi
@@ -3055,35 +3250,48 @@ if [ -n "$codex_bin" ] && command -v python3 >/dev/null; then
         'Do what the stand-in asks.
 stand-in: tell results' >"$tools/events.jsonl" 2>"$tools/stderr.txt" </dev/null) || true
     kill "$stand_pid" "$door_pid" 2>/dev/null || true
-    # The record of what the pinned release offers: held to the release
-    # where this turn ran. In a pod whose requirements (root's: decision
-    # 9, an entry not in bypass) let Codex start no session, the turn
-    # cannot be had, and the record stands for the release: the table is
-    # held to it, and a pin with no record of its own fails.
+    # The record of what the pinned release offers where root's
+    # requirements switch none of its tools off: held to the release
+    # where this turn ran. The tools vary by those requirements, and by
+    # nothing else a check here could set: a pod of an entry under a deny
+    # rule is given ones that switch off what passes no hook (the table's
+    # column off: features.unified_exec = false takes write_stdin, the
+    # disabled search web_search), which a home or a command line asking
+    # the same does not (seen). So the turn is held to the record less
+    # what the requirements it ran under switch off, and the table to the
+    # whole record, which holds every tool any of them offers. In a pod
+    # whose requirements (root's: decision 9, an entry not in bypass) let
+    # Codex start no session, the turn cannot be had, and the record
+    # stands for the release; a pin with no record of its own fails.
     record=internal/harness/testdata/codex-release-tools
     [ "$(awk '$1 == "tag" { sub(/^rust-v/, "", $2); print $2 }' "$record")" = "$codex_pin" ] ||
-        { echo "$record is not of the pinned Codex ($codex_pin): write it anew, from a turn where a session of Codex's may start (dispatcher harness codex-tools)" >&2; rm -rf "$child"; exit 1; }
+        { echo "$record is not of the pinned Codex ($codex_pin): write it anew, from a turn where root's requirements switch none of its tools off (dispatcher harness codex-tools)" >&2; rm -rf "$child"; exit 1; }
     recorded="$(grep -v -e '^#' -e '^tag ' "$record" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    python3 -I -c 'import json, sys
+print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/recorded.jsonl"
+    "$child/dispatcher" harness codex-tools "$tools/recorded.jsonl" >/dev/null 2>"$tools/unnamed" ||
+        { echo "the seam's table of Codex's tools and the record of the pinned release's ($record): $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1; }
+    # What root's requirements here switch off is read where the turn
+    # could not be had too: a file that does not read fails either way.
+    # The record holds every tool the table's column off names
+    # (internal/harness, TestCodexRecordHoldsWhatIsSwitchedOff).
+    off=""
+    if [ -e /etc/codex/requirements.toml ]; then
+        off="$("$child/dispatcher" harness codex-off /etc/codex/requirements.toml 2>&1)" ||
+            { echo "root's requirements for Codex here (/etc/codex/requirements.toml) do not read: $off" >&2; rm -rf "$child"; exit 1; }
+    fi
+    expected="$(tr ' ' '\n' <<<"$recorded" | grep -vxF -f <(tr ' ' '\n' <<<"$off" | grep .) | tr '\n' ' ' | sed 's/ $//')"
     asked=1
     if grep -q 'Local sessions are not allowed' "$tools/stderr.txt"; then
         asked=""
-        python3 -I -c 'import json, sys
-print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/requests.jsonl"
+        cp "$tools/recorded.jsonl" "$tools/requests.jsonl"
         echo "the pinned Codex starts no session in this pod (root's requirements): its tools are held by their record, $record" >&2
     fi
     offered="$("$child/dispatcher" harness codex-tools "$tools/requests.jsonl" 2>"$tools/unnamed")" ||
         { echo "the pinned Codex ($codex_pin) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/stderr.txt" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
-    # In a pod under deny rules root's requirements switch off the shell
-    # that is typed into (features.unified_exec, decision 9): there Codex
-    # offers the record less write_stdin, which the seam's table says off.
-    needs=(exec_command apply_patch write_stdin) want="$recorded"
-    if grep -qxE 'unified_exec *= *false' /etc/codex/requirements.toml 2>/dev/null; then
-        needs=(exec_command apply_patch)
-        want="$(tr ' ' '\n' <<<"$recorded" | grep -vx write_stdin | tr '\n' ' ' | sed 's/ $//')"
-    fi
-    [ -z "$asked" ] || [ "$offered" = "$want" ] ||
-        { echo "$record is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
-    for need in "${needs[@]}"; do
+    [ -z "$asked" ] || [ "$offered" = "$expected" ] ||
+        { echo "$record, less what root's requirements here switch off (${off:-nothing}), is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
+    for need in exec_command apply_patch; do
         grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
     done
     # And a tool it does not name is said: the table is what is held to.
@@ -3188,9 +3396,13 @@ rm -rf "$child"
 # that fails (an older cmem), the old rule in the job's own mode.
 fake="$(mktemp -d)"
 eval "$(sed -n '/^resume_flags() {/,/^}/p' deploy/agent/agent-resume)"
-for case in "fails:all:auto:--permission-mode auto" "fails:all::--permission-mode bypassPermissions" "fails:memory:auto:--permission-mode dontAsk --allowedTools 'Bash(cmem *)'" \
+for case in "fails:all:auto:--permission-mode auto" "fails:all::--permission-mode bypassPermissions" "fails:memory:auto:--permission-mode dontAsk --allowedTools RESTRICTED" \
     "works:all:auto:--from-cmem"; do
     IFS=: read -r how tools mode want <<<"$case"
+    # Restricted, the memory's commands alone, as harness.MemoryCommands
+    # names them (slice C7).
+    want="${want/RESTRICTED/$(sed -n 's/^var MemoryCommands = \[\]string{\(.*\)}$/\1/p' internal/harness/restricted.go | tr -d '",' |
+        awk '{for (i = 1; i <= NF; i++) printf "%s'\''Bash(cmem %s)'\'' '\''Bash(cmem %s *)'\''", (i > 1 ? " " : ""), $i, $i}')}"
     if [ "$how" = works ]; then printf '#!/bin/sh\necho --from-cmem\n' > "$fake/cmem"; else printf '#!/bin/sh\nexit 2\n' > "$fake/cmem"; fi
     chmod +x "$fake/cmem"
     got="$(PATH="$fake:$PATH" CMEM_ROUTINE_TOOLS="$tools" CMEM_ROUTINE_PERMISSION_MODE="$mode" CMEM_ROUTINE_MCP_CONFIG='' bash -c "$(declare -f resume_flags)"'; [ -n "$CMEM_ROUTINE_PERMISSION_MODE" ] || unset CMEM_ROUTINE_PERMISSION_MODE; resume_flags; echo "$flags"')"

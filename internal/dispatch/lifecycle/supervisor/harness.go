@@ -316,7 +316,10 @@ func lastResult(stream string) TurnResult {
 			} `json:"permission_denials"`
 		}
 		if json.Unmarshal(sc.Bytes(), &said) == nil && said.Type == "result" {
-			res = TurnResult{Result: said.Result, Failed: said.IsError}
+			// An error the harness says began at the model's API is a cut
+			// turn (ADR 0080's words; ADR 0148, slice C8); a limit among
+			// them is told apart by its words where the runner reads them.
+			res = TurnResult{Result: said.Result, Failed: said.IsError, Cut: said.IsError && strings.HasPrefix(strings.TrimSpace(said.Result), "API Error")}
 			for _, d := range said.Denials {
 				res.Denials = append(res.Denials, d.Tool)
 			}

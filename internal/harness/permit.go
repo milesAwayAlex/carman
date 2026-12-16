@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -50,10 +51,35 @@ import (
 // (NoPermitFileInTests); nothing at run time sets it.
 var PermitFile = "/etc/codex/permit.json"
 
-// NoPermitFileInTests points PermitFile at no file: a package's tests
-// call it in TestMain, so that what they find does not depend on the pod
-// they run in.
-func NoPermitFileInTests() { PermitFile = "/nonexistent/codex/permit.json" }
+// RequirementsFile is where Codex reads its managed requirements on Linux,
+// the chart's in a held pod (decision 9). A variable for the reason
+// PermitFile is.
+var RequirementsFile = "/etc/codex/requirements.toml"
+
+// NoPermitFileInTests points PermitFile and RequirementsFile at no file: a
+// package's tests call it in TestMain, so that what they find does not
+// depend on the pod they run in.
+func NoPermitFileInTests() {
+	PermitFile = "/nonexistent/codex/permit.json"
+	RequirementsFile = "/nonexistent/codex/requirements.toml"
+}
+
+var managedHooksOnly = regexp.MustCompile(`(?m)^[ \t]*allow_managed_hooks_only[ \t]*=[ \t]*true\b`)
+
+// ManagedHooksOnly says whether root's requirements run the managed hooks
+// alone, under which Codex drops, with no word, a hook given on its command
+// line (seen on 0.177.4): a session held by such hooks would be held by
+// nothing. A file that cannot be read where it is says so.
+func ManagedHooksOnly() (bool, error) {
+	raw, err := os.ReadFile(RequirementsFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("Codex's requirements at %s: %w", RequirementsFile, err)
+	}
+	return managedHooksOnly.Match(raw), nil
+}
 
 // PermitRules is the file: the names agent.deniedTools gives and the deny
 // rules of agent.permissions and the entry.
@@ -200,7 +226,8 @@ type CodexTool struct {
 	// given), mcp-resource, agent, fetch, plain (no rule is about it); or
 	// none, where it does not run PreToolUse: Why says why that is no
 	// way round the hook, and Off the requirement that switches it off
-	// where it would be.
+	// where it would be, as KEY = VALUE (a dotted key for one in a
+	// table), which CodexSwitchedOff finds in a requirements file.
 	Kind string `json:"kind"`
 	Off  string `json:"off,omitempty"`
 	Why  string `json:"why,omitempty"`
@@ -1957,6 +1984,83 @@ func CodexOffered(request []byte) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// CodexSwitchedOff are the tools of the seam's table that requirements
+// (the text of a requirements.toml, root's) switch off: those whose Off
+// the file sets, key and value. The tools the pinned release offers vary
+// by it (decision 9, condition 2): an entry under a deny rule is given
+// requirements that take some away, which a home or a command line that
+// asks the same does not (seen), so a check that asks the release for its
+// tools takes off what the requirements it runs under switch off. It
+// reads each line KEY = VALUE as a key of the table [NAME] above it, the
+// value with its whitespace and its comment taken out; a key under an
+// array of tables ([[NAME]]) is none of them.
+func CodexSwitchedOff(requirements []byte) []string {
+	set := map[string]bool{}
+	table := ""
+	for _, line := range strings.Split(string(requirements), "\n") {
+		line = strings.TrimSpace(tomlValue(line))
+		if strings.HasPrefix(line, "[[") {
+			// An array of tables: no key under it is one of the table's.
+			table = "[["
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			table = strings.TrimSpace(line[1 : len(line)-1])
+			continue
+		}
+		if key, value, ok := tomlKeyValue(line); ok {
+			if table != "" {
+				key = table + "." + key
+			}
+			set[key+"="+value] = true
+		}
+	}
+	var out []string
+	for _, t := range seam.Permit.CodexTools {
+		if key, value, ok := tomlKeyValue(t.Off); ok && set[key+"="+value] {
+			out = append(out, t.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+var tomlKey = regexp.MustCompile(`^([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\s*=(.*)$`)
+
+// tomlKeyValue is a line KEY = VALUE, the value with no whitespace.
+func tomlKeyValue(line string) (key, value string, ok bool) {
+	m := tomlKey.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return "", "", false
+	}
+	value = strings.Join(strings.Fields(m[2]), "")
+	return m[1], value, value != ""
+}
+
+// tomlValue is a line with its comment taken out: from a # outside a
+// quoted string.
+func tomlValue(line string) string {
+	var quote rune
+	escaped := false
+	for i, r := range line {
+		switch {
+		case escaped:
+			escaped = false
+		case quote == '"' && r == '\\':
+			escaped = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '#':
+			return line[:i]
+		}
+	}
+	return line
 }
 
 // CodexUnnamed are the tools among those offered that the seam's table

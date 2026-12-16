@@ -45,7 +45,7 @@ func TestAskTheMakerOfATopLevelTaskIsTheSessionThatMadeIt(t *testing.T) {
 		t.Errorf("a session of the owner's task has makers: %+v", got)
 	}
 	// Its maker hands its task over: the session that took it is asked.
-	must[Task](t)(s.Handover(ctx, agent("desk"), deskSession, desk.ID, "Done: half. Left: half."))
+	must[Task](t)(s.Handover(ctx, agent("desk"), deskSession, desk.ID, "Done: half. Left: half.", ""))
 	next := sessionOf(t, s, desk.ID)
 	if got := makers(t, s, sessionOf(t, s, lead.ID)); len(got) != 1 || got[0].Session != next || next == deskSession ||
 		len(got[0].Before) != 1 || got[0].Before[0] != deskSession {
@@ -123,5 +123,32 @@ func TestAskTheMakerLeavesTheOwnersTasksAsTheyAre(t *testing.T) {
 	}
 	if got := makers(t, s, "no-such-session"); len(got) != 0 {
 		t.Errorf("a session of no task: %+v", got)
+	}
+}
+
+// TestR10_ASessionIsItsOwnFirstMakerOfWhatItLeft (ADR
+// 0154): what a session left in the sandbox is
+// told first to that session, described as a maker is (its agent, its
+// task's name, known), gone once its conversation is forgotten; one the
+// lifecycle does not know is bare, for messaging to say.
+func TestR10_ASessionIsItsOwnFirstMakerOfWhatItLeft(t *testing.T) {
+	s, _, _ := leadService(t)
+	ctx := context.Background()
+	desk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "desk work", Done: "d", Agent: "desk"}))
+	id := sessionOf(t, s, desk.ID)
+	k := must[message.Maker](t)(s.Self(ctx, id))
+	if k.Session != id || !k.Known || k.Agent != "desk" || k.Name != desk.ID || k.Gone != "" {
+		t.Fatalf("the session as its own maker: %+v", k)
+	}
+	must[error](t)(nil, s.Store.(*Memory).Update(ctx, func(tx Tx) error {
+		ss, _, _ := tx.Session(id)
+		ss.Tier = TierForgotten
+		return tx.PutSession(ss)
+	}))
+	if k := must[message.Maker](t)(s.Self(ctx, id)); k.Gone == "" {
+		t.Errorf("a forgotten session is not gone: %+v", k)
+	}
+	if k := must[message.Maker](t)(s.Self(ctx, "nobody")); k.Session != "nobody" || k.Known || k.Gone != "" {
+		t.Errorf("a session the lifecycle does not know: %+v", k)
 	}
 }

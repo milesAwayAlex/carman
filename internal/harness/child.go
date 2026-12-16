@@ -103,8 +103,8 @@ func podMode(k Kind, start Start, tier string, p Pod, what string) (string, erro
 // harness k from its pod (a routine's attempt, a ladder's rung, a message
 // run; decision 11), or why it is refused: on Codex, refused while a job
 // is not built there, then as ChildMode reckons it (under a deny rule
-// only where the managed hook has the pod's rules, a restricted job only
-// where they say what it may do, its routine until C7, auto not
+// only where the managed hook has the pod's rules, a restricted job and
+// its routine only where they say what it may do (C4, C7), auto not
 // released until A7, a mode that asks a person until a later record);
 // bypass otherwise. routine says it is a routine's run (cmem routine),
 // not a message run.
@@ -116,8 +116,8 @@ func JobMode(k Kind, tier string, p Pod, routine bool) (string, error) {
 		return "", err
 	}
 	if p.Restricted && routine {
-		// A restricted routine, on a rung or the dreamer's (C7), beside
-		// the hold of a restricted agent (C4).
+		// A restricted routine, on a rung or the dreamer's (C7), held as a
+		// restricted agent is (C4).
 		if err := Refused(k, RestrictedRoutine); err != nil {
 			return "", err
 		}

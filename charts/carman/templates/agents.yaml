@@ -729,11 +729,11 @@ data:
 {{- end }}
 {{- $codexReqs := dict }}
 {{- range .Values.agents }}{{ with include "agent.codexRequirements" (dict "root" $ "agent" .) }}{{ $_ := set $codexReqs . true }}{{ end }}{{ end }}
-{{- if $codexReqs }}
 ---
 # Codex's requirements for the pods of an entry, over the image's (ADR
 # 0148, decision 9), each mounted by the entries it is for
-# (agent.codexRequirements).
+# (agent.codexRequirements); and the dreamer's (_dreamer.toml, slice C7):
+# a restricted routine's, as for a restricted entry.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -756,15 +756,17 @@ data:
 {{ include "agent.codexHeld" (dict "root" $ "agent" .) | indent 4 }}
   {{- end }}
   {{- end }}
-{{- end }}
-{{- if or .Values.agents .Values.dispatcher.enabled }}
+  _dreamer.toml: |
+{{ include "agent.codexHeld" (dict "root" $ "agent" (dict "name" "_dreamer")) | indent 4 }}
 ---
 # Each entry's deny rules as Codex's managed hook reads them (ADR 0148,
 # decision 9, slice B5; agent.denyRules): the rules the first harness is
 # given, here in a file that is root's in the pod; and a restricted
 # entry's allowance (slice C4; agent.restrictedRules). _platform.json is the
 # installation's alone, for the platform's own jobs (dispatched.yaml),
-# which are no entry's; no entry's name begins so.
+# which are no entry's; _dreamer.json the dreamer's, the installation's
+# rules and its allowance (slice C7; dreamer.restrictedRules); no entry's
+# name begins so.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -773,6 +775,7 @@ metadata:
 data:
   {{- $r := include "agent.denyRules" (dict "root" $ "agent" dict) | fromJson }}
   _platform.json: {{ dict "deniedTools" $r.deniedTools "deny" $r.deny | toJson | quote }}
+  _dreamer.json: {{ dict "deniedTools" $r.deniedTools "deny" $r.deny "restricted" (include "dreamer.restrictedRules" $ | fromJson) | toJson | quote }}
   {{- range .Values.agents }}
   {{- if hasPrefix "_" (toString .name) }}{{ fail (printf "agents: %q: an agent's name does not begin with _ (the chart's own keys do)" (toString .name)) }}{{ end }}
   {{- $r := include "agent.denyRules" (dict "root" $ "agent" .) | fromJson }}
@@ -782,7 +785,6 @@ data:
   {{- with include "agent.restrictedRules" (dict "root" $ "agent" .) }}{{ $_ := set $file "restricted" (fromJson .) }}{{ end }}
   {{ .name }}.json: {{ $file | toJson | quote }}
   {{- end }}
-{{- end }}
 ---
 # What agent pods are to the cluster: nothing. The account exists so that a
 # pod has an identity of its own to present elsewhere. Made with no agents

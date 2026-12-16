@@ -177,8 +177,9 @@ func TestM8APlatformStartOfCodexPassesOnNothingItsHooksShellReadsFirst(t *testin
 // M8: a job's own run on a Codex tier (decision 11): the job row is off
 // the list (B4); from a pod in bypass, Codex in bypass, under a deny rule
 // too where the hook has the pod's rules (B5), and refused there where it
-// has not; refused, with the list's reason, from a restricted pod (its
-// routine until C7, a message run until C4), in auto not releasing the
+// has not; from a restricted pod, its routine (C7) and its message run
+// (C4) in bypass where root's file says what it may do, and refused where
+// it does not; refused, with the list's reason, in auto not releasing the
 // tier (A7), in a mode that asks a person; and from a pod that does not
 // say its mode.
 func TestM8AJobsRunOnCodexIsHeldAsAChildIs(t *testing.T) {
@@ -206,7 +207,12 @@ func TestM8AJobsRunOnCodexIsHeldAsAChildIs(t *testing.T) {
 		{name: "a message run under a deny rule the hook holds", pod: Pod{Effective: Bypass, DenyRules: true, Rules: held}},
 		{name: "under a deny rule, its rules' file missing", pod: Pod{Effective: Bypass, DenyRules: true, Rules: filepath.Join(dir, "none.json")}, routine: true, other: true},
 		{name: "a message run in bypass", pod: Pod{Effective: Bypass}},
-		{name: "a restricted routine", pod: Pod{Effective: DontAsk, Restricted: true, Rules: allowance}, routine: true, start: RestrictedRoutine},
+		// A restricted routine (slice C7): held by the managed hook as a
+		// restricted agent's message run is, where root's file says what
+		// it may do.
+		{name: "a restricted routine", pod: Pod{Effective: DontAsk, Restricted: true, Rules: allowance}, routine: true},
+		{name: "a restricted routine, its rules saying nothing of it", pod: Pod{Effective: DontAsk, Restricted: true, Rules: held}, routine: true, other: true},
+		{name: "a restricted routine, its rules' file missing", pod: Pod{Effective: DontAsk, Restricted: true, Rules: filepath.Join(dir, "none.json")}, routine: true, other: true},
 		// A restricted agent's message run (slice C4): held by the managed
 		// hook, where root's file says what it may do.
 		{name: "a restricted agent's message run", pod: Pod{Effective: DontAsk, Restricted: true, Rules: allowance}},

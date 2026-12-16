@@ -34,7 +34,10 @@ dispatcher task settle ID collect|cancel|hand ['NOTE']
 dispatcher task finish ID done|failed 'FIRST LINE' [--report FILE|-] [--link URL]...
 dispatcher task progress ID 'LINE'
 dispatcher task state ID open|waiting|escalated ['WHAT']
-dispatcher task handover ID --file FILE|-     (or the hand-over as words)
+dispatcher task handover ID --file FILE|- [--tier T]   (or the hand-over as words; --tier: the next session
+                     starts on that tier, and its harness, with what a hand-over carries)
+dispatcher task move ID --tier T 'WHY'   (the owner, a parent's session or the session that made it: its session,
+                     which cannot hand over, ends; the next starts on T with a hand-over the platform makes)
 dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N]
                      (the owner; a parent's session for its child, from its own remainder;
                       the agent that made a top-level task, a budget within its addsBudget or a deadline)
@@ -211,7 +214,7 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 			}
 			words = string(b)
 		}
-		if err := change(pos[0], api.TaskChange{Action: "handover", Words: words}); err != nil {
+		if err := change(pos[0], api.TaskChange{Action: "handover", Words: words, Tier: one(flags, "tier", "")}); err != nil {
 			return err
 		}
 		// The pod's supervisor ends the pod after this turn, not after its
@@ -219,6 +222,15 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		supervisorEnded(session(flags))
 		fmt.Fprintln(out, "This session has ended: end your turn now; the next session starts on its volume once this pod has gone.")
 		return nil
+	case "move":
+		if err := need(2); err != nil {
+			return err
+		}
+		tier := one(flags, "tier", "")
+		if tier == "" {
+			return errors.New("say the tier the task is moved to: dispatcher task move ID --tier T 'WHY'")
+		}
+		return change(pos[0], api.TaskChange{Action: "move", Tier: tier, Words: strings.Join(pos[1:], " ")})
 	case "reopen":
 		return errors.New("a finished task is not reopened: a message to its session is a follow-up, answered with the task left finished (dispatcher send session/ID 'QUESTION'); new work is a new task that follows it (dispatcher task create 'TITLE' --follows ID ...)")
 	case "extend", "ask":

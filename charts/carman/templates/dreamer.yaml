@@ -105,13 +105,29 @@ spec:
                   value: "off"
                 - name: CMEM_ROUTINE_MODELS
                   value: {{ include "tier.models" (dict "root" . "names" .Values.dreamer.models) | quote }}
+                {{- if include "dreamer.codexRung" (dict "root" . "names" .Values.dreamer.models) }}
+                # The ladder as written: a rung's tier names its harness (ADR
+                # 0148, decision 1), which cmem routine starts it on.
+                - name: CMEM_ROUTINE_LADDER
+                  value: {{ join "," .Values.dreamer.models | quote }}
+                {{- end }}
+                # The mode that counts for it (ADR 0148, decision 9): a
+                # restricted routine's, held on Codex by the managed hook to
+                # what it may do (slice C7).
+                - name: AGENT_EFFECTIVE_MODE
+                  value: dontAsk
                 {{- $first := toString (first (.Values.dreamer.models | default (list ""))) }}
                 {{- with (include "tier.env" (dict "root" . "first" $first)) }}
                 # The tier it asks for, and the installation's tiers (ADR 0106).
                 {{- . | trim | nindent 16 }}
                 {{- end }}
+                {{- /* An effort in the words of the harness of its first tier
+                (ADR 0148, decision 1), as an entry's: the first harness's
+                where it names none. */}}
+                {{- $words := list "low" "medium" "high" "xhigh" "max" }}
+                {{- with (index (.Values.tiers | default dict) $first) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $words = index ($.Files.Get "files/harness.json" | fromJson).efforts "codex" }}{{ end }}{{ end }}
                 {{- with (.Values.dreamer.effort | default (include "tier.effort" (dict "root" . "name" $first)) | default .Values.agent.effort) }}
-                {{- if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "dreamer.effort %q is not one of low, medium, high, xhigh, max" .) }}{{ end }}
+                {{- if not (has . $words) }}{{ fail (printf "dreamer.effort %q is not one of %s" . (join ", " $words)) }}{{ end }}
                 - name: AGENT_EFFORT
                   value: {{ . | quote }}
                 {{- end }}
@@ -136,6 +152,10 @@ spec:
                 {{- range $routine, $models := .Values.dreamer.modelsFor }}
                 - name: CMEM_ROUTINE_MODELS_{{ $routine | upper | replace "-" "_" }}
                   value: {{ include "tier.models" (dict "root" $ "names" $models) | quote }}
+                {{- if include "dreamer.codexRung" (dict "root" $ "names" $models) }}
+                - name: CMEM_ROUTINE_LADDER_{{ $routine | upper | replace "-" "_" }}
+                  value: {{ join "," $models | quote }}
+                {{- end }}
                 {{- $own := toString (first ($models | default (list ""))) }}
                 {{- with (include "tier.name" (dict "root" $ "name" $own)) }}
                 - name: AGENT_TIER_{{ $routine | upper | replace "-" "_" }}
@@ -254,6 +274,19 @@ spec:
                   mountPath: /var/run/secrets/dispatcher
                   readOnly: true
                 {{- end }}
+                # On Codex (ADR 0148, slice C7), what holds it: root's
+                # requirements over the image's (what passes no hook
+                # switched off) and its allowance and the installation's
+                # rules as the managed hook reads them, on no volume of a
+                # session.
+                - name: codex-requirements
+                  mountPath: /etc/codex/requirements.toml
+                  subPath: _dreamer.toml
+                  readOnly: true
+                - name: codex-permit
+                  mountPath: /etc/codex/permit.json
+                  subPath: _dreamer.json
+                  readOnly: true
               resources:
                 {{- toYaml .Values.dreamer.resources | nindent 16 }}
               securityContext:
@@ -263,6 +296,12 @@ spec:
           volumes:
             - name: home
               emptyDir: {}
+            - name: codex-requirements
+              configMap:
+                name: agent-codex-requirements
+            - name: codex-permit
+              configMap:
+                name: agent-codex-permit
             - name: tools
               configMap:
                 name: tools

@@ -18,6 +18,7 @@ import (
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/owners"
 )
 
@@ -79,6 +80,15 @@ func (f *fakeLog) Last(context.Context, string, int) ([]dispatch.Record, error) 
 		return nil, nil
 	}
 	return f.recs[len(f.recs)-1:], nil
+}
+
+func (f *fakeLog) Event(_ context.Context, id string) (dispatch.Record, bool, error) {
+	for _, r := range f.recs {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return dispatch.Record{}, false, nil
 }
 
 func (f *fakeLog) Before(_ context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error) {
@@ -154,9 +164,10 @@ func TestR10Notices(t *testing.T) {
 	if err != nil || p.Env["TASK_TITLE"] != "agent-z did not run" {
 		t.Errorf("payload %+v, %v", p, err)
 	}
-	// A notice outlasts the egress proxy's restart: its task is tried again
-	// three times, a minute or more apart, and the dispatcher takes it.
-	if s := f.submitted[0]; s.Retries != 3 || s.RetryAfter < time.Minute || s.Check() != nil {
+	// A notice outlasts an outage of the way to the owner: its task is
+	// tried again five times, the wait doubling from a minute or more, and
+	// the dispatcher takes it (ADR 0152).
+	if s := f.submitted[0]; s.Retries != 5 || s.RetryAfter < time.Minute || !s.RetryDoubles || s.Check() != nil {
 		t.Errorf("the notice's task is tried again %d times, %s apart: %v", s.Retries, s.RetryAfter, s.Check())
 	}
 }
@@ -695,28 +706,34 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		kube.TypeRunMissed:      kube.RunMissed{CronJob: id, Schedule: huge, TimeZone: huge, Tick: at, Grace: huge},
 		dispatch.TypeNotStarted: dispatch.Transition{Attempt: id, StartBy: &at},
 		dispatch.TypeOverran:    dispatch.Transition{Attempt: id + "#3"},
-		dispatch.TypeFailed:     nil, // a notice's own failure is logged, not told
+		dispatch.TypeFailed:     nil, // a notice's own failure is recorded, and told in the next (unsent.go)
+		dispatch.TypeDone:       nil, // a notice's own end, taken in by unsent.go
 		dispatch.TypeMissed:     dispatch.Transition{Tick: &at, Skipped: 1 << 30},
 		TypeMessage:             map[string]any{"id": id, "from": "session/" + id, "agent": huge, "name": huge, "to": "owner", "body": huge},
 		TypeModelSwitched:       map[string]any{"session": id, "name": huge, "agent": huge, "from": huge, "to": huge, "words": huge, "default": true, "tell": true, "at": at},
 		TypeRunUsage:            map[string]any{"agent": huge, "routine": huge, "task": id, "switched": many(300)},
 		TypeTaskFinished:        map[string]any{"state": "failed", "first": huge, "routine": huge, "agent": huge, "scheduled": huge},
 		disk.TypeLow: disk.Low{Node: huge, Filesystem: huge, Free: 1, Capacity: 2, Below: 3, Holders: holders, At: at,
-			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}, Holds: true, HoldAbove: huge[:100]},
+			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}, Holds: true, HoldAbove: huge[:100], Since: at, After: huge},
 		disk.TypeHeld: disk.Held{Node: huge, Filesystem: huge, Free: 1 << 50, Capacity: 1 << 51, Below: 1 << 50, Above: 1 << 51, Since: at,
 			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}},
+		disk.TypeHeldAfter: disk.Held{Node: huge, Filesystem: huge, Free: 1 << 50, Capacity: 1 << 51, Below: 1 << 50, Above: 1 << 51, Since: at,
+			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}, After: huge, At: at, Now: 1 << 50},
 		TypeColdFailed:    map[string]any{"detail": map[string]any{"tries": 3, "agent": huge, "task": id, "volume_bytes": int64(1) << 50}},
 		disk.TypeUnread:   disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
 		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
 		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
 		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
+		TypeCodexRefused:  CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	// A window's end is told by its summary, not composed from the event,
 	// and its opening by nothing: TestR10TheNoticeAtTheEndIsShort and
 	// TestR10ANoticeFitsInBytes hold the summary to the bound.
-	elsewhere := []string{maintenance.TypeOpened, maintenance.TypeClosed}
+	// A rest of an account is the dispatcher's message, or a record
+	// withheld (rest), fitted there: TestR10ARestNotToldIsRecordedWithheld.
+	elsewhere := []string{maintenance.TypeOpened, maintenance.TypeClosed, meter.TypeBinding}
 	for _, typ := range Watched {
 		if slices.Contains(elsewhere, typ) {
 			continue
@@ -818,6 +835,49 @@ func TestR10_ARefusedRenewalIsTold(t *testing.T) {
 	}
 }
 
+// TestR10_ARenewedSignInRefusedIsTold (ADR 0155):
+// the plan's host refusing the sign-in a renewal gave at the meter's ask
+// is told at once, as one a renewal does not cure: since when, what the
+// host said, when the renewal was asked, what a person does, and the
+// commands for the renewal's standing and the steps; nothing it was not
+// given in the shapes it may carry. Of the meter's type, and only that.
+func TestR10_ARenewedSignInRefusedIsTold(t *testing.T) {
+	if TypeCodexRefused != meter.TypeCodexRefused {
+		t.Fatalf("the notices watch %s, the meter says %s", TypeCodexRefused, meter.TypeCodexRefused)
+	}
+	n := &Notifier{Context: "local", Namespace: "carman"}
+	since := time.Date(2026, 12, 15, 15, 20, 0, 0, time.UTC)
+	compose := func(typ string, d any) (Notice, bool) {
+		t.Helper()
+		b, _ := json.Marshal(d)
+		return n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "meter/codex/refused/x", Type: typ, Time: since.Add(2 * time.Minute), Data: b}})
+	}
+	d := CodexRefused{Status: 401, Code: "token_invalidated", Path: "/backend-api/codex/responses", Since: since, Asked: since.Add(time.Second)}
+	no, ok := compose(TypeCodexRefused, d)
+	if !ok || no.Title != "The plan's host refuses the Codex sign-in even after a renewal" || no.Importance != "high" || no.Urgency != "now" ||
+		!strings.Contains(no.Text, "Since 2026-12-15 15:20 UTC the plan's host has refused the Codex sign-in the egress proxy holds (status 401 token_invalidated at /backend-api/codex/responses)") ||
+		!strings.Contains(no.Text, "At 2026-12-15 15:20 UTC the meter asked its renewal") || !strings.Contains(no.Text, "a renewal does not cure it") ||
+		!strings.Contains(no.Text, "codex login") || !strings.Contains(no.Text, "told once until a request passes") ||
+		!strings.Contains(no.Text, "kubectl --context local -n carman exec deploy/egress -c renew-codex -- codex-credential status") ||
+		!strings.Contains(no.Text, "scripts/deploy.sh local dispatch log --type model.codex.refresh") {
+		t.Errorf("a renewed sign-in refused: %v %q / %q", ok, no.Title, no.Text)
+	}
+	// A code or a path not in their shapes is not said.
+	d.Code, d.Path = "eyJhbGciOi.secret", "/elsewhere?token=x"
+	if no, ok = compose(TypeCodexRefused, d); !ok || strings.Contains(no.Text, "eyJ") || strings.Contains(no.Text, "token=") || !strings.Contains(no.Text, "(status 401)") {
+		t.Errorf("odd words: %v %q", ok, no.Text)
+	}
+	// What says no time, or no refusal's status, is none; the other steps are recorded, not told.
+	for _, bad := range []CodexRefused{{Status: 401, Since: since}, {Status: 401, Asked: since}, {Status: 200, Since: since, Asked: since}} {
+		if _, ok := compose(TypeCodexRefused, bad); ok {
+			t.Errorf("%+v gave a notice", bad)
+		}
+	}
+	if _, ok := compose(meter.TypeCodexRefresh, meter.CodexRefusal{Step: "asked", Status: 401, Since: since, Asked: since}); ok {
+		t.Error("an ask was told")
+	}
+}
+
 // TestR10_ATextPastTheBoundIsCut: the last resort cuts before a word and
 // says where the rest is; a text within the bound is left as it is.
 func TestR10_ATextPastTheBoundIsCut(t *testing.T) {
@@ -844,8 +904,9 @@ func (e *explained) Explain(context.Context, string) (dispatch.TaskStatus, error
 
 // TestR10_ANoticeThatDidNotGoOutIsLoggedOnce: a notice's failed attempt is
 // a warning, since its task may be tried again; the notice is logged as not
-// gone out once its task ends failed (not again after an overrun, logged
-// as such). Neither is a notice, nor is another task's end.
+// gone out once its task ends failed, after an overrun too, and recorded
+// (notice.failed, ADR 0152). Neither is a notice, nor is another
+// task's end.
 func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeLog{}
@@ -867,13 +928,20 @@ func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 		switch {
 		case strings.Contains(line, "level=WARN") && strings.Contains(line, `msg="a notice's attempt failed"`):
 			warned++
-		case strings.Contains(line, "level=ERROR") && strings.Contains(line, `msg="a notice did not go out"`) && strings.Contains(line, "task=notice/e1"):
+		case strings.Contains(line, "level=ERROR") && strings.Contains(line, `msg="a notice did not go out"`) &&
+			(strings.Contains(line, "task=notice/e1") || strings.Contains(line, "task=notice/e2")):
 			failed++
 		case strings.Contains(line, "level=ERROR"):
 			t.Errorf("logged %s", line)
 		}
 	}
-	if warned != 2 || failed != 1 || len(f.withheld()) != 0 || len(f.submitted) != 0 {
+	recorded := 0
+	for _, r := range f.recs {
+		if r.Type == TypeFailed {
+			recorded++
+		}
+	}
+	if warned != 2 || failed != 2 || recorded != 2 || len(f.withheld()) != 0 || len(f.submitted) != 0 {
 		t.Errorf("%d attempts warned of, %d notices logged as not gone out, %d notices; log:\n%s", warned, failed, len(f.withheld()), out.String())
 	}
 }
@@ -1104,5 +1172,56 @@ func TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain(t *testing.T) {
 	}
 	if !strings.Contains(w[2].Text, "a scheduled run, which is not woken again") || strings.Contains(w[2].Text, "wakes it") || strings.Contains(w[2].Text, "1Gi; rm") {
 		t.Errorf("the scheduled run's notice: %s", w[2].Text)
+	}
+}
+
+// TestR10_ALeftoverToldToItsMakerFirstSaysSo (ADR
+// 0154): what was told first to the session that
+// made it, and is still there an hour later, is told to the owner saying
+// so, with when; within the bound.
+func TestR10_ALeftoverToldToItsMakerFirstSaysSo(t *testing.T) {
+	n := &Notifier{Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	owner := owners.Owner{Kind: owners.KindSession, Agent: "lead", Session: "s-1", Task: "t1", Trial: "tx", Ended: at.Add(-4 * time.Hour)}
+	compose := func(entries ...owners.Entry) string {
+		b, _ := json.Marshal(owners.Orphans{After: "2h0m0s", At: at, Groups: []owners.Group{{Owner: owner, Namespace: "sb", Sandbox: true, Entries: entries}}})
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "sandbox.orphan/9", Type: owners.TypeOrphan, Data: b}})
+		if !ok || utf8.RuneCountInString(no.Text) > Most {
+			t.Fatalf("no notice, or past the bound: %q", no.Text)
+		}
+		return no.Text
+	}
+	job := owners.Entry{Namespace: "sb", Kind: "Job", Name: "lifecycle-start-a", Sandbox: true, Maker: "s-1", MakerAt: at.Add(-time.Hour)}
+	claim := owners.Entry{Namespace: "sb", Kind: "PersistentVolumeClaim", Name: "session-a", Storage: 1 << 30, Sandbox: true, Maker: "s-1", MakerAt: at.Add(-70 * time.Minute)}
+	if text := compose(job); !strings.Contains(text, "It was told first, at 2026-12-15 11:00 UTC, to the session that made it or one above it, and is still there.") {
+		t.Errorf("one: %q", text)
+	}
+	if text := compose(job, claim); !strings.Contains(text, "2 of them were told first, from 2026-12-15 10:50 UTC, to the sessions that made them or ones above them, and are still there.") ||
+		!strings.Contains(text, "through its trial tx") {
+		t.Errorf("two: %q", text)
+	}
+	claim.Maker = ""
+	if text := compose(job, claim); !strings.Contains(text, "One was told first, at 2026-12-15 11:00 UTC") {
+		t.Errorf("one of two: %q", text)
+	}
+	if text := compose(owners.Entry{Namespace: "sb", Kind: "Job", Name: "x", Sandbox: true}); strings.Contains(text, "told first") {
+		t.Errorf("none told first: %q", text)
+	}
+}
+
+// TestR10_ALeftoverOfAWorkloadGoneSaysSo (ADR 0154):
+// what a pod made whose workload has gone too, its session perhaps alive,
+// is not said to be left by a session that ended.
+func TestR10_ALeftoverOfAWorkloadGoneSaysSo(t *testing.T) {
+	n := &Notifier{Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	owner := owners.Owner{Kind: owners.KindSession, Agent: "lead", Session: "s-1", Task: "t1", Trial: "tx", Via: "tx-dispatcher-1-old",
+		Workload: "Deployment/tx-dispatcher", WorkloadGone: true, Ended: at.Add(-150 * time.Minute)}
+	b, _ := json.Marshal(owners.Orphans{After: "2h0m0s", At: at, Groups: []owners.Group{{Owner: owner, Namespace: "sb", Sandbox: true,
+		Entries: []owners.Entry{{Namespace: "sb", Kind: "PersistentVolumeClaim", Name: "session-a", Storage: 1 << 30, Sandbox: true, Owner: owner}}}}})
+	no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "sandbox.orphan/9", Type: owners.TypeOrphan, Data: b}})
+	if !ok || !strings.Contains(no.Text, "through its trial tx, now down, through pod tx-dispatcher-1-old of the sandbox, gone or ended by 2026-12-15 09:30 UTC") ||
+		strings.Contains(no.Text, "which ended at") {
+		t.Errorf("the notice: %q", no.Text)
 	}
 }

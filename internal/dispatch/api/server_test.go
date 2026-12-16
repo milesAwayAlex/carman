@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
@@ -377,5 +379,166 @@ func TestR10AgentsCannotWriteWhatTheDispatcherTrusts(t *testing.T) {
 	}
 	if got := call("o", forged); got != http.StatusOK {
 		t.Errorf("message.sent written by the owner: %d", got)
+	}
+}
+
+// TestR10_OnlyTheRenewalRaisesARenewalFailed (ADR 0153): a
+// renewal.failed is an alarm to the owner (a person must sign in again), so
+// it is taken from the renewal beside the egress proxy, by that pod's token
+// for its renewals, and from the owner. From the agents' shared token (what
+// a check run by hand in an agent's pod reached the dispatcher with), an
+// agent's pod by its own token, the meter or the owner's machine it is
+// refused, and the refusal recorded with who sent it and what it said; the
+// renewal's token writes nothing else.
+func TestR10_OnlyTheRenewalRaisesARenewalFailed(t *testing.T) {
+	store := &fakeStore{}
+	s := &Server{
+		Store:    store,
+		Tokens:   map[string]Role{"o": RoleOwner, "a": RoleAgent, "h": RoleHost},
+		Messages: &message.Service{Place: "laptop"},
+		Verify: func(_ context.Context, tok string) (message.Caller, error) {
+			switch tok {
+			case "meter.pod.token":
+				return message.Caller{Meter: true, Pod: "egress-1"}, nil
+			case "renewal.pod.token":
+				return message.Caller{Renewal: true, Pod: "egress-1"}, nil
+			case "agent.pod.token":
+				return message.Caller{Agent: "director", Pod: "director-0"}, nil
+			}
+			return message.Caller{}, errors.New("no")
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	call := func(token, method, path, body string) int {
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	failed := `{"id":"codex/2026-12-15T10:52:00Z/ended","type":"renewal.failed","subject":"codex","source":"codex-credential","data":{"key":"codex","kind":"ended","said":"status 401 refresh_token_reused"}}`
+	for _, c := range []struct {
+		token, method, path, body string
+		want                      int
+	}{
+		{"a", "POST", "/v1/events", failed, 403},
+		{"agent.pod.token", "POST", "/v1/events", failed, 403},
+		{"meter.pod.token", "POST", "/v1/events", failed, 403},
+		{"h", "POST", "/v1/events", failed, 403},
+		// Nor another type of the renewals', such as the dispatcher's record.
+		{"a", "POST", "/v1/events", `{"type":"renewal.refused","subject":"codex"}`, 403},
+		{"renewal.pod.token", "POST", "/v1/events", failed, 200},
+		{"o", "POST", "/v1/events", `{"type":"renewal.failed","subject":"codex"}`, 200},
+		// The renewal's token says that a renewal failed, and nothing else.
+		{"renewal.pod.token", "POST", "/v1/events", `{"type":"run.usage","subject":"dreamer"}`, 403},
+		{"renewal.pod.token", "POST", "/v1/events", `{"type":"model.usage","subject":"dreamer"}`, 403},
+		{"renewal.pod.token", "POST", "/v1/events", `{"type":"usage.observed","subject":"gpt"}`, 403},
+		{"renewal.pod.token", "POST", "/v1/events", `{"type":"renewal.refused","subject":"codex"}`, 403},
+		{"renewal.pod.token", "GET", "/v1/meter/standing", "", 403},
+		{"renewal.pod.token", "GET", "/v1/inbox", "", 403},
+		{"renewal.pod.token", "GET", "/v1/events", "", 403},
+	} {
+		if got := call(c.token, c.method, c.path, c.body); got != c.want {
+			t.Errorf("%s %s %s as %s: %d, want %d", c.method, c.path, c.body, c.token, got, c.want)
+		}
+	}
+	var taken, refused []dispatch.Event
+	for _, e := range store.emitted {
+		switch e.Type {
+		case "renewal.failed":
+			taken = append(taken, e)
+		case TypeRenewalRefused:
+			refused = append(refused, e)
+		default:
+			t.Errorf("emitted %+v", e)
+		}
+	}
+	if len(taken) != 2 || taken[0].ID != "renewal/codex/2026-12-15T10:52:00Z/ended" || taken[0].Source != "renewal/codex-credential" || taken[1].Source != "owner" {
+		t.Errorf("renewal.failed taken: %+v", taken)
+	}
+	// The owner's machine is refused by the route, before any of this.
+	if len(refused) != 4 {
+		t.Fatalf("%d refusals recorded, want 4: %+v", len(refused), refused)
+	}
+	var first, second struct {
+		Type, By, Pod, Agent, ID string
+		Data                     json.RawMessage
+	}
+	if json.Unmarshal(refused[0].Data, &first) != nil || first.Type != "renewal.failed" || first.By != "the agents' shared token" ||
+		first.ID != "codex/2026-12-15T10:52:00Z/ended" || !strings.Contains(string(first.Data), "refresh_token_reused") || refused[0].Source != "dispatcher" {
+		t.Errorf("the shared token's refusal was recorded as %s (%s)", refused[0].Data, refused[0].Source)
+	}
+	if json.Unmarshal(refused[1].Data, &second) != nil || second.Pod != "director-0" || second.Agent != "director" || !strings.Contains(second.By, "director-0") {
+		t.Errorf("an agent pod's refusal was recorded as %s", refused[1].Data)
+	}
+	if !strings.Contains(string(refused[2].Data), `"role":"meter"`) {
+		t.Errorf("the meter's refusal was recorded as %s", refused[2].Data)
+	}
+	// Sent again and again, it is recorded once a minute, with how many
+	// more came, and what the caller says is cut short.
+	at := time.Now()
+	s.Now = func() time.Time { return at }
+	long := `{"id":"` + strings.Repeat("x", 5000) + `","type":"renewal.failed","subject":"codex"}`
+	before := len(store.emitted)
+	for range 5 {
+		call("agent.pod.token", "POST", "/v1/events", long)
+	}
+	if got := len(store.emitted) - before; got != 0 {
+		t.Errorf("refused again within the minute: %d records more, want none", got)
+	}
+	at = at.Add(61 * time.Second)
+	call("agent.pod.token", "POST", "/v1/events", long)
+	last := store.emitted[len(store.emitted)-1]
+	if len(store.emitted)-before != 1 || !strings.Contains(string(last.Data), `"more_refused":5`) || len(last.Data) > 1000 {
+		t.Errorf("after the minute: %d records, the last %d bytes: %.300s", len(store.emitted)-before, len(last.Data), last.Data)
+	}
+}
+
+// TestR10_OnlyTheMeterRaisesACodexRefused (ADR 0155):
+// the plan's host refusing a renewed Codex sign-in is a notice
+// to the owner, raised by the meter (model.codex.refused, of the meter's
+// own types) and taken from it and the owner alone: an agent's pod, by the
+// shared token or its own, and the renewal's token are refused.
+func TestR10_OnlyTheMeterRaisesACodexRefused(t *testing.T) {
+	store := &fakeStore{}
+	s := &Server{
+		Store:    store,
+		Tokens:   map[string]Role{"o": RoleOwner, "a": RoleAgent},
+		Messages: &message.Service{Place: "laptop"},
+		Verify: func(_ context.Context, tok string) (message.Caller, error) {
+			switch tok {
+			case "meter.pod.token":
+				return message.Caller{Meter: true, Pod: "egress-1"}, nil
+			case "renewal.pod.token":
+				return message.Caller{Renewal: true, Pod: "egress-1"}, nil
+			case "agent.pod.token":
+				return message.Caller{Agent: "director", Pod: "director-0"}, nil
+			}
+			return message.Caller{}, errors.New("no")
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	refused := `{"id":"codex/refused/2026-12-15T15:20:00Z","type":"model.codex.refused","subject":"codex","data":{"step":"refused","status":401,"since":"2026-12-15T15:20:00Z","asked":"2026-12-15T15:20:00Z"}}`
+	for token, want := range map[string]int{"a": 403, "agent.pod.token": 403, "renewal.pod.token": 403, "meter.pod.token": 200, "o": 200} {
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/events", strings.NewReader(refused))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("model.codex.refused as %s: %d, want %d", token, resp.StatusCode, want)
+		}
+	}
+	if len(store.emitted) != 2 {
+		t.Errorf("taken: %+v", store.emitted)
 	}
 }

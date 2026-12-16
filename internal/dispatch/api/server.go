@@ -61,6 +61,20 @@ const (
 	// cluster (ADR 0049). It may only message.
 	RoleHost  Role = "host"
 	RoleMeter Role = "meter"
+	// RoleRenewal is a container of the egress proxy's pod that renews a
+	// credential, by the pod's token for its renewals (ADR
+	// 0153). It may only emit renewal.failed, which is
+	// taken from nobody else but the owner.
+	RoleRenewal Role = "renewal"
+)
+
+// RenewalPrefix is the prefix of the types of the renewals beside the
+// egress proxy: renewal.failed, the renewal's alone to emit (and the
+// owner's), and renewal.refused, the dispatcher's record of one it
+// refused (ADR 0153).
+const (
+	RenewalPrefix      = "renewal."
+	TypeRenewalRefused = "renewal.refused"
 )
 
 var roles = []Role{RoleOwner, RoleAgent, RoleBackup, RoleHost}
@@ -143,6 +157,10 @@ type Server struct {
 	meterSaid    time.Time
 	meterBinding string
 	meterPlacing string
+	// The renewal events refused lately, by who sent them and the type:
+	// one is recorded a minute, with how many more came (renewalRefused).
+	refusedMu sync.Mutex
+	refused   map[string]*refusedCount
 	// meterPlacingOf: the models whose new session goes elsewhere than
 	// meterPlacing, and where.
 	meterPlacingOf map[string]string
@@ -226,6 +244,64 @@ func (s *Server) readingJob(role Role, c message.Caller) bool {
 	return role == RoleAgent && s.ReadingAgent != "" && c.Agent == s.ReadingAgent && c.Pod != ""
 }
 
+// renewalRefused records a renewal.* event refused from a caller that is
+// not the renewal (ADR 0153): who sent it, and what it
+// said, for whoever reads the log; nobody is told. A record that cannot be
+// written is logged, and the refusal stands.
+func (s *Server) renewalRefused(r *http.Request, role Role, e dispatch.Event) {
+	c := callerOf(r)
+	by := string(role)
+	switch {
+	case c.Pod != "":
+		by = c.String()
+	case role == RoleAgent:
+		by = "the agents' shared token"
+	}
+	// One record a minute for each sender and type, with how many were
+	// refused since the last: a caller that sends again and again fills
+	// neither the log nor the database.
+	now := s.now()
+	key := by + "\x00" + clip(e.Type, 200)
+	s.refusedMu.Lock()
+	if s.refused == nil || len(s.refused) > 1000 {
+		s.refused = map[string]*refusedCount{}
+	}
+	rc := s.refused[key]
+	if rc != nil && now.Sub(rc.at) < time.Minute {
+		rc.more++
+		s.refusedMu.Unlock()
+		return
+	}
+	more := 0
+	if rc != nil {
+		more = rc.more
+	}
+	s.refused[key] = &refusedCount{at: now}
+	s.refusedMu.Unlock()
+	rec := map[string]any{"type": clip(e.Type, 200), "by": by, "role": role, "agent": c.Agent, "pod": c.Pod, "id": clip(e.ID, 200), "source": clip(e.Source, 200)}
+	if more > 0 {
+		rec["more_refused"] = more
+	}
+	if len(e.Data) > 0 && len(e.Data) <= 4096 && json.Valid(e.Data) {
+		rec["data"] = e.Data
+	}
+	data, _ := json.Marshal(rec)
+	ev := dispatch.Event{ID: "dispatcher/renewal-refused/" + randomID(), Type: TypeRenewalRefused, Subject: clip(e.Subject, 200), Source: "dispatcher", Data: data}
+	if err := s.Store.Emit(context.WithoutCancel(r.Context()), ev); err != nil && s.Log != nil {
+		s.Log.Warn("a refused renewal event was not recorded", "by", by, "type", e.Type, "error", err)
+	}
+	if s.Log != nil {
+		s.Log.Warn("an event of a renewal from a caller that is not the renewal was refused", "by", by, "type", e.Type, "id", e.ID)
+	}
+}
+
+// refusedCount is when a refused renewal event of a sender and type was
+// last recorded, and how many have been refused since.
+type refusedCount struct {
+	at   time.Time
+	more int
+}
+
 // reader says whether the caller is an agent named as a reader.
 func (s *Server) reader(role Role, c message.Caller) bool {
 	return role == RoleAgent && c.Agent != "" && c.Pod != "" && slices.Contains(s.Readers, c.Agent)
@@ -238,7 +314,7 @@ func (s *Server) noticeReader(role Role, c message.Caller) bool {
 }
 
 func (s *Server) routes() []route {
-	owner, emitters, dumpers := []Role{RoleOwner}, []Role{RoleOwner, RoleAgent, RoleMeter}, []Role{RoleOwner, RoleBackup}
+	owner, emitters, dumpers := []Role{RoleOwner}, []Role{RoleOwner, RoleAgent, RoleMeter, RoleRenewal}, []Role{RoleOwner, RoleBackup}
 	messengers := []Role{RoleOwner, RoleAgent, RoleHost}
 	return []route{
 		{http.MethodPost, "/v1/events", emitters, s.emit},
@@ -424,6 +500,9 @@ func (s *Server) authenticate(r *http.Request) (Role, message.Caller, error) {
 		if c.Meter {
 			return RoleMeter, c, nil
 		}
+		if c.Renewal {
+			return RoleRenewal, c, nil
+		}
 		return RoleAgent, c, nil
 	}
 	return "", message.Caller{}, errUnauthorized
@@ -465,6 +544,19 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	e := dispatch.Event{ID: req.ID, Type: req.Type, Subject: req.Subject, Source: req.Source, Time: req.Time, Data: req.Data}
 	if e.ID == "" {
 		e.ID = randomID()
+	}
+	// A renewal that failed is an alarm to the owner (a person must sign
+	// in again): it is taken from the renewal beside the egress proxy, by
+	// that pod's token for its renewals, and from the owner; from anyone
+	// else (an agent's pod with the shared token or its own, the meter)
+	// it is refused and the refusal recorded (ADR 0153).
+	// The renewal says nothing else.
+	if role == RoleRenewal && e.Type != notice.TypeRenewalFailed {
+		return nil, fmt.Errorf("%w: the renewal emits only events of type %s", errForbidden, notice.TypeRenewalFailed)
+	}
+	if strings.HasPrefix(e.Type, RenewalPrefix) && role != RoleOwner && role != RoleRenewal {
+		s.renewalRefused(r, role, e)
+		return nil, fmt.Errorf("%w: events of type %s* are taken from the renewal beside the egress proxy, by its pod's token for the renewals, and from the owner", errForbidden, RenewalPrefix)
 	}
 	// The meter writes what it saw, and readings of the account's standing
 	// from the answers' headers; an agent's limit is the owner's word.
@@ -547,18 +639,16 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	}
 	if role == RoleMeter && e.Type == meter.TypeBinding && s.Messages != nil {
 		// Where sessions are bound to accounts and that decides: the owner
-		// is told when the API refuses an account, once for each limit. Not
-		// when a reading of the account found it and no session was bound
-		// there: nothing moves, and the event is the record.
+		// is told of a rest or a line when no account has room, once while
+		// none has (notice.Rest); the notices record the rest as withheld.
 		var w meter.Would
-		if json.Unmarshal(e.Data, &w) == nil && w.Kind == "rested" && w.Live && !w.Over && w.Reading && w.Bound != nil && *w.Bound == 0 {
-			if s.Log != nil {
-				s.Log.Info("an account rests, found by a reading with no session bound to it: recorded, not told", "account", w.From, "limit", w.Limit, "event", e.ID)
-			}
-		} else if w.Kind == "rested" && w.Live || w.Kind == "full" && w.Live && w.Bound != nil && *w.Bound > 0 {
-			line := restedLine(w)
-			if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+".", message.CauseOf(e)); err != nil && s.Log != nil {
-				s.Log.Warn("the owner was not told that an account rests", "error", err)
+		if json.Unmarshal(e.Data, &w) == nil {
+			if line, tell, why := notice.Rest(w); tell {
+				if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+".", message.CauseOf(e)); err != nil && s.Log != nil {
+					s.Log.Warn("the owner was not told that an account rests", "error", err)
+				}
+			} else if line != "" && s.Log != nil {
+				s.Log.Info("an account rests or is at its line: recorded, not told", "account", w.From, "limit", w.Limit, "why", why, "event", e.ID)
 			}
 		}
 	}
@@ -588,72 +678,6 @@ func compactReason(w meter.Would) string {
 		return message.CompactAtLine
 	}
 	return message.CompactAtLimit
-}
-
-// restedLine is what the owner is told when an account begins to rest
-// where bindings decide: refused by the API, or answered past its limit on
-// extra usage, which is not a refusal and is paid for apart from the plan.
-func restedLine(w meter.Would) string {
-	limit, until := strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC")
-	if w.Kind == "full" {
-		// Not refused: a reading shows it at its line, and its sessions
-		// leave it before it is.
-		return "The model's account " + w.From + " is at its line, short of its limit: " + w.Why
-	}
-	if w.Over {
-		line := fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan. The sessions bound to it move to another account as they ask, where one has room; where none has, they stay and go on being answered on extra usage until %s",
-			w.From, limit, until)
-		if w.Extra == "use" {
-			return line + ". New sessions are placed elsewhere while another account has room, and on it, on extra usage, when every account rests (extraUsage: use). " + restedBy(w)
-		}
-		if strings.HasPrefix(w.Extra, "compact") {
-			// What it does, at its honest size.
-			return fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan, until %s. "+
-				"A session with a large prompt there is asked to compact first, which those usage credits pay for, and moves to another account after, small: one that is idle, and one whose turn in flight ends within the bound; "+
-				"a longer turn moves as it is, and so does a small session, at once. No new session is placed on it (extraUsage: %s). %s",
-				w.From, limit, until, w.Extra, restedBy(w))
-		}
-		return line + ". No new session is placed on it: when every other account is refused, new work waits (extraUsage: avoid). " + restedBy(w)
-	}
-	if w.Bound != nil && *w.Bound == 0 {
-		return fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s. %s, so none moves",
-			w.From, limit, until, restedBy(w))
-	}
-	return fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s; the sessions bound to it move to another account as they ask. %s",
-		w.From, limit, until, restedBy(w))
-}
-
-// restedBy says what found an account resting and how many sessions were
-// bound to it then.
-func restedBy(w meter.Would) string {
-	agent := orWord(w.Agent, "unknown")
-	by := "a request of agent " + agent
-	switch {
-	case w.Reading:
-		by = "the usage reading, which asks each account by name (agent " + agent + ")"
-	case w.AskedBy != "":
-		id := w.AskedBy
-		if len(id) > 8 {
-			id = id[:8]
-		}
-		by = fmt.Sprintf("a request of session %s (agent %s)", id, agent)
-	}
-	switch {
-	case w.Bound == nil:
-		return "Found by " + by
-	case *w.Bound == 0:
-		return fmt.Sprintf("Found by %s; no session was bound to it", by)
-	case *w.Bound == 1:
-		return fmt.Sprintf("Found by %s; 1 session was bound to it", by)
-	}
-	return fmt.Sprintf("Found by %s; %d sessions were bound to it", by, *w.Bound)
-}
-
-func orWord(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }
 
 // Placing is the account a session new now is placed on, where the meter's

@@ -78,6 +78,7 @@
 # a pod).
 set -eEuo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 case " $* " in
 *" model "* | *" model-dry "* | *" model-dry-auto "*) harness_side claude 'its auto-mode parts (A7)' ;;
 *) harness_side claude codex ;;

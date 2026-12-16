@@ -60,15 +60,15 @@ func TestR6ASessionHandsItsTaskOverAtItsSecondCompaction(t *testing.T) {
 	}
 
 	// Only the task's own session hands it over.
-	if _, err := s.Handover(ctx, owner, "", tk.ID, "x"); !errors.Is(err, ErrForbidden) {
+	if _, err := s.Handover(ctx, owner, "", tk.ID, "x", ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("the owner handing over: %v", err)
 	}
 	pa := agent("platform")
-	if _, err := s.Handover(ctx, pa, first.ID, tk.ID, "  "); !errors.Is(err, ErrInvalid) {
+	if _, err := s.Handover(ctx, pa, first.ID, tk.ID, "  ", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("an empty hand-over: %v", err)
 	}
 	begun := st.begun
-	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: the records. Left: the view. Where: /session/work/repo, branch views."))
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: the records. Left: the view. Where: /session/work/repo, branch views.", ""))
 	if tk.State != Open || len(tk.Sessions) != 2 || len(tk.Handovers) != 1 || st.begun != begun+1 {
 		t.Fatalf("task after the hand-over: %+v (begun %d)", tk, st.begun-begun)
 	}
@@ -121,7 +121,7 @@ func TestR7AtItsBudgetATaskHandsOverAndWaitsForTheOwner(t *testing.T) {
 	if w := asked(t, tl, first.ID); !strings.Contains(w, "budget is spent (1200 of 1000") || !strings.Contains(w, "It goes to the owner") {
 		t.Fatalf("the request: %q", w)
 	}
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half. Left: half."))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half. Left: half.", ""))
 	if tk.State != Escalated || len(tk.Sessions) != 1 || tk.Handovers[0].To != "" || !strings.Contains(tk.Waits, "task extend") {
 		t.Fatalf("task: %+v", tk)
 	}
@@ -204,7 +204,7 @@ func TestR6AHandOverUnaskedAndOneOfASessionWithNoVolume(t *testing.T) {
 		x.Tier, x.Volume = TierCold, ""
 		return nil
 	}))
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "all in the brief"))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "all in the brief", ""))
 	h := tk.Handovers[0]
 	if h.Why != ByOwn || h.Volume != "" || h.To == "" {
 		t.Fatalf("hand-over: %+v", h)
@@ -214,7 +214,7 @@ func TestR6AHandOverUnaskedAndOneOfASessionWithNoVolume(t *testing.T) {
 		t.Fatalf("the old session: %+v", old)
 	}
 	// The old session hands over no more; the new one is the latest.
-	if _, err := s.Handover(ctx, agent("platform"), first.ID, tk.ID, "again"); !errors.Is(err, ErrForbidden) {
+	if _, err := s.Handover(ctx, agent("platform"), first.ID, tk.ID, "again", ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("an ended session handing over: %v", err)
 	}
 }
@@ -240,7 +240,7 @@ func TestR7AnExtendedHandOverWaitsForRoom(t *testing.T) {
 	first := running(t, s, a, "session-vol-1")
 	must0(t, s.Observe(ctx, map[string]Seen{first.ID: {Seq: 1, Agent: "platform", Last: time.Now(), Prompt: 10, Weighted: 1200}}))
 	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
-	a = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, a.ID, "Done: half. Left: half."))
+	a = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, a.ID, "Done: half. Left: half.", ""))
 	b := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "other", Done: "d", Agent: "platform"}))
 	begun := st.begun
 	a = must[Task](t)(s.Extend(ctx, owner, a.ID, 5000, time.Time{}))
@@ -273,7 +273,7 @@ func TestR6AHandOverPassesTheVolumeThroughACompaction(t *testing.T) {
 			x.Tiering = &Tiering{Op: op, Started: time.Now()}
 			return nil
 		}))
-		tk = must[Task](t)(s.Handover(ctx, agent("platform"), tk.Sessions[0], tk.ID, "Done: A."))
+		tk = must[Task](t)(s.Handover(ctx, agent("platform"), tk.Sessions[0], tk.ID, "Done: A.", ""))
 		if got := tk.Handovers[0].Volume == "session-vol-1"; got != passes {
 			t.Errorf("with %s in flight the volume passed: %v; want %v", op, got, passes)
 		}
@@ -318,7 +318,7 @@ func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 	var full Profile
 	fill(t, &full)
 	first = must[Session](t)(s.SessionEvent(ctx, first.ID, "profile", nil, func(x *Session) error { x.Profile = full; return nil }))
-	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half. Left: half."))
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half. Left: half.", ""))
 	next, _, _ := s.Session(ctx, tk.Sessions[1])
 	was, now := reflect.ValueOf(first.Profile), reflect.ValueOf(next.Profile)
 	for i := 0; i < was.NumField(); i++ {
@@ -337,7 +337,7 @@ func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 	tk = must[Task](t)(s.Create(ctx, owner, NewTask{Title: "scoped", Done: "d", Agent: "platform", Scope: "repo:github.com/acme/billing"}))
 	first = running(t, s, tk, "session-vol-2")
 	first = must[Session](t)(s.SessionEvent(ctx, first.ID, "profile", nil, func(x *Session) error { x.Profile.Scope = ""; return nil }))
-	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half. Left: half."))
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half. Left: half.", ""))
 	if next, _, _ := s.Session(ctx, tk.Sessions[1]); next.Profile.Scope != "repo:github.com/acme/billing" {
 		t.Fatalf("the next session's scope: %q", next.Profile.Scope)
 	}
@@ -356,7 +356,7 @@ func TestR7AHeldTaskSetOpenGoesOn(t *testing.T) {
 	first := running(t, s, tk, "session-vol-1")
 	c.add(time.Hour)
 	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half."))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half.", ""))
 	if tk.State != Escalated {
 		t.Fatalf("not held: %+v", tk)
 	}
@@ -377,7 +377,7 @@ func TestR7AHeldTaskSetOpenGoesOn(t *testing.T) {
 	second := running(t, s, tk, "session-vol-1")
 	must0(t, s.Observe(ctx, map[string]Seen{second.ID: {Seq: 1, Agent: "platform", Last: c.now(), Prompt: 10, Weighted: 1200}}))
 	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), second.ID, tk.ID, "Done: more."))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), second.ID, tk.ID, "Done: more.", ""))
 	if tk.State != Escalated || len(tk.Sessions) != 2 {
 		t.Fatalf("not held at the budget: %+v", tk)
 	}
@@ -404,7 +404,7 @@ func TestR6AHandOverWaitsForItsStoragesStep(t *testing.T) {
 			x.Tier, x.Tiering = TierHot, &Tiering{Op: "copy", Ref: "copy-1", Started: time.Now()}
 			return nil
 		}))
-		tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: A."))
+		tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: A.", ""))
 		if tk.State != Waiting || !strings.HasPrefix(tk.Waits, WaitsRoom) || !strings.Contains(tk.Waits, "copy") || len(tk.Sessions) != 1 || tk.Handovers[0].To != "" {
 			t.Fatalf("handed over during a copy: %s %q, sessions %v, to %q", tk.State, tk.Waits, tk.Sessions, tk.Handovers[0].To)
 		}

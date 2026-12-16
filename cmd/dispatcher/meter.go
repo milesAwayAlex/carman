@@ -248,11 +248,29 @@ func meterCmd(ctx context.Context) error {
 	if accounts != nil {
 		credential = func() (string, error) { _, v, err := accounts.Use(); return v, err }
 		if model := os.Getenv("METER_ACCOUNT_READ_MODEL"); model != "" {
+			// The probe's answer's status goes on its reading, as an
+			// agent's call's does: a reading that says rejected and no
+			// status is taken for one answered on extra usage (from before
+			// the proxy said its refusals), so that an account not held
+			// and past its limit looked answered (slice C8's trial).
+			// ReadDue probes and then says what it saw, one account at a
+			// time.
+			var probed struct {
+				sync.Mutex
+				code int
+			}
 			accounts.Probe = func(ctx context.Context, credential string) (meter.LimitInfo, error) {
-				return probeAccount(ctx, proxy, model, credential)
+				li, code, err := probeAccount(ctx, proxy, model, credential)
+				probed.Lock()
+				probed.code = code
+				probed.Unlock()
+				return li, err
 			}
 			accounts.Seen = func(account string, li meter.LimitInfo, at time.Time) {
-				observer.Add(meter.Reading{Model: model, Info: li, Account: account, Agent: "proxy", Seen: at})
+				probed.Lock()
+				code := probed.code
+				probed.Unlock()
+				observer.Add(probeReading(model, account, li, code, at))
 			}
 		} else if !accounts.Manual {
 			log.Warn("METER_ACCOUNT_READ_MODEL is not set: an account not held is not read, and is known only as it was when last held")
@@ -463,6 +481,17 @@ func meterCmd(ctx context.Context) error {
 	if err != nil {
 		log.Error("the plan's backend is not metered", "error", err)
 		codex = nil
+	}
+	if codex != nil {
+		var emitTo func() (*api.Client, error)
+		if du != "" && tf != "" {
+			emitTo = dispatcher
+		}
+		if codex.Renew, err = codexRenew(ctx, emitTo, log); err != nil {
+			// Said, and the plan's host metered as before: the renewal
+			// renews inside its margin alone.
+			log.Error("the renewal is not asked to renew a sign-in the plan's host refuses", "error", err)
+		}
 	}
 	ln, loopback, err := meter.ListenAt(listen)
 	if err != nil {
@@ -779,17 +808,30 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 	}
 }
 
+// probeReading is what a probe of an account says: its standing, and its
+// answer's status, so that a refusal (429) is told from an answer on
+// extra usage (2xx, rejected) as an agent's call's reading tells it.
+func probeReading(model, account string, li meter.LimitInfo, code int, at time.Time) meter.Reading {
+	rd := meter.Reading{Model: model, Info: li, Account: account, Agent: "proxy", Seen: at,
+		Code: code, Over: code/100 == 2 && li.Status == "rejected"}
+	if code == http.StatusTooManyRequests && li.Status == "rejected" {
+		// Refused, as an agent's call's reading says it.
+		rd.Refused = &meter.Refusal{Limit: li.RateLimitType, ResetsAt: li.ResetsAt, Message: "refused by the model's API (429), as the meter's reading of the account saw it"}
+	}
+	return rd
+}
+
 // probeAccount asks the model one small thing with one account's
 // credential, as the agents' calls are made, and reads the answer's
-// standing. A refusal for a limit is a standing too.
-func probeAccount(ctx context.Context, p *meter.Proxy, model, credential string) (meter.LimitInfo, error) {
+// standing and status. A refusal for a limit is a standing too.
+func probeAccount(ctx context.Context, p *meter.Proxy, model, credential string) (meter.LimitInfo, int, error) {
 	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": 1,
 		"messages": []map[string]string{{"role": "user", "content": "."}}})
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.Upstream.String(), "/")+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
-		return meter.LimitInfo{}, err
+		return meter.LimitInfo{}, 0, err
 	}
 	for n, v := range p.Like() {
 		req.Header[n] = v
@@ -805,15 +847,15 @@ func probeAccount(ctx context.Context, p *meter.Proxy, model, credential string)
 	req.Header.Set("Authorization", credential)
 	resp, err := (&http.Client{Transport: p.Transport}).Do(req)
 	if err != nil {
-		return meter.LimitInfo{}, err
+		return meter.LimitInfo{}, 0, err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	li, ok := meter.ReadHeaders(resp.Header)
 	if !ok {
-		return meter.LimitInfo{}, fmt.Errorf("the answer (%d) said nothing of the account's standing", resp.StatusCode)
+		return meter.LimitInfo{}, resp.StatusCode, fmt.Errorf("the answer (%d) said nothing of the account's standing", resp.StatusCode)
 	}
-	return li, nil
+	return li, resp.StatusCode, nil
 }
 
 // sendSwitch records a switch in the dispatcher's log, which tells the
@@ -988,7 +1030,7 @@ func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, codex *mete
 		// trials' requests of the first provider.
 		ct := &meter.Codex{Upstream: codex.Upstream, Transport: codex.Transport, Credential: codex.Credential, Account: codex.Account,
 			Identify: taddrs.Lookup, Direct: true, Admit: limits.Admit, Spent: limits.Spent, Ledger: ledger, Log: log, Shapes: codex.Shapes,
-			Observer: codex.Observer, Sessions: &meter.CodexSessions{}, Heads: codex.Heads}
+			Observer: codex.Observer, Sessions: &meter.CodexSessions{}, Heads: codex.Heads, Renew: codex.Renew}
 		handler = meter.Trials(trials, ct)
 		log.Info("trials reach the plan's backend at the same listener", "provider", meter.ProviderCodex)
 	}
@@ -1069,6 +1111,72 @@ func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), lo
 			}
 		}
 	}
+}
+
+// codexRenew is what asks the renewal beside the proxy to renew the plan's
+// sign-in when the plan's host refuses it (ADR 0155),
+// or nil where METER_CODEX_REFRESH_ASK names no file (a
+// credential no renewal keeps: a trial's stand-in, the meter for trials).
+// METER_CODEX_REFRESH_EVERY bounds the asks (a duration, 30m as shipped).
+// Each step is recorded in the dispatcher's log where there is one.
+func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), log *slog.Logger) (*meter.CodexRenew, error) {
+	file := os.Getenv("METER_CODEX_REFRESH_ASK")
+	if file == "" {
+		return nil, nil
+	}
+	every := meter.CodexRefreshEvery
+	if v := os.Getenv("METER_CODEX_REFRESH_EVERY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			return nil, fmt.Errorf("METER_CODEX_REFRESH_EVERY is a duration of a minute or more: %q", v)
+		}
+		every = d
+	}
+	if fi, err := os.Stat(filepath.Dir(file)); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("METER_CODEX_REFRESH_ASK %s: its directory is not there", file)
+	}
+	r := &meter.CodexRenew{AskFile: file, Every: every, Log: log}
+	if dispatcher != nil {
+		r.Emit = func(typ, id string, at time.Time, rec meter.CodexRefusal) {
+			// Asked again where the dispatcher does not take it (its ID
+			// makes it one event): ten times for a step that is only
+			// recorded, and while the meter runs for the refused one, which
+			// is the owner's notice, at a wait that doubles to five minutes.
+			go func() {
+				data, _ := json.Marshal(rec)
+				wait := 30 * time.Second
+				for try := 0; ; try++ {
+					c, err := dispatcher()
+					if err == nil {
+						cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+						err = c.Do(cctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
+							ID: id, Type: typ, Subject: meter.ProviderCodex, Source: "proxy", Time: at, Data: data}, nil)
+						cancel()
+					}
+					if err == nil {
+						return
+					}
+					if (try == 9 && typ != meter.TypeCodexRefused) || ctx.Err() != nil {
+						log.Error("a step of the plan's refused sign-in could not be recorded", "type", typ, "step", rec.Step, "error", err)
+						return
+					}
+					if try == 0 && typ == meter.TypeCodexRefused {
+						log.Error("the owner is not yet told that the plan's host refuses the renewed sign-in: the dispatcher did not take it; asked again", "error", err)
+					}
+					select {
+					case <-ctx.Done():
+					case <-time.After(wait):
+					}
+					wait = min(2*wait, 5*time.Minute)
+				}
+			}()
+		}
+	}
+	if dispatcher == nil {
+		log.Warn("no dispatcher: a renewed sign-in the plan's host refuses too is said in this log alone, and the owner is not told")
+	}
+	log.Info("a sign-in the plan's host refuses is renewed at once", "ask", file, "at_most_every", every.String())
+	return r, nil
 }
 
 // codexProvider is the meter for the plan's backend Codex asks (ADR 0148,

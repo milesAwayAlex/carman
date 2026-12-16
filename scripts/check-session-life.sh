@@ -23,9 +23,21 @@
 # compaction is a pod's `codex app-server` (the meter telling the
 # session's prompt by that conversation), counted by Codex's PostCompact;
 # the next session, on Codex, begins a conversation of its own on the
-# volume handed over. Not yet: a task moved across harnesses (C1).
+# volume handed over.
 #
-#   TRIAL_AGENT_BASE=IMAGE scripts/check-session-life.sh CONTEXT [--keep]
+# And, with HARNESS=codex, its part of slice C1 (ADR 0148, decision 12): a
+# task moved across harnesses, both ways, on one volume. Its first session,
+# on the first harness, hands it over naming a Codex tier; the next, on
+# Codex, is refused by the stand-in for the plan's limit, and the owner
+# moves the task to the first harness's tier; that session is refused in
+# turn (the first provider's stand-in refusing its model), and the owner
+# moves it to Codex, where it is finished while the first provider still
+# refuses. Each moved session reads, in the hand-over its pod made, the
+# file the first left uncommitted and what the session before said last,
+# from the other harness's conversation. LIFE_PARTS (both where unset)
+# runs `life` (the lifecycle above) or `across` alone.
+#
+#   TRIAL_AGENT_BASE=IMAGE [LIFE_PARTS=life|across] scripts/check-session-life.sh CONTEXT [--keep]
 #
 # IMAGE is an agent image with the harness, restic, python3 and git. The
 # trial is taken down at the end unless --keep. As the runner's check does,
@@ -36,9 +48,13 @@
 # (scripts/restic-store-stand-in.py), in the trial.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_side claude codex
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
+parts="${LIFE_PARTS:-life across}"
+[ "$HARNESS" = codex ] || parts="${parts/across/}"
+case " $parts " in *" life "* | *" across "*) ;; *) echo "check-session-life: LIFE_PARTS says life, across or both (across runs in the Codex column only: HARNESS=codex)" >&2; exit 2 ;; esac
 die() { echo "check-session-life: $*" >&2; exit 1; }
 step() { echo "ok $(date -u +%H:%M:%S): $*"; }
 [ -n "$context" ] || die "say: TRIAL_AGENT_BASE=IMAGE scripts/check-session-life.sh CONTEXT [--keep]"
@@ -87,6 +103,7 @@ if [ "$HARNESS" = codex ]; then
     cat >> "$work/values.yaml" <<'EOF'
 tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+  work: {model: claude-haiku-5-5, effort: low}
 EOF
 fi
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
@@ -206,6 +223,7 @@ maker=$!
 # turn's prompt holds: each step a shell script, carried in base64.
 b64() { base64 -w0 2>/dev/null || base64 | tr -d '\n'; }
 use() { printf 'stand-in: when "%s" use Bash {"command":"echo %s | base64 -d | sh"}' "$1" "$(b64)"; }
+life_part() {
 child_finish="$(printf '%s\n' 'set -e' 'dispatcher task finish "$DISPATCHER_SESSION_NAME" done "CHILD-FINISHED by its own session"' | use "given a task by the dispatcher")"
 brief="The combined trial of the session lifecycle, scripted for the stand-in.
 $(cat <<'EOF' | use "given a task by the dispatcher"
@@ -370,8 +388,148 @@ grep -F "$task" "$work/queue-done.txt" | grep -F DONE >/dev/null || die "carman 
 step "carman queue shows it done:"
 sed 's/^/    /' "$work/queue-done.txt"
 echo "check-session-life: the session lifecycle, whole, in the trial $name"
+}
+
+# Slice C1's part: a task moved across harnesses, both ways, on one volume.
+# The stand-in's standing is set from a pod of the trial's that may reach
+# it, as an agent's does: Codex refused by the plan's five-hour window, the
+# first harness's model by its own weekly limit (7d_haiku), each alone.
+across_part() {
+    "${kube[@]}" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${pre}caller
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}caller", agent: "caller", app.kubernetes.io/component: agent}
+spec:
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
+  containers:
+    - name: main
+      image: $image
+      command: [sleep, "7200"]
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+EOF
+    "${kube[@]}" wait --for=condition=Ready "pod/${pre}caller" --timeout=180s >/dev/null || die "the caller pod did not start"
+    standing() {
+        "${kube[@]}" exec "${pre}caller" -- python3 -I -c 'import sys, urllib.request
+urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(sys.argv[1], sys.argv[2].encode(), {"Content-Type": "application/json"}), timeout=20).read()' \
+            "http://${pre}model:8080/stand-in/standing" "$1" >/dev/null || die "the stand-in's standing was not set: $1"
+    }
+    local codex_refused='{"windows": {"5h": {"utilization": 1.0, "reset_in": 3600, "status": "rejected"}}}'
+    local codex_allowed='{"windows": {"5h": {"utilization": 0.1, "reset_in": 10800, "status": "allowed"}}}'
+    local claude_refused='{"windows": {"7d_haiku": {"utilization": 1.0, "reset_in": 3600, "status": "rejected"}}}'
+    # Each step reports what it found, so that a miss says which.
+    local abrief
+    abrief="A task moved across harnesses, scripted for the stand-in.
+stand-in: tell results
+$(cat <<'EOF' | use "given a task by the dispatcher"
+set -e
+mkdir -p /session/work/across && cd /session/work/across
+git init -q . && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m first
+echo x > UNCOMMITTED-MARK
+echo LEG-ONE-SAID
+dispatcher task progress "$DISPATCHER_SESSION_NAME" 'ACROSS leg 1, on the first harness: the tree made'
+dispatcher task handover "$DISPATCHER_SESSION_NAME" --tier work-codex --file - <<'HANDOVER' >/dev/null
+Done: the repository /session/work/across, a file in it left uncommitted. Left: the rest, on Codex.
+HANDOVER
+EOF
+)
+$(cat <<'EOF' | use "after the session before you handed it over"
+set -e
+tree=no; [ -f /session/work/across/UNCOMMITTED-MARK ] && tree=yes
+echo LEG-TWO-SAID
+dispatcher task progress "$DISPATCHER_SESSION_NAME" "ACROSS leg 2, on Codex: tree=$tree"
+EOF
+)
+$(cat <<'EOF' | use "moved it to this session, on harness claude"
+set -e
+f="$(ls /session/handovers/*.made.md | tail -1)"
+tree=no; grep -q 'UNCOMMITTED-MARK' "$f" && tree=yes
+said=no; grep -q 'LEG-TWO-SAID' "$f" && said=yes
+echo LEG-THREE-SAID
+dispatcher task progress "$DISPATCHER_SESSION_NAME" "ACROSS leg 3, on the first harness: tree=$tree said=$said"
+EOF
+)
+$(cat <<'EOF' | use "moved it to this session, on harness codex"
+set -e
+f="$(ls /session/handovers/*.made.md | tail -1)"
+tree=no; grep -q 'UNCOMMITTED-MARK' "$f" && tree=yes
+said=no; grep -q 'LEG-THREE-SAID' "$f" && said=yes
+dispatcher task finish "$DISPATCHER_SESSION_NAME" done "ACROSS-DONE: tree=$tree said=$said"
+EOF
+)"
+    local made task s1 s2 s3 s4 shown
+    made="$(owner task create 'moved across harnesses' --agent worker --tier work --done 'its last session says it is finished' --brief "$abrief")"
+    task="$(grep -o 't[0-9]\{4\}-[0-9]\{4\}-[0-9a-f]\{8\}' <<<"$made" | head -1)"
+    [ -n "$task" ] || die "no task was made: $made"
+    nth() { owner task show "$task" --json | python3 -c 'import json, sys; s = json.load(sys.stdin).get("sessions") or []; n = int(sys.argv[1]); print(s[n]["id"] if len(s) > n else "")' "$1"; }
+    s1="$(nth 0)"
+    step "across: task $task on the first harness's tier, its session $s1"
+
+    # 1. It hands over naming the Codex tier; the next is on Codex.
+    await 300 lifecycle.task.handover "$task" "\"from\":\"$s1\"" '"tier":"work-codex"' >/dev/null
+    s2="$(nth 1)"
+    await 300 lifecycle.session.pod "$s2" >/dev/null
+    await 420 lifecycle.task.progress "$task" 'ACROSS leg 2, on Codex: tree=yes' >/dev/null
+    step "across: its session handed it over to tier work-codex; the next, $s2, on Codex, has the volume"
+
+    # 2. The stand-in refuses Codex for the plan's limit; the owner moves
+    # the task back to the first harness.
+    await 180 lifecycle.session.idle "$s2" >/dev/null
+    standing "$codex_refused"
+    owner send "session/$s2" 'ACROSS-WAKE: go on' >/dev/null
+    await 420 lifecycle.session.idle "$s2" '"failed":true' >/dev/null
+    step "across: the stand-in refused Codex's turn"
+    owner task move "$task" --tier work 'the plan refuses Codex: back to the first harness' >/dev/null
+    await 120 lifecycle.task.handover "$task" "\"from\":\"$s2\"" '"why":"move"' '"tier":"work"' >/dev/null
+    # Moved while Codex still refused; the first harness's sessions do not
+    # ask it, and the last leg's does.
+    standing "$codex_allowed"
+    s3="$(nth 2)"
+    await 300 lifecycle.task.progress "$task" 'ACROSS leg 3, on the first harness: tree=yes said=yes' >/dev/null
+    step "across: moved to the first harness; its session $s3 read the tree and what the Codex session said last"
+
+    # 3. The first provider's stand-in refuses its model; the owner moves
+    # the task to Codex, which finishes it while the refusal stands.
+    await 180 lifecycle.session.idle "$s3" >/dev/null
+    standing "$claude_refused"
+    owner send "session/$s3" 'ACROSS-WAKE: go on' >/dev/null
+    await 600 lifecycle.session.idle "$s3" '"failed":true' >/dev/null
+    step "across: the first provider's stand-in refused its model's turn"
+    owner task move "$task" --tier work-codex 'the first provider refuses: to Codex' >/dev/null
+    await 120 lifecycle.task.handover "$task" "\"from\":\"$s3\"" '"why":"move"' '"tier":"work-codex"' >/dev/null
+    s4="$(nth 3)"
+    await 600 lifecycle.task.finished "$task" 'ACROSS-DONE: tree=yes said=yes' >/dev/null
+    shown="$(owner task show "$task" --json)"
+    python3 - "$shown" "$s1" "$s2" "$s3" "$s4" <<'PY' || die "the moved task's records: $shown"
+import json, sys
+t = json.loads(sys.argv[1]); ids = sys.argv[2:]
+assert t["state"] == "done", t["state"]
+ss = {s["id"]: s for s in t["sessions"]}
+assert [s["id"] for s in t["sessions"]] == ids, [s["id"] for s in t["sessions"]]
+assert [(ss[i].get("profile") or {}).get("harness_name") for i in ids] == ["claude", "codex", "claude", "codex"], [ss[i].get("profile") for i in ids]
+h = t["handovers"]
+assert [(x["why"], x.get("tier"), x.get("before"), x.get("harness_name")) for x in h] == [
+    ("own", "work-codex", "claude", "codex"), ("move", "work", "codex", "claude"), ("move", "work-codex", "claude", "codex")], h
+vol = h[0]["volume"]
+assert vol and all(x.get("volume") == vol for x in h), h
+assert "did not write this hand-over" in h[1]["text"] and "did not write this hand-over" in h[2]["text"], h
+PY
+    standing '{"windows": {"7d_haiku": {"utilization": 0.1, "reset_in": 3600, "status": "allowed"}}}'
+    step "across: moved to Codex while the first provider refused; its session $s4 read the tree and what the first harness's session said last, and finished the task"
+    echo "check-session-life: a task moved across harnesses, both ways, in the trial $name"
+}
+
+case " $parts " in *" life "*) life_part ;; esac
+case " $parts " in *" across "*) across_part ;; esac
 if [ "$HARNESS" = codex ]; then
-    harness_part 'suspend, timed wake, a child, compaction counted, cold and restore, a hand-over (B3b)' pass
-    harness_part 'a task moved across harnesses, both ways (C1)' 'not yet'
+    case " $parts " in
+    *" life "*) harness_part 'suspend, timed wake, a child, compaction counted, cold and restore, a hand-over (B3b)' pass ;;
+    *) harness_part 'suspend, timed wake, a child, compaction counted, cold and restore, a hand-over (B3b)' n/a 'not run: LIFE_PARTS' ;;
+    esac
+    case " $parts " in
+    *" across "*) harness_part 'a task moved across harnesses, both ways (C1)' pass ;;
+    *) harness_part 'a task moved across harnesses, both ways (C1)' n/a 'not run: LIFE_PARTS' ;;
+    esac
     harness_end
 fi

@@ -20,6 +20,10 @@ const (
 	// hold was switched off); the sessions held start, in order.
 	// Recorded.
 	TypeReleased = "disk.released"
+	// TypeHeldAfter: the notice of a hold that waited for After
+	// (Held.Waiting): told, as it still held (or with the crossing that
+	// told it, Low); or withheld, as it ended within After (Withheld).
+	TypeHeldAfter = "disk.held.after"
 )
 
 // Held is a hold, as disk.held records it and the mark keeps it.
@@ -46,6 +50,19 @@ type Held struct {
 	// Low is the node.disk.low emitted with it, which tells it; empty:
 	// disk.held is told on its own.
 	Low string `json:"low,omitempty"`
+	// Waiting: no crossing was told with it, and its notice waits for
+	// After (dispatcher.disk.after), as a line's that is not the last:
+	// told with the first crossing told on its filesystem meanwhile, or
+	// once it has held that long (disk.held.after), and recorded withheld
+	// if it ends sooner. The hold itself acts at once.
+	Waiting bool `json:"waiting,omitempty"`
+	// On a disk.held.after: After as the watch had it, and when; Now the
+	// lowest free space the hold read then (or its inodes, as bytes);
+	// Withheld why it is not told.
+	After    string    `json:"after,omitempty"`
+	At       time.Time `json:"at,omitempty"`
+	Now      uint64    `json:"now,omitempty"`
+	Withheld string    `json:"withheld,omitempty"`
 }
 
 // AboveWords is where the hold ends, in words: free space, or the share
@@ -244,21 +261,44 @@ func (w *Watch) hold(st *state, ms []measure, whole bool, now time.Time) (*Held,
 }
 
 // holdEvents records a hold that began or ended, and keeps it in the
-// mark. Each event's ID is the count of holds: a pass that stopped before
-// its mark emits the same one again, which the log keeps once.
-func (w *Watch) holdEvents(st *state, start *Held, release *Released, now time.Time, emit func(id, typ, subject string, data any) error) error {
+// mark; and the notice of a hold that waited, once it is told or ends.
+// Each event's ID is the count of holds: a pass that stopped before its
+// mark emits the same one again, which the log keeps once.
+func (w *Watch) holdEvents(st *state, start *Held, release *Released, ms []measure, now time.Time, emit func(id, typ, subject string, data any) error) error {
+	after := func(h Held) error {
+		h.Waiting, h.After, h.At = false, w.After.String(), now
+		if lo, ok := lowestOf(ms); ok {
+			h.Now = lo.value
+		}
+		return emit(fmt.Sprintf("%s/%d", TypeHeldAfter, st.Holds), TypeHeldAfter, h.Node, h)
+	}
 	switch {
 	case start != nil:
+		// Not told with a crossing: its notice waits as a line's does.
+		start.Waiting = start.Low == "" && w.After > 0
 		if err := emit(fmt.Sprintf("%s/%d", TypeHeld, st.Holds+1), TypeHeld, start.Node, start); err != nil {
 			return err
 		}
 		st.Holds++
 		st.Hold = start
 	case release != nil:
+		if h := st.Hold; h != nil && h.Waiting {
+			h.Withheld = fmt.Sprintf("it was released before a reading found it still held after %s (dispatcher.disk.after): held from %s UTC, released at the reading of %s",
+				w.After, h.Since.UTC().Format("2006-01-02 15:04"), now.UTC().Format("2006-01-02 15:04 UTC"))
+			if err := after(*h); err != nil {
+				return err
+			}
+		}
 		if err := emit(fmt.Sprintf("%s/%d", TypeReleased, st.Holds), TypeReleased, release.Node, release); err != nil {
 			return err
 		}
 		st.Hold = nil
+	case st.Hold != nil && st.Hold.Waiting && (st.Hold.Low != "" || now.Sub(st.Hold.Since) >= w.After):
+		// Told with a crossing of this pass (Low), or on its own.
+		if err := after(*st.Hold); err != nil {
+			return err
+		}
+		st.Hold.Waiting = false
 	}
 	return nil
 }

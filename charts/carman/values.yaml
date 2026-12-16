@@ -144,7 +144,15 @@ dispatcher:
   # summary every `every`, and the owner is told through the notices when
   # the lowest falls under each of `below` (node.disk.low), once per
   # crossing: again only after it has come back above the line by a tenth
-  # of it (a GiB at least). A watch that cannot read for fifteen minutes is
+  # of it (a GiB at least). Every line but the last is told only once the
+  # lowest has stayed under it for `after` (1h; "0s" tells at once): the
+  # kubelet's image collection starts at its high threshold (85% used by
+  # default) and frees what no container uses, and a filesystem it brings
+  # back above the line within that time is recorded (node.disk.low with
+  # withheld, and notice.withheld) and not told. The last line is told at
+  # once. A hold (below) that does not begin with a crossing told is told
+  # after `after` too, or not at all if it ends sooner; it acts at once.
+  # A watch that cannot read for fifteen minutes is
   # told too (node.disk.unread). It needs a ClusterRole the chart then
   # makes, bound to the dispatcher's account: nodes (get, list) and
   # nodes/stats (get), which the kubelet asks the API server about; and the
@@ -187,7 +195,8 @@ dispatcher:
   # 188.7 GiB is 14.8%, past the point where the sessions running can use
   # up the rest. With a work tree shared by the lead's sessions both are
   # lower (15Gi, 13%). `below` keeps ADR 0124's lines, at which the owner
-  # is told: the hold at 28Gi is told on its own (disk.held).
+  # is told: the hold at 28Gi is told on its own (disk.held), once it has
+  # held for `after` (disk.held.after).
   #
   # `filesystems` gives a filesystem lines of its own, by the name the
   # kubelet's summary gives it: node (the kubelet's own: pods' emptyDirs,
@@ -209,6 +218,7 @@ dispatcher:
     enabled: false
     below: [25Gi, 15Gi]
     every: 5m
+    after: 1h
     admitBelow: 28Gi
     admitOn: image
     admitInodesBelow: 20
@@ -234,6 +244,13 @@ dispatcher:
     # (`dispatcher.host.place`), and is the place's while the installation
     # has it (ADR 0130).
     unownedAfter: 30m
+    # What a session left (its own, or what its trial's dispatcher made,
+    # which stays its own when the dispatcher's pod is replaced) is told
+    # first to that session, or past one closed or forgotten to the session above its
+    # task (ADR 0138's path), with what removes it; the owner is told only
+    # where no session can take it, or of what is still there `ownerAfter`
+    # later (ADR 0154; sandbox.leftover).
+    ownerAfter: 1h
   # What the node's pods use (ADR 0132): with enabled, the
   # dispatcher reads every node's kubelet stats summary every `every` (as
   # the disk watch does, with the same ClusterRole) and keeps each pod's
@@ -509,6 +526,15 @@ dispatcher:
 # render refuses a Codex tier wherever it would start one (an agent's
 # model or ladder, the dreamer's, the queue's), and the dispatcher a task
 # or an item on one, each with its reason (files/harness.json).
+# A tier may name the tier that takes its work when its provider refuses
+# (`else`, ADR 0148, decision 12): another tier, on the other harness.
+# The dispatcher then moves a task of it whose turn failed while every
+# account of its provider refuses its model (or whose turns were cut,
+# woken again as often as the dispatcher wakes a failed turn), and starts
+# new work of it on the else while that lasts; each act is recorded and
+# the owner told in a line. An else is the owner's word for that tier:
+# nothing else makes the rule send work anywhere.
+#   work: {model: claude-opus-5-5, effort: high, else: work-codex}
 # The strongest is queue.strongest, else the tier hard: a tier, or a
 # tier's model; an item or a child is hard when it names its model.
 #   check   probes, plumbing checks, yes-or-no lookups
@@ -1562,6 +1588,12 @@ egress:
     secret: codex-sign-in
     account: ""
     every: 60
+    # Minutes: when the plan's host refuses the sign-in (a 401, or a 403
+    # that is the sign-in's), the meter asks the renewal to renew it at
+    # once, at most once in so long; the owner is told if the renewed token
+    # is refused too (ADR 0155). 0: renewed only
+    # inside the renewal's margin.
+    refreshOnRefusal: 30
   # Addresses agent pods may ask for names, beside the name service's own
   # pods. A cluster whose nodes answer for the name service themselves (a
   # node-local cache) needs them listed: the service's address and the

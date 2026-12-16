@@ -19,6 +19,7 @@
 package notice
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -37,6 +38,7 @@ import (
 	"carman/internal/dispatch/lifecycle/tiers"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/owners"
 	"carman/internal/secret"
 )
@@ -52,12 +54,38 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, TypeColdFailed, TypeRenewalFailed}
+	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused}
+
+// TypeCodexRefused is the plan's host refusing the Codex sign-in a renewal
+// gave at the meter's ask, the host having refused the one before (the
+// meter's word, ADR 0155; meter.TypeCodexRefused):
+// told once in a row of refusals, since a renewal does not cure it. A
+// renewal the service refused is the renewal's own renewal.failed.
+const TypeCodexRefused = "model.codex.refused"
+
+// CodexRefused is what a model.codex.refused says: the host's status and
+// its code, the path refused, since when the host refuses the sign-in, and
+// when the renewal was asked. Nothing of the token or the account.
+type CodexRefused struct {
+	Status int       `json:"status"`
+	Code   string    `json:"code"`
+	Path   string    `json:"path"`
+	Since  time.Time `json:"since"`
+	Asked  time.Time `json:"asked"`
+}
+
+// codexCode and codexPath are the shapes a model.codex.refused may carry
+// into a notice: a plain code, and the plan's path.
+var (
+	codexCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+	codexPath = regexp.MustCompile(`^/backend-api/[a-z/_-]{1,60}$`)
+)
 
 // TypeRenewalFailed is a credential renewed beside the egress proxy (ADR
 // 0035) whose renewal failed, as the renewal says itself
-// (deploy/agent/codex-credential, through the agent role, as a run says
-// its use): one for each kind of failure in a row of them, the refusal
+// (deploy/agent/codex-credential, by the proxy's pod's token for its
+// renewals; the dispatcher takes it from nobody else but the owner, ADR
+// 0153): one for each kind of failure in a row of them, the refusal
 // that ends the sign-in at once and the others once they have kept on.
 // The renewal counts and names them; the notice is its word.
 const TypeRenewalFailed = "renewal.failed"
@@ -121,7 +149,7 @@ const (
 )
 
 // Types are the types of the records of notices.
-var Types = []string{TypeSent, TypeWithheld, TypeReplaced, TypeCalled}
+var Types = []string{TypeSent, TypeWithheld, TypeReplaced, TypeCalled, TypeFailed}
 
 // Given is a notice of the dispatcher's as the log keeps it (notice.sent,
 // notice.withheld): its words as they went, and who or what raised it and
@@ -144,6 +172,9 @@ type Given struct {
 	Replaced bool `json:"replaced,omitempty"`
 	// Task is the notice task that sends it.
 	Task string `json:"task,omitempty"`
+	// Carries are the tasks of earlier notices that did not go out, which
+	// it names in a line of its own (ADR 0152).
+	Carries []string `json:"carries_unsent,omitempty"`
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.
 	Damped string `json:"damped,omitempty"`
@@ -170,6 +201,14 @@ type Given struct {
 	// and tells the owner only of cut work nothing takes up (ADR
 	// 0146).
 	PodDeadline string `json:"pod_deadline,omitempty"`
+	// Rest, on one withheld, says why a rest or a line of an account was
+	// not told: an account still has room, or the owner was told that none
+	// has (ADR 0150).
+	Rest string `json:"rest,omitempty"`
+	// CameBack, on one withheld, says why: the node's disk came back
+	// above a line that is not the last (or the hold ended) within
+	// dispatcher.disk.after, and is not told (ADR 0124).
+	CameBack string `json:"came_back,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -253,6 +292,8 @@ type Log interface {
 	// Before lists up to n events of a type about a subject before seq
 	// before, the latest first.
 	Before(ctx context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error)
+	// Event is the event of an ID, if there is one.
+	Event(ctx context.Context, id string) (dispatch.Record, bool, error)
 }
 
 // Notifier reads the log and gives the notices.
@@ -375,15 +416,18 @@ const Most = 900
 // held to a line; this is the last resort, that every notice the
 // dispatcher composes passes through, so that none is refused for its
 // length.
-func (n *Notifier) fit(no Notice, r dispatch.Record) Notice {
-	if utf8.RuneCountInString(no.Text) <= Most {
+func (n *Notifier) fit(no Notice, r dispatch.Record) Notice { return n.fitTo(no, r, Most) }
+
+// fitTo cuts a notice's text to most characters, as fit does.
+func (n *Notifier) fitTo(no Notice, r dispatch.Record, most int) Notice {
+	if utf8.RuneCountInString(no.Text) <= most {
 		return no
 	}
 	tail := fmt.Sprintf(" … (Cut to fit; all of it: %s.)", n.deploy("dispatch log --type "+r.Type))
-	if utf8.RuneCountInString(tail) > Most/3 {
+	if utf8.RuneCountInString(tail) > most/3 {
 		tail = " … (Cut to fit; all of it is in the dispatcher's log.)"
 	}
-	cut := string([]rune(no.Text)[:Most-utf8.RuneCountInString(tail)])
+	cut := string([]rune(no.Text)[:max(most-utf8.RuneCountInString(tail), 0)])
 	if k := strings.LastIndexAny(cut, " \n"); k > len(cut)/2 {
 		cut = cut[:k]
 	}
@@ -467,6 +511,9 @@ func (n *Notifier) Pass(ctx context.Context) error {
 	if err := n.storageDue(ctx); err != nil {
 		return err
 	}
+	if err := n.unsentDue(ctx); err != nil {
+		return err
+	}
 	return n.settle(ctx)
 }
 
@@ -477,6 +524,17 @@ func (n *Notifier) readWindows(ctx context.Context) error {
 }
 
 func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
+	if r.Type == meter.TypeBinding {
+		return n.rest(ctx, r)
+	}
+	// A notice's own task's end: what did not go out is recorded and kept
+	// to be told, what went is forgotten (ADR 0152).
+	if (r.Type == dispatch.TypeDone || r.Type == dispatch.TypeFailed) && n.isNotice(r.Subject) {
+		return n.noticeEnded(ctx, r)
+	}
+	if r.Type == dispatch.TypeDone {
+		return nil
+	}
 	if r.Type == maintenance.TypeOpened || r.Type == maintenance.TypeClosed {
 		if n.Maintenance == nil {
 			return nil
@@ -498,6 +556,11 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		// A step's success is taken in, for its failures to be told again.
 		_, err := n.storageEnded(ctx, r, no, "")
 		return err
+	}
+	// A node's disk that came back above a line within
+	// dispatcher.disk.after is recorded, not told.
+	if why := cameBack(r); why != "" {
+		return n.give(ctx, r, no, giving{cameBack: why})
 	}
 	// A Job the dispatcher ended on purpose is not told as a failure: its
 	// notice is withheld, with the cause, unless the dispatcher asked that
@@ -542,6 +605,49 @@ type giving struct {
 	once     string
 	sessions []string
 	suffix   string
+	// rest withholds a rest or a line of an account, saying why.
+	rest string
+	// cameBack withholds it: the node's disk came back within
+	// dispatcher.disk.after.
+	cameBack string
+}
+
+// rest records a rest or a line of an account that the owner is not told
+// of (Rest) as withheld, with why. One told is the dispatcher's message to
+// the owner, given as a message.
+func (n *Notifier) rest(ctx context.Context, r dispatch.Record) error {
+	if !bytes.Contains(r.Data, []byte(`"rested"`)) && !bytes.Contains(r.Data, []byte(`"full"`)) {
+		return nil
+	}
+	var w meter.Would
+	if json.Unmarshal(r.Data, &w) != nil {
+		return nil
+	}
+	line, tell, why := Rest(w)
+	if line == "" || tell {
+		return nil
+	}
+	no := Notice{Urgency: "today", Importance: "normal", Event: r.ID, Title: RestTitle(w), Text: line + "."}
+	return n.give(ctx, r, n.fit(no, r), giving{rest: why})
+}
+
+// cameBack is why a node.disk.low or a disk.held.after is withheld: the
+// disk came back above the line, or the hold ended, within
+// dispatcher.disk.after; "" for any other event.
+func cameBack(r dispatch.Record) string {
+	switch r.Type {
+	case disk.TypeLow:
+		var d disk.Low
+		if json.Unmarshal(r.Data, &d) == nil {
+			return d.Withheld
+		}
+	case disk.TypeHeldAfter:
+		var d disk.Held
+		if json.Unmarshal(r.Data, &d) == nil {
+			return d.Withheld
+		}
+	}
+	return ""
 }
 
 // endedBy is the cause for which the dispatcher ended the Job a job.ended
@@ -601,18 +707,25 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	id += how.suffix
 	given.EndedBy, given.PodDeadline = how.endedBy, how.podDeadline
 	given.Once, given.Sessions = how.once, how.sessions
+	given.Rest = how.rest
+	given.CameBack = how.cameBack
 	// A notice a window holds, or tells after its grace, is not damped,
 	// nor one withheld as its Job was ended by the dispatcher.
-	if how.window == "" && how.endedBy == "" && how.podDeadline == "" && how.once == "" && how.sessions == nil {
+	if how.window == "" && how.endedBy == "" && how.podDeadline == "" && how.once == "" && how.sessions == nil && how.rest == "" && how.cameBack == "" {
 		if given.Damped, err = n.damped(ctx, r); err != nil {
 			return err
 		}
 	}
-	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.PodDeadline != "" || given.Once != "" {
+	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.PodDeadline != "" || given.Once != "" || given.Rest != "" || given.CameBack != "" {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
-	no = sent
+	// The notices that did not go out, not yet told, are named at its end.
+	var carrying *unsentState
+	if no, given.Carries, carrying, err = n.carry(ctx, sent, r, TaskID(id)); err != nil {
+		return err
+	}
+	given.Notice = no
 	payload, _ := json.Marshal(kube.Payload{Env: map[string]string{
 		"TASK_TITLE": no.Title, "TASK_TEXT": no.Text, "TASK_URGENCY": no.Urgency, "TASK_IMPORTANCE": no.Importance,
 	}})
@@ -620,8 +733,10 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		ID: TaskID(id), Class: n.Class, Priority: 1000, Payload: payload,
 		AttemptTimeout: 10 * time.Minute,
 		// A notice outlasts what fails it for a while: the egress proxy's
-		// restart (connection refused), the node's pressure.
-		Retries: Retries, RetryAfter: RetryAfter,
+		// restart (connection refused), the node's pressure, an outage of
+		// the cluster's DNS or of the messaging service (ADR
+		// 0152).
+		Retries: Retries, RetryAfter: RetryAfter, RetryDoubles: true,
 	}); err != nil {
 		return err
 	}
@@ -629,7 +744,10 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	// which does nothing, and records it then.
 	given.Task = TaskID(id)
 	data, _ := json.Marshal(given)
-	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
+	if err := n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data}); err != nil {
+		return err
+	}
+	return n.carried(ctx, carrying, r)
 }
 
 // Damp is how often a schedule or CronJob runs, at least, for a failure
@@ -718,10 +836,12 @@ func (n *Notifier) damped(ctx context.Context, r dispatch.Record) (string, error
 	return "", nil
 }
 
-// A notice's task is tried again Retries times, RetryAfter apart, when an
-// attempt fails.
+// A notice's task is tried again Retries times when an attempt fails,
+// RetryAfter after the first and twice the wait before at each next: 2,
+// 4, 8, 16 and 32 minutes, about an hour in all with the attempts (ADR
+// 0152).
 const (
-	Retries    = 3
+	Retries    = 5
 	RetryAfter = 2 * time.Minute
 )
 
@@ -861,14 +981,8 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("The CronJob %s (%q, %s) was due to run at %s, and no Job of it started within %s. It may be suspended, or the cluster was down past its catch-up. Look: %s, and %s.",
 			m.CronJob, m.Schedule, zoneOr(m.TimeZone), at(m.Tick), m.Grace, n.kubectl("get cronjob "+m.CronJob), n.kubectl("get events --field-selector involvedObject.name="+m.CronJob))
 	case dispatch.TypeFailed:
-		// A failed task is told by its Job's end, or its overrun; only a
-		// notice's own, tried again until its retries were spent (or not,
-		// its work being perhaps done), is logged here: no notice of a
-		// notice that failed, since it would go the same way.
-		var tr dispatch.Transition
-		if n.isNotice(r.Subject) && json.Unmarshal(r.Data, &tr) == nil && !tr.Overran {
-			n.Logger.Error("a notice did not go out", "task", r.Subject, "attempt", tr.Attempt)
-		}
+		// A failed task is told by its Job's end, or its overrun; a
+		// notice's own is taken in by handle (noticeEnded).
 		return no, false
 	case dispatch.TypeNotStarted, dispatch.TypeOverran:
 		if n.isNotice(r.Subject) {
@@ -1089,12 +1203,23 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s, under the line of %s ("+setting+"). "+
 			"The kubelet evicts the node's pods when free space reaches its own threshold, well under this.",
 			at(d.At), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
+		if !d.Since.IsZero() && d.Withheld == "" {
+			// Told once it had stayed under the line a while: not churn
+			// that the kubelet's image collection brings back.
+			no.Text = fmt.Sprintf("Since %s a node of the cluster has had less free than the line of %s ("+setting+") on %s, "+
+				"for longer than %s (dispatcher.disk.after): at %s it had %s free of %s. "+
+				"The kubelet evicts the node's pods when free space reaches its own threshold, well under this.",
+				at(d.Since), gib(d.Below), fsName, waited(d.After), at(d.At), gib(d.Free), gib(d.Capacity))
+		}
 		if i := d.Inodes; i != nil {
 			// Its inodes, at the line taken as a share of its size.
 			no.Title = fmt.Sprintf("A node of the cluster has %.1f%% of its inodes free", i.Share)
 			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free (%s of %s) on %s, under %.1f%%: the line of %s "+
 				"as a share of its %s ("+setting+"). With no inode free no file can be made, whatever the free space; the kubelet evicts on inodes too.",
 				at(d.At), i.Share, count(i.Free), count(i.Total), fsName, i.Line, gib(d.Below), gib(d.Capacity))
+			if !d.Since.IsZero() && d.Withheld == "" {
+				no.Text += fmt.Sprintf(" It has been under that line since %s, longer than %s (dispatcher.disk.after).", at(d.Since), waited(d.After))
+			}
 		}
 		if d.Holds {
 			no.Text += " " + holdsWords(d.HoldAbove)
@@ -1158,10 +1283,11 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
-	case disk.TypeHeld:
+	case disk.TypeHeld, disk.TypeHeldAfter:
 		var d disk.Held
-		// Told with the crossing of the same reading, where there was one.
-		if json.Unmarshal(r.Data, &d) != nil || d.Low != "" {
+		// Told with the crossing of the same reading, where there was one;
+		// one whose notice waits is told by its disk.held.after.
+		if json.Unmarshal(r.Data, &d) != nil || d.Low != "" || d.Waiting {
 			return no, false
 		}
 		no.Urgency, no.Importance = "now", "normal"
@@ -1179,7 +1305,18 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 					at(d.Since), i.Share, fsName, i.Line, gib(d.Below), gib(d.Capacity))
 			}
 		}
-		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+disk.TypeHeld))
+		if r.Type == disk.TypeHeldAfter {
+			no.Title = fmt.Sprintf("New sessions have been held for %s: a node of the cluster has %s of disk free", waited(d.After), gib(cmp.Or(d.Now, d.Free)))
+			if d.Inodes != nil {
+				no.Title = fmt.Sprintf("New sessions have been held for %s: a node of the cluster has %.1f%% of its inodes free", waited(d.After), d.Inodes.Share)
+			}
+			now := ""
+			if d.Now > 0 && d.Inodes == nil {
+				now = fmt.Sprintf(", with %s free", gib(d.Now))
+			}
+			no.Text += fmt.Sprintf(" It still held at %s%s, after %s (dispatcher.disk.after).", at(d.At), now, waited(d.After))
+		}
+		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+r.Type))
 	case TypeColdFailed:
 		var e struct {
 			Detail struct {
@@ -1219,6 +1356,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if d.Kind == "ended" || d.Kind == "denied" {
 			no.Importance = "high"
 		}
+	case TypeCodexRefused:
+		var d CodexRefused
+		if json.Unmarshal(r.Data, &d) != nil || d.Since.IsZero() || d.Asked.IsZero() || d.Status < 400 || d.Status > 499 {
+			return no, false
+		}
+		no.Title, no.Text = n.codexRefused(d)
+		no.Urgency, no.Importance = "now", "high"
 	case owners.TypeOrphan:
 		var d owners.Orphans
 		if json.Unmarshal(r.Data, &d) != nil || len(d.Groups) == 0 {
@@ -1313,6 +1457,29 @@ func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) 
 	return title, text
 }
 
+// codexRefused is the notice of the plan's host refusing the sign-in the
+// renewal gave at the meter's ask: a renewal does not cure it, so a person
+// looks at the account and the sign-in.
+func (n *Notifier) codexRefused(d CodexRefused) (string, string) {
+	said := fmt.Sprintf("status %d", d.Status)
+	if codexCode.MatchString(d.Code) {
+		said += " " + d.Code
+	}
+	where := ""
+	if codexPath.MatchString(d.Path) {
+		where = " at " + d.Path
+	}
+	title := "The plan's host refuses the Codex sign-in even after a renewal"
+	text := fmt.Sprintf("Since %s the plan's host has refused the Codex sign-in the egress proxy holds (%s%s). At %s the meter asked its renewal to renew it at once; "+
+		"the token the proxy has held since is refused too, so a renewal does not cure it: the agents' Codex requests are refused. "+
+		"A person looks at the account (its plan, its workspace, its access to Codex) and, if that stands, signs in again: codex login on their own machine, "+
+		"under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names. "+
+		"This is told once until a request passes. The renewal's standing: %s. The steps: %s.",
+		at(d.Since), said, where, at(d.Asked), n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"),
+		n.deploy("dispatch log --type model.codex.refresh"))
+	return title, text
+}
+
 // span is a time ahead for a person: days and hours, or hours and
 // minutes under a day.
 func span(d time.Duration) string {
@@ -1346,7 +1513,8 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 	}
 	var all []orphan
 	var total owners.Entry
-	claims, unknown := 0, 0
+	claims, unknown, asked := 0, 0, 0
+	var first time.Time
 	whose := map[string]bool{}
 	sandboxes := map[string]bool{}
 	atHome := false
@@ -1362,6 +1530,14 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 			whose[g.Owner.Key()] = true
 		}
 		for _, e := range g.Entries {
+			if e.Maker != "" {
+				// Told first to the session that made it (ADR
+				// 0154), and still there.
+				asked++
+				if first.IsZero() || e.MakerAt.Before(first) {
+					first = e.MakerAt
+				}
+			}
 			all = append(all, orphan{e, g})
 			total.Pods, total.CPU, total.Memory, total.Storage = total.Pods+e.Pods, total.CPU+e.CPU, total.Memory+e.Memory, total.Storage+e.Storage
 			if e.Storage > 0 {
@@ -1399,6 +1575,15 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 	title := fmt.Sprintf("%d %s in %s with no owner alive", len(all), things, where)
 	head := fmt.Sprintf("In %s, %d %s %s no owner the dispatcher can find, or one that ended more than %s ago (%s; together %s). Nothing was deleted.",
 		where, len(all), things, have, line(d.After, 20), strings.Join(of, ", "), size)
+	switch {
+	case asked == 0:
+	case len(all) == 1:
+		head += fmt.Sprintf(" It was told first, at %s, to the session that made it or one above it, and is still there.", at(first))
+	case asked == 1:
+		head += fmt.Sprintf(" One was told first, at %s, to the session that made it or one above it, and is still there.", at(first))
+	default:
+		head += fmt.Sprintf(" %d of them were told first, from %s, to the sessions that made them or ones above them, and are still there.", asked, at(first))
+	}
 	end := fmt.Sprintf(" Each object, its owner and size, and any reason to keep it: %s, the record of %s.",
 		n.deploy("dispatch log --type "+owners.TypeOrphan), at(d.At))
 
@@ -1419,7 +1604,17 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 		if o.group.Owner.Kind == owners.KindNone {
 			w += fmt.Sprintf("of none known (%s)", line(o.group.Owner.Why, 80))
 		} else {
-			w += fmt.Sprintf("left by %s, which ended at %s", line(o.group.Owner.Words(), 120), at(o.group.Owner.Ended))
+			own := o.Owner
+			if own.Kind == "" {
+				own = o.group.Owner
+			}
+			ended := "which ended at"
+			if own.WorkloadGone {
+				// The workload its pod ran in went, or its owner ended,
+				// whichever came first (ADR 0154).
+				ended = "gone or ended by"
+			}
+			w += fmt.Sprintf("left by %s, %s %s", line(own.Words(), 120), ended, at(own.Ended))
 		}
 		if inSandbox && atHome && !o.group.Sandbox {
 			w += ", in the installation's namespace"
@@ -1511,6 +1706,15 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%d min", int(d.Minutes()))
 	}
 	return fmt.Sprintf("%dh%02d", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// waited is a wait as the disk watch records it (dispatcher.disk.after),
+// for a person.
+func waited(s string) string {
+	if d, err := time.ParseDuration(s); err == nil {
+		return span(d)
+	}
+	return line(s, 20)
 }
 
 // gib is a size of a disk for a person.

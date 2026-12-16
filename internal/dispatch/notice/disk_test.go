@@ -162,3 +162,71 @@ func TestDiskAdmission_TheDiskNoticesFitWithARealContext(t *testing.T) {
 		}
 	}
 }
+
+// TestR10_TheFirstDiskLineIsToldAfterAnHourOrWithheld (ADR 0124, ADR
+// 0151): a crossing told after it stayed under the
+// line says since when and for how long; one that came back within
+// dispatcher.disk.after is recorded withheld, with why, as is a hold that
+// ended within it; a hold whose notice waits is not told at its start,
+// and is told by its disk.held.after, unless a crossing told it.
+func TestR10_TheFirstDiskLineIsToldAfterAnHourOrWithheld(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	since := time.Date(2026, 12, 15, 18, 24, 0, 0, time.UTC)
+	const g = uint64(1) << 30
+	f.add(disk.TypeLow, "node-a", disk.Low{Node: "node-a", Filesystem: "image", Free: 27 * g, Capacity: 202 * g, Below: 28 * g, Line: 1,
+		Since: since, After: "1h0m0s", At: since.Add(time.Hour)})
+	f.add(disk.TypeLow, "node-a", disk.Low{Node: "node-a", Filesystem: "image", Free: 27 * g, Capacity: 202 * g, Below: 28 * g, Line: 1,
+		Since: since, After: "1h0m0s", Back: 35 * g, At: since.Add(25 * time.Minute), Withheld: "it came back above the line within 1h0m0s"})
+	held := disk.Held{Node: "node-a", Filesystem: "image", Volumes: true, Free: 27 * g, Capacity: 202 * g, Below: 28 * g, Above: 30*g + g, Since: since}
+	waiting := held
+	waiting.Waiting = true
+	f.add(disk.TypeHeld, "node-a", waiting)
+	after := held
+	after.After, after.At, after.Now = "1h0m0s", since.Add(time.Hour), 26*g
+	f.add(disk.TypeHeldAfter, "node-a", after)
+	withLow := after
+	withLow.Low = "node.disk.low/node-a/x/2"
+	f.add(disk.TypeHeldAfter, "node-a", withLow)
+	ended := after
+	ended.Withheld = "it ended within 1h0m0s"
+	f.add(disk.TypeHeldAfter, "node-a", ended)
+	if err := n.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]string
+	for _, s := range f.submitted {
+		p, err := kube.ParsePayload(s.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p.Env)
+		t.Logf("%s [%s, %s]\n%s", p.Env["TASK_TITLE"], p.Env["TASK_URGENCY"], p.Env["TASK_IMPORTANCE"], p.Env["TASK_TEXT"])
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d notices, want the crossing after the hour and the hold on its own after it", len(got))
+	}
+	if low := got[0]; low["TASK_TITLE"] != "A node of the cluster has 27.0 GiB of disk free on its image filesystem" ||
+		!strings.Contains(low["TASK_TEXT"], "Since 2026-12-15 18:24 UTC a node of the cluster has had less free than the line of 28.0 GiB (dispatcher.disk.below) on the container images' filesystem (image), for longer than 1h00 (dispatcher.disk.after): at 2026-12-15 19:24 UTC it had 27.0 GiB free of 202.0 GiB.") {
+		t.Errorf("the crossing after the hour: %q", low)
+	}
+	if h := got[1]; h["TASK_TITLE"] != "New sessions have been held for 1h00: a node of the cluster has 26.0 GiB of disk free" ||
+		!strings.Contains(h["TASK_TEXT"], "At 2026-12-15 18:24 UTC a node of the cluster had 27.0 GiB free") ||
+		!strings.Contains(h["TASK_TEXT"], "It still held at 2026-12-15 19:24 UTC, with 26.0 GiB free, after 1h00 (dispatcher.disk.after).") {
+		t.Errorf("the hold after the hour: %q", h)
+	}
+	var withheld []Given
+	for _, r := range f.recs {
+		if r.Type == TypeWithheld {
+			var g Given
+			json.Unmarshal(r.Data, &g)
+			withheld = append(withheld, g)
+		}
+	}
+	if len(withheld) != 2 || withheld[0].About != disk.TypeLow || withheld[0].CameBack != "it came back above the line within 1h0m0s" ||
+		withheld[1].About != disk.TypeHeldAfter || withheld[1].CameBack != "it ended within 1h0m0s" || withheld[0].Title == "" {
+		t.Errorf("withheld: %+v", withheld)
+	}
+}

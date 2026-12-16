@@ -75,7 +75,7 @@ clock ─────────────┘       │                      
 | Component | Responsibility | State |
 |---|---|---|
 | **Memory service** | Section 6 | Built |
-| **Dispatcher** | Keeps a durable log of events; turns events into tasks; starts work, routes later events to the task waiting for them, and records what did not happen (an overrun, a missed deadline or tick); decides what runs now. Its state is in tables of its own in a Postgres database it owns (ADR 0039). It runs as a service on the cluster: it starts a task as a Job made from the job template of the CronJob its class names, and records the end of every Job in its namespace, whoever started it (ADR 0042). It starts work on schedules by time of day from the values, expects a Job at each tick of the CronJobs it does not start and records a tick without one, tells the owner of what failed or did not happen through a task of class `notify` (withheld until switched on; a failed attempt of it is tried again three times, two minutes apart, so that a notice outlasts the egress proxy's restart: a task's `retries`, ADR 0125), and keeps readings of the account's usage, for each model its agents use, and each routine run's cost (ADR 0043, 0052). It carries messages between sessions, agents and the owner as events in its log, delivered into a running session by the harness's hooks and starting a session that is not running again as its agent (ADR 0045) | Built and running on the local cluster (`cmd/dispatcher`, `internal/dispatch`); schedules the usage reading, and the dreamer, the backup, the warm job and agents where their values say (ADR 0059); notices withheld; admission rule built, off |
+| **Dispatcher** | Keeps a durable log of events; turns events into tasks; starts work, routes later events to the task waiting for them, and records what did not happen (an overrun, a missed deadline or tick); decides what runs now. Its state is in tables of its own in a Postgres database it owns (ADR 0039). It runs as a service on the cluster: it starts a task as a Job made from the job template of the CronJob its class names, and records the end of every Job in its namespace, whoever started it (ADR 0042). It starts work on schedules by time of day from the values, expects a Job at each tick of the CronJobs it does not start and records a tick without one, tells the owner of what failed or did not happen through a task of class `notify` (withheld until switched on; a failed attempt of it is tried again five times, two minutes after and each wait twice the last, so that a notice outlasts an outage of an hour of the way to the owner: a task's `retries` and `retry_doubles`, ADR 0125, 0152; one that still fails is recorded as `notice.failed` and named in the next notice that goes), and keeps readings of the account's usage, for each model its agents use, and each routine run's cost (ADR 0043, 0052). It carries messages between sessions, agents and the owner as events in its log, delivered into a running session by the harness's hooks and starting a session that is not running again as its agent (ADR 0045) | Built and running on the local cluster (`cmd/dispatcher`, `internal/dispatch`); schedules the usage reading, and the dreamer, the backup, the warm job and agents where their values say (ADR 0059); notices withheld; admission rule built, off |
 | **Task ledger** | One row per task: trigger, state, what it is waiting for, session ID, branch, cost, verifier result, handoff note. State, waits and attempts are the dispatcher's tasks table; the rest is to come | Partly built, in the dispatcher |
 | **Worker** | One pod per task. Runs the agent, then the verifier, then records the episode | Proposed |
 | **Verifier** | A check separate from the agent's own claim. On failure the task continues with the result | Proposed |
@@ -167,6 +167,20 @@ for a session of a task another session made (the session the pod
 token's labels name), the notice goes to that maker as a message, and
 nothing to the owner; otherwise, or where the dispatcher cannot say, the
 command runs as before. `notice.*` is the dispatcher's to write.
+A notice the dispatcher hands on that does not go out is not lost
+silently (ADR 0152, proposed): its task's command bounds the
+pod's setup and the installation's command within its Job's deadline,
+the wrapper saying of a command it cut whether the notice went (a way
+written: exit 0) or not (75), so an attempt that hangs ends on its own
+and is tried again (one the deadline kills may have sent, and is not);
+its task is tried for about an hour, the wait doubling from two minutes.
+One that still fails is recorded as `notice.failed`, with the notice,
+its attempts and why, listed as `failed` by `dispatcher notices`, and
+named once, at the end of the next notice the dispatcher hands on (its
+`notice.sent` says which, `carries_unsent`), or, where none comes within
+15 minutes, of a notice of its own; only one notice at a time carries
+them, and they are forgotten once its task is done. The notice itself is
+never handed on again.
 A failed Job of a schedule (a CronJob's, or a scheduled task of the
 dispatcher's) is told only when the same schedule's or CronJob's run
 before failed too, or started more than six hours before (and a quarter
@@ -584,11 +598,13 @@ renewal's standing, the secret held to its container, the turn's use in
 the proxy's log equal to what Codex said); `scripts/check-codex-pod.sh`
 tries the alarm against a stand-in, with no cluster. A renewal that
 fails tells the owner itself, before the token runs out: the renewal's
-container has the dispatcher's address and the agent role's shared token
-(the one dispatched jobs and the dreamer carry to record their use; it
-adds events of types the dispatcher does not keep to itself, and reaches
-the agent role's other routes, most of which act only for a pod's own
-token), and records `renewal.failed` (the kind,
+container has the dispatcher's address and the proxy's pod's token for
+its renewals (audience `dispatcher-renewal`, mounted there alone; ADR
+0153), which the dispatcher takes from the meter's pod
+alone and only for `renewal.failed`; from anyone else (an agent's pod,
+the agents' shared token, the meter) `renewal.failed` is refused and the
+refusal recorded (`renewal.refused`, nobody told). It records
+`renewal.failed` (the kind,
 the service's status and code, since when, when the token runs out;
 nothing of the token or account), which the dispatcher's notices compose
 as for a run's use. Once for each kind in a row of failures, which a
@@ -603,6 +619,26 @@ sign-in is taken over once, by ADR 0147's steps with the trial disarmed
 rather than taken down until the installation has renewed it; the
 renewal takes a seed only newer than what it keeps, and renews two days
 before the token runs out.
+
+A token the plan's host refuses before then is renewed at once (ADR
+0155): the meter, on the host's refusal of the
+sign-in (a 401; a 403 only with a token's code or the host's
+`x-openai-authorization-error`, not one of the codes Codex knows as a
+policy's), writes an ask with no token in it to `/run/codex-ask/refresh`,
+a volume in memory it and the renewal's container alone mount (read-only
+there), at most once in `egress.codex.refreshOnRefusal` minutes (30; 0
+none); the renewal's next round renews once for each new ask, whatever
+time is left, at most once in the same bound, and not after a refused
+renewal (only a person's ask offers a refused refresh token again). A row
+of refusals ends with a request the host passes on a turn or on a path
+refused in the row. Renewed and passing: recorded (`model.codex.refresh`,
+steps `asked` and `passed`; a row with no ask, nothing), nobody told.
+Refused: the renewal's own `renewal.failed`. Another token refused again
+30 seconds after its first refusal, within twice the bound of the ask:
+`model.codex.refused`, told once in the row as its own notice (asked of
+the dispatcher again until it takes it), and no more asks in that row. `check-codex-credential.sh`'s part `meter`
+tries the renewal's side; the meter's tests (`codex_renew_test.go`, and
+in `cmd/dispatcher` against the stand-in) the meter's.
 
 ### The meter's second provider (ADR 0148, slice A5)
 
@@ -737,7 +773,14 @@ alone with the record's reason, or no harness: run once) and the inputs
 it needs; a row whose inputs are not given is `skipped`, and the
 benchmarks among the rows (`bench-transfer.sh`, `stream.sh`,
 `consolidate.sh`, `bench-stream.sh`) run only with `--bench`. Every row's
-script sources `scripts/harness.sh` and says, before it touches
+script sources `scripts/harness.sh` first, which takes out of the
+environment what names the installation it is run beside (the dispatcher,
+the memory, the cluster, the proxy and their tokens; `scripts/clean-env.sh`)
+and puts a stand-in for `notify-owner` first on the path, so that a check
+run by hand in an agent's pod reaches none of it; a check of an
+installation by design (it names `CONTEXT`), a benchmark on the owner's
+account and `consolidate.sh` say `harness_installation` and have the
+environment back (ADR 0153). Each says, before it touches
 anything, which harnesses its side is built for, naming on the others
 each of its parts with the slice that builds it; the runner asks each
 that first, so a side not built costs nothing and is `not yet` with its
@@ -866,8 +909,11 @@ honest path, as the first harness's rules in the home's settings are.
 `scripts/check-codex-permit.sh CONTEXT` tries the five conditions in a
 trial's pods against the stand-in, and `scripts/test.sh` asks the pinned
 release for its tools and holds them to the seam's table
-(`dispatcher harness codex-tools`; where the pod it runs in may start
-no Codex session, by the record of them in `internal/harness/testdata`).
+(`dispatcher harness codex-tools`), by the record of them in
+`internal/harness/testdata`: the turn less what root's requirements
+where it runs switch off (the table's column `off`, `dispatcher harness
+codex-off`), and the record alone where the pod may start no Codex
+session.
 
 Built (slice C4): a restricted entry (`tools: memory`, or a map) on a
 Codex tier runs in bypass under the same hook, held to an allowance the
@@ -886,6 +932,37 @@ starts a Codex held alike and gives it no `-c` or other setting. The
 way past the hook a free shell has (the environment of a Codex it
 starts) is not within those commands. `scripts/check-codex-permit.sh`
 tries it with a restricted job against the stand-in.
+
+Built (slice C7): a restricted routine on a Codex rung (the dreamer, a
+surveyor) runs the same way, its attempt in an empty directory of its
+own. The dreamer, which is no entry, has its allowance and requirements
+under keys of the chart's own (`_dreamer.json`, `_dreamer.toml`), its
+effective mode and its ladders as written in its pods; a dreamer of
+sessions keeps its ladders on one harness. On the first harness a
+restricted routine's memory rule is the same commands the hook allows
+(`harness.MemoryCommands`), no longer `cmem *`.
+`scripts/check-session-schedule.sh` tries the dreamer on Codex against
+the stand-in, a follow-up to its session refused a read outside what it
+may read; `scripts/check-trial-agents.sh` the surveyor on the model.
+
+Where no image holds Codex (a person's
+machine, the transfer benchmark's trial pod, whose entry has every
+tool), `cmem routine --flags --harness codex --rules FILE` holds a
+`codex exec` in bypass as the dreamer is held in its pod: it writes the
+allowance to FILE, from the same environment and the same reckoning as
+the first harness's flags (`restrictedLimits`), and prints the flags that
+give the session `dispatcher hook codex --permit --rules FILE` as its own
+`SessionStart` and `PreToolUse` hooks (by its whole path, blocking where
+it fails), their trust bypassed (Codex runs a hook given on its command
+line no other way), with the hosted search off and no terminal for its
+commands (`features.unified_exec_tty`), so that typing into a running
+command (`write_stdin`, which passes no hook and which only a held pod's
+requirements can take away) is refused. A home's own hooks still run
+beside them, as no requirement leaves the managed ones alone there. `scripts/consolidate.sh --harness codex` and
+the benchmark's `consolidate` on Codex start the consolidating session
+so; on the first harness `consolidate.sh` gives the restricted flags,
+the memory's commands alone where it gave `Bash(cmem *)`, in an empty
+directory with the user's own settings left out.
 
 Built (slice B2): `dispatcher hook codex`, the dispatcher's hook on
 Codex, in the image's managed hooks beside the memory's: at
@@ -1267,6 +1344,23 @@ answered with what its sessions left in the sandbox (listed then), and
 `dispatcher task finish` prints it with the command that removes it and
 how to say why it stays.
 
+What a pod of the sandbox made stays its workload's when the pod has
+gone (ADR 0154, proposed): the watch keeps in its
+mark, for each maker pod a listed object names, the workload it was part
+of and that workload's owner, so a trial's dispatcher's Jobs and claims
+are the trial's maker's after a rollout, alive while the Deployment is
+listed and its owner alive; once the workload has gone too they are that
+owner's as last seen, ended when it was first found gone (`trial` and
+`via` on the owner say which trial and pod). An orphan of the sandbox whose owner
+is a session is told first to that session by a message from the
+dispatcher (or, past one gone, the first session above its task that is
+not: ADR 0138's path), with each object, the command that removes those
+not marked to keep, a trial's `down` and how to say why one stays, at
+most once in `ownerAfter` for a session, and recorded as
+`sandbox.leftover`; the owner is told of it (`sandbox.orphan`, saying it
+was told first, and when) only where no session can take it, or it is
+still there `dispatcher.sandbox.ownerAfter` (1h) later.
+
 What a person makes by hand from the owner's machine (a probe, a
 measurement) in the installation's namespace or the sandbox says so with
 the label `made-by/place=PLACE`, the host place's name
@@ -1318,7 +1412,13 @@ not `nodes/proxy`), take the lowest of the node's, image and container
 filesystems, and record `node.disk.low` when it falls under a line of
 `dispatcher.disk.below` (25Gi, 15Gi), which the notices tell at once (not
 naming the node, often a host's), once per crossing: a line is told again only after free space came back above
-it by a tenth of it (`node.disk.recovered`, recorded). A watch that cannot
+it by a tenth of it (`node.disk.recovered`, recorded). Every line but the
+last is told only once the lowest has stayed under it for
+`dispatcher.disk.after` (1h; 0s tells at once), with since when; one that
+came back above the line within that time is `node.disk.low` with
+`withheld`, which the notices record as `notice.withheld` (`came_back`)
+and do not tell. The wait is kept in the mark. The last line is told at
+once, and a line waiting goes with it. A watch that cannot
 read for fifteen minutes (or reads a summary lacking a filesystem's figures)
 is `node.disk.unread`, told at once with its last reading, once until it
 reads again; its first reading after a start is `node.disk.watched`. What was
@@ -1345,8 +1445,12 @@ not name the filesystem is not read for the hold (and is told as unread);
 a hold in force whose reading stops is told once more (`node.disk.unread`
 with the hold: it stays until the watch reads, or admitBelow is set to
 null), and the held starts' reason says so. A restarted dispatcher holds
-new starts until the watch's first pass has read. A hold that begins with a crossing is told in that crossing's
-notice, else on its own; a release is recorded. The dispatcher's admission
+new starts until the watch's first pass has read. A hold that begins with a crossing told is told in that crossing's
+notice; else it acts at once and its notice waits `dispatcher.disk.after`
+(ADR 0151): told with the first crossing told on its
+filesystem meanwhile, or on its own once it has held that long
+(`disk.held.after`), and recorded withheld if it ends sooner. A release is
+recorded. The dispatcher's admission
 asks the runner (`AdmitDisk`): a task's start (a new session, not a
 hand-over's successor on its predecessor's volume) and a wake of a session
 whose volume left the node (cold, archived, forgotten) stay pending with
@@ -1458,9 +1562,11 @@ bounded) that nothing waits for. In every other case the command
 replaces the wrapper (`exec`), as it is. A command run inside a
 slotted one (the wrapper that holds the slot alive) runs at once: one
 command, one slot, and no wait on one's own parent; a heavy command run
-without a slot is marked so too (`BUILD_SLOT=none`). The tool cache's
-wrapper, after this one on PATH, skips it when it looks for the image's
-command. Heavy commands run within the bounds in mode `on` only: Node's heap set to
+without a slot, on any path (no slots, no client, mode `off`, no
+answer), is marked so too (`BUILD_SLOT=none`), so that one that asks for
+a slot for itself (`scripts/test.sh`, which keeps its own ask besides)
+is not handed back to the wrapper. The tool cache's wrapper, after this
+one on PATH, skips it when it looks for the image's command. Heavy commands run within the bounds in mode `on` only: Node's heap set to
 `nodeHeapMiB` (3072) where unset (a higher one left, and said), pnpm's
 workspaces and turbo's tasks one at a time unless said.
 `scripts/test.sh` takes a slot for its whole run itself.
@@ -1665,7 +1771,7 @@ The session is the one the caller's pod was made for, by its labels, not
 the id a request names: a child harness in the pod is charged to the
 session, and no other pod's request is (ADR 0113,
 proposed).
-`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend|ask` is
+`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|move|extend|ask` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list. A task the dispatcher
 makes of a message has the message's id, so it is made once however often
@@ -2161,6 +2267,82 @@ its task over goes to the session that took it, quoted by the dispatcher
 task is held its latest session's volume is kept, and a next session
 whose predecessor's volume went cold anyway is restored from that copy.
 `sessions.handover` (compactions, wait) in the chart.
+
+Across harnesses (ADR 0148, decision 12, slice C1): a hand-over may name
+the tier the next session starts on (`dispatcher task handover ID --tier T
+--file F`), whose model, effort and harness it takes as they are when
+named (kept on the hand-over, so that a task held at a limit goes on on
+it); the task runs on that tier from then, its next session's profile made
+afresh on the tier's harness, with the volume. The conversation is not
+continued: the next session is told the harness the one before ran on,
+and the path of its conversation's file. A session whose model does not
+answer cannot write one, so its task is moved: `dispatcher task move ID
+--tier T 'WHY'`, by the owner, his machine, its parent's session or the
+session that made it (its own session hands over instead). The platform
+ends the session, its pod stopped if one runs, and starts the next on the
+tier with a hand-over it makes from its records and says it made (the
+task's latest progress lines, which its record keeps, twenty at most; the
+last hand-over; how its last turn failed); the brief is given beside it as
+to every session. The next session's pod adds, with no model, what the
+volume it took over holds: the working tree's state that no commit has
+(git's status, stashes and commits no remote has, in each repository a
+few levels down whose own configuration names no program git could
+run, git given nothing of the pod's environment and bounded in time;
+what is in no repository), and a digest of the last
+texts the session before wrote and the prompt it was given last, read
+from its conversation's file by the seam (`harness.LastSaid`,
+`harness.LastAsked`), whichever harness wrote it (the session before it,
+where that one said nothing); written once beside the hand-over
+(`/session/handovers/N-FROM.made.md`); and the task's children. A move
+at a limit holds the task as a hand-over there does (`held_at`); a move
+of a session in no pod waits for room as a held hand-over does; a
+session's moves count toward the cap of hand-overs, and the owner's
+starts it again; a task with no live session is not moved, a decision
+child only by the owner; an owner's conversation and a routine's task
+are never moved or handed over to a tier. Either is refused before the
+session ends where the tier is unknown, its harness's kind of start is
+not built, the agent's pods would not run it (decision 9, asked of the
+runner), or it is the strongest model's and the task is not on it
+already, unless the owner names it. A task that ran on the strongest
+model keeps `ran_strong` when it goes below it, and the counts of work
+on that model count it still.
+
+The fallback by rule (ADR 0148, decision 12, slice C8): a tier may name
+the tier that takes its work when its provider refuses (`tiers.NAME.else`,
+another tier on the other harness; the render and the dispatcher refuse
+anything else). An else is the owner's word for that tier, and the only
+thing that makes the rule send work anywhere. Each minute, before Revive,
+the session runner moves (`MoveByRule`: a move as above, made by
+`dispatcher`, which may name the strongest's tier as the owner may, but
+moves no decision child, and whose moves count toward the hand-overs' cap:
+at the cap, or where a budget or deadline would hold the next session, it
+is refused and the session lives)
+an open task of such a tier whose live session's last turn failed and is
+not in a turn again, where either every account of its provider refuses
+the tier's model past that session's next wake (the wake Revive would make
+for the failed turn, were no limit holding it), or its turns were cut by
+the provider's not answering once and on each of Revive's tries
+(`turn_cuts`, in a row: Codex's connection, stream and server codes, the
+first harness's `API Error` with a 5xx or 408 or a connection's words;
+not a limit, a 429, a 4xx of the task's own, nor the egress proxy's
+refusal), so that it is moved where Revive would escalate it. A new task's first
+session starts on the else while its tier's provider refuses
+(`StartOnElse`, `lifecycle.task.fallback`; its tier is the one asked, else
+its agent's); the admission rule judges a session's start and wakes on the
+session's own tier. Nothing is sent where the else's provider refuses too, nor
+for a routine's task or an owner's conversation; what the records refuse
+(the agent's pods do not run the else's harness, the cap) is recorded once
+as `fallback.held`, and the work stays where it was. Each act is on the
+task's record and the owner told in a line. What refuses is read as the
+queue's holds read it: for the first provider, every account the log knows,
+the one held and those the bindings may place the model on, where that is
+two or more (else the one held), each refusing by its
+latest reading of the model, or a refusal of a window every model shares
+with no answer after it, until a time to come and not answered on extra
+usage; an account with no reading of it answers. For Codex, its plan's
+latest reading. Back is a hand-over or a move by hand: nothing moves work
+back when the refusal ends. The queue's items wait out a refusal on their
+own tier (ADR 0148 lists this slice's known limits).
 
 ### The owner's conversations (ADR 0118, proposed)
 
@@ -2796,10 +2978,15 @@ which are the weakest parts. Three things are meant to keep that manageable:
   alone (as it knows them, by address) and takes off every request; such
   a request binds no session, and its answer is recorded as that
   account's standing, a resting account's too. The owner is told when an
-  account begins to rest, with what found it (a session's request or
-  the reading) and how many sessions were bound to it; a refusal the
-  reading found with no session bound is recorded and not told (ADR
-  0096).
+  account begins to rest, or is at its line, only when no account has
+  room for a new session of its model by the bindings' rule, and once
+  until one has (a stretch the meter keeps): the line says what found
+  it, how many sessions were bound to it, and which account has room
+  again first and when. While another account has room, or in a stretch
+  already told, it is recorded as `notice.withheld` with why; a rest on
+  extra usage is told as before (ADR 0150, amending
+  ADR 0096). Codex's plan is not in the bindings, and its refusal is
+  told as before.
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after

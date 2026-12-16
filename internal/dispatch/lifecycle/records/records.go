@@ -170,6 +170,10 @@ type Task struct {
 	// on reading (View.TreeUsage).
 	Usage    int64  `json:"usage,omitempty"`
 	Progress string `json:"progress,omitempty"`
+	// ProgressLines are its latest progress lines, oldest first, at most
+	// ProgressKept: what a hand-over the platform makes carries (ADR
+	// 0148, decision 12). A task from before has none.
+	ProgressLines []ProgressLine `json:"progress_lines,omitempty"`
 	// Settled is how a child was settled with its parent; empty while it
 	// is not.
 	Settled       string         `json:"settled,omitempty"`
@@ -210,6 +214,11 @@ type Task struct {
 	// HardGrant: a child on the strongest model made under its agent's
 	// grant (hardChildren on its entry), past what its parent task may.
 	HardGrant bool `json:"hard_grant,omitempty"`
+	// RanStrong: the task ran on the strongest model and has since been
+	// handed over or moved to a tier below it (ADR 0148, decision 12). The
+	// counts of work made on the strongest model count it still: a move
+	// down does not give a maker back what it spent.
+	RanStrong bool `json:"ran_strong,omitempty"`
 	// Follows is the finished task this one goes on from: new work asked
 	// of a finished task is a new task linked to it (ADR 0101).
 	Follows string `json:"follows,omitempty"`
@@ -330,8 +339,19 @@ type Session struct {
 	// harness says it in words, read from TurnError (ADR 0067).
 	TurnLimited bool      `json:"turn_limited,omitempty"`
 	TurnResets  time.Time `json:"turn_resets,omitzero"`
-	Retries     int       `json:"retries,omitempty"`
-	RetriedAt   time.Time `json:"retried_at,omitzero"`
+	// TurnCut: that turn ended on an error of the model's API (not a
+	// limit), as its harness said: Codex by a code, the first harness by
+	// its result's words (ADR 0148, slice C8, whose rule moves a task
+	// whose turns were cut as often as the runner wakes it again).
+	TurnCut bool `json:"turn_cut,omitempty"`
+	// TurnCuts: how many failed turns in a row were cut by the provider's
+	// not answering (a server's error, overload, a connection or stream
+	// cut; not a limit, a refusal of the platform's own or a request the
+	// API found bad), the last this one; any other failure, and a good
+	// turn, make it none (slice C8, review M2).
+	TurnCuts  int       `json:"turn_cuts,omitempty"`
+	Retries   int       `json:"retries,omitempty"`
+	RetriedAt time.Time `json:"retried_at,omitzero"`
 	// TurnPod is the pod its failed turn ran in, while TurnFailed is set:
 	// the pod whose end (PodEnds) its wake tells of (ADR 0140).
 	TurnPod string `json:"turn_pod,omitempty"`
@@ -598,7 +618,31 @@ type Handover struct {
 	// FromCopy is the cold copy of the session before that the next one's
 	// volume is restored from, when that session's volume had gone cold.
 	FromCopy string `json:"from_copy,omitempty"`
+	// Tier is the tier the next session starts on where the hand-over (or
+	// a move) named one (ADR 0148, decision 12), with that tier's model,
+	// effort and harness as they were when it was named; empty: the next
+	// keeps the profile of the one before.
+	Tier    string `json:"tier,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Harness string `json:"harness_name,omitempty"`
+	// Before is the harness of the session that handed over, where a tier
+	// was named: the next session is told when it crosses harnesses.
+	Before string `json:"before,omitempty"`
+	// HeldAt is the limit (budget or deadline) a move was held at: Why
+	// says it was a move, and an ancestor's extension lets it go on as it
+	// does a hand-over at that limit.
+	HeldAt string `json:"held_at,omitempty"`
 }
+
+// ProgressLine is a progress line of a task, as its session said it.
+type ProgressLine struct {
+	At   time.Time `json:"at"`
+	Line string    `json:"line"`
+}
+
+// ProgressKept is how many of a task's progress lines its record keeps.
+const ProgressKept = 20
 
 // Profile is what a session runs on, frozen at its start.
 // A field added here goes on to the next session at a hand-over

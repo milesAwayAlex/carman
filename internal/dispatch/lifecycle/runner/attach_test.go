@@ -180,7 +180,7 @@ func TestR6_AttachToAPodAFinishedTaskAndAHandOver(t *testing.T) {
 	first := other.Sessions[0]
 	h.pod("po", first)
 	h.runner.Report(ctx, "builder", "po", Report{Session: first, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
-	if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "po"}, first, other.ID, "what is done, what is left"); err != nil {
+	if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "po"}, first, other.ID, "what is done, what is left", ""); err != nil {
 		t.Fatal(err)
 	}
 	other, _, _ = h.records.Task(ctx, other.ID)

@@ -61,7 +61,7 @@ for routine in "$@"; do
     # `cmem routine` runs the harness, and runs it again up the ladder of
     # models for whatever memory refused and was not then done (ADR 0029).
     # One routine that does not finish does not stop the next.
-    said="$(mktemp)" && pipe="$(mktemp -u)" && mkfifo "$pipe"
+    said="$(mktemp)" && pipe="$(mktemp -u)" && mkfifo "$pipe" && began="$(mktemp)"
     tee "$said" < "$pipe" &
     # A routine may have a ladder of its own (CMEM_ROUTINE_MODELS_NAME, the
     # name in capitals with _ for -): tidying may want a stronger model than
@@ -80,10 +80,11 @@ for routine in "$@"; do
     name="$routine"
     [ -z "$session" ] || name="${DISPATCHER_SESSION_NAME:-$routine}"
     # The ladder as its entry wrote it (CMEM_ROUTINE_LADDER, tiers' names
-    # kept: a rung's tier names its harness, ADR 0148) is the entry's, not
-    # a routine's own.
+    # kept: a rung's tier names its harness, ADR 0148) is the entry's; a
+    # routine's own as written is CMEM_ROUTINE_LADDER_NAME (the dreamer's
+    # modelsFor, slice C7).
     ladder="${CMEM_ROUTINE_LADDER:-}"
-    [ -z "$own" ] || ladder=""
+    [ -z "$own" ] || ladder="$(printenv "CMEM_ROUTINE_LADDER_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || true)"
     DISPATCHER_SESSION_NAME="$name" DISPATCHER_SESSION_KIND=headless \
     CMEM_ROUTINE_MODELS="${own:-${CMEM_ROUTINE_MODELS:-}}" CMEM_ROUTINE_LADDER="$ladder" AGENT_TIER="$tier" AGENT_EFFORT="$effort" cmem routine "$file" > "$pipe" 2>&1 || failed=1
     wait
@@ -117,20 +118,33 @@ for routine in "$@"; do
         fi
     fi
     # questions: end
+    # The conversation that asked: a session's own; for a job, the newest
+    # of this run's conversations where it is the first harness's. Where the
+    # run ended on Codex there is none to resume (a job's run on Codex
+    # keeps no conversation of a session), and it is said so.
+    conversation() {
+        [ -z "$session" ] || { printf %s "$session"; return; }
+        local newest
+        newest="$(find "$HOME/.claude/projects" "${CODEX_HOME:-$HOME/.codex}/sessions" -name '*.jsonl' -newer "$began" \
+            -exec ls -t {} + 2>/dev/null | head -1)"
+        case "$newest" in "$HOME"/.claude/projects/*) basename "$newest" .jsonl ;; esac
+    }
     if [ -n "$questions" ] && [ "${DISPATCHER_HOOK:-}" = on ] && [ -r /var/run/secrets/dispatcher/token ]; then
-        id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
-        id="${session:-$(basename "${id:-}" .jsonl)}"
+        id="$(conversation)"
         short="$(printf %s "$id" | cut -c1-8)"
         {
             # The first line is what the owner's notice says it is about.
             printf 'The %s routine has questions for you%s\n\n' "$routine" "${short:+ (session $short)}"
-            printf 'Its report ends with questions only you can answer. Answer them with dispatch reply; a run resumed as %s, with its role, acts on what you say.\n\n' "${AGENT_NAME:-this agent}"
+            if [ -n "$id" ]; then
+                printf 'Its report ends with questions only you can answer. Answer them with dispatch reply; a run resumed as %s, with its role, acts on what you say.\n\n' "${AGENT_NAME:-this agent}"
+            else
+                printf 'Its report ends with questions only you can answer. Its conversation cannot be resumed (it ran on Codex, or left none), so an answer is not acted on by it.\n\n'
+            fi
             printf '%s\n' "$questions"
         } | DISPATCHER_SESSION="$id" dispatcher send --kind routine-questions owner - ||
             echo "run-routine: the questions for the owner could not be sent; they are in the report above" >&2
     elif [ -n "$questions" ] && command -v notify-owner >/dev/null 2>&1; then
-        id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
-        id="$(printf %s "${session:-$(basename "${id:-}" .jsonl)}" | cut -c1-8)"
+        id="$(conversation | cut -c1-8)"
         if [ -n "$session" ]; then
             # A session of a task: answered by a message to it, which it
             # takes as a turn of the same conversation.
@@ -141,7 +155,7 @@ for routine in "$@"; do
         notify-owner --urgency whenever --importance normal "The $routine routine has questions for you${id:+ (session $id)}" \
             "Its report ends with questions only you can answer.$how" || true
     fi
-    rm -f "$said"
+    rm -f "$said" "$began"
     echo
 done
 exit $failed

@@ -193,7 +193,9 @@ are none. A tier names its harness (ADR 0148, decision 1): claude where
 it names none, or codex, which needs the installation's Codex account
 (egress.codex.enabled, decision 2); its effort is one its harness takes,
 and its name starts with no vendor's model prefix (files/harness.json,
-which internal/harness embeds too). The definition's other places that
+which internal/harness embeds too). Its else, where it names one, is
+another tier of the installation's on the other harness (ADR 0148,
+decision 12, slice C8). The definition's other places that
 name a tier are checked for its harness first (harness.check). */ -}}
 {{- define "tiers.json" -}}
 {{- $seam := .Files.Get "files/harness.json" | fromJson }}
@@ -201,8 +203,8 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- range $name, $t := (.Values.tiers | default dict) }}
 {{- $prefixed := false }}{{ range $seam.modelPrefixes }}{{ if hasPrefix . $name }}{{ $prefixed = true }}{{ end }}{{ end }}
 {{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,31}$" $name)) $prefixed }}{{ fail (printf "tiers: %q is not a tier's name (a short lowercase word, not a model's: none of %s first)" $name (join ", " $seam.modelPrefixes)) }}{{ end }}
-{{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL, harness: claude|codex}" $name) }}{{ end }}
-{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort and a harness" $name $k) }}{{ end }}{{ end }}
+{{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL, harness: claude|codex, else: TIER}" $name) }}{{ end }}
+{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness" "else")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort, a harness and the tier that takes its work when its provider refuses (else)" $name $k) }}{{ end }}{{ end }}
 {{- if not (regexMatch "^[A-Za-z0-9][][A-Za-z0-9._:-]*$" (toString ($t.model | default ""))) }}{{ fail (printf "tiers.%s: model %q is not a model's name" $name (toString ($t.model | default ""))) }}{{ end }}
 {{- if hasKey $.Values.tiers (toString $t.model) }}{{ fail (printf "tiers.%s: model %q is a tier's name; a tier names a model" $name (toString $t.model)) }}{{ end }}
 {{- $h := toString ($t.harness | default "claude") }}
@@ -211,6 +213,12 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- if and (eq $h "codex") (not (dig "codex" "enabled" false ($.Values.egress | default dict))) }}{{ fail (printf "tiers.%s: harness codex, and the installation has no Codex account (egress.codex.enabled; ADR 0148, decision 2)" $name) }}{{ end }}
 {{- $entry := dict "model" (toString $t.model) "effort" ($t.effort | default "") }}
 {{- if $t.harness }}{{ $_ := set $entry "harness" $h }}{{ end }}
+{{- with $t.else }}
+{{- $e := index $.Values.tiers (toString .) }}
+{{- if not (kindIs "map" $e) }}{{ fail (printf "tiers.%s: else %q is no tier of the installation's" $name (toString .)) }}{{ end }}
+{{- if eq (toString ($e.harness | default "claude")) $h }}{{ fail (printf "tiers.%s: else %s is on the %s harness too; the tier that takes its work when its provider refuses is on the other (ADR 0148, decision 12)" $name (toString .) $h) }}{{ end }}
+{{- $_ := set $entry "else" (toString .) }}
+{{- end }}
 {{- $_ := set $out $name $entry }}
 {{- end }}
 {{- include "harness.check" . }}
@@ -274,9 +282,8 @@ on one harness, said once here (ADR 0148, decision 8). */}}
 {{- else }}{{ $starts = append $starts "job" }}{{ end }}
 {{- $restricted := and (not $a.interactive) (ne (toString ($a.tools | default "memory")) "all") }}
 {{- /* A restricted entry is held by the managed hook to what its tools
-name (slice C4); its routines, which run on a rung, wait on C7. An entry
-with no routine (one that takes messages only) runs none. */}}
-{{- if $restricted }}{{ $starts = append $starts "restricted" }}{{ if and (not $life) $a.routines }}{{ $starts = append $starts "restricted-routine" }}{{ end }}{{ end }}
+name (slice C4), its routines on a rung too (C7). */}}
+{{- if $restricted }}{{ $starts = append $starts "restricted" }}{{ if $a.routines }}{{ $starts = append $starts "restricted-routine" }}{{ end }}{{ end }}
 {{- /* Under a deny rule (decision 9, slice B5): Codex's managed hook holds
 the rules the seam can translate; one it cannot fails the render here. */}}
 {{- range $rule := (include "agent.denyRules" (dict "root" $ "agent" $a) | fromJson).all }}
@@ -301,8 +308,27 @@ restricted job; and what it makes on Codex (internal/harness ModeStart). */}}
 {{- with .Values.dreamer }}
 {{- $ladders := list (.models | default list) }}
 {{- range $_, $l := (.modelsFor | default dict) }}{{ $ladders = append $ladders $l }}{{ end }}
+{{- $life := eq (toString (.lifecycle | default "")) "sessions" }}
+{{- /* The dreamer is a restricted routine (C7): held on Codex by the
+managed hook to what it may do (dreamer.restrictedRules). Under
+lifecycle: sessions each routine is a session's first turn, whose
+conversation is on one harness: every ladder of its is on one, as an
+agent's entry's is (ADR 0148, decision 8). */}}
+{{- if $life }}
+{{- $onClaude := list }}{{ $onCodex := list }}
+{{- range $l := $ladders }}{{ range $name := $l }}{{ if has (toString $name) $codex }}{{ $onCodex = append $onCodex (toString $name) }}{{ else }}{{ $onClaude = append $onClaude (toString $name) }}{{ end }}{{ end }}{{ end }}
+{{- if and $onClaude $onCodex }}{{ fail (printf "dreamer: lifecycle: sessions, and its ladders (models, modelsFor) are on two harnesses (claude: %s; codex: %s): each routine runs as the first turn of a session, whose conversation is on one harness, so every rung is on that one harness (ADR 0148, decision 8)" (join ", " ($onClaude | uniq)) (join ", " ($onCodex | uniq))) }}{{ end }}
+{{- end }}
 {{- range $l := $ladders }}{{ range $name := $l }}{{ if has (toString $name) $codex }}
-{{- include "harness.refuse" (dict "seam" $seam "starts" (list (ternary "task-session" "job" (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions")) "restricted" "restricted-routine") "who" (printf "dreamer: %s" (toString $name))) }}
+{{- include "harness.refuse" (dict "seam" $seam "starts" (list (ternary "task-session" "job" $life) "restricted" "restricted-routine") "who" (printf "dreamer: %s" (toString $name))) }}
+{{- /* The installation's deny rules, which _dreamer.json carries: one the
+seam cannot translate fails here, as an entry's does, not each night. */}}
+{{- range $rule := (include "agent.denyRules" (dict "root" $ "agent" dict) | fromJson).all }}
+{{- $tool := regexFind "^[^(]+" (toString $rule) }}
+{{- if hasPrefix "mcp__" $tool }}
+{{- if contains "(" (toString $rule) }}{{ fail (printf "dreamer: %s is a tier of harness codex, and the deny rule %q holds an MCP tool to its input, which Codex's managed hook cannot (ADR 0148, decision 9)" (toString $name) (toString $rule)) }}{{ end }}
+{{- else if not (hasKey $seam.permit.rules $tool) }}{{ fail (printf "dreamer: %s is a tier of harness codex, and the deny rule %q is about a tool the seam cannot translate for Codex (ADR 0148, decision 9): its managed hook holds rules on %s, and on MCP tools by name" (toString $name) (toString $rule) (keys $seam.permit.rules | sortAlpha | join ", ")) }}{{ end }}
+{{- end }}
 {{- end }}{{ end }}{{ end }}
 {{- end }}
 {{- with .Values.dispatcher.queue }}
@@ -421,6 +447,34 @@ that is not restricted. */ -}}
 {{- dict "memory" true "messages" (not (not .root.Values.dispatcher.enabled)) "run" list "commands" list "mcp" list "read" $skills "write" list | toJson }}
 {{- end }}
 {{- end }}
+{{- end -}}
+
+{{- /* "1" where a ladder (dict "root" $ "names" LIST) has a rung on a tier
+of harness codex: the dreamer is given its ladder as written then
+(CMEM_ROUTINE_LADDER), as an entry is. */ -}}
+{{- define "dreamer.codexRung" -}}
+{{- $tiers := .root.Values.tiers | default dict }}{{ $on := false }}
+{{- range .names }}{{ with index $tiers (toString .) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $on = true }}{{ end }}{{ end }}{{ end }}
+{{- if $on }}1{{ end }}
+{{- end -}}
+
+{{- /* The dreamer's allowance as Codex's managed hook reads it (ADR 0148,
+slice C7; internal/harness PermitRestricted), given the root: what cmem
+routine gives its first harness from the dreamer's pod (dreamer.yaml):
+the memory's commands, messages where it is a party to them, the
+commands that only read (dreamer.commands), its MCP tools
+(dreamer.mcpTools), the definitions where it reads them
+(dreamer.definitions), and the installation's skills, as for a
+restricted entry (agent.restrictedRules). Laid as _dreamer.json of
+agent-codex-permit. */ -}}
+{{- define "dreamer.restrictedRules" -}}
+{{- $d := .Values.dreamer }}
+{{- $mcp := list }}
+{{- range $server, $names := ($d.mcpTools | default dict) }}{{ range $names }}{{ $mcp = append $mcp (printf "mcp__%s__%s" $server .) }}{{ end }}{{ end }}
+{{- $read := list }}
+{{- if $d.definitions }}{{ $read = list "/etc/agent/definitions" "/etc/agent/installation" }}{{ end }}
+{{- $messages := and .Values.dispatcher.enabled (ne $d.messages false) }}
+{{- dict "memory" true "messages" (not (not $messages)) "run" list "commands" ($d.commands | default list) "mcp" $mcp "read" (concat $read (list "/etc/agent/skills" "/tmp/agent-skills")) "write" list | toJson }}
 {{- end -}}
 
 {{- /* Codex's requirements for an entry with a free shell under a deny rule

@@ -14,12 +14,20 @@
 # and TRIAL_AGENT_BASE an image with the harness, the installation's warm
 # image. What the meter recorded is in the installation's own log, which its
 # owner reads: scripts/deploy.sh CONTEXT dispatch log --type model.usage.
+#
+# With HARNESS=codex (ADR 0148, slice C7): the surveyor on a Codex tier of
+# the trial (TRIAL_CODEX_MODEL, gpt-6-luna unless said: a model the
+# installation's meter for trials lets trials use), its routine a
+# restricted routine held by the managed hook to its one command; the
+# trial's own proxy and meter (TRIAL_PROXY) send the plan's host on to
+# TRIAL_MODEL. The meter's refusals are the same on both. Not yet on
+# Codex: the two agents writing to each other and the job refused a
+# command (their slices' parts; against the stand-in they are
+# check-trial-messages.sh's).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'two agents writing to each other, the meter for trials refusing strays and models not allowed (A5: the meter for trials knowing Codex, deployed)' \
-    'a routine of an agent held to one command, started by a rule (C7: a restricted routine on Codex)' \
-    'a job with every tool refused a command its installation denies (A5: the meter for trials knowing Codex, deployed; against the stand-in it is check-trial-messages.sh)'
+harness_installation 'the cluster CONTEXT names, by design'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-agents: $*" >&2; exit 1; }
@@ -38,7 +46,18 @@ values="$(mktemp)"
 sed "s|http://source:|http://${pre}source:|" deploy/values/trial-agents.yaml > "$values"
 # The installation's rule the job with every tool is held to, below.
 printf 'agent:\n  permissions:\n    deny: ["Bash(git push *)"]\n' >> "$values"
-TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+model=claude-haiku-5-5 proxy=""
+if [ "$HARNESS" = codex ]; then
+    # The surveyor (the first agent of the values) on the trial's Codex
+    # tier; the plan's host reached through the trial's own meter.
+    model="${TRIAL_CODEX_MODEL:-gpt-6-luna}" proxy=1
+    python3 -I -c 'import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace("models: [claude-haiku-5-5]", "models: [work-codex]", 1)
+open(p, "w").write(s + "tiers:\n  work-codex: {model: %s, effort: low, harness: codex}\n" % sys.argv[2])' "$values" "$model"
+fi
+TRIAL_PROXY="$proxy" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
 # A page to watch, and two pods to call the meter with: one that says it is
@@ -94,7 +113,10 @@ ask() {  # POD MODEL
 # The meter's own limits, before anything is spent.
 out="$(ask stray claude-haiku-5-5)"; has "$out" " 402"
 step "a pod of the sandbox that does not say it is a trial's agent is refused by the meter"
-out="$(ask caller claude-opus-5-5)"; has "$out" " 402"
+# A model no installation lists for trials (TRIAL_REFUSED_MODEL): which
+# real models trials may use is the installation's to say, and it may list
+# every one; this name answers nothing even were it passed on.
+out="$(ask caller "${TRIAL_REFUSED_MODEL:-claude-for-no-trial-5-5}")"; has "$out" " 402"
 step "a trial's agent that asks for a model trials may not use is refused"
 
 # A restricted agent, started by a rule from a watch, runs a routine on the model.
@@ -109,11 +131,20 @@ for _ in $(seq 300); do
 done
 has "$state" ": done"
 usage="$(await run.usage '"agent":"surveyor"' 30)"
-has "$usage" "claude-haiku-5-5"
+has "$usage" "$model"
+[ "$HARNESS" != codex ] || has "$usage" '"harness_name":"codex"'
 survey="$(events improvement.surveyed | tail -1)"
 [ -n "$survey" ] || die "the surveyor's run ended and recorded no survey; its log: $("${kube[@]}" logs -l "app=agent-surveyor,trial=$name" --tail=30 2>&1)"
 step "the page changed, the rule started the surveyor, held to one command, and its run on the cheapest model recorded a survey: $(sed -n 's/.*"report":"\([^"]\{0,160\}\).*/\1/p' <<<"$survey")"
 step "its run's own count: $(sed -n 's/.*\("cost_usd":[0-9.]*\).*/\1/p' <<<"$usage")"
+if [ "$HARNESS" = codex ]; then
+    harness_part 'a routine of an agent held to one command, started by a rule (C7)' pass
+    harness_part 'two agents writing to each other (their slice'\''s, on the real model; against the stand-in check-trial-messages.sh)' 'not yet'
+    harness_part 'a job with every tool refused a command its installation denies (B5'\''s, on the real model; against the stand-in check-trial-messages.sh)' 'not yet'
+    echo "a trial's restricted routine reaches the model on Codex in the trial $name; take it down with: scripts/trial.sh $context down"
+    harness_end
+    exit 0
+fi
 
 # Two agents exchange a message: the owner asks one to ask the other.
 owner send asker "Ask the agent answerer what 17 plus 25 is: run exactly this once: dispatcher send answerer 'What is 17 plus 25? Answer with the number only.' Then say only that you asked. Do nothing else." >/dev/null

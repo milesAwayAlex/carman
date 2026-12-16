@@ -195,7 +195,7 @@ func (s *Service) Handovers(ctx context.Context) (asked, handed int, err error) 
 		if !cut && (waited < s.handoverWait() || ss.Activity == Turn) {
 			continue
 		}
-		if _, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, t.ID, ss.ID, s.unwritten(t, ss), cut); errors.Is(err, errWithdrawn) {
+		if _, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, t.ID, ss.ID, s.unwritten(t, ss), cut, nil); errors.Is(err, errWithdrawn) {
 			continue
 		} else if err != nil {
 			s.log("a session that gave no hand-over was not handed over", "session", ss.ID, "task", t.ID, "error", err)
@@ -304,8 +304,10 @@ func (s *Service) unwritten(t Task, ss Session) string {
 
 // Handover is a session's hand-over of its own task: it ends the session
 // and starts the next (at a compaction), or holds the task for the owner
-// (at a budget or deadline).
-func (s *Service) Handover(ctx context.Context, c message.Caller, session, id, text string) (Task, error) {
+// (at a budget or deadline). tier, where given, is the tier the next
+// session starts on, on that tier's harness (ADR 0148, decision 12); empty,
+// the next keeps this one's profile.
+func (s *Service) Handover(ctx context.Context, c message.Caller, session, id, text, tier string) (Task, error) {
 	a, err := s.actor(ctx, c, session)
 	if err != nil {
 		return Task{}, err
@@ -313,19 +315,34 @@ func (s *Service) Handover(ctx context.Context, c message.Caller, session, id, t
 	if a.task == "" || a.task != id {
 		return Task{}, fmt.Errorf("%w: a task is handed over by its own session", ErrForbidden)
 	}
-	if t, ok, err := s.Store.Task(ctx, id); err != nil {
+	t, ok, err := s.Store.Task(ctx, id)
+	if err != nil {
 		return Task{}, err
-	} else if ok && t.Conversation() {
+	}
+	if ok && t.Conversation() {
 		// He comes back to the session he left (ADR 0118).
 		return Task{}, fmt.Errorf("%w: task %s is the owner's conversation %s, whose session he comes back to: it is not handed over; what is long is compacted (/compact), and work for the background is a child (dispatcher task create)", ErrForbidden, t.ID, t.Name)
 	}
-	return s.handOver(ctx, a, id, a.session, text, false)
+	var on *onward
+	if tier != "" && ok {
+		ss, _, err := s.Store.Session(ctx, a.session)
+		if err != nil {
+			return Task{}, err
+		}
+		if on, err = s.onward(ctx, a, t, ss.Profile, tier); err != nil {
+			return Task{}, err
+		}
+	}
+	return s.handOver(ctx, a, id, a.session, text, false, on)
 }
 
 // handOver ends a task's latest session with a hand-over, and starts the
 // next or holds the task. cut: the dispatcher stopped the session in its
 // turn at a limit, on record as such.
-func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, cut bool) (Task, error) {
+//
+// on, where not nil, is the tier the next session starts on (a hand-over
+// that names one).
+func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, cut bool, on *onward) (Task, error) {
 	text = strings.TrimSpace(text)
 	switch {
 	case text == "":
@@ -375,6 +392,9 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, 
 		h := Handover{From: ss.ID, At: now, Why: why, By: a.who, Text: text}
 		ss.Ended, ss.EndReason, ss.Changed = now, "handed its task over: "+words, now
 		data := map[string]any{"from": ss.ID, "why": why, "by": a.who, "bytes": len(text)}
+		if on != nil {
+			on.put(&h, ss.Profile, data)
+		}
 		if cut {
 			ss.Cut, ss.EndReason = why, fmt.Sprintf("its turn was cut at its task's limit, %s after it was asked to hand over: %s", s.cutAfter(), words)
 			data["cut"] = true
@@ -479,12 +499,19 @@ func (s *Service) tellWithdrawn(ctx context.Context, t Task, session string) {
 // nextProfile is the profile of the session that takes a task over: the
 // last one's whole, less what a first start fills in (the image's digest,
 // the harness, its flags and MCP servers); the task's scope over the last
-// one's, which mends a hand-over made before the scope was copied.
-func nextProfile(t Task, last Profile) Profile {
+// one's, which mends a hand-over made before the scope was copied. Where
+// the hand-over named a tier, the next session's model, effort, tier and
+// harness are that tier's as they were then (ADR 0148, decision 12), and
+// answered names the tier they fit.
+func nextProfile(t Task, last Profile, h Handover, answered func(model, effort, asked string) string) Profile {
 	p := last
 	p.ImageDigest, p.Harness, p.Flags, p.MCP = "", "", nil, nil
 	if t.Scope != "" {
 		p.Scope = t.Scope
+	}
+	if h.Tier != "" {
+		p.Model, p.Effort, p.TierAsked, p.HarnessName = h.Model, h.Effort, h.Tier, h.Harness
+		p.TierAnswered = answered(h.Model, h.Effort, h.Tier)
 	}
 	return p
 }
@@ -502,7 +529,15 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	if storageBusy(*ss) {
 		return Session{}, errStorageBusy
 	}
-	p := nextProfile(*t, ss.Profile)
+	p := nextProfile(*t, ss.Profile, *h, s.Tiers.Answered)
+	if h.Tier != "" {
+		// The task runs on the tier named from now: a child that inherits
+		// its model inherits this, and a session started again from its
+		// record starts on it. What it ran on before is kept for the
+		// counts of work on the strongest model.
+		t.RanStrong = t.RanStrong || s.strong(t.Model)
+		t.Model, t.Effort, t.TierAsked, t.HarnessName = h.Model, h.Effort, h.Tier, h.Harness
+	}
 	data := map[string]any{"after": ss.ID}
 	movable := ss.Volume != "" && (ss.Tiering == nil || ss.Tiering.Op == "" || ss.Tiering.Op == "compact") &&
 		(ss.Tier == TierPod || ss.Tier == TierHeld || ss.Tier == TierHot)
@@ -708,7 +743,7 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 		}
 		k, err := s.act(ctx, k.ID, func(tx Tx, t *Task) (string, map[string]any, error) {
 			n := len(t.Handovers)
-			if !heldForMore(*t) || !limited(t.Handovers[n-1].Why) {
+			if !heldForMore(*t) || !limited(t.Handovers[n-1].Why) && !limited(t.Handovers[n-1].HeldAt) {
 				return "", nil, nil
 			}
 			was := t.State

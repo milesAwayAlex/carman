@@ -33,7 +33,7 @@ func TestR7TheAgentThatMadeATopLevelTaskGivesItMoreWithinItsGrant(t *testing.T) 
 	ls := running(t, s, tk, "vol-l")
 	must0(t, s.Observe(ctx, map[string]Seen{ls.ID: {Agent: "lead", Last: time.Now(), Prompt: 10, Weighted: 2000}}))
 	s.Handovers(ctx)
-	tk = must[Task](t)(s.Handover(ctx, agent("lead"), ls.ID, tk.ID, "Done: A. Left: B. Needs 3000 more."))
+	tk = must[Task](t)(s.Handover(ctx, agent("lead"), ls.ID, tk.ID, "Done: A. Left: B. Needs 3000 more.", ""))
 	if tk.State != Escalated {
 		t.Fatalf("the lead's task at its limit: %s", tk.State)
 	}
@@ -192,9 +192,9 @@ func TestR7TheMakerDoesNotLiftTheCapOfHandOvers(t *testing.T) {
 	desk, lead := agent("desk"), agent("lead")
 	tk := must[Task](t)(s.Create(ctx, desk, NewTask{Title: "lead it", Done: "d", Agent: "lead", Budget: 2000, Session: "sess-made"}))
 	ls := running(t, s, tk, "vol-l")
-	tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "first"))
+	tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "first", ""))
 	ls = running(t, s, tk, "vol-l")
-	tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "second"))
+	tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "second", ""))
 	if tk.State != Escalated || !strings.Contains(tk.Waits, "sessions.handover.max: 1") {
 		t.Fatalf("at the cap: %s %q", tk.State, tk.Waits)
 	}
@@ -236,7 +236,7 @@ func TestR7TheMakersGrantAtALimitKeepsTheCount(t *testing.T) {
 		spent = tk.Budget
 		must0(t, s.Observe(ctx, map[string]Seen{ls.ID: {Agent: "lead", Last: time.Now(), Prompt: 10, Weighted: spent}}))
 		s.Handovers(ctx)
-		tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "at the limit"))
+		tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "at the limit", ""))
 		if tk.State != Escalated {
 			t.Fatalf("at its budget: %s %q", tk.State, tk.Waits)
 		}

@@ -213,7 +213,9 @@ kind.
   the token runs out, through what the platform has for notices (ADRs 0043
   and 0096), not a new way: the renewal's container (Codex's alone, where
   the dispatcher is on) has the dispatcher's address and the agent role's
-  shared token, the one dispatched jobs and the dreamer carry to record
+  shared token (amended by ADR 0153: the proxy's pod's
+  token for its renewals instead, from which alone the dispatcher takes
+  `renewal.failed`), the one dispatched jobs and the dreamer carry to record
   their use; the proxy's pod may reach the dispatcher. That token adds
   events of any type the dispatcher does not keep to itself, and reaches
   the agent role's other routes, most of which act only for a pod's own
@@ -1157,12 +1159,19 @@ exec` in bypass against the stand-in):
    command is then a call; `allowed_web_search_modes = ["disabled"]`
    where a rule denies fetching or searching), and a home or a command
    line that asks for them back does not get them (seen). The table is
-   `permit.codexTools` in the seam's file; `scripts/test.sh` asks the
-   release for its tools and fails on one the table does not name (run
-   in a pod whose requirements let Codex start no session, it holds the
-   table to the record of what the pinned release offered,
-   `internal/harness/testdata/codex-release-tools`, which it holds to
-   the release wherever it can ask), and
+   `permit.codexTools` in the seam's file, whose column `off` names the
+   requirement that switches a tool off; `scripts/test.sh` asks the
+   release for its tools and fails on one the table does not name. The
+   record `internal/harness/testdata/codex-release-tools` is what the
+   pinned release offers where root's requirements switch nothing off;
+   in every pod the table is held to the whole record, and the record
+   to the release wherever it can ask, less the tools the requirements
+   it runs under switch off by that column (`dispatcher harness
+   codex-off`): the set varies by them, and a home or a command line
+   asking `unified_exec = false` does not take `write_stdin` away (seen
+   against 0.177.4), so only root's can. Run in a pod whose requirements
+   let Codex start no session, it holds the table to the record alone,
+   and
    the hook refuses a tool it does not know in a pod under rules.
 3. *Read as the shell reads it*: `internal/harness/shell.go`, with the
    table of lines in its tests. A line that cannot be parsed, and a
@@ -1373,8 +1382,8 @@ flag. What it names:
   service (`recall`, `get`, `note`, `flag`, `record`, and the
   consolidation's `consolidate`, `add`, `supersede`, `retire`, `relabel`;
   not those that read a file or directory they are named, run a harness
-  or are a hook's; the first harness's `cmem *` is wider, and is C7's to
-  narrow with the routines that use it), `cmem routine-result` always,
+  or are a hook's; the first harness's `cmem *` was wider, and C7
+  narrowed it to these), `cmem routine-result` always,
   a map's `run` and `commands` by their first words, and for messages
   `dispatcher peers`, `send`, `reply`, `inbox` and `message` (not the
   whole client, whose `run` and `slot run` start other commands; the
@@ -1446,7 +1455,8 @@ the hooks switched off held alike; `child-harness` refusing `-c` and
 its child held. `check-improve.sh`'s Codex column asks the hook of the surveyor's
 allowance as a trial's chart lays it. The restricted part of
 `check-skills.sh` runs on the real model with that column's other
-parts, and `check-trial-agents.sh`'s first part, a routine, is C7's.
+parts, and `check-trial-agents.sh`'s first part, a routine, is C7's
+(decision 11).
 
 **How each kind of rule is translated.** Codex has a shell and a patch
 tool where the first harness has tools of its own for reading,
@@ -1590,6 +1600,103 @@ reversible:
 - **A queue item** on a Codex tier runs, for an agent whose runs are
   jobs (B4) or tasks (B3b).
 
+Slice C7 took the restricted routine off decision 1's list: a restricted
+routine's rung on a Codex tier (the dreamer's, a surveyor's, any entry's
+held to named tools) is a `codex exec` attempt in bypass under the
+managed hook, held to its allowance as a restricted agent is (C4), and
+refused where the pod's rules say nothing of one. What it settled, each
+reversible:
+
+- **The dreamer's pods.** The dreamer is no entry of `agents`, so the
+  chart lays its allowance under a key of its own: `_dreamer.json` of the
+  rules' ConfigMap (the installation's deny rules, and what `cmem
+  routine` gives its first harness from the dreamer's pod: the memory's
+  commands, messages where it is a party to them, `dreamer.commands`,
+  `dreamer.mcpTools`, the definitions where `dreamer.definitions`, the
+  skills), and `_dreamer.toml` of the requirements' (as a restricted
+  entry's: the typed shell, the hosted search and the session's own hooks
+  off), both mounted root's in its pods, a session's pods too (its
+  template is the dreamer's CronJob). Its pods say its effective mode
+  (`dontAsk`), and its ladders as written where a rung is a Codex tier
+  (`CMEM_ROUTINE_LADDER`, and `CMEM_ROUTINE_LADDER_NAME` for a routine's
+  own, which `run-routine` hands on); its effort is checked in the words
+  of its first tier's harness. A dreamer with `lifecycle: sessions` whose
+  ladders (`models`, `modelsFor`) are on two harnesses fails the render,
+  named, as an entry's does (decision 8), and a routine with a ladder of
+  its own runs its session on that ladder's tier's harness, not the
+  entry's first tier's.
+- **The first harness's memory rule** is narrowed with it: `cmem
+  routine` gives a restricted routine `Bash(cmem SUB)` and `Bash(cmem SUB
+  *)` for the memory's commands the hook allows on Codex
+  (`harness.MemoryCommands`: `recall`, `get`, `note`, `flag`, `record`,
+  `consolidate`, `add`, `supersede`, `retire`, `relabel`), and `cmem
+  routine-result` in a routine's run, in place of `Bash(cmem *)`, and
+  tells it so; the commands that read a file or directory they are
+  named, run a harness or are a hook's are refused on both. A test holds
+  the first harness's rules to what the hook lets through.
+- **Its directory.** A restricted attempt on Codex begins in an empty
+  directory of its own, as on the first harness, so that it reads no
+  project's instructions and a relative path is outside what it may read;
+  a session's attempt in the session's directory, which its later turns
+  resume in.
+- **Where no pod holds Codex** (C7's `consolidate.sh` and the transfer
+  benchmark's `consolidate`): a person's machine and the benchmark's
+  trial pod, whose entry has every tool, have no managed hold. `cmem
+  routine --flags --harness codex --rules FILE` holds a `codex exec` in
+  bypass as the dreamer is held in its pod: it writes the allowance to
+  FILE from the same environment and the same reckoning as the first
+  harness's flags (`restrictedLimits`; M8's test holds that what one
+  allows the other does), and prints the flags that give the session
+  `dispatcher hook codex --permit --rules FILE`, by its whole path, as
+  its own `SessionStart` and `PreToolUse` hooks (`-c hooks.*`, blocking
+  where it fails), with `--dangerously-bypass-hook-trust` (Codex 0.177.4
+  runs a hook given on its command line no other way), and what passes
+  no hook off: `web_search="disabled"`, and
+  `features.unified_exec_tty=false` in place of `unified_exec=false`,
+  which 0.177.4 turns back on in any layer but managed requirements
+  (seen: `write_stdin` still offered); with no terminal, `write_stdin`
+  is refused all but an interrupt (seen: `exec_command` offered without
+  `tty`). What it does not have of a held pod:
+  `allow_managed_hooks_only`, a requirement, so a home's own hooks run
+  beside the hold, and on a person's machine they are that person's.
+  `consolidate.sh` on the first harness gives the restricted flags (the
+  memory's commands alone, where it gave `Bash(cmem *)`), in an empty
+  directory and with only the project's settings (`--setting-sources
+  project`), so that the user's own allow rules do not widen them. The
+  benchmark's probes on Codex are sessions of the arm `cmem_hook` on the
+  same harness; the row is run with `--no-probes`, since it is about the
+  consolidating session, and the probes are about retrieval. Tried
+  against the pinned release in a trial's pod, against the stand-in
+  (`consolidate.sh --harness codex`): told its limits at its start;
+  `cmem consolidate entries` and a definition read; `/etc/passwd`, `sh
+  -c`, `cmem import` and a redirection outside refused by the hook. The
+  benchmark's real-model run (gpt-6-luna, `--no-probes`) started held
+  (told its limits) but its one request was refused by the
+  installation's meter for trials (4.0M of 4.0M weighted tokens in 24h):
+  the row's real-model result is still to run.
+- **What the reviews found, settled:** where root's requirements run the
+  managed hooks alone (`allow_managed_hooks_only`, any held pod's), Codex
+  drops a hook given by `-c` with no word, so `cmem routine --flags
+  --harness codex` refuses there rather than give flags that hold
+  nothing; `consolidate.sh` asks the hook about a line it must refuse
+  before Codex starts, so a `dispatcher` with no permit hook is found
+  out. A dreamer on a Codex tier under an installation's deny rule the
+  seam cannot translate fails the render, as an entry does. A job's
+  questions for the owner go from this run's conversation of the first
+  harness, and from none where the run ended on Codex (a job's run on
+  Codex keeps no conversation to resume), which the message says.
+  `agent-resume`'s rule for an older `cmem` is the memory's commands, not
+  `Bash(cmem *)`.
+- **Tried:** `check-session-schedule.sh`'s dreamer part, Codex column,
+  against the stand-in: the dreamer on a Codex tier of the trial runs
+  consolidate and then distill as sessions, its runs on Codex, and a
+  follow-up to its session, scripted, is refused a line that reads a file
+  outside what it may read and runs the memory's command and a message
+  after it; the same follow-up is the part's on the first harness too.
+  `check-trial-agents.sh`'s first part, the surveyor held to one command
+  started by a rule, on the real model on Codex, is still to run: the
+  installation's meter for trials was spent when C7 was built.
+
 ### 12. Across harnesses: the hand-over, and a move the platform makes
 
 A conversation is not continued in the other harness: the files differ,
@@ -1623,6 +1730,225 @@ and so do the caches. What crosses is what already crosses a hand-over.
   Until the rule is built the move is made by hand.
 - **The owner's conversations** are not moved. He may open a new one on
   a Codex tier.
+
+Slice C1 built it and took the list's `across` row off. It tried it on
+Codex 0.177.4 and the first harness against the stand-in (the part
+`across` of `check-session-life.sh`, Codex column; the digest's reader
+on a conversation recorded from each harness, in
+`internal/harness/testdata`). What it settled on the way (each
+reversible):
+
+- **The tier is resolved as it is named.** The hand-over keeps the
+  tier's model, effort and harness as they are when named, and the
+  harness of the session before (`tier`, `model`, `effort`,
+  `harness_name`, `before` on the hand-over and its event, `across`
+  where they differ):
+  a task held at a limit goes on on that tier when it is given more, as
+  ADR 0106 has a tier redefined later change no work already made. The
+  task's own model, effort, tier and harness become the tier's, so that
+  a child that inherits, and a session started again from the record,
+  take them. A task that ran on the strongest model and goes on below it
+  keeps `ran_strong`, which the counts of work made on the strongest
+  model (a task's children, the grants' daily counts) read with its
+  model: a move down does not give a maker its place back.
+- **Refused before the session ends**, so that nothing is left between
+  two sessions: a tier the installation has not; a kind of start not
+  built on its harness (decision 1's list, `task-session` and, for an
+  attended agent, `attended`); a tier the agent's pods would not run
+  (decision 9's modes, asked of the runner from the entry's job
+  template, `records.Admitter`, on the harness the dispatcher's tiers
+  give); and the strongest model's tier, named by
+  anyone but the owner or his machine for a task not on it already: a
+  session does not raise its own task there, as a child would need a
+  grant to be, and its way to the strongest is a decision child. A
+  routine's task is refused a tier: its session's first turn runs the
+  routine on the entry's own ladder of models, whose rungs cross
+  providers by themselves. Two checks stay the pod's, where the
+  dispatcher cannot know: whether its file of the entry's deny rules
+  reads (B5), which the render already holds to a rule the seam can
+  translate, and a job template whose tiers differ from the
+  dispatcher's; where either refuses, the next session fails at its
+  start, its task is escalated, and it is moved back.
+- **Who moves.** The owner, his machine, the session of the task's
+  parent (the session that made a child) and the session that made an
+  agent's top-level task, as for a cancel; the task's own session is
+  told to hand over instead. A decision child is moved by the owner
+  alone. A move says why, in one line, which the next session and the
+  record are given.
+- **What a move does with the task.** Its live session ends (its pod
+  stopped, which ends a turn that runs), and the next starts on the volume
+  as a hand-over's does. The task goes on open: an escalation after its
+  turns failed, or a wait for a limit's reset, was that session's. A task
+  its budget or deadline holds is held, as a hand-over at the limit is,
+  the tier kept for when it is given more (`held_at` on the hand-over
+  says which limit, so that an ancestor's extension lets it go on as it
+  does a hand-over at that limit, whose `why` is the limit). A move of a
+  session in no pod (its turns failed and its pod ended, or it is
+  suspended) is not one pod swapped for another: with no room for the
+  agent, the next waits for room, the hand-over open, in its agent's
+  order (ADR 0145). A move by a session counts with the hand-overs
+  toward their cap and is held at it, as they are; the owner's is not
+  held, and his word starts the count again, as his extension does. A
+  task with no live session (its first not started, or its last handed
+  over and the next not started) is refused. The next pod takes the
+  volume once the old pod is stopped, as after a turn cut at a limit.
+- **What the platform's hand-over carries.** Its records: the task's
+  latest progress lines (the record now keeps twenty, `progress_lines`;
+  only the last was kept before), the state and wait the task had (it
+  goes on open, so what it waited on is said), the last hand-over (cut
+  at 16 KiB: moves one after another nest), and how the session's last
+  turn failed; 32 KiB at most; the brief is given beside it, as to every
+  session of the task. What the volume holds is read by the next
+  session's pod, which has the volume, the session before having left
+  it: so git is not let run anything that volume names. A repository
+  whose own configuration (local and worktree files, with what they
+  include) has a key under which git may run a program (filters, gpg,
+  drivers, includes, submodules, any program, command, helper, editor or
+  pager) is named and not read; in the others, three levels down at
+  most, six at most, git's status, its stashes and the commits on its
+  branches no remote has, git run with hooks, fsmonitor, signatures and
+  attributes files set off on its command line, no user's or system's
+  configuration and an environment of its own (not the pod's tokens),
+  each command killed with its process group after ten seconds and the
+  whole read after thirty; the entries in no repository; each line cut
+  at 200 bytes and the whole at 16 KiB. And the digest, the last five
+  texts the session before wrote in its main conversation (two
+  kilobytes each at most, cut in the middle), read from its file by
+  `harness.LastSaid`, which reads either harness's (not a subagent's,
+  nor the harness's own words of an API error or a limit, which fill a
+  conversation whose model does not answer; a compressed Codex file is
+  named, not read), and the prompt it was given last (for a session
+  whose turns failed, the message or the child's end that no turn acted
+  on); where the session moved from said nothing (moved again before
+  its provider answered), the last session before it that did is read
+  too. The children of the task, as the dispatcher has them, follow it
+  in the first prompt, as a session's own hand-over lists them. It is
+  written once beside the hand-over
+  (`/session/handovers/N-FROM.made.md`), so that a first turn tried
+  again is given the same; the session before could have written one
+  there, which is the trust its hand-over has.
+- **The next session is told** it was moved and on which harness it runs,
+  the tier the hand-over named, and that the session before ran on the
+  other harness, whose conversation it does not continue; the history
+  (ADR 0101) names that conversation's file.
+- **The check's part runs in the Codex column only**: it needs both
+  harnesses in one trial, which `TRIAL_HARNESS=codex` gives, and it is
+  the same part for both; the first harness's column is as it was.
+  `LIFE_PARTS=across` runs it alone. The first provider's refusal is the
+  stand-in's own weekly limit of the model (`7d_haiku`), Codex's the
+  plan's five-hour window: each refuses one harness alone.
+- **Not built here:** the rule that moves a task by itself (C8); naming
+  another tier for a task with no live session (one held after a
+  hand-over, or whose first session has not started), which C8 will
+  want; a session in an owner's terminal (C3) is moved as any other, its
+  person left at a pod that has ended. The check moves idle sessions
+  only: a move in a turn, at a limit, of a suspended session or during a
+  storage step are tried by the records' and the runner's tests.
+
+Slice C8 built the rule (2026-12-15) and tried it in a trial with both
+harnesses, two made-up accounts of the first provider and the stand-in
+(`scripts/check-fallback.sh`, a row of Codex alone: it needs both
+harnesses in one trial). What it settled on the way, each reversible:
+
+- **The else** is `tiers.NAME.else`, another tier of the installation's
+  on the other harness: one the render and `modeltier.Parse` know, not
+  itself, not on the same harness (a tier of the same provider would meet
+  the same refusal). Both ways may be written; the rule follows one step,
+  never an else's else.
+- **"Past the task's next wake"** is read as the wake its session waits
+  for now: a session whose last turn failed (whatever the failure) and
+  that is not in a turn again is moved when every account of its
+  provider refuses the tier's model until after the wake Revive would
+  make for that failed turn were no limit holding it (two minutes after
+  the first failure, longer after each try). A refusal that says no
+  reset moves nothing, as it holds nothing in the admission rule. A
+  session idle on a child, an answer or a timed message is not moved
+  ahead of its wake: when that wake's turn is refused, it is. So a
+  refusal that ends within the retries' wait moves nothing, and one
+  that lasts moves the task at once rather than at its reset.
+- **"Cut the five times of ADR 0080"**: ADR 0080's count is a standing
+  session's; a task's session whose turn fails is woken again by Revive
+  (`Retries`, three) and then escalated. The rule moves such a task where
+  Revive would escalate it, when each failure was a cut (`turn_cuts` on
+  the session counts them in a row; any other failure, and a good turn,
+  make it none): an error of the model's API, not a limit (Codex's code,
+  the first harness's result beginning `API Error`), of the provider's
+  not answering: a server's error, overload, a connection or stream cut
+  (`API Error: 5xx`, `408`; Codex's connection, stream and server codes).
+  Not the task's own (a prompt too long, a bad request, a refused
+  credential: a 4xx), not a rate refused (429: the refusal reading and the
+  switches are for those), not the platform's own refusal (the egress
+  proxy's words, its 402, Codex's `inference_hook_denied`); those escalate
+  as before. Its provider need not refuse; the else's must not.
+- **Every account** of the first provider is every account the log knows,
+  the one held and those the bindings may place a session of the model on,
+  where that is two or more (the meter's switch and bindings send work to
+  any of them), else the one held; each refuses by its latest reading of
+  the model (a dated name the same; every reading that names the account
+  counts, one taken before the meter moved its hold to it too, and one
+  that names none counts for the account held since a recorded change of
+  hold, and for no account where none is recorded; the
+  meter's probe of an account it does not hold says its answer's status,
+  as an agent's call's reading does, so that its refusal is not taken for
+  an answer on extra usage), or a refusal of a window every model
+  shares with no answer of the account after it, until a time to come and
+  not answered on extra usage, as the admission rule has it (a model
+  answered on extra usage is held by the admission rule and not moved by
+  this one: that usage is the owner's money to spend or not). An account
+  with no reading of the model answers: nothing moves while one may. In
+  the manual mode an account the owner does not hold is counted too, so
+  the rule waits for his switch there. Codex's account refuses by its
+  plan's latest reading (slice C6).
+- **The move** is the move of slice C1, made by `dispatcher`
+  (`records.MoveByRule`): the owner's word, so it may name the strongest
+  model's tier. Not a decision child: it was put on the strongest model to
+  decide, and the else's model deciding in its place is not the tier's
+  work done elsewhere; it waits for the reset (only the owner moves it).
+  Its moves count toward the hand-overs' cap as a session's do, and at the
+  cap, or where a budget or deadline would hold the next session, the
+  rule's move is refused before anything ends: the session lives and
+  waits for the reset, so work sent back and forth by refusals that
+  alternate stops where it is. Its hand-over and event say `rule`, and its
+  reason the refusal's. A task the owner moved by hand to a tier with an
+  else is moved again when that tier's provider refuses: the else is his
+  word for the tier, not for the task. The owner's line says what came of
+  the move: a session on the else, one waiting for room, or none (its
+  start failed and the task was escalated). The records check, in the move's own transaction, that the
+  session is still of the tier whose else is named and its turn still
+  failed, not in a turn, nobody at its terminal and no follow-up on.
+- **New work** is a task whose first session is to be made: its tier (the
+  one asked, else its agent's, where it names no model) is changed to the
+  else before that session is made (`records.StartOnElse`,
+  `lifecycle.task.fallback`; the task's model, effort, tier and harness,
+  as a hand-over to a tier changes them). The admission rule judges a
+  session's start and wakes on the session's own tier (its profile's),
+  not its class's, so a session on the else is judged on the else's
+  provider. A task whose first
+  session was made before the refusal (one waiting for its start's place)
+  is not moved: it starts when its own provider admits it. A queue item
+  for an agent whose runs are not tasks, a job's ladder and a routine's
+  task are not the rule's: the ladders cross providers by themselves.
+- **Where the records refuse** (the agent's pods would not run the
+  else's harness, a kind of start not built there, the cap) the work stays
+  where it was, and `fallback.held` is recorded once for the task and the
+  else. The owner is told each act in a line from the dispatcher; a
+  refusal that keeps on is told once per task, by its act.
+- **Known limits**, from the hard review of the slice, left for a later
+  slice: the owner's queue judges an item on its own tier's provider, so
+  its items wait out a refusal rather than start on the else (only tasks
+  made directly, children and a message's tasks start there); a new task
+  is put on the else before it is known to have room, and keeps that tier
+  when room comes after the refusal has ended; nothing stops the rule
+  sending work to an else that is itself broken but not refusing; any
+  refusal past the next wake moves, however near its reset; the first
+  provider's refusal is read from the latest readings the log keeps per
+  account; a session's start judged on the first provider is judged on
+  its class's ladder's model; Revive's tries count wakes for lost
+  messages too, so a session so woken may be escalated before its fourth
+  cut; and a move to an else with no room ends the live session for a
+  hand-over that waits for room there (the owner is told so).
+- **Back** is by hand, as decision 12 says: when the refusal ends, a moved
+  task stays on the else and new work goes to its own tier again.
 
 ### 13. Equal is a matrix of checks
 
@@ -1676,11 +2002,10 @@ otherwise changes the slice, and this record if a decision rested on it.
   Codex is not known to. The meter's record stands in.
 - **Auto mode**, until the sandbox starts in a pod, and **the other modes
   decision 9 refuses**, until a record says what each becomes.
-- **Restricted routines** (the dreamer, a surveyor, an answerer) on a
-  ladder's rung, until slice C7. Restricted jobs and agents start on
-  Codex from slice C4: what decision 9's hook cannot hold (a session that
-  sets the environment of a Codex it starts) is not within what their
-  commands allow. Entries with a free shell under deny rules start on
+- Restricted jobs, agents and routines (the dreamer, a surveyor, an
+  answerer) start on Codex from slices C4 and C7: what decision 9's hook
+  cannot hold (a session that sets the environment of a Codex it starts)
+  is not within what their commands allow. Entries with a free shell under deny rules start on
   Codex from slice B5, held as far as the first harness holds them.
 - **A plugin's hooks, commands and agents** (decision 10).
 - **The import of the first harness's own memories** (`cmem import`),
@@ -1766,6 +2091,7 @@ and no harness; **none**, no harness and no provider.
 | `check-codex-permit.sh` | Decision 9's managed hook in a trial's agent pods, against the stand-in, no sign-in: its five conditions tried against the pinned release under an entry's deny rules (a deny honoured in bypass, the tools offered all in the seam's table with what passes no hook switched off, a line read as the shell reads it, a hook that does not answer blocking, a nested Codex held alike), and the same line running under no rule | B5 |
 | `check-codex-credential.sh` | The renewal against a stand-in for the sign-in service, no cluster (A3) |
 | `check-codex-sandbox.sh` | Codex's sandbox in a trial's agent pod made again with each security setting tried, no model and no sign-in: it fails where the sandbox starts in a pod as the platform makes it, which is when auto mode on Codex is to be decided again (A7, ADR 0149) |
+| `check-fallback.sh` | The fallback by rule (decision 12, C8) in a trial with both harnesses, two accounts of the first provider and the stand-in: while one account answers a task of a tier with an else starts and runs on its own tier and nothing moves; when every account refuses, its failed turn has the dispatcher move it to the else, where its Codex session finishes it, and a new task of the tier starts on the else; each act on record and told to the owner. It needs both harnesses in one trial, as the part `across` of `check-session-life.sh` does |
 
 ### The first harness only, and why
 
@@ -1868,7 +2194,7 @@ installation with none could send its jobs to Codex.
 | C9 | `adapters-codex-host` | The hooks on a person's own machine, as a place (ADR 0049). Scoped tier | `scripts/test.sh` for the installer's file; by hand on one machine | A6, B2 | half a day, 3M |
 
 `scripts/check-parity.sh CONTEXT both` ends well when A, B and C are in
-(C8 and C9 are not rows of it; A7 decides whether the auto-mode parts
+(C9 is not a row of it, and C8's check is a row of Codex alone; A7 decides whether the auto-mode parts
 are rows or `n/a`, and B5's first step whether the parts under rules
 are).
 
@@ -1881,8 +2207,8 @@ What decision 1's list refuses, and the slice that takes each off it:
 | `child-harness` from a pod in bypass under no deny rule | B1 |
 | An entry under a deny rule (`agent.deniedTools`, `agent.permissions`, its own), whatever its mode; `child-harness` from its pod | B5 (done: held by the managed hook; a rule the seam cannot translate fails the render) |
 | A restricted agent, and `child-harness` from its pod | C4 |
-| A restricted routine on a ladder's rung; the dreamer | C7 |
-| A hand-over or a move that names another harness | C1 |
+| A restricted routine on a ladder's rung; the dreamer | C7 (done: held by the managed hook to its allowance, the dreamer's laid by the chart) |
+| A hand-over or a move that names another harness | C1 (done: the row is gone) |
 | A standing agent's session | C2 |
 | A task's session at the owner's terminal; an attended conversation | C3 (done: held by its mode, as a task's session) |
 | An entry with plugins (started without them, said, from B1; with their parts from C5) | C5 |

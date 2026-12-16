@@ -70,6 +70,19 @@ func (d *Dispatcher) Last(ctx context.Context, typ string, n int) ([]dispatch.Re
 	return pgx.CollectRows(rows, scanRecord)
 }
 
+// Event returns the event with the ID id, and whether there is one.
+func (d *Dispatcher) Event(ctx context.Context, id string) (dispatch.Record, bool, error) {
+	rows, err := d.pool.Query(ctx, `SELECT seq, id, type, source, subject, time, data FROM events WHERE id = $1`, id)
+	if err != nil {
+		return dispatch.Record{}, false, err
+	}
+	recs, err := pgx.CollectRows(rows, scanRecord)
+	if err != nil || len(recs) == 0 {
+		return dispatch.Record{}, false, err
+	}
+	return recs[0], true, nil
+}
+
 // Before lists up to n events of one type about one subject that came
 // before seq before, the latest first.
 func (d *Dispatcher) Before(ctx context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error) {
