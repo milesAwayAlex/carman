@@ -58,7 +58,7 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 
 // TypeRoutineNotRun is a schedule's routine whose session the platform
 // held from starting until its time to start was over (ADR
-// new-scheduled-held): told once, as a run that did not run and why, not
+// 0158): told once, as a run that did not run and why, not
 // as one that failed.
 const TypeRoutineNotRun = records.RoutineNotRun
 

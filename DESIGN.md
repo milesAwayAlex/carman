@@ -1989,7 +1989,7 @@ unchanged), and its payload names the agent, its routines and a budget
 owner made, `tr-TICK-ROUTINE`, its brief the routine, and the tick's
 attempt waits on that task's end, holding no place. The run's time (the
 tick's timeout) runs from its first routine's session's start, not from
-the tick (ADR new-scheduled-held, proposed): that task is made with
+the tick (ADR 0158, proposed): that task is made with
 `RunFor` and no deadline, which the records set as the dispatcher starts
 its session's pod (`lifecycle.task.began`), after whatever of the
 platform's held it (the disk, the pool, the admission rule, room); each

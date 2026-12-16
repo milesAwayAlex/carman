@@ -120,7 +120,7 @@ const notRunFirst = "did not run: "
 // their sessions' pods are in the sessions' pool.
 //
 // The run's time (the tick's attempt timeout) runs from its first
-// routine's session's start, not from the tick (ADR new-scheduled-held):
+// routine's session's start, not from the tick (ADR 0158):
 // that routine's task is made with that time to run (records.Task.RunFor)
 // and no deadline, which the records set as the dispatcher starts its
 // session's pod; each routine after it has what is left of that time
@@ -288,7 +288,7 @@ func (r *Runner) makeRoutine(ctx context.Context, a dispatch.Attempt, run Routin
 }
 
 // notRun ends a tick whose routine i never began by its time to start:
-// the platform held its session (ADR new-scheduled-held). Recorded once
+// the platform held its session (ADR 0158). Recorded once
 // (lifecycle.routine.not-run, which the owner is told), its task
 // cancelled with why, and the attempt failed saying so, not as a run
 // that failed.

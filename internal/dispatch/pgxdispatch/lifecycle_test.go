@@ -392,7 +392,7 @@ func TestR6AFollowUpOnPostgres(t *testing.T) {
 	}
 }
 
-// TestR2ARoutinesTimeBeginsAtItsStartOnPostgres (ADR new-scheduled-held):
+// TestR2ARoutinesTimeBeginsAtItsStartOnPostgres (ADR 0158):
 // on the Postgres records, a task made with a time from its start has no
 // deadline until its session's start, which sets it in the same
 // transaction (lifecycle.task.began); one not begun is ended as not run
