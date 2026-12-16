@@ -66,7 +66,7 @@ import (
 // cuts it comes after.
 //
 //	dispatcher stand-in                     the service
-//	dispatcher stand-in compare --api URL --stand-in URL [--harness claude|codex]
+//	dispatcher stand-in compare --api URL --stand-in URL --model M [--harness claude|codex]
 //	                                        the stand-in's shapes beside the API's (standin_compare.go)
 //	dispatcher stand-in try --harness codex --stand-in URL
 //	                                        a real harness completes a scripted turn against it (standin_try.go)

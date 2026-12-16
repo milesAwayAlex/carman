@@ -15,9 +15,13 @@
 # image. What the meter recorded is in the installation's own log, which its
 # owner reads: scripts/deploy.sh CONTEXT dispatch log --type model.usage.
 #
+# The model is the first of the harness's provider the installation lets
+# trials use, its cheapest (`scripts/trial.sh CONTEXT allowance HARNESS`;
+# ADR new-parity-check-models), or TRIAL_CLAUDE_MODEL or TRIAL_CODEX_MODEL:
+# it takes the place of the one deploy/values/trial-agents.yaml names.
+#
 # With HARNESS=codex (ADR 0148, slice C7): the surveyor on a Codex tier of
-# the trial (TRIAL_CODEX_MODEL, gpt-6-luna unless said: a model the
-# installation's meter for trials lets trials use), its routine a
+# the trial, on that model, its routine a
 # restricted routine held by the managed hook to its one command; the
 # trial's own proxy and meter (TRIAL_PROXY) send the plan's host on to
 # TRIAL_MODEL. The meter's refusals are the same on both. Not yet on
@@ -46,16 +50,26 @@ values="$(mktemp)"
 sed "s|http://source:|http://${pre}source:|" deploy/values/trial-agents.yaml > "$values"
 # The installation's rule the job with every tool is held to, below.
 printf 'agent:\n  permissions:\n    deny: ["Bash(git push *)"]\n' >> "$values"
-model=claude-haiku-5-5 proxy=""
+# The model the trial's agents ask the meter for trials: the
+# installation's to say, not this check's.
+written=claude-haiku-5-5 proxy=""
+model="$([ "$HARNESS" = codex ] && echo "${TRIAL_CODEX_MODEL:-}" || echo "${TRIAL_CLAUDE_MODEL:-}")"
+[ -n "$model" ] || { model="$(scripts/trial.sh "$context" allowance "$HARNESS")" && model="${model%%$'\n'*}"; } ||
+    die "the installation's meter for trials did not say which model of $HARNESS's a trial may use (above)"
 if [ "$HARNESS" = codex ]; then
     # The surveyor (the first agent of the values) on the trial's Codex
     # tier; the plan's host reached through the trial's own meter.
-    model="${TRIAL_CODEX_MODEL:-gpt-6-luna}" proxy=1
+    proxy=1
     python3 -I -c 'import sys
-p = sys.argv[1]
+p, written = sys.argv[1], sys.argv[3]
 s = open(p).read()
-s = s.replace("models: [claude-haiku-5-5]", "models: [work-codex]", 1)
-open(p, "w").write(s + "tiers:\n  work-codex: {model: %s, effort: low, harness: codex}\n" % sys.argv[2])' "$values" "$model"
+s = s.replace("models: [%s]" % written, "models: [work-codex]", 1)
+open(p, "w").write(s + "tiers:\n  work-codex: {model: %s, effort: low, harness: codex}\n" % sys.argv[2])' "$values" "$model" "$written"
+else
+    python3 -I -c 'import sys
+p, model, written = sys.argv[1:4]
+s = open(p).read()
+open(p, "w").write(s.replace("models: [%s]" % written, "models: [%s]" % model))' "$values" "$model" "$written"
 fi
 TRIAL_PROXY="$proxy" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
@@ -111,7 +125,7 @@ ask() {  # POD MODEL
 }
 
 # The meter's own limits, before anything is spent.
-out="$(ask stray claude-haiku-5-5)"; has "$out" " 402"
+out="$(ask stray "$model")"; has "$out" " 402"
 step "a pod of the sandbox that does not say it is a trial's agent is refused by the meter"
 # A model no installation lists for trials (TRIAL_REFUSED_MODEL): which
 # real models trials may use is the installation's to say, and it may list

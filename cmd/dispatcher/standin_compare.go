@@ -21,7 +21,13 @@ import (
 	"time"
 )
 
-// dispatcher stand-in compare --api URL --stand-in URL [--model M]
+// dispatcher stand-in compare --api URL --stand-in URL --model M [--harness claude|codex]
+//
+// M is a model the API's door lets the harness ask (where the door is an
+// installation's meter for trials, the first of the harness's provider it
+// allows: scripts/trial.sh CONTEXT allowance HARNESS); no model is named
+// here, so that a list that moves on does not leave this asking for a
+// model the door refuses.
 //
 // The stand-in answers in shapes written from what the meter reads of the
 // model's API, and falls behind as the API changes. This runs the harness
@@ -314,15 +320,14 @@ type closer func() error
 func (c closer) Close() error { return c() }
 
 func standInCompare(ctx context.Context, flags map[string][]string) error {
-	api, stand := one(flags, "api", ""), one(flags, "stand-in", "")
-	if api == "" || stand == "" {
-		return errors.New("say: dispatcher stand-in compare --api URL --stand-in URL [--model M]")
+	api, stand, model := one(flags, "api", ""), one(flags, "stand-in", ""), one(flags, "model", "")
+	if api == "" || stand == "" || model == "" {
+		return errors.New("say: dispatcher stand-in compare --api URL --stand-in URL --model M [--harness claude|codex]: M a model the API's door lets a trial ask (scripts/trial.sh CONTEXT allowance HARNESS)")
 	}
 	harness := one(flags, "harness", "claude")
 	if harness != "claude" && harness != "codex" {
 		return errors.New("--harness is claude or codex")
 	}
-	model := one(flags, "model", map[string]string{"claude": "claude-haiku-5-5", "codex": standInCodexModel}[harness])
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// One run of the harness against each, through a door that keeps the shapes.
