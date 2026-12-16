@@ -36,7 +36,7 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ .deadlineSeconds }}
-      ttlSecondsAfterFinished: {{ $.Values.agent.keepFinishedSeconds }}
+      ttlSecondsAfterFinished: {{ int64 $.Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           labels:

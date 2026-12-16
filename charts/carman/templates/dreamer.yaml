@@ -54,7 +54,7 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ .Values.dreamer.deadlineSeconds }}
-      ttlSecondsAfterFinished: {{ .Values.agent.keepFinishedSeconds }}
+      ttlSecondsAfterFinished: {{ int64 .Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           labels:

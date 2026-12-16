@@ -26,15 +26,18 @@ var finishedEverything = []string{"--set", "backup.enabled=true", "--set", "back
 // kept, and a Job the dispatcher makes has no owner whose history limit
 // would prune it. Each is the installation's value but for a watch's, an
 // hour or less. The dispatcher is told the value, to hold what it makes
-// to it. As shipped and with a value smaller than every template's own
-// (ADR new-finished-pods-ttl).
+// to it. As shipped, with a value smaller than every template's own, and
+// with one of a million seconds or more, which a template would print as
+// 1.2096e+06 unless it says it as a whole number (ADR
+// new-finished-pods-ttl).
 func TestR6_EveryJobIsKeptNoLongerThanTheInstallationKeepsFinishedRuns(t *testing.T) {
-	for _, keep := range []int{0, 43200, 600} {
+	for _, keep := range []int{0, 43200, 600, 1209600} {
 		args := append([]string{}, finishedEverything...)
 		want := 259200 // the chart's own value
 		if keep > 0 {
 			want = keep
-			args = append(args, "--set", fmt.Sprintf("agent.keepFinishedSeconds=%d", keep))
+			// As a values file gives it: a number helm reads as a float.
+			args = append(args, "--set-json", fmt.Sprintf("agent.keepFinishedSeconds=%d", keep))
 		}
 		docs, err := helmTemplate(t, args...)
 		if err != nil {
@@ -66,6 +69,7 @@ func TestR6_EveryJobIsKeptNoLongerThanTheInstallationKeepsFinishedRuns(t *testin
 			seen[name] = true
 			ttl, ok := spec["ttlSecondsAfterFinished"].(int)
 			if !ok {
+				// yaml.v3 reads 1.2096e+06 as a float: not what the API takes.
 				t.Errorf("keep %d: %s %s has no ttlSecondsAfterFinished (%v): its finished pods would stay", keep, kind, name, spec["ttlSecondsAfterFinished"])
 				continue
 			}
