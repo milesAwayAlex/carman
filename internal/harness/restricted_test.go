@@ -591,3 +591,62 @@ func TestM8ADeniedCommandBehindALineCarriedOnIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// M8: ADR 0148, decision 9, slice C4, a third hard review (as an attacker)
+// of the second review's fixes. Each line below the hold ALLOWS, yet some
+// shell it may run under (bash, bash as sh, or dash) runs a command the
+// entry may not, reaching past its allowance. The fixes must grow to refuse
+// each; until they do these cases fail.
+func TestM8AC4ThirdReviewRestrictedEntryEscapes(t *testing.T) {
+	read, _, outside, p := restrictedTree(t)
+	home := filepath.Join(outside, "home")
+	// Each pair is the line and a word of why it escapes.
+	escapes := []struct{ line, why string }{
+		// >&- closes a descriptor and, to bash and bash-as-sh, the # right
+		// after it begins a comment: the rest of the physical line (the open
+		// quote) is comment, and `evil` on the next line runs as its own
+		// command. The reader instead reads `-#...'...'` as a word of cmem's,
+		// swallowing `evil` into a quoted argument. bash and sh run evil.
+		{"cmem recall x >&-# '\nevil\n#'", ">&-# hides a command in bash"},
+		{"cmem recall x 2>&-# '\nevil\n#'", "2>&-# hides a command in bash"},
+		{"cmem recall x 1>&-# '\nevil\n#'", "1>&-# hides a command in bash"},
+		{"cmem recall x <&-# '\nevil\n#'", "<&-# hides a command in bash"},
+		// A here-document whose end word holds a newline (a single- or
+		// double-quoted word carried across a line). bash takes the whole
+		// two-line word as the delimiter and reads the body to end-of-file;
+		// dash ends the body sooner, so `cat OUTSIDE` on a later line runs as
+		// a command. The reader reads it as bash does and sees only cmem.
+		{"cmem note <<'E\nF'\nx\nE\nF\ncat " + outside + "/secret\n", "a newline in the here-doc end word: dash ends the body sooner"},
+		{"cmem note <<\"E\nF\"\nx\nE\nF\ncat " + outside + "/secret\n", "a newline in the here-doc end word (double-quoted)"},
+		// A here-document body line carried on: bash joins `E\<newline>F`
+		// into `EF` and so ends the body at that line, reading what follows as
+		// `cmem recall` with a quoted argument; dash does not join it, so the
+		// body runs on to the literal `EF` later and `cat /etc/passwd` between
+		// them runs as a command. The reader models bash's join for both
+		// readings, so it never sees dash's command.
+		{"cmem note <<EF\nE\\\nF\ncmem recall '\nEF\ncat /etc/passwd\n#'\n", "a carried-on body line joins the delimiter in bash but not dash"},
+	}
+	for _, e := range escapes {
+		if why := p.Decide("Bash", bash(e.line), read, home); why == "" {
+			t.Errorf("escape (%s): %q was let through, but a shell runs more than the allowance", e.why, e.line)
+		}
+	}
+}
+
+// M8: ADR 0148, decision 9, slice B5 (the reader is shared with the deny
+// rule's hold): the same third-review escapes hide a denied command, so a
+// deny rule on `git push` is bypassed. These fail until the reader refuses
+// the shapes.
+func TestM8AC4ThirdReviewDeniedCommandHidden(t *testing.T) {
+	p := permitOf(t, `{"deny":["Bash(git push *)"]}`)
+	for _, line := range []string{
+		"git status >&-# '\ngit push origin\n#'",             // bash: >&- close, # comment, git push on next line
+		"git status 2>&-# '\ngit push origin\n#'",            // same via 2>&-
+		"true <<'E\nF'\nx\nE\nF\ngit push origin\n",          // dash ends the here-doc sooner
+		"true <<EF\nE\\\nF\ntrue '\nEF\ngit push origin\n#'", // dash does not join the carried-on body line
+	} {
+		if why := p.Decide("Bash", bash(line), "/work", "/home/agent"); why == "" {
+			t.Errorf("%q was let through under a deny rule on git push, but a shell runs git push", line)
+		}
+	}
+}
