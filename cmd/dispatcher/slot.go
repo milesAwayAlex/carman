@@ -472,7 +472,9 @@ const (
 // every other case the command replaces the wrapper (exec), as it is:
 // mode record (after one short ask; a helper beside it renews the lease
 // and gives it back), mode off, no slots, no answer, a dispatcher that
-// is not there.
+// is not there. A heavy command's environment always says whether it
+// holds a slot or runs without one (BUILD_SLOT, BUILD_SLOT_PID), so that
+// nothing it runs, itself included, asks again.
 func (r slotRun) run(ctx context.Context) int {
 	if pid, err := strconv.Atoi(r.getenv("BUILD_SLOT_PID")); err == nil && alive(pid) {
 		// Inside a command that holds a slot: part of it.
@@ -485,9 +487,15 @@ func (r slotRun) run(ctx context.Context) int {
 	if !cmd.Heavy {
 		return r.exec(r.Env, r.Args)
 	}
+	// A heavy command run without a slot, on any path, is marked so
+	// (unslotted): what it runs inside is part of it and asks for none,
+	// and a command that asks for a slot for itself (scripts/test.sh, by
+	// BUILD_SLOT_PID) does not hand itself to the wrapper again, without
+	// end. Its line is as it was, and only these two are added.
+	asItIs := func() int { return r.exec(unslotted(r.Env), r.Args) }
 	switch r.getenv("AGENT_BUILD_SLOTS") {
 	case "", "off", "0":
-		return r.exec(r.Env, r.Args)
+		return asItIs()
 	}
 	pod := r.pod()
 	known := pod.Mode
@@ -495,7 +503,7 @@ func (r slotRun) run(ctx context.Context) int {
 		if known == slots.ModeOn {
 			r.say("no dispatcher's client here (%s): %s runs without a slot", r.NoClient, cmd.What)
 		}
-		return r.exec(r.Env, r.Args)
+		return asItIs()
 	}
 	ask := slots.Ask{What: cmd.What, Session: r.getenv("DISPATCHER_SESSION"), Node: r.getenv("AGENT_NODE")}
 	if ask.Session == "" {
@@ -512,7 +520,7 @@ func (r slotRun) run(ctx context.Context) int {
 			ago.Round(time.Second), silentTime)}
 	case known == slots.ModeOff && now.Sub(pod.Heard) >= 0 && now.Sub(pod.Heard) < offTime:
 		// Mode off, heard a moment ago: not asked.
-		return r.exec(r.Env, r.Args)
+		return asItIs()
 	default:
 		waitCtx, stop := context.WithCancel(ctx)
 		if sigs := watched(r.Ignored, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP); len(sigs) > 0 {
@@ -555,7 +563,7 @@ func (r slotRun) run(ctx context.Context) int {
 	case t.mode != slots.ModeOn:
 		// Mode off, no slots kept, or no answer where the pod has not
 		// heard the mode is on: as if the wrapper were not here.
-		return r.exec(r.Env, r.Args)
+		return asItIs()
 	default:
 		r.say("%s: %s runs without a slot", t.why, cmd.What)
 		env, args := r.bounded(cmd)

@@ -10,11 +10,17 @@ set -euo pipefail
 # The node's build slots (ADR 0133): in an agent's pod where
 # the installation keeps them, the whole run is one heavy command, in one
 # slot, taken before anything is cleared from the environment; the go
-# test and go vet it runs are part of it.
+# test and go vet it runs are part of it. Asked once: the wrapper execs
+# this script again in this process (the same $$) wherever it does not
+# hold the slot for it, and a wrapper of an older image does so without
+# saying it ran without a slot (BUILD_SLOT_PID), so this process's own
+# ask is kept too.
 case "${AGENT_BUILD_SLOTS:-off}" in
     ""|off|0) ;;
     *)
-        if ! { [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; } && command -v dispatcher >/dev/null 2>&1; then
+        if ! { [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; } &&
+            [ "${BUILD_SLOT_ASKED_BY:-}" != "$$" ] && command -v dispatcher >/dev/null 2>&1; then
+            export BUILD_SLOT_ASKED_BY=$$
             exec dispatcher slot run --as scripts/test.sh --always -- "$0" "$@"
         fi
         ;;

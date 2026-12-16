@@ -91,9 +91,9 @@ func bounded(env []string) bool {
 
 // TestR7_OnlyModeOnBoundsOrStandsBetween: a heavy turbo build in mode
 // record and off is run as it is: its own process (exec'ed, the
-// wrapper's pid), its line and its environment untouched (no heap, no
-// workspace or task concurrency set); in mode on it runs under the
-// wrapper, within the bounds.
+// wrapper's pid), its line and its environment untouched but for the
+// slot's mark (no heap, no workspace or task concurrency set); in mode
+// on it runs under the wrapper, within the bounds.
 func TestR7_OnlyModeOnBoundsOrStandsBetween(t *testing.T) {
 	mem, svc, url := slotDispatcher(t, 1)
 	dir := t.TempDir()
@@ -193,10 +193,11 @@ func TestR7_TheWrapperEndsWithItsCommandWhateverTheDispatcherDoes(t *testing.T) 
 }
 
 // TestR7_ADispatcherNotThereIsNotWaitedFor: a refused connection runs the
-// command at once in every mode the pod last heard (said, and within the
-// bounds, only where that is on); a dispatcher that does not answer is
-// waited for BUILD_SLOT_ASK where the pod has not heard the mode is on,
-// and BUILD_SLOT_UNREACHABLE where it has.
+// command at once in every mode the pod last heard (marked as run without
+// a slot in each; said, and within the bounds, only where that is on); a
+// dispatcher that does not answer is waited for BUILD_SLOT_ASK where the
+// pod has not heard the mode is on, and BUILD_SLOT_UNREACHABLE where it
+// has.
 func TestR7_ADispatcherNotThereIsNotWaitedFor(t *testing.T) {
 	gone, hung := closedPort(t), hungDispatcher(t, "")
 	for _, tc := range []struct {
@@ -224,8 +225,10 @@ func TestR7_ADispatcherNotThereIsNotWaitedFor(t *testing.T) {
 			t.Errorf("%s: exit %d after %s", name, code, took)
 		}
 		env := lines(t, filepath.Join(dir, "env"))
+		// Marked as run without a slot on every path (a command that asks
+		// for a slot for itself does not ask again; slot_loop_test.go).
 		if said := strings.Contains(out.String(), "tsc runs without a slot"); said != tc.said || bounded(env) != tc.said ||
-			slices.Contains(env, "BUILD_SLOT=none") != tc.said {
+			!slices.Contains(env, "BUILD_SLOT=none") {
 			t.Errorf("%s: said %q, bounded %v, marked %v", name, out.String(), bounded(env), slices.Contains(env, "BUILD_SLOT=none"))
 		}
 	}

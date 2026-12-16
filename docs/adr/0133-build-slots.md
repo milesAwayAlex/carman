@@ -141,9 +141,10 @@ slot run`, which:
   too), so that its caller sees what it would have seen (a shell stops a
   script at a ^C so; the wrapper's own core is not dumped). In every
   other case (mode `record` or `off`, no slots, no answer, a dispatcher
-  not there) the command **replaces the wrapper** (`exec`), its line and
-  environment untouched, no bounds: its process, exit status and signals
-  are its own. **The signals its caller left ignored** (SIGHUP, SIGINT,
+  not there) the command **replaces the wrapper** (`exec`), its line
+  untouched and its environment but for the mark of a heavy command run
+  without a slot (section 3), no bounds: its process, exit status and
+  signals are its own. **The signals its caller left ignored** (SIGHUP, SIGINT,
   SIGQUIT, SIGPIPE, SIGTERM: nohup, a shell's job in the background, a
   supervisor) stay ignored in the command, on every path, in mode `on`
   too: Go's runtime keeps an inherited SIG_IGN only of SIGHUP and SIGINT
@@ -189,7 +190,10 @@ slot run`, which:
 
 `scripts/test.sh`, the platform's own checks, takes a slot for its whole
 run itself (`dispatcher slot run --always`), before it clears the
-environment; the `go test` and `go vet` it runs are part of it.
+environment; the `go test` and `go vet` it runs are part of it. It asks
+once in its process (`BUILD_SLOT_ASKED_BY`, its own pid, which the
+wrapper's `exec` keeps), so that a wrapper of an older image, which
+marks nothing, does not hand it back to itself.
 
 The tool cache's wrapper (ADR 0123) of a name that is also wrapped here
 comes after this one on PATH; it skips this one when it looks for the
@@ -243,8 +247,11 @@ script that runs tsc, a turbo that runs eight packages' lints, a
 inside a slotted command sees `BUILD_SLOT_PID`, the wrapper that holds the
 slot, alive, and runs the command at once: **nested calls never wait for
 a slot their own parent holds**, so they cannot deadlock. A heavy
-command that runs without a slot (below) is marked the same way
-(`BUILD_SLOT=none`): what it runs inside asks for no slot either, and
+command that runs without a slot, **on every path** (no slots kept, no
+dispatcher's client, mode `off`, no answer, a dispatcher not there; in
+mode `on` as below), is marked the same way (`BUILD_SLOT=none`,
+`BUILD_SLOT_PID` the wrapper's, which its `exec` makes the command's
+own): what it runs inside asks for no slot either, and
 `scripts/test.sh` run so does not start itself again. (Most do not
 even reach the wrapper: npm, pnpm and yarn put the package's
 `node_modules/.bin` first on PATH for a script.) A process that outlives
@@ -456,7 +463,22 @@ threads end one by one, so the guard could see it while its parent was
 still the wrapper, take it for a signal passed on, and end the command
 alone, what it started in the background left running (6 runs of 20 of
 its test). The guard's parent-death signal is now SIGUSR2, which the
-wrapper never passes on: it means the wrapper is gone. The other nits
+wrapper never passes on: it means the wrapper is gone.
+
+After it shipped, `scripts/test.sh` run in a pod with no dispatcher's
+client (`DISPATCHER_URL` unset) handed itself to the wrapper without end,
+each time saying it ran without a slot: only mode
+`on`'s run without a slot was marked, and every other path that ran a
+heavy command without one (no client, slots off in the pod, mode `off`
+heard, an answer of no slots or none in time) left the environment as it
+was, so the script found no holder and asked again. Every such path now
+marks the command (section 3; a test runs `scripts/test.sh`'s own first
+lines, and a command that asks whatever the slots are, through each
+path), and the script keeps its own ask besides (section 2). The mark
+adds two variables a heavy command in mode `record` or `off` did not
+have before, which nothing but the wrapper and the script reads; what it
+runs inside is part of it, as in mode `on`, and asks for no slot (in
+mode `record`, is not counted apart). The final review's other nits
 are below. Left, as small and unlikely, or for later:
 
 - the wrapper resolves the next command on PATH at each call (a few
