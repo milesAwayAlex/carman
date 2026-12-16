@@ -622,6 +622,8 @@ $(grep -F 'agent:' <<<"$logs" | tail -10)"
 $(screen a 20)"
     listed="$(seen | json '(j.get("skills") or {}).get("trial:trial-note", 0)')"
     [ "${listed:-0}" -gt 0 ] || die "Codex did not list the plugin's skill trial:trial-note to the model; it listed: $(seen | json 'sorted((j.get("skills") or {}).keys())')"
+    # The record's line above is what says the hook is not carried; this
+    # is only that nothing carried it into Codex's hooks.
     ! in_pod "$pod" 'test -e /tmp/trial-plugin-started' || die "the plugin's hook ran on Codex, which the session's record says it goes without"
     shown="$(screen a 80 | grep -cF "PLUGIN-PONG" || true)"
     step "Codex listed the plugin's skill trial:trial-note to the model (in $listed requests), started its MCP server and called its tool at his line (the server noted: $(in_pod "$pod" 'tail -1 /tmp/trial-plugin-mcp'); its answer on his screen: $([ "${shown:-0}" -gt 0 ] && echo yes || echo no)); the plugin's hook did not run"

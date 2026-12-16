@@ -1558,9 +1558,11 @@ the way, each reversible:
   is already said by set-up. Codex's home is laid out after the plugins
   are installed (`agent_setup`), at every start that lays it out (a
   pod's, a standing session's, `child-harness`).
-- **The names.** A skill (`skills/NAME/SKILL.md`, and the paths the
-  manifest's `skills` adds) is linked into `$CODEX_HOME/skills` as
-  `PLUGIN:NAME`. Codex, following the link, finds the plugin's manifest
+- **The names.** The names given on Codex are made of the entry's name
+  for the plugin (before `@`), never its manifest's, each word held to
+  letters, digits, `.`, `_` and `-`. A skill (`skills/NAME/SKILL.md`,
+  and the paths the manifest's `skills` adds) is linked into
+  `$CODEX_HOME/skills` as `PLUGIN:NAME`. Codex, following the link, finds the plugin's manifest
   beside the skill and names it `PLUGIN:SKILL` itself, as the first
   harness does (tried: a copy of the same skill is named `SKILL` alone).
   An MCP server (`.mcp.json`, and the manifest's `mcpServers`: a file,
@@ -1568,9 +1570,13 @@ the way, each reversible:
   tools are `mcp__plugin_PLUGIN_SERVER__TOOL` on either harness and a
   deny rule on one by name is held on both. `${CLAUDE_PLUGIN_ROOT}` is
   put in, and given in a server's environment; any other `${VAR}` is
-  left as written, as in an entry's own servers. An entry's own server
-  keeps a name a plugin's would take; a path outside the plugin is not
-  followed.
+  left as written, as in an entry's own servers, and said in the pod's
+  log (the first harness fills it from its environment). An entry's own
+  server keeps a name a plugin's would take, and of two servers or skills
+  that are one name on Codex the first is given. A path, a skill or a
+  file of servers that is outside the plugin, links followed, is not
+  read, and a plugin installed outside the plugins' directory is not
+  given.
 - **Whose links.** Ours are the links into the plugins' directory
   (`~/.claude/plugins`), taken away when the entry no longer names their
   plugin and moved to a new version's directory; a skill of the home's
@@ -1579,7 +1585,12 @@ the way, each reversible:
   styles or LSP servers, `codex-home` says which it goes without; a task
   session's supervisor on Codex puts that on the session's record beside
   the plugins that could not be installed (`PLUGIN's hooks (not on
-  Codex)`), and `dispatcher attach` says it. A standing session or a
+  Codex)`), and `dispatcher attach` says it; so too a server or a skill
+  of the plugin's that Codex is not given (another has its name, or
+  Codex has no such transport: `MCP server NAME`, `skill NAME`). What a
+  plugin's files say is said on one line each, so that no line of them
+  is taken for one of set-up's own. A record of installed plugins that
+  does not read leaves the links of the last start as they were. A standing session or a
   child on Codex is given the same parts and has it said in its pod's
   log only, as a plugin that could not be installed is today.
 - **The check's evidence.** The stand-in counts the skills Codex's

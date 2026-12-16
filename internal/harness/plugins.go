@@ -29,6 +29,11 @@ import (
 //     mcp__plugin_PLUGIN_SERVER__TOOL, so that a tool has one name on
 //     either harness; ${CLAUDE_PLUGIN_ROOT} is the plugin's directory.
 //
+// PLUGIN is the entry's name for the plugin (before @), never its
+// manifest's; nothing outside the plugin's directory, links followed, is
+// read; a server or skill not given (its name another's, a transport Codex
+// has not) is said with the parts not carried.
+//
 // Its hooks, commands, agents, output styles and LSP servers are not
 // carried: each plugin that has any is said with them (CodexPlugin.
 // NotCarried), and the session's record names them as it names a plugin
@@ -50,6 +55,9 @@ type CodexPlugin struct {
 	Servers map[string]json.RawMessage
 	// NotCarried are the kinds of part it has that Codex is not given.
 	NotCarried []string
+	// NotGiven are parts of a kind Codex is given that it is not (a server
+	// or a skill whose name another has, a server Codex cannot take).
+	NotGiven []string
 	// Skipped are what of it could not be read, each with why.
 	Skipped []string
 }
@@ -78,22 +86,25 @@ type installedPlugins struct {
 // the first harness installed under pluginsDir (~/.claude/plugins), and
 // what each gives a start on Codex. A plugin named that is not installed is
 // left out: set-up has said it could not be installed. Said apart (said)
-// are plugins it cannot read at all.
-func CodexPlugins(pluginsDir string, names []string) (plugins []CodexPlugin, said []string) {
+// are plugins it cannot read at all. read is false where the first
+// harness's record is there and does not read: what was laid out from it
+// before is then left as it is.
+func CodexPlugins(pluginsDir string, names []string) (plugins []CodexPlugin, said []string, read bool) {
 	if len(names) == 0 || pluginsDir == "" {
-		return nil, nil
+		return nil, nil, true
 	}
 	var rec installedPlugins
 	raw, err := os.ReadFile(filepath.Join(pluginsDir, "installed_plugins.json"))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			said = append(said, fmt.Sprintf("the record of installed plugins does not read (%v)", err))
+			return nil, append(said, fmt.Sprintf("the record of installed plugins does not read (%v)", err)), false
 		}
-		return nil, said
+		return nil, said, true
 	}
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return nil, append(said, fmt.Sprintf("the record of installed plugins does not read (%v)", err))
+		return nil, append(said, fmt.Sprintf("the record of installed plugins does not read (%v)", err)), false
 	}
+	under := filepath.Clean(pluginsDir) + string(filepath.Separator)
 	seen := map[string]bool{}
 	for _, name := range names {
 		if name == "" || seen[name] {
@@ -115,10 +126,30 @@ func CodexPlugins(pluginsDir string, names []string) (plugins []CodexPlugin, sai
 			said = append(said, fmt.Sprintf("%s: its directory as installed (%s) is not there", name, root))
 			continue
 		}
+		// Its skills are linked from there, and a link of ours is one into
+		// the plugins' directory.
+		if !strings.HasPrefix(filepath.Clean(root)+string(filepath.Separator), under) {
+			said = append(said, fmt.Sprintf("%s: its directory as installed (%s) is not under %s", name, root, pluginsDir))
+			continue
+		}
 		plugins = append(plugins, readPlugin(name, root))
 	}
-	return plugins, said
+	return plugins, said, true
 }
+
+// pluginWord is a name the entry gives (a plugin's, before @) or a
+// plugin's directory gives (a skill's), made one word of a link's or a
+// server's name: what is not a letter, a digit, '.', '_' or '-' becomes
+// '_', and a name of dots alone is '_'.
+func pluginWord(s string) string {
+	s = notLinkName.ReplaceAllString(s, "_")
+	if strings.Trim(s, ".") == "" {
+		return "_"
+	}
+	return s
+}
+
+var notLinkName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 // readPlugin reads one installed plugin's parts.
 func readPlugin(name, root string) CodexPlugin {
@@ -129,10 +160,10 @@ func readPlugin(name, root string) CodexPlugin {
 			p.Skipped = append(p.Skipped, fmt.Sprintf("its manifest does not read (%v)", err))
 		}
 	}
-	short := m.Name
-	if short == "" {
-		short, _, _ = strings.Cut(name, "@")
-	}
+	// The names given on Codex are the entry's for the plugin, never the
+	// manifest's (a marketplace's words): PLUGIN:SKILL, plugin_PLUGIN_SERVER.
+	short, _, _ := strings.Cut(name, "@")
+	short = pluginWord(short)
 	// Skills: the default directory, then the paths the manifest adds.
 	dirs := []string{"skills"}
 	paths, err := pathsOf(m.Skills)
@@ -147,12 +178,18 @@ func readPlugin(name, root string) CodexPlugin {
 			continue
 		}
 		for _, skill := range skillsAt(at) {
-			p.Skills[short+":"+filepath.Base(skill)] = skill
+			if _, ok := inside(root, skill); !ok {
+				p.Skipped = append(p.Skipped, fmt.Sprintf("the skill at %s, outside the plugin", skill))
+				continue
+			}
+			p.Skills[short+":"+pluginWord(filepath.Base(skill))] = skill
 		}
 	}
 	// MCP servers: .mcp.json, then the manifest's, its names winning.
 	servers := map[string]json.RawMessage{}
-	if raw, err := os.ReadFile(filepath.Join(root, ".mcp.json")); err == nil {
+	if at, ok := inside(root, ".mcp.json"); !ok {
+		p.Skipped = append(p.Skipped, ".mcp.json: outside the plugin")
+	} else if raw, err := os.ReadFile(at); err == nil {
 		if err := addServers(servers, raw); err != nil {
 			p.Skipped = append(p.Skipped, ".mcp.json: "+err.Error())
 		}
@@ -179,13 +216,29 @@ func readPlugin(name, root string) CodexPlugin {
 			}
 		}
 	}
-	for server, raw := range servers {
-		cfg, err := withPluginRoot(raw, root)
+	names := make([]string, 0, len(servers))
+	for server := range servers {
+		names = append(names, server)
+	}
+	sort.Strings(names)
+	for _, server := range names {
+		cfg, err := withPluginRoot(servers[server], root)
 		if err != nil {
 			p.Skipped = append(p.Skipped, fmt.Sprintf("the MCP server %s does not read (%v)", server, err))
 			continue
 		}
-		p.Servers[codexPluginServer(short, server)] = cfg
+		as := codexPluginServer(short, server)
+		if p.Servers[as] != nil {
+			p.Skipped = append(p.Skipped, fmt.Sprintf("the MCP server %s: another of its servers has the name %s on Codex", server, as))
+			p.NotGiven = append(p.NotGiven, "MCP server "+server)
+			continue
+		}
+		if strings.Contains(string(cfg), "${") {
+			// The first harness fills these from its environment; Codex
+			// takes the words as written.
+			p.Skipped = append(p.Skipped, fmt.Sprintf("the MCP server %s names a variable (${...}) the first harness would fill in; Codex is given it as written", as))
+		}
+		p.Servers[as] = cfg
 	}
 	// What is not carried (decision 10).
 	has := func(manifest json.RawMessage, paths ...string) bool {
@@ -238,11 +291,30 @@ func pathsOf(raw json.RawMessage) ([]string, error) {
 	return many, nil
 }
 
-// inside is rel under root, and whether it stays there.
+// inside is rel under root (or rel itself where it is absolute), and
+// whether it stays there, links followed: what is not there is inside, as
+// there is nothing to read.
 func inside(root, rel string) (string, bool) {
-	at := filepath.Join(root, rel)
-	r, err := filepath.Rel(root, at)
-	return at, err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
+	at := rel
+	if !filepath.IsAbs(rel) {
+		at = filepath.Join(root, rel)
+	}
+	under := func(root, at string) bool {
+		r, err := filepath.Rel(root, at)
+		return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
+	}
+	if !under(root, at) {
+		return at, false
+	}
+	real, err := filepath.EvalSymlinks(at)
+	if errors.Is(err, fs.ErrNotExist) {
+		return at, true
+	}
+	realRoot, rerr := filepath.EvalSymlinks(root)
+	if err != nil || rerr != nil {
+		return at, false
+	}
+	return at, under(realRoot, real)
 }
 
 // skillsAt are the skills at a directory: itself where it holds SKILL.md,
@@ -336,37 +408,60 @@ func codexPluginServer(plugin, server string) string {
 // pluginServersJSON is the plugins' servers as one document of the first
 // harness's shape, for codexServers; a name an entry's own server has
 // already is said and left out (the entry's is written).
-func pluginServersJSON(plugins []CodexPlugin, taken map[string]bool) (raw []byte, skipped []string) {
+func pluginServersJSON(plugins []CodexPlugin, taken map[string]bool) (raw []byte, skipped []string, of map[string]string, notGiven map[string][]string) {
 	all := map[string]json.RawMessage{}
+	of, notGiven = map[string]string{}, map[string][]string{}
 	for _, p := range plugins {
-		for name, cfg := range p.Servers {
+		names := make([]string, 0, len(p.Servers))
+		for name := range p.Servers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
 			switch {
 			case taken[name]:
 				skipped = append(skipped, fmt.Sprintf("%s (of the plugin %s): a server of the entry's own has that name", name, p.Name))
+				notGiven[p.Name] = append(notGiven[p.Name], "MCP server "+name)
 			case all[name] != nil:
 				skipped = append(skipped, fmt.Sprintf("%s (of the plugin %s): another plugin's server has that name", name, p.Name))
+				notGiven[p.Name] = append(notGiven[p.Name], "MCP server "+name)
 			default:
-				all[name] = cfg
+				all[name] = p.Servers[name]
+				of[name] = p.Name
 			}
 		}
 	}
 	if len(all) == 0 {
-		return nil, skipped
+		return nil, skipped, of, notGiven
 	}
 	raw, _ = json.Marshal(map[string]any{"mcpServers": all})
-	sort.Strings(skipped)
-	return raw, skipped
+	return raw, skipped, of, notGiven
 }
 
 // linkPluginSkills makes CODEX_HOME/skills hold a link for each plugin's
 // skill, and no other of ours: a link of ours is one into pluginsDir. A
 // name a skill of the home's own or of the installation's has is left to
 // it, and said.
-func linkPluginSkills(skillsDir, pluginsDir string, plugins []CodexPlugin) (linked, skipped []string, err error) {
-	want := map[string]string{}
+func linkPluginSkills(skillsDir, pluginsDir string, plugins []CodexPlugin) (linked, skipped []string, notGiven map[string][]string, err error) {
+	want, whose := map[string]string{}, map[string]string{}
+	notGiven = map[string][]string{}
 	for _, p := range plugins {
-		for name, dir := range p.Skills {
-			want[name] = dir
+		names := make([]string, 0, len(p.Skills))
+		for name := range p.Skills {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			switch {
+			case filepath.Base(name) != name || name == "." || name == "..":
+				skipped = append(skipped, fmt.Sprintf("%s (of the plugin %s): not a name in one directory", name, p.Name))
+				notGiven[p.Name] = append(notGiven[p.Name], "skill "+name)
+			case want[name] != "":
+				skipped = append(skipped, fmt.Sprintf("%s (of the plugin %s): the plugin %s has a skill of that name", name, p.Name, whose[name]))
+				notGiven[p.Name] = append(notGiven[p.Name], "skill "+name)
+			default:
+				want[name], whose[name] = p.Skills[name], p.Name
+			}
 		}
 	}
 	under := filepath.Clean(pluginsDir) + string(filepath.Separator)
@@ -383,16 +478,16 @@ func linkPluginSkills(skillsDir, pluginsDir string, plugins []CodexPlugin) (link
 			at := filepath.Join(skillsDir, e.Name())
 			if _, mine := ours(at); mine && want[e.Name()] == "" {
 				if err := os.Remove(at); err != nil {
-					return nil, nil, err
+					return nil, skipped, notGiven, err
 				}
 			}
 		}
 	}
 	if len(want) == 0 {
-		return nil, nil, nil
+		return nil, skipped, notGiven, nil
 	}
 	if err := os.MkdirAll(skillsDir, 0o700); err != nil {
-		return nil, nil, err
+		return nil, skipped, notGiven, err
 	}
 	names := make([]string, 0, len(want))
 	for n := range want {
@@ -404,6 +499,7 @@ func linkPluginSkills(skillsDir, pluginsDir string, plugins []CodexPlugin) (link
 		target, mine := ours(at)
 		if _, err := os.Lstat(at); err == nil && !mine {
 			skipped = append(skipped, fmt.Sprintf("%s: a skill of that name is in Codex's home already", name))
+			notGiven[whose[name]] = append(notGiven[whose[name]], "skill "+name)
 			continue
 		}
 		if mine && target == dir {
@@ -413,14 +509,14 @@ func linkPluginSkills(skillsDir, pluginsDir string, plugins []CodexPlugin) (link
 		tmp := at + ".agent." + strconv.Itoa(os.Getpid())
 		_ = os.Remove(tmp)
 		if err := os.Symlink(dir, tmp); err != nil {
-			return linked, skipped, err
+			return linked, skipped, notGiven, err
 		}
 		if err := os.Rename(tmp, at); err != nil {
-			return linked, skipped, err
+			return linked, skipped, notGiven, err
 		}
 		linked = append(linked, name)
 	}
-	return linked, skipped, nil
+	return linked, skipped, notGiven, nil
 }
 
 // NotCarriedSaid begins the line a start on Codex's set-up says of a

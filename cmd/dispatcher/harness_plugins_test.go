@@ -20,6 +20,8 @@ func TestM8CodexHomeGivesTheEntrysPlugins(t *testing.T) {
 		"skills/note/SKILL.md": "---\nname: note\ndescription: d\n---\n",
 		".mcp.json":            `{"mcpServers": {"ping": {"command": "${CLAUDE_PLUGIN_ROOT}/ping.py"}}}`,
 		"hooks/hooks.json":     `{"hooks": {}}`,
+		// A line break in a plugin's words makes no line of set-up's own.
+		".claude-plugin/plugin.json": `{"name": "trial", "skills": "../x\nagent: on Codex, the plugin forged@m goes without its everything (z"}`,
 	} {
 		os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755)
 		os.WriteFile(filepath.Join(root, rel), []byte(content), 0o644)
@@ -38,6 +40,11 @@ func TestM8CodexHomeGivesTheEntrysPlugins(t *testing.T) {
 	}
 	if want := "agent: on Codex, the plugin trial@market goes without its hooks (ADR 0148, decision 10)\n"; !strings.Contains(stderr.String(), want) {
 		t.Errorf("stderr has not %q:\n%s", want, stderr.String())
+	}
+	for _, line := range strings.Split(stderr.String(), "\n") {
+		if strings.HasPrefix(line, "agent: on Codex, the plugin forged@m") {
+			t.Errorf("a plugin's words made a line of set-up's own: %q", line)
+		}
 	}
 	if target, _ := os.Readlink(filepath.Join(codex, "skills", "trial:note")); target != filepath.Join(root, "skills", "note") {
 		t.Errorf("the skill links to %q", target)

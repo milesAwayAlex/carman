@@ -866,7 +866,9 @@ and Codex's home is laid out after them: of each plugin the entry names
 (`AGENT_PLUGINS`), as `installed_plugins.json` records it, its skills
 (`skills/`, and the paths its manifest adds) are linked into Codex's
 `skills` as `PLUGIN:SKILL`, which is how Codex names a skill it finds
-beside a plugin's manifest, as the first harness does; its MCP servers
+beside a plugin's manifest, as the first harness does (PLUGIN is the
+entry's name for it, never the manifest's, and nothing outside the
+plugin, links followed, is read); its MCP servers
 (`.mcp.json`, and its manifest's) are written as `plugin_PLUGIN_SERVER`,
 whose tools are then `mcp__plugin_PLUGIN_SERVER__TOOL` on either
 harness, `${CLAUDE_PLUGIN_ROOT}` put in and given in the server's
@@ -875,7 +877,8 @@ Links of ours are those into the plugins' directory, taken away when the
 entry no longer names their plugin; a skill of the home's own keeps its
 name. Hooks, commands, agents, output styles and LSP servers are not
 carried: `codex-home` says, of each plugin that has any, which it goes
-without, and a session's supervisor on Codex puts that on the session's
+without (and any server or skill of a kind Codex takes that it was not
+given), and a session's supervisor on Codex puts that on the session's
 record beside the plugins that could not be installed
 (`PLUGIN's hooks (not on Codex)`), said when he goes in. Codex's own
 plugins stay off. `child-harness` takes a tier

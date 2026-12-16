@@ -222,10 +222,25 @@ func tomlTable(m map[string]string) string {
 
 // ConfigTOML is the start's config.toml.
 func (h CodexHome) ConfigTOML() (string, CodexWritten, error) {
-	plugins, said := CodexPlugins(h.PluginsDir, h.Plugins)
+	plugins, said, _ := CodexPlugins(h.PluginsDir, h.Plugins)
 	config, w, err := h.configTOML(plugins)
 	w.PluginSkipped = append(said, w.PluginSkipped...)
 	return config, w, err
+}
+
+// notGiven adds parts of a plugin a start on Codex goes without, after
+// those it has said of the plugin.
+func (w *CodexWritten) notGiven(plugin string, parts ...string) {
+	if len(parts) == 0 {
+		return
+	}
+	for i := range w.NotCarried {
+		if w.NotCarried[i].Plugin == plugin {
+			w.NotCarried[i].Parts = append(w.NotCarried[i].Parts, parts...)
+			return
+		}
+	}
+	w.NotCarried = append(w.NotCarried, PluginParts{Plugin: plugin, Parts: parts})
 }
 
 func (h CodexHome) configTOML(plugins []CodexPlugin) (string, CodexWritten, error) {
@@ -261,7 +276,7 @@ func (h CodexHome) configTOML(plugins []CodexPlugin) (string, CodexWritten, erro
 		n, _, _ := strings.Cut(s, ":")
 		taken[n] = true
 	}
-	raw, clash := pluginServersJSON(plugins, taken)
+	raw, clash, of, clashed := pluginServersJSON(plugins, taken)
 	pservers, pwritten, pskipped, err := codexServers(raw)
 	if err != nil {
 		return "", w, err
@@ -269,19 +284,22 @@ func (h CodexHome) configTOML(plugins []CodexPlugin) (string, CodexWritten, erro
 	b.WriteString(pservers)
 	w.Servers = append(w.Servers, pwritten...)
 	w.PluginServers = pwritten
-	for _, s := range pskipped {
-		w.PluginSkipped = append(w.PluginSkipped, "the MCP server "+s)
+	for _, p := range plugins {
+		w.notGiven(p.Name, p.NotCarried...)
+		w.notGiven(p.Name, p.NotGiven...)
+		w.notGiven(p.Name, clashed[p.Name]...)
+		for _, s := range p.Skipped {
+			w.PluginSkipped = append(w.PluginSkipped, p.Name+": "+s)
+		}
 	}
 	for _, s := range clash {
 		w.PluginSkipped = append(w.PluginSkipped, "the MCP server "+s)
 	}
-	for _, p := range plugins {
-		if len(p.NotCarried) > 0 {
-			w.NotCarried = append(w.NotCarried, PluginParts{Plugin: p.Name, Parts: p.NotCarried})
-		}
-		for _, s := range p.Skipped {
-			w.PluginSkipped = append(w.PluginSkipped, p.Name+": "+s)
-		}
+	for _, s := range pskipped {
+		// A server Codex cannot take (its transport): NAME: WHY.
+		w.PluginSkipped = append(w.PluginSkipped, "the MCP server "+s)
+		name, _, _ := strings.Cut(s, ":")
+		w.notGiven(of[name], "MCP server "+name)
 	}
 	return b.String(), w, nil
 }
@@ -291,7 +309,7 @@ func (h CodexHome) Write() (CodexWritten, error) {
 	if h.Dir == "" {
 		return CodexWritten{}, errors.New("no CODEX_HOME")
 	}
-	plugins, said := CodexPlugins(h.PluginsDir, h.Plugins)
+	plugins, said, read := CodexPlugins(h.PluginsDir, h.Plugins)
 	config, w, err := h.configTOML(plugins)
 	w.PluginSkipped = append(said, w.PluginSkipped...)
 	if err != nil {
@@ -318,13 +336,16 @@ func (h CodexHome) Write() (CodexWritten, error) {
 	if err != nil {
 		return w, err
 	}
-	// The plugins' skills; with no plugins directory named, links there
-	// are left as they are: they cannot be told for ours.
-	if h.PluginsDir != "" {
-		linked, skipped, err := linkPluginSkills(filepath.Join(h.Dir, "skills"), h.PluginsDir, plugins)
+	// The plugins' skills; with no plugins directory named, or a record of
+	// them that does not read, links there are left as they are.
+	if h.PluginsDir != "" && read {
+		linked, skipped, notLinked, err := linkPluginSkills(filepath.Join(h.Dir, "skills"), h.PluginsDir, plugins)
 		w.PluginSkills = linked
 		for _, s := range skipped {
 			w.PluginSkipped = append(w.PluginSkipped, "the skill "+s)
+		}
+		for _, p := range plugins {
+			w.notGiven(p.Name, notLinked[p.Name]...)
 		}
 		if err != nil {
 			return w, fmt.Errorf("the plugins' skills: %v", err)

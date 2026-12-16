@@ -185,16 +185,19 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		if len(w.Servers) > 0 {
 			fmt.Fprintf(stdout, "agent: Codex's MCP servers: %s\n", strings.Join(w.Servers, " "))
 		}
+		// What a plugin's files say is said on one line each: a line break
+		// in them would be a line of set-up's own (one the session's record
+		// is made from, below).
 		if len(w.PluginSkills) > 0 {
-			fmt.Fprintf(stdout, "agent: the plugins' skills for Codex: %s\n", strings.Join(w.PluginSkills, " "))
+			fmt.Fprintf(stdout, "agent: the plugins' skills for Codex: %s\n", oneLine(strings.Join(w.PluginSkills, " "), 2000))
 		}
 		for _, s := range w.PluginSkipped {
-			fmt.Fprintf(stderr, "agent: of the plugins, %s, so a start on Codex is not given it\n", s)
+			fmt.Fprintf(stderr, "agent: of the plugins, %s, so a start on Codex is not given it\n", oneLine(s, 600))
 		}
 		// Said in these words, which the session's supervisor puts on the
 		// session's record (supervisor.notInstalled).
 		for _, p := range w.NotCarried {
-			fmt.Fprintf(stderr, "%s%s goes without its %s (ADR 0148, decision 10)\n", harness.NotCarriedSaid, p.Plugin, strings.Join(p.Parts, ", "))
+			fmt.Fprintf(stderr, "%s%s goes without its %s (ADR 0148, decision 10)\n", harness.NotCarriedSaid, oneLine(p.Plugin, 200), oneLine(strings.Join(p.Parts, ", "), 600))
 		}
 		return nil
 	case "session":
