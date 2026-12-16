@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -145,5 +146,26 @@ func TestM8AnAccountsReadingsOutliveAChangeOfHold(t *testing.T) {
 	}
 	if got := seqs(ruleReadings(rs, nil, "second")); !slices.Equal(got, []int64{1, 6}) {
 		t.Errorf("no change of hold: %v", got)
+	}
+}
+
+// M8 (slice C8, its trial): the meter's probe of an account it does not
+// hold says its answer's status, so that an account refused (429) refuses
+// for the rule, and one answered past its limit (2xx) is on extra usage.
+func TestM8AProbeOfAnAccountSaysItsStatus(t *testing.T) {
+	now := time.Date(2026, 12, 16, 1, 0, 0, 0, time.UTC)
+	li := meter.LimitInfo{Status: "rejected", ResetsAt: now.Add(time.Hour).Unix(), RateLimitType: "seven_day_haiku"}
+	record := func(code int) []dispatch.Record {
+		data, err := json.Marshal(probeReading("claude-haiku-5-5", "second", li, code, now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []dispatch.Record{{Event: dispatch.Event{Type: TypeUsageObserved, Source: "meter/proxy", Data: data}}}
+	}
+	if until, _, refused := refusedIn(record(429), "claude-haiku-5-5", now); !refused || !until.Equal(now.Add(time.Hour)) {
+		t.Errorf("a probe refused (429) does not refuse: %v %v", refused, until)
+	}
+	if _, _, refused := refusedIn(record(200), "claude-haiku-5-5", now); refused {
+		t.Error("a probe answered past its limit (200) refuses")
 	}
 }
