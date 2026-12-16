@@ -3111,6 +3111,39 @@ grep -q '^cmem turn --which$' "$fake/seen" && grep -q '^dispatcher take --messag
 grep -q '^cmem turn --message m3$' "$fake/seen" && ! grep -q '^claude' "$fake/seen" ||
     { echo "agent-resume runs a message on the first harness where cmem turn --which said nothing and the tiers name Codex: $(tr '\n' ';' < "$fake/seen")" >&2; rm -rf "$fake"; exit 1; }
 rm -rf "$fake"
+# A deploy says which step failed (ADR new-deploy-step-errors; no requirement
+# of REQUIREMENTS.md is about the deploy script): the step by a name a person
+# reads, the failing command's exit code, a hint where its output is the
+# network's, and a bounded retry of the registry-auth step alone. First a
+# stub step that fails, then the script's own registry-auth step.
+steps="$(mktemp -d)"
+(
+    . scripts/deploy-steps.sh
+    trap deploy_steps_report EXIT
+    ( run_step "stub step" sh -c 'echo "dial tcp: lookup example.invalid: no such host" >&2; exit 9' ) 2>"$steps/net" && rc=0 || rc=$?
+    [ "$rc" = 9 ] && grep -qF 'step stub step failed (exit 9): sh -c' "$steps/net" && grep -qi 'network failure' "$steps/net" ||
+        { echo "a failing step does not say its name, its exit code and that it was the network: rc=$rc: $(cat "$steps/net")" >&2; exit 1; }
+    ( run_step "other step" sh -c 'echo "permission denied" >&2; exit 4' ) 2>"$steps/plain" && rc=0 || rc=$?
+    [ "$rc" = 4 ] && grep -qF 'step other step failed (exit 4)' "$steps/plain" && ! grep -qi 'network' "$steps/plain" ||
+        { echo "a step that failed for another reason says it was the network, or not its exit code: rc=$rc: $(cat "$steps/plain")" >&2; exit 1; }
+    ( step "plain step"; false ) 2>"$steps/set" && rc=0 || rc=$?
+    ( set -e; trap deploy_steps_report EXIT; step "plain step"; sh -c 'exit 3' ) 2>"$steps/set" && rc=0 || rc=$?
+    [ "$rc" = 3 ] && grep -qF 'stopped in step plain step (exit 3)' "$steps/set" ||
+        { echo "a plain command's failure does not name the step it was in: rc=$rc: $(cat "$steps/set")" >&2; exit 1; }
+) || { rm -rf "$steps"; exit 1; }
+deploy() { env CARMAN_REGISTRY=registry.invalid CARMAN_REGISTRY_AUTH_WAIT=0 "$@" scripts/deploy.sh none 2>"$steps/err" >/dev/null; }
+rc=0; deploy CARMAN_REGISTRY_AUTH='echo "dial tcp: lookup auth.invalid: no such host" >&2; exit 7' || rc=$?
+[ "$rc" = 7 ] && grep -qF 'step registry auth failed (exit 7)' "$steps/err" && grep -qi 'network failure' "$steps/err" &&
+    [ "$(grep -c 'step registry auth failed' "$steps/err")" = 3 ] && grep -qF 'gave up after 3 tries' "$steps/err" ||
+    { echo "the deploy's registry-auth step is not tried three times, or does not name itself, its exit code and the network: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
+rc=0; deploy CARMAN_REGISTRY_AUTH_TRIES=2 CARMAN_REGISTRY_AUTH="echo bad >&2; exit 5" || rc=$?
+[ "$rc" = 5 ] && [ "$(grep -c 'step registry auth failed' "$steps/err")" = 2 ] && ! grep -qi 'network failure' "$steps/err" ||
+    { echo "the registry-auth step's tries are not bounded by CARMAN_REGISTRY_AUTH_TRIES, or a refusal is called the network: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
+# One that passes on the second try goes on (to the next step, which fails here: the images are not built).
+rc=0; deploy CARMAN_REGISTRY_AUTH="[ -e $steps/once ] || { touch $steps/once; echo 'connection refused' >&2; exit 1; }" CARMAN_IMAGE=x CARMAN_AGENT_IMAGE=x DISPATCHER_IMAGE=x PATH="$steps/none:$PATH" || rc=$?
+grep -q 'try 1 of 3 failed' "$steps/err" && ! grep -q 'gave up' "$steps/err" && ! grep -q 'try 2 of 3 failed' "$steps/err" ||
+    { echo "the registry-auth step is not tried again after a failure, or is after a pass: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
+rm -rf "$steps"
 # A deploy publishes the definition's routines and commands (ADR
 # 0086) and its skills (ADR 0089): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map
