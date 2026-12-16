@@ -8,7 +8,15 @@
 # unless a person asks; it takes a sign-in from the secret only when it is
 # newer than the one kept, and keeps the one it replaces aside; as shipped it
 # renews two days before the token runs out. Its part `refusal`: a refused
-# renewal is told to the owner once, with the time left and no secret.
+# renewal is told to the owner once, with the time left and no secret, by
+# the token for the renewals alone (ADR new-renewal-identity).
+#
+# It reaches nothing of the installation it is run beside: harness.sh
+# clears the environment that names it (scripts/clean-env.sh), and the
+# dispatcher's client every renewal here may call is a stand-in, first on
+# PATH from the start, that writes down what it was asked. (Run by hand in
+# an agent's pod before both, its refusals were told to the owner as the
+# real sign-in's, 2026-12-15.)
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_only codex
@@ -19,6 +27,15 @@ dir="$(mktemp -d)"
 server=""
 trap '[ -z "$server" ] || kill "$server" 2>/dev/null || true; rm -rf "$dir"' EXIT
 mkdir -p "$dir/bin" "$dir/seed"
+# The dispatcher's client, a stand-in: what a renewal tells is written
+# down (with the token it was told with), never sent.
+cat > "$dir/bin/dispatcher" <<SH
+#!/bin/sh
+echo try >> "$dir/emit-tries"
+[ ! -e "$dir/dispatcher-down" ] || { echo "dispatcher: connection refused" >&2; exit 1; }
+python3 -I -c 'import json, os, sys; print(json.dumps(sys.argv[1:] + ["token=" + os.environ.get("DISPATCHER_TOKEN", "")]))' "\$@" >> "$dir/emitted"
+SH
+chmod +x "$dir/bin/dispatcher"
 # renew-credential's --write, kept: what the proxy would be handed.
 printf '#!/bin/sh\n[ "$1" = --write ] && printf "%%s" "$3" > "%s/written.$2"\n' "$dir" > "$dir/bin/renew-credential"
 chmod +x "$dir/bin/renew-credential"
@@ -182,14 +199,10 @@ run token >/dev/null
 # account: a refusal of the sign-in at once, a failure that is not one only
 # once it has kept on; repeated tries, a person's ask and a dispatcher that
 # did not take it the first time tell nothing twice.
-cat > "$dir/bin/dispatcher" <<SH
-#!/bin/sh
-echo try >> "$dir/emit-tries"
-[ ! -e "$dir/dispatcher-down" ] || { echo "dispatcher: connection refused" >&2; exit 1; }
-python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "\$@" >> "$dir/emitted"
-SH
-chmod +x "$dir/bin/dispatcher"
-told() { DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN=stand-in run "$@"; }
+# Told with the token for the renewals, in the file DISPATCHER_TOKEN_FILE
+# names (the egress proxy's pod's, ADR new-renewal-identity).
+printf 'renewal-token\n' > "$dir/renewal-token"
+told() { DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN_FILE="$dir/renewal-token" run "$@"; }
 emitted() { [ -e "$dir/emitted" ] && wc -l < "$dir/emitted" | tr -d ' ' || echo 0; }
 tries() { [ -e "$dir/emit-tries" ] && wc -l < "$dir/emit-tries" | tr -d ' ' || echo 0; }
 shift_state() {  # KEY SECONDS: a time in the row of failures moved back (since: the row's and each kind's first)
@@ -199,9 +212,21 @@ for k in r["kinds"].values():
     k["first"] -= int(sys.argv[3]) if sys.argv[2] == "since" else 0
 json.dump(s, open(p, "w"))' "$dir/store/state.json" "$1" "$2"
 }
+# The refusals above, made with no DISPATCHER_URL, told nobody; nor does
+# one made with only the agents' shared token at hand (DISPATCHER_TOKEN,
+# what an agent's pod has), which the dispatcher would refuse it from.
+[ "$(tries)" = 0 ] || die "a renewal with no dispatcher named told one: $(cat "$dir/emitted" 2>/dev/null)"
+rm -rf "$dir/store"; seed 300 refresh-gone -3300
+out="$(DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN=shared-agent-token run token 2>&1)" && die "a refused renewal handed on a token: $out"
+[ "$(tries)" = 0 ] || die "a renewal told the dispatcher with the agents' shared token: $(cat "$dir/emitted" 2>/dev/null)"
+# A token file that is not there: said, and the owner not told.
+rm -rf "$dir/store"; seed 300 refresh-gone -3300
+out="$(DISPATCHER_URL=http://dispatcher.invalid DISPATCHER_TOKEN_FILE="$dir/no-token" run token 2>&1)" && die "a refused renewal handed on a token: $out"
+grep -q "could not be told of the failed renewal (ended): no token for the renewals (FileNotFoundError)" <<<"$out" && [ "$(tries)" = 0 ] ||
+    die "a renewal with no token for the renewals was said as: $out"
 rm -rf "$dir/store"; seed 300 refresh-gone -3300
 was="$(asked)"
-out="$(told token 2>&1)" && die "a refused renewal handed on a token: $out"
+out="$(DISPATCHER_TOKEN=shared-agent-token told token 2>&1)" && die "a refused renewal handed on a token: $out"
 [ "$(asked)" = $((was + 1)) ] && [ "$(emitted)" = 1 ] || die "a refusal of the sign-in was not told at once: $out"
 status="$(told status)"
 grep -q '"failed": "20[^"]* status 401 refresh_token_reused"' <<<"$status" && grep -q '"kinds": \["ended"\], "told": \["ended"\]' <<<"$status" ||
@@ -209,10 +234,10 @@ grep -q '"failed": "20[^"]* status 401 refresh_token_reused"' <<<"$status" && gr
 python3 -I -c '
 import json, sys, time
 a = json.loads(open(sys.argv[1]).readline())
-assert a[:2] == ["emit", "renewal.failed"], a
-f = dict(zip(a[2::2], a[3::2]))
+assert a[:2] == ["emit", "renewal.failed"] and a[-1] == "token=renewal-token", a
+f = dict(zip(a[2:-1:2], a[3:-1:2]))
 assert f["--source"] == "codex-credential" and f["--subject"] == "codex", f
-assert f["--id"].startswith("renewal/codex/20") and f["--id"].endswith("/ended"), f["--id"]
+assert f["--id"].startswith("codex/20") and f["--id"].endswith("/ended"), f["--id"]
 d = json.loads(f["--data"])
 assert set(d) == {"key", "kind", "said", "since", "expires"}, d
 assert d["key"] == "codex" and d["kind"] == "ended" and d["said"] == "status 401 refresh_token_reused", d

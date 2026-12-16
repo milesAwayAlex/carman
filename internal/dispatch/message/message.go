@@ -438,10 +438,14 @@ type Caller struct {
 	Host  bool
 	// Meter is the egress proxy's pod (ADR 0050), which may only say what
 	// agents used of the model.
-	Meter  bool
-	Agent  string
-	Pod    string
-	PodUID string
+	Meter bool
+	// Renewal is a container of the egress proxy's pod that renews a
+	// credential, by the pod's token for its renewals (ADR
+	// new-renewal-identity): it may only say that a renewal failed.
+	Renewal bool
+	Agent   string
+	Pod     string
+	PodUID  string
 	// Session is the lifecycle session the pod was made for, by its labels
 	// (ADR 0099): what the meter charges all the pod's use to.
 	Session string
@@ -453,6 +457,9 @@ func (c Caller) String() string {
 	}
 	if c.Host {
 		return "place " + c.Agent + " (the owner's machine)"
+	}
+	if c.Renewal {
+		return "the renewal beside the egress proxy (pod " + c.Pod + ")"
 	}
 	return fmt.Sprintf("agent %s (pod %s)", c.Agent, c.Pod)
 }

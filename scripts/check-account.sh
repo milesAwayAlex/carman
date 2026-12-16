@@ -26,6 +26,7 @@
 # turn). No model is asked and nothing is spent.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_only claude
 
 cd "$(dirname "$0")/.."

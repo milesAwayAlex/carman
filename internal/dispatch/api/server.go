@@ -61,6 +61,20 @@ const (
 	// cluster (ADR 0049). It may only message.
 	RoleHost  Role = "host"
 	RoleMeter Role = "meter"
+	// RoleRenewal is a container of the egress proxy's pod that renews a
+	// credential, by the pod's token for its renewals (ADR
+	// new-renewal-identity). It may only emit renewal.failed, which is
+	// taken from nobody else but the owner.
+	RoleRenewal Role = "renewal"
+)
+
+// RenewalPrefix is the prefix of the types of the renewals beside the
+// egress proxy: renewal.failed, the renewal's alone to emit (and the
+// owner's), and renewal.refused, the dispatcher's record of one it
+// refused (ADR new-renewal-identity).
+const (
+	RenewalPrefix      = "renewal."
+	TypeRenewalRefused = "renewal.refused"
 )
 
 var roles = []Role{RoleOwner, RoleAgent, RoleBackup, RoleHost}
@@ -226,6 +240,33 @@ func (s *Server) readingJob(role Role, c message.Caller) bool {
 	return role == RoleAgent && s.ReadingAgent != "" && c.Agent == s.ReadingAgent && c.Pod != ""
 }
 
+// renewalRefused records a renewal.* event refused from a caller that is
+// not the renewal (ADR new-renewal-identity): who sent it, and what it
+// said, for whoever reads the log; nobody is told. A record that cannot be
+// written is logged, and the refusal stands.
+func (s *Server) renewalRefused(r *http.Request, role Role, e dispatch.Event) {
+	c := callerOf(r)
+	by := string(role)
+	switch {
+	case c.Pod != "":
+		by = c.String()
+	case role == RoleAgent:
+		by = "the agents' shared token"
+	}
+	rec := map[string]any{"type": e.Type, "by": by, "role": role, "agent": c.Agent, "pod": c.Pod, "id": e.ID, "source": e.Source}
+	if len(e.Data) > 0 && len(e.Data) <= 4096 && json.Valid(e.Data) {
+		rec["data"] = e.Data
+	}
+	data, _ := json.Marshal(rec)
+	ev := dispatch.Event{ID: "dispatcher/renewal-refused/" + randomID(), Type: TypeRenewalRefused, Subject: e.Subject, Source: "dispatcher", Data: data}
+	if err := s.Store.Emit(context.WithoutCancel(r.Context()), ev); err != nil && s.Log != nil {
+		s.Log.Warn("a refused renewal event was not recorded", "by", by, "type", e.Type, "error", err)
+	}
+	if s.Log != nil {
+		s.Log.Warn("an event of a renewal from a caller that is not the renewal was refused", "by", by, "type", e.Type, "id", e.ID)
+	}
+}
+
 // reader says whether the caller is an agent named as a reader.
 func (s *Server) reader(role Role, c message.Caller) bool {
 	return role == RoleAgent && c.Agent != "" && c.Pod != "" && slices.Contains(s.Readers, c.Agent)
@@ -238,7 +279,7 @@ func (s *Server) noticeReader(role Role, c message.Caller) bool {
 }
 
 func (s *Server) routes() []route {
-	owner, emitters, dumpers := []Role{RoleOwner}, []Role{RoleOwner, RoleAgent, RoleMeter}, []Role{RoleOwner, RoleBackup}
+	owner, emitters, dumpers := []Role{RoleOwner}, []Role{RoleOwner, RoleAgent, RoleMeter, RoleRenewal}, []Role{RoleOwner, RoleBackup}
 	messengers := []Role{RoleOwner, RoleAgent, RoleHost}
 	return []route{
 		{http.MethodPost, "/v1/events", emitters, s.emit},
@@ -424,6 +465,9 @@ func (s *Server) authenticate(r *http.Request) (Role, message.Caller, error) {
 		if c.Meter {
 			return RoleMeter, c, nil
 		}
+		if c.Renewal {
+			return RoleRenewal, c, nil
+		}
 		return RoleAgent, c, nil
 	}
 	return "", message.Caller{}, errUnauthorized
@@ -465,6 +509,19 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	e := dispatch.Event{ID: req.ID, Type: req.Type, Subject: req.Subject, Source: req.Source, Time: req.Time, Data: req.Data}
 	if e.ID == "" {
 		e.ID = randomID()
+	}
+	// A renewal that failed is an alarm to the owner (a person must sign
+	// in again): it is taken from the renewal beside the egress proxy, by
+	// that pod's token for its renewals, and from the owner; from anyone
+	// else (an agent's pod with the shared token or its own, the meter)
+	// it is refused and the refusal recorded (ADR new-renewal-identity).
+	// The renewal says nothing else.
+	if role == RoleRenewal && e.Type != notice.TypeRenewalFailed {
+		return nil, fmt.Errorf("%w: the renewal emits only events of type %s", errForbidden, notice.TypeRenewalFailed)
+	}
+	if strings.HasPrefix(e.Type, RenewalPrefix) && role != RoleOwner && role != RoleRenewal {
+		s.renewalRefused(r, role, e)
+		return nil, fmt.Errorf("%w: events of type %s* are taken from the renewal beside the egress proxy, by its pod's token for the renewals, and from the owner", errForbidden, RenewalPrefix)
 	}
 	// The meter writes what it saw, and readings of the account's standing
 	// from the answers' headers; an agent's limit is the owner's word.

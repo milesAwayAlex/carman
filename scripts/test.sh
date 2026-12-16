@@ -1012,13 +1012,19 @@ if command -v helm >/dev/null; then
         grep -A2 -- '- name: seed-codex$' <<<"$renew" | grepq 'readOnly: true' ||
         { echo "egress.codex does not mount the sign-in's secret in the renewal's container alone" >&2; exit 1; }
     # A renewal that fails is told through the dispatcher's log: the
-    # renewal's container alone has the agent role's token and the
-    # dispatcher's address, and the proxy's pod may reach the dispatcher;
-    # with no dispatcher, neither (ADR 0148).
+    # renewal's container alone has the dispatcher's address and the pod's
+    # token for its renewals (audience dispatcher-renewal, ADR
+    # new-renewal-identity), and not the agent role's shared token nor the
+    # meter's; the proxy's pod may reach the dispatcher; with no
+    # dispatcher, neither (ADR 0148).
     pol="$(sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$cx")"
-    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grepq 'value: http://dispatcher\.' && grep -A4 'name: DISPATCHER_TOKEN$' <<<"$renew" | grepq 'key: agent' &&
-        [ "$(grep -c 'name: DISPATCHER_TOKEN$' <<<"$cx")" = 1 ] && grep -B1 'app: dispatcher' <<<"$pol" | grepq 'matchLabels' ||
-        { echo "egress.codex does not give the renewal what it tells of a failure with" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grepq 'value: http://dispatcher\.' &&
+        grep -A1 'name: DISPATCHER_TOKEN_FILE$' <<<"$renew" | grepq 'value: /var/run/secrets/dispatcher-renewal/token' &&
+        grep -A1 -- '- name: renewal-identity$' <<<"$renew" | grepq 'mountPath: /var/run/secrets/dispatcher-renewal' &&
+        [ "$(grep -c -- '- name: renewal-identity$' <<<"$cx")" = 2 ] && grep -A5 -- '- name: renewal-identity$' <<<"$cx" | grepq 'audience: dispatcher-renewal' &&
+        ! grep -q 'name: DISPATCHER_TOKEN$\|key: agent$' <<<"$cx" && ! grep -q 'dispatcher-identity' <<<"$renew" &&
+        grep -B1 'app: dispatcher' <<<"$pol" | grepq 'matchLabels' ||
+        { echo "egress.codex does not give the renewal what it tells of a failure with, or gives it the agents' or the meter's token" >&2; exit 1; }
     cxoff="$("${codex[@]}" --set egress.codex.enabled=true --set dispatcher.enabled=false --show-only templates/egress.yaml)"
     ! grep -q 'DISPATCHER_\|app: dispatcher' <<<"$cxoff" || { echo "egress.codex with no dispatcher gives the renewal a way to it" >&2; exit 1; }
     # Nor does a renewal of the installation's own that is called codex, with
@@ -1026,8 +1032,8 @@ if command -v helm >/dev/null; then
     # which egress.codex needs since slice A5, and has its own token file).
     own="$("${codex[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"codex"}]' --set-json 'egress.renewals=[{"key":"codex","command":["true"]}]' --show-only templates/egress.yaml)"
     ownrenew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$own")"
-    grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$ownrenew" && ! grep -q 'name: DISPATCHER_TOKEN$' <<<"$own" ||
-        { echo "a renewal named codex with egress.codex off is given the agent role's token" >&2; exit 1; }
+    grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$ownrenew" && ! grep -q 'name: DISPATCHER_TOKEN$\|renewal-identity' <<<"$own" ||
+        { echo "a renewal named codex with egress.codex off is given a token for the dispatcher" >&2; exit 1; }
     # The route: a tunnel to chatgpt.com:443 ends at answer-codex.
     grep -B1 -A6 'string_match: {exact: "chatgpt.com:443"}' <<<"$cx" | grepq 'cluster: answer-codex' &&
         grep -A8 -- '- name: answer-codex$' <<<"$cx" | grepq 'server_listener_name: answer-codex' ||
@@ -1980,6 +1986,36 @@ for f in scripts/check-*.sh scripts/bench-transfer.sh scripts/stream.sh scripts/
     [ "$got" = "$want" ] || ptfail "$s, asked first (PARITY_PROBE) as claude, codex and unsaid, ended $got; its row's kind, ${kind%% *}, wants $want"
 done
 [ ! -e "$pt/touched" ] || ptfail "a check asked first touched something: $(cat "$pt/touched")"
+# R10 (ADR new-renewal-identity): a check run by hand reaches nothing of the
+# installation it is run beside. Every check sources scripts/harness.sh
+# before anything else, which takes out of the environment what names the
+# installation (scripts/clean-env.sh) and puts the stand-in for
+# notify-owner first; only a check of an installation by design gets it
+# back, by saying harness_installation, and such a check names CONTEXT.
+for f in scripts/check-*.sh; do
+    s="$(basename "$f")"
+    [ "$s" != check-parity.sh ] || continue
+    first="$(grep -vE '^[[:space:]]*(#|$)' "$f" | sed -n '2p')"
+    [ "$first" = '. "$(dirname "$0")/harness.sh"' ] ||
+        ptfail "$s does not source scripts/harness.sh before anything else (it begins: $first)"
+    if grep -q '^harness_installation' "$f"; then
+        grep '^harness_installation' "$f" | grepq CONTEXT && grep -qE 'say:? [^"]*CONTEXT' "$f" ||
+            ptfail "$s says it is a check of the installation (harness_installation) and names no CONTEXT"
+    fi
+done
+printf '#!/usr/bin/env bash\nset -euo pipefail\n. "%s/scripts/harness.sh"\n[ -z "${1:-}" ] || harness_installation "the cluster CONTEXT names"\nharness_none\n' "$PWD" > "$pt/env.sh"
+printf 'for v in DISPATCHER_URL DISPATCHER_TOKEN CMEM_URL CMEM_TOKEN KUBECONFIG HTTPS_PROXY AGENT_NAME CLAUDE_CODE_OAUTH_TOKEN; do echo "$v=${!v:-}"; done\necho "notify=$(command -v notify-owner)"\n' >> "$pt/env.sh"
+mkdir "$pt/installation"
+printf '#!/bin/sh\nexit 0\n' > "$pt/installation/notify-owner"
+chmod +x "$pt/env.sh" "$pt/installation/notify-owner"
+inst=(env DISPATCHER_URL=http://d.invalid DISPATCHER_TOKEN=t CMEM_URL=http://m.invalid CMEM_TOKEN=t KUBECONFIG=/k HTTPS_PROXY=http://p.invalid
+    AGENT_NAME=a CLAUDE_CODE_OAUTH_TOKEN=t PATH="$pt/installation:$pt/bin:$PATH")
+cleared="$("${inst[@]}" "$pt/env.sh")" || ptfail "a made-up check that sources harness.sh failed"
+[ "$(grep -c '=$' <<<"$cleared")" = 8 ] && grep -qxF "notify=$(dirname "$CHECK_NOTIFIED")/notify-owner" <<<"$cleared" ||
+    ptfail "a check run by hand keeps what names the installation, or the installation's notify-owner: $cleared"
+kept="$("${inst[@]}" "$pt/env.sh" sandbox)" || ptfail "a made-up check of the installation failed"
+grep -qx 'DISPATCHER_URL=http://d.invalid' <<<"$kept" && grep -qx 'HTTPS_PROXY=http://p.invalid' <<<"$kept" && grep -qxF "notify=$pt/installation/notify-owner" <<<"$kept" ||
+    ptfail "a check of the installation (harness_installation) did not have its environment back: $kept"
 code=0
 table="$(PATH="$pt/bin:$PATH" PARITY_OUT="$pt/out" scripts/check-parity.sh none codex 2>"$pt/err")" || code=$?
 [ "$code" = 3 ] || ptfail "check-parity.sh none codex ended $code, not 3 (not yet): $(tail -5 "$pt/err")"
@@ -2114,9 +2150,20 @@ else
     skip "the transfer benchmark on Codex and in a trial's pod (bench/transfer/test_codex.py, test_trial_claude.py): no python3"
 fi
 # M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
-# against a stand-in for the sign-in service.
+# against a stand-in for the sign-in service. R10: run as by hand in an
+# agent's pod (the installation's dispatcher and its shared token named,
+# its client on PATH), it tells that dispatcher nothing (ADR
+# new-renewal-identity: on 2026-12-15 its refusals reached the owner as
+# the real sign-in's).
 if command -v python3 >/dev/null; then
-    scripts/check-codex-credential.sh
+    inpod="$(mktemp -d)"
+    printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/reached"\nexit 0\n' "$inpod" > "$inpod/dispatcher"
+    cp "$inpod/dispatcher" "$inpod/notify-owner"; cp "$inpod/dispatcher" "$inpod/cmem"; chmod +x "$inpod/"*
+    env PATH="$inpod:$PATH" DISPATCHER_URL=http://dispatcher.invalid:8379 DISPATCHER_TOKEN=the-agents-shared-token \
+        DISPATCHER_TOKEN_FILE="$inpod/dispatcher" CMEM_URL=http://cmem.invalid:8377 CMEM_TOKEN=a-token \
+        scripts/check-codex-credential.sh
+    [ ! -e "$inpod/reached" ] || { echo "scripts/check-codex-credential.sh, run as in an agent's pod, reached the installation's clients: $(cat "$inpod/reached")" >&2; exit 1; }
+    rm -rf "$inpod"
 else
     skip "Codex's renewal (scripts/check-codex-credential.sh): no python3"
 fi

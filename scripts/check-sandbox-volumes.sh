@@ -19,6 +19,7 @@
 # objects, the cluster's type check of each policy must have no warning.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_none
 
 die() { echo "check-sandbox-volumes: $*" >&2; exit 1; }

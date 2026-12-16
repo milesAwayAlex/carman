@@ -9,6 +9,7 @@
 #   cmem consolidate revert RUN WHY undo all of it (needs the same credential)
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the memory CMEM_URL names, by design'
 harness_side claude \
     'a harness argument (C7)'
 

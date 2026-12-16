@@ -28,6 +28,7 @@
 # volumes are made elsewhere and makes each volume the dispatcher names.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_side claude codex
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"

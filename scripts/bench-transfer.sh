@@ -50,6 +50,7 @@ done
 set -- ${args[@]+"${args[@]}"}
 
 . "$(dirname "$0")/harness.sh"
+harness_installation "the owner's model account, by design"
 case "${1:-}" in
 consolidate | distill) harness_side claude "$1 on Codex, once restricted routines hold (C7)" ;;
 *) harness_side claude codex ;;
