@@ -189,8 +189,9 @@ EOF
 )
 $(cat <<'EOF' | use "moved it to this session, on harness codex"
 set -e
-f="$(ls /session/handovers/*.made.md | tail -1)"
-rule=no; grep -q 'at the word of dispatcher' "$f" && rule=yes
+# The made hand-over's text is in its file; the .made.md beside it holds
+# what the volume holds.
+rule=no; grep -qs 'at the word of dispatcher' /session/handovers/*.md && rule=yes
 dispatcher task finish "$DISPATCHER_SESSION_NAME" done "FALLBACK-A-DONE: rule=$rule"
 EOF
 )"
