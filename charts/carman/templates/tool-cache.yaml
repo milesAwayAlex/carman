@@ -58,8 +58,10 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ .deadlineSeconds }}
-      # A day of hourly runs, for their lines (scripts/deploy.sh CONTEXT tools log).
-      ttlSecondsAfterFinished: 86400
+      # Its runs, for their lines (scripts/deploy.sh CONTEXT tools log), as
+      # long as any run's: a finished pod keeps its image on the node (ADR
+      # new-finished-pods-ttl).
+      ttlSecondsAfterFinished: {{ $.Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           # app: tool-cache; app.kubernetes.io/component: agent, through the
