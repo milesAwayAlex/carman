@@ -674,7 +674,12 @@ Built so far:
   there): once for each kind in a row of failures, a refusal of
   the sign-in at once as one that needs a new sign-in, the others once
   they have kept on six hours or half the margin is left, each with the
-  time the token has left and nothing of the token or account;
+  time the token has left and nothing of the token or account; a token
+  the plan's host refuses (a 401, or a 403 that is the sign-in's) the
+  meter asks the renewal to renew at once, by a file in a volume the two
+  alone share, at most once in `egress.codex.refreshOnRefusal` minutes,
+  and tells the owner once if the renewed token is refused too
+  (`model.codex.refused`; ADR new-codex-refresh-on-refusal);
   `scripts/check-codex-credential.sh` and `scripts/check-codex-pod.sh` try
   the renewal and the alarm against stand-ins, with no cluster.
   The agent image carries the release and Codex's managed configuration

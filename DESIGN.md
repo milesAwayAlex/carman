@@ -620,6 +620,24 @@ rather than taken down until the installation has renewed it; the
 renewal takes a seed only newer than what it keeps, and renews two days
 before the token runs out.
 
+A token the plan's host refuses before then is renewed at once (ADR
+new-codex-refresh-on-refusal): the meter, on the host's refusal of the
+sign-in (a 401; a 403 only with a token's code or the host's
+`x-openai-authorization-error`, not one of the codes Codex knows as a
+policy's), writes an ask with no token in it to `/run/codex-ask/refresh`,
+a volume in memory it and the renewal's container alone mount (read-only
+there), at most once in `egress.codex.refreshOnRefusal` minutes (30; 0
+none); the renewal's next round renews once for each new ask, whatever
+time is left, at most once in the same bound, and not after a refused
+renewal (only a person's ask offers a refused refresh token again). A row
+of refusals ends with a request the host passes. Renewed and passing:
+recorded (`model.codex.refresh`, steps `asked` and `passed`), nobody
+told. Refused: the renewal's own `renewal.failed`. Renewed and refused
+again: `model.codex.refused`, told once in the row as its own notice, and
+no more asks in that row. `check-codex-credential.sh`'s part `meter`
+tries the renewal's side; the meter's tests (`codex_renew_test.go`, and
+in `cmd/dispatcher` against the stand-in) the meter's.
+
 ### The meter's second provider (ADR 0148, slice A5)
 
 With `egress.codex` the proxy ends TLS for the plan's host as it does for
