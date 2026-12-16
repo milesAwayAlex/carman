@@ -5,10 +5,9 @@ ADR 0030 (the chart); changes no accepted decision.
 
 ## Context
 
-On the owner's machine a deploy exited 1 with no message of its own, twice
-in one night: the machine's DNS was down, the step that signs in to the
-registry (the cloud's command, to its token endpoint) failed, and only that
-command's warnings showed. `scripts/deploy.sh` stops at the first failing
+A deploy can exit 1 with no message of its own: the machine's DNS is down,
+the step that signs in to the registry (the cloud's command, to its token
+endpoint) fails, and only that command's warnings show. `scripts/deploy.sh` stops at the first failing
 command (`set -e`) and most of its steps said nothing; the push's own error
 was thrown away. A person reading the output could not tell which step it
 was, whether it was the network, or that a second try a minute later would
