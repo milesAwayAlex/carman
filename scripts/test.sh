@@ -1508,6 +1508,20 @@ if command -v helm >/dev/null; then
     [ "$("${held[@]}" --set agent.noModelFallback=true --show-only templates/agents.yaml | grep -c 'name: CLAUDE_CODE_NO_MODEL_FALLBACK$')" -ge 2 ] ||
         { echo "not every agent's pod is told not to change a session's model" >&2; exit 1; }
     if "${held[@]}" --set agent.noModelFallback=yes >/dev/null 2>&1; then echo "the chart takes an agent.noModelFallback that is neither true nor false" >&2; exit 1; fi
+    # R7, R10 (ADR new-harness-env): every agent's harness, a job's, a
+    # lifecycle session's, a standing pod's, the platform's own jobs' and
+    # the dreamer's, keeps a step auto mode could not check a refusal, not
+    # a failed turn, whatever the installation says; the account dialog's
+    # variable, whose effect could not be shown, is not set.
+    starts="$("${held[@]}" --set-json 'agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]},{"name":"lead","lifecycle":"sessions","routines":["x"]}]')"
+    [ "$(grep -c 'name: AGENT_NAME$' <<<"$starts")" -ge 5 ] &&
+        [ "$(grep -A1 'name: CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR$' <<<"$starts" | grep -c 'value: "1"')" = "$(grep -c 'name: AGENT_NAME$' <<<"$starts")" ] &&
+        ! grepq CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG <<<"$starts" ||
+        { echo "not every agent's harness is told to refuse, not fail on, a step auto mode could not check (CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR)" >&2; exit 1; }
+    for said in "--set agent.env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=0" "--set-json agents[1].env={\"CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR\":\"0\"}"; do
+        # shellcheck disable=SC2086
+        if "${held[@]}" $said >/dev/null 2>&1; then echo "the chart lets an installation undo what every agent's harness is told ($said)" >&2; exit 1; fi
+    done
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.
@@ -3251,6 +3265,11 @@ child="$(mktemp -d)"
 printf '#!/bin/sh\necho "$*|$CLAUDE_CODE_OAUTH_TOKEN|$CMEM_HOOK|${CLAUDECODE:-}${DISPATCHER_SESSION_NAME:-}"\n' > "$child/claude" && chmod +x "$child/claude"
 seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=placeholder CLAUDECODE=1 DISPATCHER_SESSION_NAME=parent sh deploy/agent/child-harness cheap 'say ok' --max-turns 1)"
 [ "$seen" = "-p say ok --model cheap --max-turns 1|placeholder|off|" ] || { echo "child-harness does not start the child as it should: $seen" >&2; exit 1; }
+# What the chart tells every agent's harness reaches the child too (ADR
+# new-harness-env).
+printf '#!/bin/sh\necho "${CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR:-}"\n' > "$child/claude" && chmod +x "$child/claude"
+seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=p CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1 sh deploy/agent/child-harness cheap x)"
+[ "$seen" = 1 ] || { echo "child-harness does not pass on what the chart tells the pod's harness: '$seen'" >&2; rm -rf "$child"; exit 1; }
 # In the pod of a job whose mode is not bypass (ADR 0117), a child is
 # refused bypass and the flags that would answer its prompts for it, and
 # reads only the home's settings; a narrower mode, or the pod's own, goes

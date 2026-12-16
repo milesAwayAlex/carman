@@ -23,6 +23,11 @@ names would take its place unchecked (ADR 0061, ADR 0084, ADR
 {{- range list "AGENT_PERMISSIONS" "AGENT_DENIED_TOOLS" "AGENT_INTERACTIVE" "AGENT_PERMISSION_MODE" "AGENT_EFFECTIVE_MODE" "AGENT_MODE_RELEASED" "CMEM_ROUTINE_TOOLS" "CMEM_ROUTINE_PERMISSION_MODE" "CMEM_ROUTINE_RUN" "CMEM_ROUTINE_COMMANDS" "CMEM_ROUTINE_MEMORY" }}
 {{- if hasKey $env . }}{{ fail (printf "agent %s: env (its own or agent.env) sets %s, which the chart sets from what the agent may do (tools, permissionMode, permissionModeFor, interactive, agent.permissions, agent.deniedTools); say it there" (toString $.agent.name) .) }}{{ end }}
 {{- end }}
+{{- /* Nor what every agent's harness is told (agent.harnessEnv, ADR
+new-harness-env), which no installation turns off. */ -}}
+{{- range list "CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR" }}
+{{- if hasKey $env . }}{{ fail (printf "agent %s: env (its own or agent.env) sets %s, which the chart gives every agent's harness as it is (ADR new-harness-env)" (toString $.agent.name) .) }}{{ end }}
+{{- end }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}
 {{- /* The folder shared with the owner's machine (ADR 0098):
@@ -218,6 +223,7 @@ containers:
       - name: AGENT_MODE_RELEASED
         value: {{ keys . | sortAlpha | join " " | quote }}
       {{- end }}
+      {{- include "agent.harnessEnv" $root | nindent 6 }}
       {{- with (include "agent.noModelFallback" $root) }}
       # The harness changes no session's model by itself: it says so and stops.
       {{- . | trim | nindent 6 }}

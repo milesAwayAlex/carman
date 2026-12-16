@@ -145,6 +145,7 @@ spec:
                 # given no allow rule.
                 {{- . | trim | nindent 16 }}
                 {{- end }}
+                {{- include "agent.harnessEnv" . | nindent 16 }}
                 {{- with (include "agent.noModelFallback" .) }}
                 # The harness changes no session's model by itself: it says so and stops.
                 {{- . | trim | nindent 16 }}
