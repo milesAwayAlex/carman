@@ -143,8 +143,8 @@ type standIn struct {
 	forwarded  map[string]int
 	// keptWhy says, by model, why a classifier's request was not sent on.
 	keptWhy map[string]int
-	forward    string
-	models     []string // a model of the classifier's, to send on
+	forward string
+	models  []string // a model of the classifier's, to send on
 	// when-lines given by POST /stand-in/script.
 	given []standInWhen
 	// What the second API was asked (responses, websocket_refused, models,
