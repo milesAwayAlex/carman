@@ -401,6 +401,10 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 		ev("response.output_item.added", fmt.Sprintf(`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":%q,"role":"assistant","status":"in_progress","content":[]}}`, msgID))
 		ev("response.content_part.added", fmt.Sprintf(`{"type":"response.content_part.added","item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}`, msgID))
 		ev("response.output_text.delta", fmt.Sprintf(`{"type":"response.output_text.delta","item_id":%q,"output_index":0,"content_index":0,"delta":%s}`, msgID, text))
+		// The backend says its moderation's notes after a text (field names
+		// as the comparison saw them, 2026-12-16; their values are not
+		// compared, and Codex reads none of them).
+		ev("response.metadata", fmt.Sprintf(`{"type":"response.metadata","response_id":%q,"metadata":{"openai_chatgpt_moderation_metadata":{"prompt":null,"generation":null,"tool_call":null,"tool_response":null}}}`, id))
 		ev("response.output_text.done", fmt.Sprintf(`{"type":"response.output_text.done","item_id":%q,"output_index":0,"content_index":0,"text":%s}`, msgID, text))
 		ev("response.content_part.done", fmt.Sprintf(`{"type":"response.content_part.done","item_id":%q,"output_index":0,"content_index":0,"part":%s}`, msgID, part))
 	}
