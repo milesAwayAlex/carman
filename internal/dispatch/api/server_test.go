@@ -498,3 +498,47 @@ func TestR10_OnlyTheRenewalRaisesARenewalFailed(t *testing.T) {
 		t.Errorf("after the minute: %d records, the last %d bytes: %.300s", len(store.emitted)-before, len(last.Data), last.Data)
 	}
 }
+
+// TestR10_OnlyTheMeterRaisesACodexRefused (ADR new-codex-refresh-on-
+// refusal): the plan's host refusing a renewed Codex sign-in is a notice
+// to the owner, raised by the meter (model.codex.refused, of the meter's
+// own types) and taken from it and the owner alone: an agent's pod, by the
+// shared token or its own, and the renewal's token are refused.
+func TestR10_OnlyTheMeterRaisesACodexRefused(t *testing.T) {
+	store := &fakeStore{}
+	s := &Server{
+		Store:    store,
+		Tokens:   map[string]Role{"o": RoleOwner, "a": RoleAgent},
+		Messages: &message.Service{Place: "laptop"},
+		Verify: func(_ context.Context, tok string) (message.Caller, error) {
+			switch tok {
+			case "meter.pod.token":
+				return message.Caller{Meter: true, Pod: "egress-1"}, nil
+			case "renewal.pod.token":
+				return message.Caller{Renewal: true, Pod: "egress-1"}, nil
+			case "agent.pod.token":
+				return message.Caller{Agent: "director", Pod: "director-0"}, nil
+			}
+			return message.Caller{}, errors.New("no")
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	refused := `{"id":"codex/refused/2026-12-15T15:20:00Z","type":"model.codex.refused","subject":"codex","data":{"step":"refused","status":401,"since":"2026-12-15T15:20:00Z","asked":"2026-12-15T15:20:00Z"}}`
+	for token, want := range map[string]int{"a": 403, "agent.pod.token": 403, "renewal.pod.token": 403, "meter.pod.token": 200, "o": 200} {
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/events", strings.NewReader(refused))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("model.codex.refused as %s: %d, want %d", token, resp.StatusCode, want)
+		}
+	}
+	if len(store.emitted) != 2 {
+		t.Errorf("taken: %+v", store.emitted)
+	}
+}
