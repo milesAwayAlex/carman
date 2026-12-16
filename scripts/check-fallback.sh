@@ -168,17 +168,19 @@ reading_of() {  # ACCOUNT WORDS: a reading of the first provider's model on the 
     await 180 usage.observed '"model":"claude-haiku-5-5"' "\"account\":\"$1\"" "$2" >/dev/null
 }
 
-# 1. Codex's plan answers; of the first provider's accounts, `first`
-# refuses the tier's model by its own weekly limit and `second` answers.
+# 1. Codex's plan answers; of the first provider's accounts, `second`
+# refuses the tier's model by its own weekly limit and `first` answers.
+# The meter holds `first` (the first by name) and reads `second`, which it
+# does not hold, every 15 s; the one it holds is read by the turns that go
+# out on it, so its readings are awaited after a turn.
 codex_allowed='{"provider":"codex","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000},"7d":{"utilization":0.1,"reset_in":300000}}}'
 refused='{"windows":{"7d_haiku":{"utilization":1.0,"reset_in":7200,"status":"rejected"}}}'
 allowed='{"windows":{"7d_haiku":{"utilization":0.1,"reset_in":7200,"status":"allowed"}}}'
 standing "$codex_allowed"
-standing "{\"account\":\"first\",${refused#\{}"
-standing "{\"account\":\"second\",${allowed#\{}"
-reading_of first '"rejected"'
-reading_of second '"allowed"'
-step "the log reads account first refusing claude-haiku-5-5 and account second answering it"
+standing "{\"account\":\"second\",${refused#\{}"
+standing "{\"account\":\"first\",${allowed#\{}"
+reading_of second '"rejected"'
+step "the log reads account second refusing claude-haiku-5-5"
 abrief="A task of tier work, moved to its else by the rule, scripted for the stand-in.
 $(cat <<'EOF' | use "given a task by the dispatcher"
 set -e
@@ -198,6 +200,7 @@ a="$(task_of "$made")"
 await 420 lifecycle.task.progress "$a" 'FALLBACK A leg 1, on the first harness' >/dev/null
 a1="$(sessions_of "$a")"
 await 180 lifecycle.session.idle "$a1" >/dev/null
+reading_of first '"allowed"'
 sleep 75 # a pass of the rule, at least
 [ -z "$(events lifecycle.task.fallback | grep -F "$a" || true)" ] && [ -z "$(events lifecycle.task.handover | grep -F "$a" || true)" ] ||
     die "the task was sent to the else while one account answers: $(events lifecycle.task.handover | grep -F "$a")"
@@ -205,10 +208,10 @@ step "while one account answers: task $a started on tier work, ran its turn ther
 
 # 2. Both accounts refuse: the task's next turn fails, and the dispatcher
 # moves it to work-codex by itself.
-standing "{\"account\":\"second\",${refused#\{}"
-reading_of second '"rejected"'
+standing "{\"account\":\"first\",${refused#\{}"
 owner send "session/$a1" 'FALLBACK-WAKE: go on' >/dev/null
 await 600 lifecycle.session.idle "$a1" '"failed":true' >/dev/null
+reading_of first '"rejected"'
 step "both accounts refuse: its next turn failed"
 moved="$(await 240 lifecycle.task.handover "$a" "\"from\":\"$a1\"" '"why":"move"' '"by":"dispatcher"' '"rule":true' '"tier":"work-codex"')"
 step "the dispatcher moved it to tier work-codex by the rule: $(cut -c1-200 <<<"$moved")"
