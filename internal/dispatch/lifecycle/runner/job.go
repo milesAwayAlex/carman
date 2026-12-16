@@ -88,7 +88,10 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 		// pod, for the waits' read (ADR 0132).
 		detail["agent"], detail["room_ms"] = s.Agent, room.Milliseconds()
 	}
-	if _, err := r.Records.SessionEvent(ctx, id, "starting", detail,
+	// A task whose time runs from its start (a schedule's routine) begins
+	// it here: what held the start before (the disk, the pool, the
+	// admission rule, room) is not counted against it.
+	if _, err := r.Records.Starting(ctx, id, detail,
 		func(x *Session) error {
 			// As read above: a session that handed over meanwhile, its
 			// volume passed on, is not given it back.

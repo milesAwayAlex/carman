@@ -397,6 +397,13 @@ Built so far:
   window is ahead of a line to its reset (ADR 0060, proposed), and
   `usage.room` says what a window will leave unused. A schedule, an agent or a
   submitted task may start `after` another (ADR 0062, proposed).
+  A scheduled run's time runs from its start (ADR 0159,
+  proposed): a lifecycle agent's routine has its deadline set as its
+  session's pod is started, waits for that until its `start_by` or the
+  schedule's next run, and one never started by then did not run
+  (`lifecycle.routine.not-run`, told once with the hold and since when,
+  not as a failure); a Job's tick is timed from its `task.started`, and
+  past its `start_by` is told not started and starts late (ADR 0059).
 
 - Messages (ADR 0045): sessions, agents by name and the owner
   write to each other with `dispatcher peers|send|reply|inbox|message`

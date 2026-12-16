@@ -1987,8 +1987,18 @@ unchanged), and its payload names the agent, its routines and a budget
 (`taskBudget`, else `sessions.messageBudget`). Its start
 (`runner.StartRoutines`) makes, for each routine in turn, a task the
 owner made, `tr-TICK-ROUTINE`, its brief the routine, and the tick's
-attempt waits on that task's end, holding no place, by the tick's
-deadline (which fails the routine's task). The task's session's first turn
+attempt waits on that task's end, holding no place. The run's time (the
+tick's timeout) runs from its first routine's session's start, not from
+the tick (ADR 0159, proposed): that task is made with
+`RunFor` and no deadline, which the records set as the dispatcher starts
+its session's pod (`lifecycle.task.began`), after whatever of the
+platform's held it (the disk, the pool, the admission rule, room); each
+routine after it has what is left of that time from its own start. Not
+begun, the tick waits until its `start_by` or the schedule's next run,
+whichever is first; never begun by then, the routine did not run: its
+task cancelled with `lifecycle.routine.not-run` in one transaction, told
+to the owner once with the hold and since when, not as a failure. Begun, the tick waits until its deadline (which, passed, fails
+the routine's task). The task's session's first turn
 is the routine, run by `run-routine` in the session's work directory as
 any scheduled run of it (the agent's image, limits and model ladder);
 `cmem routine` runs the ladder in the session's conversation and records
@@ -2007,7 +2017,7 @@ reports (ADR 0099), until fifteen minutes after the first call of the run
 that found one away, which bounds the whole run's wait; a refusal, or
 what would fail the same way again, is not asked again, and a service
 away longer is still the run's failure. The harness's own calls are not
-covered, and a message's run recording its use asks once. Its deadline is the tick's, and it
+covered, and a message's run recording its use asks once. Once begun, it
 lands at its budget or deadline as any task (ADR 0102: warned, a wrap-up
 turn, a hand-over, held for the owner); the tick waits the wrap-up's
 length longer and leaves a held task to the owner, and a session that
