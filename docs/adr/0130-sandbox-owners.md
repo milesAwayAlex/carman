@@ -1,6 +1,9 @@
 # 0130: What runs in the sandbox names its maker, and the dispatcher says whose everything is
 
-Status: Proposed (2026-12-10; section 5 added 2026-12-11). The owner asked for it built. Adds to ADR
+Status: Proposed (2026-12-10; section 5 added 2026-12-11). The owner asked for it built.
+Amended by ADR 0154 (2026-12-15): what a trial's
+workload made is the trial's maker's, and a leftover goes to its maker
+first. Adds to ADR
 0037 (the sandbox), ADR 0054 (trials), ADR 0112 (the sandbox's volume
 policies), ADR 0099 (tasks and sessions) and ADR 0124 (the dispatcher's
 watches of the cluster, which tell through its notices).

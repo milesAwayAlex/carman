@@ -22,6 +22,7 @@
 # and, if agents cannot reach the proxy: ... delete networkpolicy proxy-admits-only-agents
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_none
 
 die() { echo "check-ingress: $*" >&2; exit 1; }

@@ -76,6 +76,15 @@ func TestR10_DiskWatchSettings(t *testing.T) {
 			t.Errorf("%q taken", bad)
 		}
 	}
+	// The first line told after DISPATCHER_DISK_AFTER (ADR 0124).
+	if w, err := diskWatch(env("DISPATCHER_DISK_BELOW", "25Gi", "DISPATCHER_DISK_AFTER", "1h"), nil, nil); err != nil || w.After != time.Hour {
+		t.Errorf("after 1h: %+v %v", w, err)
+	}
+	for _, bad := range []string{"an hour", "-1h"} {
+		if _, err := diskWatch(env("DISPATCHER_DISK_BELOW", "25Gi", "DISPATCHER_DISK_AFTER", bad), nil, nil); err == nil {
+			t.Errorf("after %q taken", bad)
+		}
+	}
 }
 
 // TestDiskAdmission_TheHoldNamesTheFilesystemItReads: the line under

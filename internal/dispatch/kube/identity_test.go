@@ -97,6 +97,21 @@ func TestR2Identity(t *testing.T) {
 	if who, err := v.Verify(ctx, token(t, key, "k1", podClaims("dispatcher", "carman", "pod-both", "u-b", soon))); err != nil || who.Meter || who.Agent != "trial" {
 		t.Errorf("an agent's pod labelled as the meter: %+v, %v", who, err)
 	}
+	// R10 (ADR 0153): the egress proxy's pod's token for its
+	// renewals is the renewal, not the meter, and from any other pod it
+	// proves nothing (an agent's pod with that audience; one that says it
+	// is the meter but is an agent's).
+	if who, err := v.Verify(ctx, token(t, key, "k1", podClaims("dispatcher-renewal", "carman", "egress", "u-m", soon))); err != nil || !who.Renewal || who.Meter || who.Agent != "" || who.Pod != "egress" {
+		t.Errorf("the renewal beside the proxy: %+v, %v", who, err)
+	}
+	if who, err := v.Verify(ctx, token(t, key, "k1", podClaims([]string{"dispatcher", "dispatcher-renewal"}, "carman", "egress", "u-m", soon))); err != nil || !who.Renewal || who.Meter {
+		t.Errorf("a token of the proxy's pod with both audiences is not only the renewal's: %+v, %v", who, err)
+	}
+	for _, pod := range [][2]string{{"pod-a", "u-a"}, {"pod-both", "u-b"}, {"pod-env", "u-e"}} {
+		if who, err := v.Verify(ctx, token(t, key, "k1", podClaims("dispatcher-renewal", "carman", pod[0], pod[1], soon))); err == nil {
+			t.Errorf("a renewal's token from %s: accepted as %+v", pod[0], who)
+		}
+	}
 	for name, tok := range map[string]string{
 		"another audience":    token(t, key, "k1", podClaims([]string{"https://kubernetes.default.svc"}, "carman", "pod-a", "u-a", soon)),
 		"expired":             token(t, key, "k1", podClaims("dispatcher", "carman", "pod-a", "u-a", time.Now().Add(-time.Hour))),

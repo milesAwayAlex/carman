@@ -16,6 +16,7 @@
 # written to disk, and reaches containers by name only.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation "the owner's model account, by design"
 harness_only claude
 
 cd "$(dirname "$0")/.."

@@ -15,6 +15,7 @@
 # objects carry its name as a prefix.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 # On Codex (ADR 0148, slice C4) what holds the surveyor is the managed
 # hook's allowance, made by the chart from its tools; the hook is asked of
 # it here. Its routine on a Codex rung (slice C7) is held by the same

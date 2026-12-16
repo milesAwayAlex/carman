@@ -43,6 +43,7 @@
 # the trial"); never put in two places that renew.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_only codex
 
 cd "$(dirname "$0")/.."

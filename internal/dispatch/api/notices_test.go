@@ -249,3 +249,46 @@ func TestAskTheMakerNotifyOwnerAsksFirst(t *testing.T) {
 		t.Errorf("asking recorded a call: %d", len(recs))
 	}
 }
+
+// TestR10TheOwnerIsToldOfARestOnlyWhenNoAccountHasRoom (ADR
+// 0150): the meter's rest of an account while another
+// has room sends the owner nothing; one with no account left sends the
+// line, saying when the first has room again; another in that stretch
+// sends nothing.
+func TestR10TheOwnerIsToldOfARestOnlyWhenNoAccountHasRoom(t *testing.T) {
+	store, told := &accountStore{}, &toldStore{}
+	s := &Server{Store: store, Tokens: map[string]Role{"m": RoleMeter}, Messages: &message.Service{Store: told},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	rest := func(w meter.Would) {
+		t.Helper()
+		data, _ := json.Marshal(w)
+		body, _ := json.Marshal(map[string]any{"type": meter.TypeBinding, "subject": w.From, "data": json.RawMessage(data)})
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/events", strings.NewReader(string(body)))
+		req.Header.Set("Authorization", "Bearer m")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("the meter's event: %d", resp.StatusCode)
+		}
+	}
+	no, yes, two := false, true, 2
+	until := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC).Unix()
+	opened := time.Date(2026, 12, 15, 9, 30, 0, 0, time.UTC)
+	rest(meter.Would{Kind: "rested", Live: true, From: "a", Model: "m", Limit: "five_hour", Until: until, Agent: "desk", AskedBy: "s1", Bound: &two, NoRoom: &no, Room: []string{"b", "c"}})
+	if len(told.sent) != 0 {
+		t.Fatalf("a rest with room elsewhere is told: %+v", told.sent)
+	}
+	rest(meter.Would{Kind: "rested", Live: true, From: "c", Model: "m", Limit: "five_hour", Until: until, Agent: "desk", AskedBy: "s2", Bound: &two, NoRoom: &yes, RoomOn: "a", RoomAt: until})
+	if len(told.sent) != 1 || !strings.Contains(told.sent[0].Body, "the first to have room again is account a, at 2026-12-15 14:00 UTC") {
+		t.Fatalf("a rest with no room: %+v", told.sent)
+	}
+	rest(meter.Would{Kind: "rested", Live: true, From: "b", Model: "m", Limit: "own/m", Until: until, Agent: "desk", AskedBy: "s3", Bound: &two, NoRoom: &yes, NoRoomSince: &opened})
+	if len(told.sent) != 1 {
+		t.Errorf("a rest in a stretch already told is told again: %+v", told.sent)
+	}
+}

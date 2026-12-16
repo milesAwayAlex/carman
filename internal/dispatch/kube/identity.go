@@ -42,6 +42,15 @@ const jwksPath = "/openid/v1/jwks"
 // Audience is what a token for the dispatcher is made for.
 const Audience = "dispatcher"
 
+// RenewalAudience is what the egress proxy's pod's token for its
+// renewals is made for (ADR 0153): a container of that pod
+// that renews a credential (renew-codex) mounts it, and no other. The
+// dispatcher takes it from the meter's pod alone, as a renewal, which may
+// say only that a renewal failed (renewal.failed); the meter's own token
+// (Audience) is not mounted there. A token with both audiences is a
+// renewal's.
+const RenewalAudience = "dispatcher-renewal"
+
 // RoleLabel on a pod that is no agent's says what else it is to the
 // dispatcher: "meter" is the egress proxy's pod (ADR 0050). Like the label
 // agent, it is set by whoever made the pod, which an agent cannot be here.
@@ -148,8 +157,17 @@ func (v *Verifier) Verify(ctx context.Context, token string) (message.Caller, er
 	}
 	agent := pod.agent()
 	who := message.Caller{Agent: agent, Pod: pod.Metadata.Name, PodUID: pod.Metadata.UID}
+	meter := agent == "" && pod.Metadata.Labels[RoleLabel] == "meter"
 	switch {
-	case agent == "" && pod.Metadata.Labels[RoleLabel] == "meter":
+	case slices.Contains(cl.Aud, RenewalAudience) && !meter:
+		// A renewal's token is the egress proxy's pod's alone: from an
+		// agent's pod (one made with that audience) it proves nothing.
+		return message.Caller{}, fmt.Errorf("%w: a token for the renewals (audience %s) from pod %s, which is not the egress proxy's", ErrIdentity, RenewalAudience, pod.Metadata.Name)
+	case slices.Contains(cl.Aud, RenewalAudience):
+		// The renewal beside the proxy (ADR 0153): it may
+		// only say that a renewal failed, and has none of the meter's ways.
+		who.Agent, who.Renewal = "", true
+	case meter:
 		// The egress proxy's pod, whose meter says what agents used of the
 		// model (ADR 0050). An agent's pod is never the meter.
 		who.Meter = true
@@ -205,7 +223,7 @@ func (v *Verifier) check(ctx context.Context, token string) (claims, error) {
 		return cl, fmt.Errorf("%w: a key of a kind this does not know", ErrIdentity)
 	}
 	now := v.now().Unix()
-	if !slices.Contains(cl.Aud, Audience) {
+	if !slices.Contains(cl.Aud, Audience) && !slices.Contains(cl.Aud, RenewalAudience) {
 		return cl, fmt.Errorf("%w: it is not for the dispatcher (audience %v)", ErrIdentity, []string(cl.Aud))
 	}
 	if cl.Exp == 0 || now >= cl.Exp+30 || (cl.Nbf != 0 && now < cl.Nbf-30) {

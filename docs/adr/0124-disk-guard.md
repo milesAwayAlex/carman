@@ -152,7 +152,27 @@ each line of `dispatcher.disk.below` (`25Gi`, `15Gi`).
   (ADR 0048), and say where the log has it. A line is told again only after free space has come
   back above it by a tenth of it (a GiB at least), recorded as
   `node.disk.recovered` and not told; a fall past two lines between two
-  readings is one notice, for the lower. What was told is kept in a mark
+  readings is one notice, for the lower.
+- **Every line but the last waits** (added 2026-12-15, the owner's
+  choice over lowering the first line). A crossing of a line that is not
+  the last is told only once the lowest has stayed under it for
+  `dispatcher.disk.after` (an hour as shipped; `0s` tells at once): the
+  notice says since when. On a filesystem that holds images, the
+  kubelet's image collection starts at its high threshold (85% used by
+  default; 80% on the installation this was written for, with 70% as its
+  low, read from the kubelet's configuration) and frees images no
+  container uses, so ordinary churn crosses a first line set from a
+  capacity model and comes back within minutes. A crossing whose lowest
+  came back above the line (the line itself, not its margin) within that
+  time is recorded as `node.disk.low` with `withheld` (why, the lowest
+  reading and since when, and what it had when it came back), which the
+  notices record as `notice.withheld` and do not tell; a later fall waits
+  afresh. The last line is told at once, as before, and a line that waited
+  goes with it. The wait is kept in the mark: a restart or a time the
+  watch could not read does not end it, and a reading that lacks a
+  filesystem does not end it either (the filesystem it lacks may be the
+  one under the line). The hold's notice waits likewise (ADR
+  0151). What was told is kept in a mark
   of the log, as the lines themselves (so that lines changed in the
   values neither break the watch nor tell a crossing again), and each
   event's ID is made from the line and the count of crossings: a restart
@@ -205,7 +225,9 @@ either.
   shared cluster may refuse it; the watch is then left off, or reads
   nothing and says so.
 - One more reason for the owner to be told at once; at most one notice per
-  line crossed per node, and one when the watch stops reading.
+  line crossed per node, and one when the watch stops reading. A first
+  line is told an hour late, or not at all when the disk comes back: a
+  disk that fills fast passes the last line first, which is told at once.
 - Not done: holding a claim to its size (local-path cannot), collecting
   the container store's images, the registry's old tags or kept trials,
   and reporting each trim to the dispatcher.
@@ -226,7 +248,11 @@ either.
   server and a kubelet (the token, the CA, a refusal, a certificate for
   another address, a summary lacking a filesystem's figures), a watch read
   less often than fifteen minutes that still tells it cannot read, and the
-  last reading in the unread event.
+  last reading in the unread event; a line that is not the last told only
+  after `after` under it, withheld when it came back sooner, a fall after
+  that waiting afresh, the last line at once with the waiting one, and the
+  wait kept across a restart and a reading that lacks a filesystem
+  (`after_test.go`).
 - `internal/dispatch/notice`: the notices' words, and that an unread
   watch's notice carries no address, is told at once, and is of high
   importance with its last reading under a line.

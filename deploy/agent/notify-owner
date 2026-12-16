@@ -54,10 +54,22 @@ esac
 # refusal: the dispatcher does not try its notice again, which would be
 # refused the same (ADR 0125). What the command says goes to standard
 # error as it is, once it has ended.
+#
+# With NOTIFY_OWNER_TIMEOUT (seconds; the dispatcher's notice task sets it,
+# within its Job's deadline: ADR 0152) the command is bounded,
+# and one cut there is said for what it is: sent, where the way it says
+# names one (exit 0, the dispatcher sends nothing again), or else not
+# sent, 75 (sysexits' EX_TEMPFAIL), which the dispatcher tries again. A
+# command its Job's deadline kills says nothing, and is not tried again.
 rc=0
 result="$(mktemp 2>/dev/null)" || result=""
+cut=""
+case "${NOTIFY_OWNER_TIMEOUT:-}" in
+'' | *[!0-9]*) ;;
+*) ! command -v timeout >/dev/null 2>&1 || cut="timeout -k 5 $NOTIFY_OWNER_TIMEOUT" ;;
+esac
 exec 3>&1
-said="$(NOTIFY_OWNER_RESULT="$result" "$real" "$@" 2>&1 >&3 3>&-)" || rc=$?
+said="$(NOTIFY_OWNER_RESULT="$result" $cut "$real" "$@" 2>&1 >&3 3>&-)" || rc=$?
 exec 3>&-
 [ -z "$said" ] || printf '%s\n' "$said" >&2
 case "$rc:$said" in 1:*"keep it to a few sentences"*) rc=65 ;; esac
@@ -67,6 +79,16 @@ if [ -n "$result" ]; then
     way="$(sed -n 's/^way=//p' "$result" 2>/dev/null | head -n 1)"
     first="$(sed -n 's/^first_failed=//p' "$result" 2>/dev/null | head -n 1)"
     rm -f "$result"
+fi
+if [ -n "$cut" ] && { [ "$rc" = 124 ] || [ "$rc" = 137 ]; }; then
+    case "$way" in
+    '' | none)
+        echo "notify-owner: cut after ${NOTIFY_OWNER_TIMEOUT}s; the notice was not sent" >&2
+        rc=75 ;;
+    *)
+        echo "notify-owner: cut after ${NOTIFY_OWNER_TIMEOUT}s, after the notice was sent ($way)" >&2
+        rc=0 ;;
+    esac
 fi
 # The backup job knows the dispatcher by its backup role's token.
 [ -n "${DISPATCHER_TOKEN:-}" ] || [ -z "${DISPATCHER_BACKUP_TOKEN:-}" ] || DISPATCHER_TOKEN="$DISPATCHER_BACKUP_TOKEN"

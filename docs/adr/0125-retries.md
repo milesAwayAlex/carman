@@ -2,6 +2,8 @@
 
 Status: Proposed (2026-12-10). Adds to ADR 0039 (the dispatcher's
 contract, where failed was final) and ADR 0043 (the dispatcher's notices).
+A notice's retries are changed by ADR 0152 (five, the wait
+doubling from two minutes), which adds `retry_doubles`.
 
 ## Context
 

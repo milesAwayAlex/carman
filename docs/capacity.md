@@ -87,6 +87,7 @@ once.
 | State disk | 188.7 GiB ext4, 12.58 M inodes (one per 16 KiB) | `df`, `df -i` |
 | Root disk | 58.7 GiB, 21 used at rest | `df` |
 | Eviction | 5% free of either disk: 9.4 GiB and 2.9 GiB; then 10% wanted back | the kubelet's configuration |
+| Image collection | from 80% used of the image filesystem (the kubelet's default is 85%) down to 70% (default 80%), images unused for 2 minutes; read 12-15 | the kubelet's configuration |
 | State disk in use, 12-10 22:57 | 149 GiB, 33 free; 8.24 M inodes, 4.34 M free | `df` from a session's pod |
 
 The state disk at 21:00 on 12-10, 162 GiB used (the host's `du`): session

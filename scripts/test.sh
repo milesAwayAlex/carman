@@ -10,15 +10,23 @@ set -euo pipefail
 # The node's build slots (ADR 0133): in an agent's pod where
 # the installation keeps them, the whole run is one heavy command, in one
 # slot, taken before anything is cleared from the environment; the go
-# test and go vet it runs are part of it.
+# test and go vet it runs are part of it. Asked once: the wrapper execs
+# this script again in this process (the same $$) wherever it does not
+# hold the slot for it, and a wrapper of an older image does so without
+# saying it ran without a slot (BUILD_SLOT_PID), so this process's own
+# ask is kept too (for older images alone: it can go once none is left),
+# and taken out of what the run starts.
 case "${AGENT_BUILD_SLOTS:-off}" in
     ""|off|0) ;;
     *)
-        if ! { [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; } && command -v dispatcher >/dev/null 2>&1; then
+        if ! { [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; } &&
+            [ "${BUILD_SLOT_ASKED_BY:-}" != "$$" ] && command -v dispatcher >/dev/null 2>&1; then
+            export BUILD_SLOT_ASKED_BY=$$
             exec dispatcher slot run --as scripts/test.sh --always -- "$0" "$@"
         fi
         ;;
 esac
+unset BUILD_SLOT_ASKED_BY
 
 cd "$(dirname "$0")/.."
 # What the place the checks are run in is set up with is not theirs to
@@ -222,6 +230,22 @@ for c in refusing:65 failing:1; do
     [ "$rc" = "${c#*:}" ] && [ "$out" = sent ] && grep -q '^notify-owner: ' "$fake/err" ||
         { echo "deploy/agent/notify-owner: the installation's command ${c%:*} gave exit $rc (want ${c#*:}), printed '$out', said '$(cat "$fake/err")'" >&2; rm -rf "$fake"; exit 1; }
 done
+# The dispatcher's notice task bounds the installation's command
+# (NOTIFY_OWNER_TIMEOUT, ADR 0152): one cut there before it said
+# a way is not sent, 75, which the dispatcher tries again; one cut after it
+# said it sent is sent, 0, and is not sent again. Both are recorded, with
+# that exit code.
+printf '#!/bin/sh\nsleep 30\n' > "$fake/hanging"
+printf '#!/bin/sh\nprintf "way=slack-app\\n" > "$NOTIFY_OWNER_RESULT"\nsleep 30\n' > "$fake/hanging-after"
+chmod +x "$fake/hanging" "$fake/hanging-after"
+for c in hanging:75 hanging-after:0; do
+    rm -f "$fake/recorded"; rc=0
+    env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/${c%:*}" NOTIFY_OWNER_TIMEOUT=1 DISPATCHER_URL=http://dispatcher.invalid TASK_ID=notice/e2 \
+        deploy/agent/notify-owner --urgency today --importance high t x >/dev/null 2>"$fake/err" || rc=$?
+    [ "$rc" = "${c#*:}" ] && grep -q "^notify-owner: cut after 1s" "$fake/err" && grep -q "^ notice --exit ${c#*:} " "$fake/recorded" ||
+        { echo "deploy/agent/notify-owner: a command ${c%:*} cut at NOTIFY_OWNER_TIMEOUT gave exit $rc (want ${c#*:}), said '$(cat "$fake/err")', recorded '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
+done
+rm -f "$fake/recorded"
 # Its help says, where the pod shares a folder with the owner's machine,
 # that a document for the owner goes there and is named as the owner sees
 # it (R9, ADR 0098); agent-share says what is wrong with the
@@ -1012,13 +1036,19 @@ if command -v helm >/dev/null; then
         grep -A2 -- '- name: seed-codex$' <<<"$renew" | grepq 'readOnly: true' ||
         { echo "egress.codex does not mount the sign-in's secret in the renewal's container alone" >&2; exit 1; }
     # A renewal that fails is told through the dispatcher's log: the
-    # renewal's container alone has the agent role's token and the
-    # dispatcher's address, and the proxy's pod may reach the dispatcher;
-    # with no dispatcher, neither (ADR 0148).
+    # renewal's container alone has the dispatcher's address and the pod's
+    # token for its renewals (audience dispatcher-renewal, ADR
+    # 0153), and not the agent role's shared token nor the
+    # meter's; the proxy's pod may reach the dispatcher; with no
+    # dispatcher, neither (ADR 0148).
     pol="$(sed -n '/name: proxy-reaches-only-the-outside/,/^---/p' <<<"$cx")"
-    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grepq 'value: http://dispatcher\.' && grep -A4 'name: DISPATCHER_TOKEN$' <<<"$renew" | grepq 'key: agent' &&
-        [ "$(grep -c 'name: DISPATCHER_TOKEN$' <<<"$cx")" = 1 ] && grep -B1 'app: dispatcher' <<<"$pol" | grepq 'matchLabels' ||
-        { echo "egress.codex does not give the renewal what it tells of a failure with" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_URL' <<<"$renew" | grepq 'value: http://dispatcher\.' &&
+        grep -A1 'name: DISPATCHER_TOKEN_FILE$' <<<"$renew" | grepq 'value: /var/run/secrets/dispatcher-renewal/token' &&
+        grep -A1 -- '- name: renewal-identity$' <<<"$renew" | grepq 'mountPath: /var/run/secrets/dispatcher-renewal' &&
+        [ "$(grep -c -- '- name: renewal-identity$' <<<"$cx")" = 2 ] && grep -A5 -- '- name: renewal-identity$' <<<"$cx" | grepq 'audience: dispatcher-renewal' &&
+        ! grep -q 'name: DISPATCHER_TOKEN$\|key: agent$' <<<"$cx" && ! grep -q 'dispatcher-identity' <<<"$renew" &&
+        grep -B1 'app: dispatcher' <<<"$pol" | grepq 'matchLabels' ||
+        { echo "egress.codex does not give the renewal what it tells of a failure with, or gives it the agents' or the meter's token" >&2; exit 1; }
     cxoff="$("${codex[@]}" --set egress.codex.enabled=true --set dispatcher.enabled=false --show-only templates/egress.yaml)"
     ! grep -q 'DISPATCHER_\|app: dispatcher' <<<"$cxoff" || { echo "egress.codex with no dispatcher gives the renewal a way to it" >&2; exit 1; }
     # Nor does a renewal of the installation's own that is called codex, with
@@ -1026,8 +1056,8 @@ if command -v helm >/dev/null; then
     # which egress.codex needs since slice A5, and has its own token file).
     own="$("${codex[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"codex"}]' --set-json 'egress.renewals=[{"key":"codex","command":["true"]}]' --show-only templates/egress.yaml)"
     ownrenew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$own")"
-    grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$ownrenew" && ! grep -q 'name: DISPATCHER_TOKEN$' <<<"$own" ||
-        { echo "a renewal named codex with egress.codex off is given the agent role's token" >&2; exit 1; }
+    grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$ownrenew" && ! grep -q 'name: DISPATCHER_TOKEN$\|renewal-identity' <<<"$own" ||
+        { echo "a renewal named codex with egress.codex off is given a token for the dispatcher" >&2; exit 1; }
     # The route: a tunnel to chatgpt.com:443 ends at answer-codex.
     grep -B1 -A6 'string_match: {exact: "chatgpt.com:443"}' <<<"$cx" | grepq 'cluster: answer-codex' &&
         grep -A8 -- '- name: answer-codex$' <<<"$cx" | grepq 'server_listener_name: answer-codex' ||
@@ -2008,6 +2038,36 @@ for f in scripts/check-*.sh scripts/bench-transfer.sh scripts/stream.sh scripts/
     [ "$got" = "$want" ] || ptfail "$s, asked first (PARITY_PROBE) as claude, codex and unsaid, ended $got; its row's kind, ${kind%% *}, wants $want"
 done
 [ ! -e "$pt/touched" ] || ptfail "a check asked first touched something: $(cat "$pt/touched")"
+# R10 (ADR 0153): a check run by hand reaches nothing of the
+# installation it is run beside. Every check sources scripts/harness.sh
+# before anything else, which takes out of the environment what names the
+# installation (scripts/clean-env.sh) and puts the stand-in for
+# notify-owner first; only a check of an installation by design gets it
+# back, by saying harness_installation, and such a check names CONTEXT.
+for f in scripts/check-*.sh; do
+    s="$(basename "$f")"
+    [ "$s" != check-parity.sh ] || continue
+    first="$(grep -vE '^[[:space:]]*(#|$)' "$f" | sed -n '2p')"
+    [ "$first" = '. "$(dirname "$0")/harness.sh"' ] ||
+        ptfail "$s does not source scripts/harness.sh before anything else (it begins: $first)"
+    if grep -q '^harness_installation' "$f"; then
+        grep '^harness_installation' "$f" | grepq CONTEXT && grep -qE 'say:? [^"]*CONTEXT' "$f" ||
+            ptfail "$s says it is a check of the installation (harness_installation) and names no CONTEXT"
+    fi
+done
+printf '#!/usr/bin/env bash\nset -euo pipefail\n. "%s/scripts/harness.sh"\n[ -z "${1:-}" ] || harness_installation "the cluster CONTEXT names"\nharness_none\n' "$PWD" > "$pt/env.sh"
+printf 'for v in DISPATCHER_URL DISPATCHER_TOKEN CMEM_URL CMEM_TOKEN KUBECONFIG HTTPS_PROXY AGENT_NAME CLAUDE_CODE_OAUTH_TOKEN; do echo "$v=${!v:-}"; done\necho "notify=$(command -v notify-owner)"\n' >> "$pt/env.sh"
+mkdir "$pt/installation"
+printf '#!/bin/sh\nexit 0\n' > "$pt/installation/notify-owner"
+chmod +x "$pt/env.sh" "$pt/installation/notify-owner"
+inst=(env DISPATCHER_URL=http://d.invalid DISPATCHER_TOKEN=t CMEM_URL=http://m.invalid CMEM_TOKEN=t KUBECONFIG=/k HTTPS_PROXY=http://p.invalid
+    AGENT_NAME=a CLAUDE_CODE_OAUTH_TOKEN=t PATH="$pt/installation:$pt/bin:$PATH")
+cleared="$("${inst[@]}" "$pt/env.sh")" || ptfail "a made-up check that sources harness.sh failed"
+[ "$(grep -c '=$' <<<"$cleared")" = 8 ] && grep -qxF "notify=$(dirname "$CHECK_NOTIFIED")/notify-owner" <<<"$cleared" ||
+    ptfail "a check run by hand keeps what names the installation, or the installation's notify-owner: $cleared"
+kept="$("${inst[@]}" "$pt/env.sh" sandbox)" || ptfail "a made-up check of the installation failed"
+grep -qx 'DISPATCHER_URL=http://d.invalid' <<<"$kept" && grep -qx 'HTTPS_PROXY=http://p.invalid' <<<"$kept" && grep -qxF "notify=$pt/installation/notify-owner" <<<"$kept" ||
+    ptfail "a check of the installation (harness_installation) did not have its environment back: $kept"
 code=0
 table="$(PATH="$pt/bin:$PATH" PARITY_OUT="$pt/out" scripts/check-parity.sh none codex 2>"$pt/err")" || code=$?
 [ "$code" = 3 ] || ptfail "check-parity.sh none codex ended $code, not 3 (not yet): $(tail -5 "$pt/err")"
@@ -2042,7 +2102,7 @@ grep -q 'get secret codex-trial-auth' "$pt/touched" || ptfail "TRIAL_CODEX_SIGNI
 rm -f "$pt/touched" "$pt/bin/go"
 # Made-up checks, each ending one way, and a made-up trial.sh that keeps
 # what it was asked.
-cp scripts/harness.sh "$pt/checks/"
+cp scripts/harness.sh scripts/clean-env.sh "$pt/checks/"
 mk() {  # NAME, then the body after the source line
     local n="$1"; shift
     { printf '#!/usr/bin/env bash\nset -euo pipefail\n. "$(dirname "$0")/harness.sh"\n'; printf '%s\n' "$@"; } > "$pt/checks/$n"
@@ -2218,9 +2278,20 @@ env PATH="$cs/bin:$PATH" HARNESS=claude CMEM_URL=x CMEM_DREAMER_TOKEN=y scripts/
 [ "$code" != 0 ] || csfail "--harness codex with HARNESS=claude was taken"
 rm -rf "$cs"
 # M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
-# against a stand-in for the sign-in service.
+# against a stand-in for the sign-in service. R10: run as by hand in an
+# agent's pod (the installation's dispatcher and its shared token named,
+# its client on PATH), it tells that dispatcher nothing (ADR
+# 0153: on 2026-12-15 its refusals reached the owner as
+# the real sign-in's).
 if command -v python3 >/dev/null; then
-    scripts/check-codex-credential.sh
+    inpod="$(mktemp -d)"
+    printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/reached"\nexit 0\n' "$inpod" > "$inpod/dispatcher"
+    cp "$inpod/dispatcher" "$inpod/notify-owner"; cp "$inpod/dispatcher" "$inpod/cmem"; chmod +x "$inpod/"*
+    env PATH="$inpod:$PATH" DISPATCHER_URL=http://dispatcher.invalid:8379 DISPATCHER_TOKEN=the-agents-shared-token \
+        DISPATCHER_TOKEN_FILE="$inpod/dispatcher" CMEM_URL=http://cmem.invalid:8377 CMEM_TOKEN=a-token \
+        scripts/check-codex-credential.sh
+    [ ! -e "$inpod/reached" ] || { echo "scripts/check-codex-credential.sh, run as in an agent's pod, reached the installation's clients: $(cat "$inpod/reached")" >&2; exit 1; }
+    rm -rf "$inpod"
 else
     skip "Codex's renewal (scripts/check-codex-credential.sh): no python3"
 fi

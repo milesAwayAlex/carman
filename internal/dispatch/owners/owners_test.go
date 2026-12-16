@@ -207,7 +207,7 @@ func TestR10_SandboxOwnersAreFoundFromTheirMakers(t *testing.T) {
 		"sb/Deployment/db":                   {Kind: KindSession, Session: "s1", Agent: "lead", Task: "t1", Pod: "lifecycle-start-s1-x"},
 		"sb/Service/db":                      {Kind: KindSession, Session: "s1", Agent: "lead", Task: "t1", Pod: "lifecycle-start-s1-x"},
 		"sb/Deployment/trial-dispatcher":     {Kind: KindSession, Session: "s1", Agent: "lead", Task: "t1", Pod: "lifecycle-start-s1-x"},
-		"sb/Job/trial-job":                   {Kind: KindSession, Session: "s1", Agent: "lead", Task: "t1", Pod: "lifecycle-start-s1-x", Via: "trial-dispatcher-1-a"},
+		"sb/Job/trial-job":                   {Kind: KindSession, Session: "s1", Agent: "lead", Task: "t1", Pod: "lifecycle-start-s1-x", Via: "trial-dispatcher-1-a", Trial: "x", Workload: "Deployment/trial-dispatcher"},
 		"sb/Deployment/left":                 {Kind: KindSession, Session: "s2", Agent: "lead", Task: "t2", Pod: "lifecycle-start-s2-x", Ended: now.Add(-3 * time.Hour)},
 		"sb/Deployment/ghost":                {Kind: KindPod, Pod: "some-pod", Ended: now},
 		"sb/StatefulSet/pg":                  {Kind: KindAgent, Agent: "desk", Pod: "agent-desk-0"},
