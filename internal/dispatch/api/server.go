@@ -639,18 +639,16 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	}
 	if role == RoleMeter && e.Type == meter.TypeBinding && s.Messages != nil {
 		// Where sessions are bound to accounts and that decides: the owner
-		// is told when the API refuses an account, once for each limit. Not
-		// when a reading of the account found it and no session was bound
-		// there: nothing moves, and the event is the record.
+		// is told of a rest or a line when no account has room, once while
+		// none has (notice.Rest); the notices record the rest as withheld.
 		var w meter.Would
-		if json.Unmarshal(e.Data, &w) == nil && w.Kind == "rested" && w.Live && !w.Over && w.Reading && w.Bound != nil && *w.Bound == 0 {
-			if s.Log != nil {
-				s.Log.Info("an account rests, found by a reading with no session bound to it: recorded, not told", "account", w.From, "limit", w.Limit, "event", e.ID)
-			}
-		} else if w.Kind == "rested" && w.Live || w.Kind == "full" && w.Live && w.Bound != nil && *w.Bound > 0 {
-			line := restedLine(w)
-			if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+".", message.CauseOf(e)); err != nil && s.Log != nil {
-				s.Log.Warn("the owner was not told that an account rests", "error", err)
+		if json.Unmarshal(e.Data, &w) == nil {
+			if line, tell, why := notice.Rest(w); tell {
+				if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+".", message.CauseOf(e)); err != nil && s.Log != nil {
+					s.Log.Warn("the owner was not told that an account rests", "error", err)
+				}
+			} else if line != "" && s.Log != nil {
+				s.Log.Info("an account rests or is at its line: recorded, not told", "account", w.From, "limit", w.Limit, "why", why, "event", e.ID)
 			}
 		}
 	}
@@ -680,72 +678,6 @@ func compactReason(w meter.Would) string {
 		return message.CompactAtLine
 	}
 	return message.CompactAtLimit
-}
-
-// restedLine is what the owner is told when an account begins to rest
-// where bindings decide: refused by the API, or answered past its limit on
-// extra usage, which is not a refusal and is paid for apart from the plan.
-func restedLine(w meter.Would) string {
-	limit, until := strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC")
-	if w.Kind == "full" {
-		// Not refused: a reading shows it at its line, and its sessions
-		// leave it before it is.
-		return "The model's account " + w.From + " is at its line, short of its limit: " + w.Why
-	}
-	if w.Over {
-		line := fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan. The sessions bound to it move to another account as they ask, where one has room; where none has, they stay and go on being answered on extra usage until %s",
-			w.From, limit, until)
-		if w.Extra == "use" {
-			return line + ". New sessions are placed elsewhere while another account has room, and on it, on extra usage, when every account rests (extraUsage: use). " + restedBy(w)
-		}
-		if strings.HasPrefix(w.Extra, "compact") {
-			// What it does, at its honest size.
-			return fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan, until %s. "+
-				"A session with a large prompt there is asked to compact first, which those usage credits pay for, and moves to another account after, small: one that is idle, and one whose turn in flight ends within the bound; "+
-				"a longer turn moves as it is, and so does a small session, at once. No new session is placed on it (extraUsage: %s). %s",
-				w.From, limit, until, w.Extra, restedBy(w))
-		}
-		return line + ". No new session is placed on it: when every other account is refused, new work waits (extraUsage: avoid). " + restedBy(w)
-	}
-	if w.Bound != nil && *w.Bound == 0 {
-		return fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s. %s, so none moves",
-			w.From, limit, until, restedBy(w))
-	}
-	return fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s; the sessions bound to it move to another account as they ask. %s",
-		w.From, limit, until, restedBy(w))
-}
-
-// restedBy says what found an account resting and how many sessions were
-// bound to it then.
-func restedBy(w meter.Would) string {
-	agent := orWord(w.Agent, "unknown")
-	by := "a request of agent " + agent
-	switch {
-	case w.Reading:
-		by = "the usage reading, which asks each account by name (agent " + agent + ")"
-	case w.AskedBy != "":
-		id := w.AskedBy
-		if len(id) > 8 {
-			id = id[:8]
-		}
-		by = fmt.Sprintf("a request of session %s (agent %s)", id, agent)
-	}
-	switch {
-	case w.Bound == nil:
-		return "Found by " + by
-	case *w.Bound == 0:
-		return fmt.Sprintf("Found by %s; no session was bound to it", by)
-	case *w.Bound == 1:
-		return fmt.Sprintf("Found by %s; 1 session was bound to it", by)
-	}
-	return fmt.Sprintf("Found by %s; %d sessions were bound to it", by, *w.Bound)
-}
-
-func orWord(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }
 
 // Placing is the account a session new now is placed on, where the meter's

@@ -19,6 +19,7 @@
 package notice
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -37,6 +38,7 @@ import (
 	"carman/internal/dispatch/lifecycle/tiers"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/owners"
 	"carman/internal/secret"
 )
@@ -52,7 +54,7 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, TypeColdFailed, TypeRenewalFailed}
+	disk.TypeHeld, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding}
 
 // TypeRenewalFailed is a credential renewed beside the egress proxy (ADR
 // 0035) whose renewal failed, as the renewal says itself
@@ -171,6 +173,10 @@ type Given struct {
 	// and tells the owner only of cut work nothing takes up (ADR
 	// 0146).
 	PodDeadline string `json:"pod_deadline,omitempty"`
+	// Rest, on one withheld, says why a rest or a line of an account was
+	// not told: an account still has room, or the owner was told that none
+	// has (ADR new-account-rest-notice).
+	Rest string `json:"rest,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -478,6 +484,9 @@ func (n *Notifier) readWindows(ctx context.Context) error {
 }
 
 func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
+	if r.Type == meter.TypeBinding {
+		return n.rest(ctx, r)
+	}
 	if r.Type == maintenance.TypeOpened || r.Type == maintenance.TypeClosed {
 		if n.Maintenance == nil {
 			return nil
@@ -543,6 +552,27 @@ type giving struct {
 	once     string
 	sessions []string
 	suffix   string
+	// rest withholds a rest or a line of an account, saying why.
+	rest string
+}
+
+// rest records a rest or a line of an account that the owner is not told
+// of (Rest) as withheld, with why. One told is the dispatcher's message to
+// the owner, given as a message.
+func (n *Notifier) rest(ctx context.Context, r dispatch.Record) error {
+	if !bytes.Contains(r.Data, []byte(`"rested"`)) && !bytes.Contains(r.Data, []byte(`"full"`)) {
+		return nil
+	}
+	var w meter.Would
+	if json.Unmarshal(r.Data, &w) != nil {
+		return nil
+	}
+	line, tell, why := Rest(w)
+	if line == "" || tell {
+		return nil
+	}
+	no := Notice{Urgency: "today", Importance: "normal", Event: r.ID, Title: RestTitle(w), Text: line + "."}
+	return n.give(ctx, r, n.fit(no, r), giving{rest: why})
 }
 
 // endedBy is the cause for which the dispatcher ended the Job a job.ended
@@ -602,14 +632,15 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	id += how.suffix
 	given.EndedBy, given.PodDeadline = how.endedBy, how.podDeadline
 	given.Once, given.Sessions = how.once, how.sessions
+	given.Rest = how.rest
 	// A notice a window holds, or tells after its grace, is not damped,
 	// nor one withheld as its Job was ended by the dispatcher.
-	if how.window == "" && how.endedBy == "" && how.podDeadline == "" && how.once == "" && how.sessions == nil {
+	if how.window == "" && how.endedBy == "" && how.podDeadline == "" && how.once == "" && how.sessions == nil && how.rest == "" {
 		if given.Damped, err = n.damped(ctx, r); err != nil {
 			return err
 		}
 	}
-	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.PodDeadline != "" || given.Once != "" {
+	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.PodDeadline != "" || given.Once != "" || given.Rest != "" {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
