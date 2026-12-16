@@ -32,8 +32,11 @@
 # own, kept on the session's record, and carman go opens Codex's TUI on it
 # at his terminal, in bypass, resumed. Codex runs its hooks once a turn
 # begins, so the start at his terminal is recorded (and checked) after the
-# line he types; the rest is as above. Not yet on Codex: the dreamer's part
-# (5 and 6), a restricted routine (C7); the trial has no dreamer.
+# line he types; the rest is as above. The dreamer is on that tier too, its
+# rung a restricted routine (C7: a `codex exec` in bypass under the managed
+# hook, held to its allowance); carman go opens its session in Codex's TUI
+# in bypass, and his line there, the first of its hooks, is what makes the
+# conversation his before its note is written.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
@@ -70,20 +73,13 @@ printf '%s\n' "The trial's distill, scripted for the stand-in: nothing to do." >
 (cd "$work/definition" && git init -q && git add -A && git -c user.name=trial -c user.email=trial@localhost commit -qm definition)
 
 # A grace of 20 s; the dreamer every fourth minute, its first tick soon.
+# On Codex news and the dreamer are on the trial's Codex tier, of the
+# stand-in's model: the dreamer's rung a restricted routine there (C7).
+models=claude-haiku-5-5 tiers=""
 if [ "$HARNESS" = codex ]; then
-    # The dreamer's part is not yet on Codex (C7): no dreamer.
-    news_models="[work-codex]"
-    dreamer="tiers:
+    models=work-codex
+    tiers="tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}"
-else
-    news_models="[claude-haiku-5-5]"
-    dreamer='dreamer:
-  lifecycle: sessions
-  dispatched: true
-  suspend: false
-  schedule: "*/4 * * * *"
-  models: [claude-haiku-5-5]
-  deadlineSeconds: 900'
 fi
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
@@ -91,8 +87,15 @@ agents:
   - name: news
     lifecycle: sessions
     tools: all
-    models: $news_models
-$dreamer
+    models: [$models]
+dreamer:
+  lifecycle: sessions
+  dispatched: true
+  suspend: false
+  schedule: "*/4 * * * *"
+  models: [$models]
+  deadlineSeconds: 900
+$tiers
 sessions:
   grace: 20s
   volume: {size: 1Gi, madeElsewhere: true}
@@ -118,7 +121,7 @@ trap finish EXIT
 # /routines; its template mounts no such folder, so the trial mounts the
 # installation's routines there (its Jobs are made from the template at
 # each wake).
-[ "$HARNESS" = codex ] || "${kube[@]}" patch cronjob "${pre}dreamer" --type=json -p "[
+"${kube[@]}" patch cronjob "${pre}dreamer" --type=json -p "[
   {\"op\":\"add\",\"path\":\"/spec/jobTemplate/spec/template/spec/volumes/-\",\"value\":{\"name\":\"trial-routines\",\"configMap\":{\"name\":\"${pre}routines\"}}},
   {\"op\":\"add\",\"path\":\"/spec/jobTemplate/spec/template/spec/containers/0/volumeMounts/-\",\"value\":{\"name\":\"trial-routines\",\"mountPath\":\"/etc/agent/routines\",\"readOnly\":true}}]" >/dev/null ||
     die "could not mount the trial's routines in the dreamer's template"
@@ -295,13 +298,7 @@ grep -qF '"kind":"headless"' <<<"$last" && grep -qF '"reopened":{"by":"dispatche
 gone "$session" || die "the session is hot and its pod still runs"
 step "he left (his terminal closed at $closed); the pod recorded it at $(at "$left"), and the session was suspended ${waited}s after he left, its pod gone; its start then the dispatcher's again"
 
-if [ "$HARNESS" = codex ]; then
-    harness_part 'carman go to a task'\''s session at the owner'\''s terminal, a message in mid-turn, the grace (C3)' pass
-    harness_part 'the dreamer'\''s part, a restricted routine (C7)' 'not yet'
-    echo "check-session-attach: the owner goes into a session of a task on Codex, in the trial $name"
-    harness_end
-    exit 0
-fi
+[ "$HARNESS" != codex ] || harness_part 'carman go to a task'\''s session at the owner'\''s terminal, a message in mid-turn, the grace (C3)' pass
 
 # 5. The dreamer: its scheduled consolidate cites the owner and is refused.
 # (A consolidate from before the routine was mounted is passed over.)
@@ -342,4 +339,10 @@ $(grep -E 'owner said|which the owner opened' <<<"$note" | sed 's/^/    /')"
 t kill-server
 await 180 lifecycle.session.left "$dsession" >/dev/null
 step "he left the dreamer's session"
+if [ "$HARNESS" = codex ]; then
+    harness_part 'the dreamer'\''s part, a restricted routine at the owner'\''s terminal (C3, C7)' pass
+    echo "check-session-attach: the owner goes into a session of a task, wherever it is, on Codex, in the trial $name"
+    harness_end
+    exit 0
+fi
 echo "check-session-attach: the owner goes into a session of a task, wherever it is, in the trial $name"

@@ -2070,7 +2070,7 @@ and no harness; **none**, no harness and no provider.
 | `check-unheard.sh` | SI | A standing Codex session woken by the typed line (its only wake), not while a person is at it or a line is half typed | C2 |
 | `check-timed.sh` | SI | A timed message waking an idle standing session | C2 |
 | `check-session-model.sh` | SI | The tier a standing agent's sessions start on, above what Codex saved in its home; the model read from Codex's conversation file through the seam | C2 |
-| `check-session-attach.sh` | SI | `carman go` to a task's session on Codex at the owner's terminal, a message in mid-turn, the grace | C3 |
+| `check-session-attach.sh` | SI | `carman go` to a task's session on Codex at the owner's terminal, a message in mid-turn, the grace; the dreamer's part (its scheduled note citing the owner refused, his note typed in its session taken) | C3, C7 |
 | `check-attended.sh` | SI, M | The owner's conversations on a Codex tier; the plugin part with a plugin's skills and MCP servers; `model` (auto mode) only where the sandbox starts | C3, C5, A7 |
 | `check-attended-director.sh` | SI, M | The directing conversation on a Codex tier; its auto-mode parts only where the sandbox starts | C3, A7 |
 | `check-reading.sh` | P | A new part, for Codex alone: the reading job's pod takes the reading from the plan's usage path through the meter, with no harness and no model, and another pod is refused it. The script's own steps (the reading's harness against two made-up accounts) are the first harness's | C6 |
