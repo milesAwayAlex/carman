@@ -1360,7 +1360,7 @@ func (n *Notifier) codexRefused(d CodexRefused) (string, string) {
 	}
 	title := "The plan's host refuses the Codex sign-in even after a renewal"
 	text := fmt.Sprintf("Since %s the plan's host has refused the Codex sign-in the egress proxy holds (%s%s). At %s the meter asked its renewal to renew it at once; "+
-		"the renewal got a new token, and the host refuses that one too, so a renewal does not cure it: the agents' Codex requests are refused. "+
+		"the token the proxy has held since is refused too, so a renewal does not cure it: the agents' Codex requests are refused. "+
 		"A person looks at the account (its plan, its workspace, its access to Codex) and, if that stands, signs in again: codex login on their own machine, "+
 		"under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names. "+
 		"This is told once until a request passes. The renewal's standing: %s. The steps: %s.",

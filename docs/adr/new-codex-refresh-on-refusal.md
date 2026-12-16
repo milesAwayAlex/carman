@@ -88,9 +88,15 @@ says which it was, and the rule is a table to change.
    before. So a failing refresh is never tried in a loop: one try per ask,
    one ask per bound, none after a refusal.
 3. **What follows, and who is told.** A row of refusals runs from the
-   host's first refusal to the next request it passes.
+   host's first refusal to the next request it passes on a turn or on a
+   path refused in the row (the model list passing says nothing of a
+   refused turn). The renewal's bound counts from the asks' own times,
+   not from when a round took one, so a round late in taking an ask does
+   not make the renewal drop the next.
    - The renewal's new token passes: nothing is told; the meter records
      `model.codex.refresh` (step `asked`, then `passed` with `renewed`).
+     A row with no ask in it (within the bound of the last) ends with
+     nothing recorded, so the records are at most two a bound.
    - The renewal is refused: the renewal's existing alarm tells the owner
      at once (`renewal.failed`, `ended` or `denied`, ADR 0148), since a
      person must sign in again. The meter tells nothing: its token did
@@ -101,7 +107,14 @@ says which it was, and the rule is a table to change.
      sign-in even after a renewal": since when, the host's status and
      code, when the renewal was asked, that a person looks at the account
      and signs in again, the renewal's standing). The meter asks no more
-     in that row.
+     in that row. It tells on a refusal of the other token at least 30
+     seconds after that token's first (a request made at the moment of
+     the swap tells nothing), and only within twice the bound of the ask:
+     a token refused later is no answer to it, and asks anew. The meter
+     knows only that the token changed, not who changed it (the renewal,
+     a person's `refresh`, a new sign-in), and the notice says no more.
+     Where the dispatcher does not take the event, the meter asks it again
+     while it runs, at a wait that doubles to five minutes.
    - The renewal does not get through (no answer, not reached): the token
      stays, the meter asks again past the bound, and the renewal's alarm
      tells as before (after six hours, or half the margin left).
@@ -123,6 +136,10 @@ says which it was, and the rule is a table to change.
   on every 401 it gets.
 - A meter that restarts forgets the row: it may ask once more, and tell
   once more if the renewed token is refused again.
+- After a refused renewal the meter still asks once a bound while the
+  host refuses; the renewal does not take those asks (it says so in its
+  log), and each is a record. Left so: bounded, and it shows the refusals
+  go on.
 - What is reversible: the bound (a value), the 403 rule (a table, logged
   with each refusal), and the step after a told refusal (asking no more).
   The channel (a shared volume) is the chart's and the two programs'; the

@@ -45,11 +45,19 @@ type renewStage struct {
 	mu           sync.Mutex
 	steps        []string
 	lastAskTaken string
+	now          time.Time
+}
+
+// later moves the stage's clock.
+func (s *renewStage) later(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now = s.now.Add(d)
 }
 
 func newRenewStage(t *testing.T, renewed, host string) *renewStage {
 	dir := t.TempDir()
-	s := &renewStage{hostToken: filepath.Join(dir, "host-token"), cred: filepath.Join(dir, "codex.yaml"), ask: filepath.Join(dir, "ask", "refresh")}
+	s := &renewStage{now: time.Date(2026, 12, 15, 15, 20, 0, 0, time.UTC), hostToken: filepath.Join(dir, "host-token"), cred: filepath.Join(dir, "codex.yaml"), ask: filepath.Join(dir, "ask", "refresh")}
 	os.MkdirAll(filepath.Dir(s.ask), 0o755)
 	os.WriteFile(s.hostToken, []byte(host+"\n"), 0o600)
 	renewedFile(t, s.cred, "Bearer "+renewed)
@@ -65,6 +73,7 @@ func newRenewStage(t *testing.T, renewed, host string) *renewStage {
 		},
 		Ledger: &meter.Ledger{Idle: time.Minute, Longest: time.Hour}, Log: quiet, Sessions: &meter.CodexSessions{},
 		Renew: &meter.CodexRenew{AskFile: s.ask, Every: 30 * time.Minute, Log: quiet,
+			Now: func() time.Time { s.mu.Lock(); defer s.mu.Unlock(); return s.now },
 			Emit: func(typ, _ string, _ time.Time, r meter.CodexRefusal) {
 				s.mu.Lock()
 				defer s.mu.Unlock()
@@ -152,6 +161,7 @@ func TestR10M8TheStandInRefusesAndTheRenewalCures(t *testing.T) {
 	s.turn(t)
 	s.renewal(t, "tok-33")
 	for i := 0; i < 3; i++ {
+		s.later(20 * time.Second)
 		s.turn(t)
 	}
 	if got := s.seen(); got != "model.codex.refresh:asked model.codex.refused:refused" {
