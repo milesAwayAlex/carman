@@ -63,12 +63,16 @@ if [ "$HARNESS" = codex ]; then
     python3 -I -c 'import sys
 p, written = sys.argv[1], sys.argv[3]
 s = open(p).read()
+if "models: [%s]" % written not in s:
+    sys.exit("check-trial-agents: deploy/values/trial-agents.yaml names no agent on %s to put on the Codex tier" % written)
 s = s.replace("models: [%s]" % written, "models: [work-codex]", 1)
 open(p, "w").write(s + "tiers:\n  work-codex: {model: %s, effort: low, harness: codex}\n" % sys.argv[2])' "$values" "$model" "$written"
 else
     python3 -I -c 'import sys
 p, model, written = sys.argv[1:4]
 s = open(p).read()
+if s.count("models: [%s]" % written) != 4:
+    sys.exit("check-trial-agents: deploy/values/trial-agents.yaml does not name %s for its four agents" % written)
 open(p, "w").write(s.replace("models: [%s]" % written, "models: [%s]" % model))' "$values" "$model" "$written"
 fi
 TRIAL_PROXY="$proxy" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1

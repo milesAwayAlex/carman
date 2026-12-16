@@ -223,6 +223,7 @@ type recorder struct {
 	shapes   map[bool]*shape // by whether the answer was a stream
 	asked    int
 	sessions []string // the sessions the requests through it named (session-id)
+	answers  []string // each answer kept: its content type and size, for a comparison that could not be made
 }
 
 // add folds an answer's shape into what is kept of its kind.
@@ -286,6 +287,9 @@ func (r *recorder) serve(ctx context.Context, upstream *url.URL, credential stri
 				io.Closer
 			}{io.TeeReader(body, &kept), closer(func() error {
 				if resp.StatusCode/100 == 2 {
+					r.mu.Lock()
+					r.answers = append(r.answers, fmt.Sprintf("%d %q, %d bytes", resp.StatusCode, resp.Header.Get("Content-Type"), kept.Len()))
+					r.mu.Unlock()
 					r.add(strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"), shapeOf(resp, kept.Bytes()))
 				} else {
 					fmt.Fprintf(os.Stderr, "%s answered %d: %s\n", upstream, resp.StatusCode, strings.TrimSpace(kept.String()[:min(kept.Len(), 300)]))
@@ -383,7 +387,7 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 		return err
 	}
 	fmt.Printf("the harness asked the API %d time(s) and the stand-in %d\n", a.asked, s.asked)
-	failed := false
+	failed, compared := false, false
 	for _, stream := range []bool{false, true} {
 		kind := map[bool]string{false: "a whole answer", true: "a streamed answer"}[stream]
 		theirs, ours := a.shapes[stream], s.shapes[stream]
@@ -394,6 +398,7 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 			fmt.Printf("not compared, %s: the harness asked for one of only one of the two\n", kind)
 			continue
 		}
+		compared = true
 		wrong, behind := compareShapes(*theirs, *ours)
 		for _, w := range wrong {
 			failed = true
@@ -408,6 +413,11 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 	}
 	if failed {
 		os.Exit(4)
+	}
+	if !compared {
+		// Nothing set side by side is no pass: say what each answered.
+		return fmt.Errorf("no answer of the API's had one of the stand-in's of its kind to set beside it: the API answered %s; the stand-in %s",
+			strings.Join(a.answers, "; "), strings.Join(s.answers, "; "))
 	}
 	return nil
 }

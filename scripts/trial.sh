@@ -80,11 +80,15 @@
 # the installation's meter for trials. The harness picks its classifier's
 # model itself (Sonnet 5 as of 2.1.323, whatever the session's model);
 # the trial names it instead, to every agent as CLAUDE_CODE_AUTO_MODE_MODEL:
-# TRIAL_CLASSIFIER_MODEL, or the first Claude model of `allowance`.
-# TRIAL_FORWARD_MODELS is that model unless said. A harness that does not
-# take the model named for its classifier (it refuses some, and an
-# account's settings may name one above it) asks its own, which the
-# stand-in counts and does not send on: the checks say so.
+# TRIAL_CLASSIFIER_MODEL, or the first Claude model of `allowance` (which
+# needs TRIAL_AGENT_BASE). TRIAL_FORWARD_MODELS is every Claude model of
+# `allowance` unless said, and must name it. A harness that does not take
+# the model named for its classifier (it refuses some, and an account's
+# settings may name one above it) asks its own, which is answered where
+# the trials may use it, and counted and not sent on where not: the checks
+# say so. TRIAL_CLASSIFIER_MODEL without TRIAL_FORWARD names it all the
+# same, for a trial on the real model whose harness may fall back to its
+# local classifier.
 #
 # TRIAL_PROXY_CLOSED, with TRIAL_PROXY: the address ranges the trial's proxy
 # takes nobody to (egress.closedTo, a JSON list; none unless said), as the
@@ -360,7 +364,7 @@ render() {
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set trial=true --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - | python3 -I scripts/kube-list.py |
-        TRIAL_CLOSED="${TRIAL_CLOSED:-}" TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-${classifier:-}}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
+        TRIAL_CLOSED="${TRIAL_CLOSED:-}" TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${forward_models:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
 import json, os, re, sys
 refused = os.environ["TRIAL_REFUSED"].split()
 name, account, pre = os.environ["TRIAL_LABEL"], os.environ["TRIAL_ACCOUNT"], os.environ["TRIAL_PREFIX"]
@@ -565,10 +569,10 @@ allowance() {  # [claude|codex]
 import json, sys, time, urllib.error, urllib.request
 body = json.dumps({"model": "$allowance_probe", "max_tokens": 1, "messages": [{"role": "user", "content": "x"}]}).encode()
 last = ""
-for _ in range(45):
+for _ in range(30):
     req = urllib.request.Request("${TRIAL_MODEL%/}/v1/messages", data=body, headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=5) as r:
             last = "%d %s" % (r.status, r.read(600).decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         last = "%d %s" % (e.code, e.read(4000).decode("utf-8", "replace"))
@@ -596,12 +600,20 @@ spec:
       command: ["sh", "-c", "echo $ask | base64 -d | python3 -I -"]
       resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
 YAML
-    for _ in $(seq 90); do
+    # Its own asking ends within 210s once it runs; a pull of the image first.
+    for _ in $(seq 150); do
         phase="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' 2>/dev/null || true)"
         case "$phase" in Succeeded | Failed) break ;; esac
         sleep 2
     done
-    said="$("${kube[@]}" logs "$pod" 2>&1 || true)"
+    case "$phase" in
+    Succeeded | Failed) said="$("${kube[@]}" logs "$pod" 2>&1 || true)" ;;
+    *)
+        said="$("${kube[@]}" get events --field-selector "involvedObject.name=$pod" -o 'jsonpath={range .items[*]}{.reason}: {.message}{"\n"}{end}' 2>/dev/null | tail -3 || true)"
+        "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true
+        die "the pod that asks the meter for trials was still ${phase:-not made} after 5 minutes: $said"
+        ;;
+    esac
     "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true
     TRIAL_ALLOWANCE_PROBE="$allowance_probe" python3 -I -c '
 import os, re, sys
@@ -829,11 +841,17 @@ up)
     # The model the harness's local classifier asks, where the stand-in
     # sends its requests on: named, not the harness's own (ADR
     # new-parity-check-models). Asked before the builds, which take minutes.
-    classifier=""
+    classifier="${TRIAL_CLASSIFIER_MODEL:-}" forward_models="${TRIAL_FORWARD_MODELS:-}"
     if [ -n "${TRIAL_PROXY:-}" ] && [ -n "${TRIAL_FORWARD:-}" ] && [ -n "${TRIAL_MODEL:-}" ]; then
-        classifier="${TRIAL_CLASSIFIER_MODEL:-}"
-        [ -n "$classifier" ] || { classifier="$(allowance claude)" && classifier="${classifier%%$'\n'*}"; } || die "no model for the harness's classifier (above); name one with TRIAL_CLASSIFIER_MODEL"
-        echo "the harness's classifier on $classifier (CLAUDE_CODE_AUTO_MODE_MODEL), its requests sent on to $TRIAL_MODEL"
+        # Sent on: every Claude model the trials may use, so that one the
+        # harness asks of its own choosing is answered too where allowed.
+        if [ -z "$classifier" ] || [ -z "$forward_models" ]; then
+            allowed="$(allowance claude)" || die "no model for the harness's classifier (above); name one with TRIAL_CLASSIFIER_MODEL and TRIAL_FORWARD_MODELS"
+            classifier="${classifier:-${allowed%%$'\n'*}}"
+            forward_models="${forward_models:-$(tr '\n' ',' <<<"$allowed" | sed 's/,$//')}"
+        fi
+        [[ ",$forward_models," == *",$classifier,"* ]] || die "TRIAL_FORWARD_MODELS ($forward_models) does not name $classifier, the model the classifier is named: none of its requests would be sent on"
+        echo "the harness's classifier on $classifier (CLAUDE_CODE_AUTO_MODE_MODEL); its requests of $forward_models sent on to $TRIAL_MODEL"
     fi
     mkdir -p "$work"
     started=$(date +%s)

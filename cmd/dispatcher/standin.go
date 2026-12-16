@@ -141,6 +141,8 @@ type standIn struct {
 	// the status they were answered with.
 	classifier map[string]int
 	forwarded  map[string]int
+	// keptWhy says, by model, why a classifier's request was not sent on.
+	keptWhy map[string]int
 	forward    string
 	models     []string // a model of the classifier's, to send on
 	// when-lines given by POST /stand-in/script.
@@ -221,7 +223,7 @@ func standInFromEnv() *standIn {
 
 func newStandIn(tokenFile string) *standIn {
 	return &standIn{tokenFile: tokenFile, now: time.Now, status: "allowed", byModel: map[string]int{}, tokens: map[string]map[string]int{},
-		classifier: map[string]int{}, forwarded: map[string]int{},
+		classifier: map[string]int{}, forwarded: map[string]int{}, keptWhy: map[string]int{},
 		windows: map[string]standWindow{"5h": {Utilization: 0.1, ResetIn: 3 * 3600}, "7d": {Utilization: 0.2, ResetIn: 4 * 86400}}}
 }
 
@@ -356,7 +358,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"requests": s.requests, "by_model": s.byModel, "tokens": s.tokens, "refused_for_the_credential": s.denied, "last_user_agent": s.lastUA, "by_account": s.byAccount, "by_account_and_model": s.byAccountModel, "readings_refused": s.bare, "cut": s.cuts,
 			"by_class": s.byClass, "compactions": s.compactions, "main_hour": s.mainHour,
-			"classifier": s.classifier, "forwarded": s.forwarded, "by_api": s.byAPI, "last_session": s.lastSession, "input_tokens_by_session": s.bySession, "skills": s.skills})
+			"classifier": s.classifier, "forwarded": s.forwarded, "kept_why": s.keptWhy, "by_api": s.byAPI, "last_session": s.lastSession, "input_tokens_by_session": s.bySession, "skills": s.skills})
 		return
 	case r.URL.Path == "/stand-in/script" && r.Method == http.MethodPost:
 		var lines []struct {
@@ -459,6 +461,17 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			(len(req.Tools) == 0 || string(req.Tools) == "null" || string(req.Tools) == "[]")
 		if s.forward != "" && !shaped {
 			s.forwarded[req.Model+" kept"]++
+			why := []string{}
+			if !slices.Contains(s.models, req.Model) {
+				why = append(why, "a model not named")
+			}
+			if req.MaxTokens <= 0 || req.MaxTokens > standInClassifierMax {
+				why = append(why, fmt.Sprintf("max_tokens %d", req.MaxTokens))
+			}
+			if !(len(req.Tools) == 0 || string(req.Tools) == "null" || string(req.Tools) == "[]") {
+				why = append(why, "tools")
+			}
+			s.keptWhy[req.Model+": "+strings.Join(why, ", ")]++
 		}
 		s.mu.Unlock()
 		if shaped {

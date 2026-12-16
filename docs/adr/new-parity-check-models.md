@@ -69,15 +69,21 @@ account settings are the stand-in's, which name none.
 3. **The first model of a provider is its cheapest.** The installation
    lists its cheapest first (the chart's values say so); nothing else
    tells the check what a model costs. A list with an expensive model
-   first makes the checks spend more, never fail.
+   first makes the checks spend more; for the classifier it may name a
+   model the harness refuses for it, which point 4 answers.
 4. **The trial names the classifier's model.** With `TRIAL_FORWARD`,
    `scripts/trial.sh up` gives every agent `CLAUDE_CODE_AUTO_MODE_MODEL`
    (`agent.env`): `TRIAL_CLASSIFIER_MODEL`, or the first Claude model of
-   the allowance; `TRIAL_FORWARD_MODELS` is that model unless said. Where
-   the harness asks another (it refuses the one named, or a later release
-   changes how it chooses), the stand-in keeps those requests and the
-   check says which model the harness asked beside the one named, so that
-   the reason is in the verdict.
+   the allowance. The stand-in sends on the classifier's requests of every
+   Claude model the trials may use (`TRIAL_FORWARD_MODELS` unless said,
+   and it must name the model named), so that where the harness asks
+   another (it refuses the one named, or a later release chooses
+   otherwise) it is still answered if the trials allow it; a model they do
+   not allow is kept and counted, and the check says which models the
+   harness asked beside the one named. `TRIAL_CLASSIFIER_MODEL` without
+   `TRIAL_FORWARD` names it all the same: the director's model part, on
+   the real model, names its own model, should its harness fall back to
+   the local classifier.
 5. **The cause was the checks', not the expectation's.** The checks
    expected the classifier to be answered and the comparison to be made;
    both are right. What was wrong was the written names, and the lead
@@ -92,10 +98,10 @@ Not changed:
   a benchmark's model is part of what it measures and is recorded with its
   results; a run names it. None of them names a model the trials refuse
   today.
-- A trial without `TRIAL_FORWARD` whose agents run on the real model:
-  their verdicts come from the server with the session's own answers
-  (ADR 0117), and the local classifier is a fallback the checks have not
-  met; naming it there too is a later change if one does.
+- Other trials whose agents run on the real model (`check-skills`,
+  `check-trial-agents`): their verdicts come from the server with the
+  session's own answers (ADR 0117) and they are not in auto; they name no
+  classifier model.
 
 ## Consequences
 

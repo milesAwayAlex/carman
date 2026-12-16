@@ -217,7 +217,10 @@ sessions:
   maxRunning: 4
   attended: {grace: 20s, maxRunning: 2}
 EOF
-TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
+# On the model, the harness's local classifier, should it fall back to
+# it, is named the same model (ADR new-parity-check-models).
+TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_CLASSIFIER_MODEL="$([ "$part" = model ] && echo "$model")" \
+    TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward="" term="director-$name" durl=""
 keepdir=".local/trial-keep/$name-director-$(date -u +%Y%m%d-%H%M%S)"
 mkdir -p "$keepdir"
