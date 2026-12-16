@@ -26,7 +26,7 @@ spec:
       # Tried again by the reconciler, under the same name or the next.
       backoffLimit: 0
       activeDeadlineSeconds: {{ .Values.sessions.tierDeadlineSeconds }}
-      ttlSecondsAfterFinished: {{ .Values.agent.keepFinishedSeconds }}
+      ttlSecondsAfterFinished: {{ int64 .Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           labels:
@@ -167,7 +167,7 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ .Values.sessions.tierDeadlineSeconds }}
-      ttlSecondsAfterFinished: {{ .Values.agent.keepFinishedSeconds }}
+      ttlSecondsAfterFinished: {{ int64 .Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           labels:

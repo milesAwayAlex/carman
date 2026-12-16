@@ -366,8 +366,11 @@ Built so far:
 - The dispatcher (ADR 0039, 0042): `cmd/dispatcher`, a service
   on the cluster with its own Postgres. It starts a task as a Job made from
   the job template of the CronJob its class names, and records in its log
-  the end of every Job in the namespace, whoever started it. Its dump is in
-  the nightly backup. `scripts/deploy.sh CONTEXT dispatch
+  the end of every Job in the namespace, whoever started it. Every Job it
+  makes, as every template's, is kept no longer than
+  `agent.keepFinishedSeconds` after it ends (a watch's an hour at most):
+  a finished pod keeps its image on the node (ADR 0158,
+  proposed). Its dump is in the nightly backup. `scripts/deploy.sh CONTEXT dispatch
   status|log|submit|dump|restore`.
 - Schedules, notices and usage (ADR 0043): the dispatcher starts
   work on cron schedules from the values (`dispatcher.schedules`, or

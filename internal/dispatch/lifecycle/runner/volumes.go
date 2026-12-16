@@ -434,6 +434,7 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	if pm, ok := spec["template"].(map[string]any); ok {
 		addLabels(pm, labels)
 	}
+	r.Starter.HoldFinished(spec)
 	err = r.Kube.Do(ctx, http.MethodPost, r.Kube.Path("jobs"), job, nil)
 	if kube.IsStatus(err, http.StatusConflict) {
 		return nil

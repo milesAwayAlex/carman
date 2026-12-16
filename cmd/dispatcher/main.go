@@ -22,7 +22,9 @@
 // DISPATCHER_OWNER_SHA256 (the hex SHA-256 of the owner's token, ADR 0051),
 // DISPATCHER_LISTEN (:8379), the
 // database from DISPATCHER_DATABASE_URL or else libpq's PG* variables,
-// DISPATCHER_MAX_RUNNING (1), DISPATCHER_RETENTION (720h, task history),
+// DISPATCHER_MAX_RUNNING (1), DISPATCHER_KEEP_FINISHED (seconds: how long
+// the cluster keeps a finished Job the dispatcher makes, at most; unset or
+// 0, as its template says), DISPATCHER_RETENTION (720h, task history),
 // DISPATCHER_RETENTION_UNOWNED (4320h, events that belong to no task),
 // DISPATCHER_MESSAGE_WAIT_NOTICE (10m: a message undelivered that long
 // tells its sender why, once; off for never),
@@ -875,6 +877,14 @@ func serve(ctx context.Context) error {
 			return errors.New("DISPATCHER_MAX_RUNNING is a positive whole number")
 		}
 	}
+	// How long the cluster keeps a finished Job the dispatcher makes, at
+	// most (agent.keepFinishedSeconds; ADR 0158).
+	var keepFinished int64
+	if v := os.Getenv("DISPATCHER_KEEP_FINISHED"); v != "" {
+		if keepFinished, err = strconv.ParseInt(v, 10, 64); err != nil || keepFinished < 0 {
+			return errors.New("DISPATCHER_KEEP_FINISHED is a whole number of seconds")
+		}
+	}
 	var opts pgxdispatch.Options
 	if opts.Retention, err = duration("DISPATCHER_RETENTION", 30*24*time.Hour); err != nil {
 		return err
@@ -966,7 +976,7 @@ func serve(ctx context.Context) error {
 	} else {
 		client.Selector = os.Getenv("DISPATCHER_SELECTOR")
 		kubeClient = client
-		s := &kube.Starter{Client: client, Scheduled: scheduled}
+		s := &kube.Starter{Client: client, Scheduled: scheduled, KeepFinished: keepFinished}
 		if sessions != nil {
 			s.Amend = sessions.Amend
 		}

@@ -3005,6 +3005,13 @@ which are the weakest parts. Three things are meant to keep that manageable:
   tag it moves. Its start links that copy where the installer would have put
   it, and installs as before when the copy is missing or does not run. An
   interactive agent keeps its own copy.
+- A finished Job's pod keeps its image on the node for as long as the
+  Job is kept, so every Job the platform makes is kept no longer than
+  `agent.keepFinishedSeconds` after it ends: each template the chart
+  renders says it (a watch's an hour at most), and the dispatcher gives
+  it to a Job it makes, a session's and a volume job too, whose template
+  says none or more. It deletes no finished pod itself (ADR
+  0158).
 - Agents leave the cluster only through the egress proxy, which holds every
   credential and puts it on the request for its own host (ADR 0031, 0035),
   calling that host with the post-quantum key exchange offered first and
