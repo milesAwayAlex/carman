@@ -16,7 +16,7 @@ func refusedFive(reset time.Time, week time.Time) LimitInfo {
 	}}
 }
 
-// TestR10ARestSaysWhetherAnyAccountHasRoom (ADR new-account-rest-notice):
+// TestR10ARestSaysWhetherAnyAccountHasRoom (ADR 0150):
 // each rest says whether a new session of the refused model still has an
 // account with room, and which; where none has, which has room again
 // first and when; and a rest in a stretch with no room that an earlier one

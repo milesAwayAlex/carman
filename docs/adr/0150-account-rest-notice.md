@@ -1,4 +1,4 @@
-# new-account-rest-notice: An account resting at a limit is told only when no account has room
+# 0150: An account resting at a limit is told only when no account has room
 
 Status: Proposed (2026-12-15). The owner, reviewing his notices: yes to
 "account alerts only when no account has room". Amends ADR 0096 (when

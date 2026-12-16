@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-06). Adds to ADR 0036, ADR 0043 and ADR 0088;
 changes no decision of theirs but when the owner is told an account rests.
-When a rest is told is amended by ADR new-account-rest-notice.
+When a rest is told is amended by ADR 0150.
 
 ## Context
 

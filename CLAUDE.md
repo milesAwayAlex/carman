@@ -190,7 +190,7 @@ Built so far:
   told to the owner only when no account has room for a new session of
   its model, once until one has, saying when the first has room again;
   else it is `notice.withheld` with why (a rest on extra usage told as
-  before; ADR new-account-rest-notice, proposed). `dispatcher account` shows it,
+  before; ADR 0150, proposed). `dispatcher account` shows it,
   `dispatcher account replay` checks the rule on the log's refusals
   (`scripts/check-binding.sh CONTEXT`). `extraUsage` says what is done
   about an account answered past a limit on paid extra usage: `avoid`

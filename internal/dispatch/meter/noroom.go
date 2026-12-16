@@ -8,7 +8,7 @@ import (
 // NoRoom is a stretch in which no account has room for a new session of a
 // model: since when, and when the first account was to have room again
 // (0 where not known). The owner is told of a rest or a line once in it
-// (ADR new-account-rest-notice).
+// (ADR 0150).
 type NoRoom struct {
 	Since time.Time `json:"since"`
 	Until int64     `json:"until,omitempty"`

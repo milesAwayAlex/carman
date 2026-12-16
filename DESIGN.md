@@ -2845,7 +2845,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   it, how many sessions were bound to it, and which account has room
   again first and when. While another account has room, or in a stretch
   already told, it is recorded as `notice.withheld` with why; a rest on
-  extra usage is told as before (ADR new-account-rest-notice, amending
+  extra usage is told as before (ADR 0150, amending
   ADR 0096). Codex's plan is not in the bindings, and its refusal is
   told as before.
   Which account it should hold is computed by the dispatcher from the

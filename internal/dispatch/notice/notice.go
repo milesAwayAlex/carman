@@ -174,7 +174,7 @@ type Given struct {
 	PodDeadline string `json:"pod_deadline,omitempty"`
 	// Rest, on one withheld, says why a rest or a line of an account was
 	// not told: an account still has room, or the owner was told that none
-	// has (ADR new-account-rest-notice).
+	// has (ADR 0150).
 	Rest string `json:"rest,omitempty"`
 }
 

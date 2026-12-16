@@ -12,7 +12,7 @@ import (
 	"carman/internal/dispatch/meter"
 )
 
-// TestR10ARestIsToldOnlyWhenNoAccountHasRoom (ADR new-account-rest-notice):
+// TestR10ARestIsToldOnlyWhenNoAccountHasRoom (ADR 0150):
 // a rest, or a line, of an account is told when no account has room for a
 // new session of its model, saying when the first has room again, and
 // once in that stretch; while another has room it is withheld with why.

@@ -14,7 +14,7 @@ import (
 // room, a rest or a line is told only when no account has room for a new
 // session of its model, once until one has; one an account answers past
 // its limit on extra usage, which is paid for, is told as before (ADR
-// new-account-rest-notice). A meter that did not judge is taken as ADR
+// 0150). A meter that did not judge is taken as ADR
 // 0096 had it.
 func Rest(w meter.Would) (line string, tell bool, why string) {
 	switch {
