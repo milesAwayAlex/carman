@@ -467,7 +467,10 @@ tpl = cj["spec"]["jobTemplate"]["spec"]["template"]
 spec = tpl["spec"]
 spec.pop("initContainers", None)
 spec["restartPolicy"] = "Never"
-spec["containers"] = [dict(spec["containers"][0], name="probe", command=["sleep", "600"], args=[])]
+# Its labels and account are what is probed; it runs only the probe, so
+# it asks the quota for little.
+spec["containers"] = [dict(spec["containers"][0], name="probe", command=["sleep", "600"], args=[],
+                           resources={"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "256Mi"}})]
 spec["containers"][0].pop("readinessProbe", None); spec["containers"][0].pop("livenessProbe", None)
 for v in spec.get("volumes") or []:
     if "persistentVolumeClaim" in v or "ephemeral" in v:
