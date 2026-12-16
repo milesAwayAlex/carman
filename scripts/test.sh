@@ -2203,10 +2203,11 @@ code=0; allow scripts/trial.sh none allowance >/dev/null 2>"$pt/err" || code=$?
 [ "$code" = 1 ] && grep -qF 'does not know this pod' "$pt/err" || ptfail "trial.sh allowance with no list in the meter's answer ended $code: $(cat "$pt/err")"
 code=0; allow env -u TRIAL_MODEL scripts/trial.sh none allowance >/dev/null 2>"$pt/err" || code=$?
 [ "$code" = 1 ] && grep -qF 'set TRIAL_MODEL' "$pt/err" || ptfail "trial.sh allowance with no TRIAL_MODEL ended $code"
-# The harness's own classifier model is named in no trial: the trial
-# names one of the allowance's (CLAUDE_CODE_AUTO_MODE_MODEL).
-written="$(grep -nE 'claude-sonnet-5[^-]' scripts/trial.sh scripts/check-attended.sh scripts/check-lead-tasks.sh | grep -v '^[^:]*:[0-9]*: *#' || true)"
-[ -z "$written" ] || ptfail "a trial's classifier is on a model written in the script, not the allowance's: $written"
+# The stand-in sends on the models the trial was given, and none written
+# in trial.sh (the harness's own classifier model was, and the trials
+# stopped allowing it).
+grep -qF '{"name": "STAND_IN_FORWARD_MODELS", "value": os.environ["TRIAL_FORWARD_MODELS"]}' scripts/trial.sh ||
+    ptfail "trial.sh gives the stand-in a forward list of models it names itself, not the trial's"
 # Made-up checks, each ending one way, and a made-up trial.sh that keeps
 # what it was asked.
 cp scripts/harness.sh scripts/clean-env.sh "$pt/checks/"
