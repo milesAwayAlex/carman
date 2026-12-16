@@ -1348,7 +1348,13 @@ not `nodes/proxy`), take the lowest of the node's, image and container
 filesystems, and record `node.disk.low` when it falls under a line of
 `dispatcher.disk.below` (25Gi, 15Gi), which the notices tell at once (not
 naming the node, often a host's), once per crossing: a line is told again only after free space came back above
-it by a tenth of it (`node.disk.recovered`, recorded). A watch that cannot
+it by a tenth of it (`node.disk.recovered`, recorded). Every line but the
+last is told only once the lowest has stayed under it for
+`dispatcher.disk.after` (1h; 0s tells at once), with since when; one that
+came back above the line within that time is `node.disk.low` with
+`withheld`, which the notices record as `notice.withheld` (`came_back`)
+and do not tell. The wait is kept in the mark. The last line is told at
+once, and a line waiting goes with it. A watch that cannot
 read for fifteen minutes (or reads a summary lacking a filesystem's figures)
 is `node.disk.unread`, told at once with its last reading, once until it
 reads again; its first reading after a start is `node.disk.watched`. What was
@@ -1375,8 +1381,12 @@ not name the filesystem is not read for the hold (and is told as unread);
 a hold in force whose reading stops is told once more (`node.disk.unread`
 with the hold: it stays until the watch reads, or admitBelow is set to
 null), and the held starts' reason says so. A restarted dispatcher holds
-new starts until the watch's first pass has read. A hold that begins with a crossing is told in that crossing's
-notice, else on its own; a release is recorded. The dispatcher's admission
+new starts until the watch's first pass has read. A hold that begins with a crossing told is told in that crossing's
+notice; else it acts at once and its notice waits `dispatcher.disk.after`
+(ADR new-disk-line-after-hour): told with the first crossing told on its
+filesystem meanwhile, or on its own once it has held that long
+(`disk.held.after`), and recorded withheld if it ends sooner. A release is
+recorded. The dispatcher's admission
 asks the runner (`AdmitDisk`): a task's start (a new session, not a
 hand-over's successor on its predecessor's volume) and a wake of a session
 whose volume left the node (cold, archived, forgotten) stay pending with

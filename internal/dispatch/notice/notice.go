@@ -54,7 +54,7 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding}
+	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding}
 
 // TypeRenewalFailed is a credential renewed beside the egress proxy (ADR
 // 0035) whose renewal failed, as the renewal says itself
@@ -177,6 +177,10 @@ type Given struct {
 	// not told: an account still has room, or the owner was told that none
 	// has (ADR new-account-rest-notice).
 	Rest string `json:"rest,omitempty"`
+	// CameBack, on one withheld, says why: the node's disk came back
+	// above a line that is not the last (or the hold ended) within
+	// dispatcher.disk.after, and is not told (ADR 0124).
+	CameBack string `json:"came_back,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -509,6 +513,11 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		_, err := n.storageEnded(ctx, r, no, "")
 		return err
 	}
+	// A node's disk that came back above a line within
+	// dispatcher.disk.after is recorded, not told.
+	if why := cameBack(r); why != "" {
+		return n.give(ctx, r, no, giving{cameBack: why})
+	}
 	// A Job the dispatcher ended on purpose is not told as a failure: its
 	// notice is withheld, with the cause, unless the dispatcher asked that
 	// it be told (an overrun cut at its limit): then it is told as ended by
@@ -554,6 +563,9 @@ type giving struct {
 	suffix   string
 	// rest withholds a rest or a line of an account, saying why.
 	rest string
+	// cameBack withholds it: the node's disk came back within
+	// dispatcher.disk.after.
+	cameBack string
 }
 
 // rest records a rest or a line of an account that the owner is not told
@@ -573,6 +585,25 @@ func (n *Notifier) rest(ctx context.Context, r dispatch.Record) error {
 	}
 	no := Notice{Urgency: "today", Importance: "normal", Event: r.ID, Title: RestTitle(w), Text: line + "."}
 	return n.give(ctx, r, n.fit(no, r), giving{rest: why})
+}
+
+// cameBack is why a node.disk.low or a disk.held.after is withheld: the
+// disk came back above the line, or the hold ended, within
+// dispatcher.disk.after; "" for any other event.
+func cameBack(r dispatch.Record) string {
+	switch r.Type {
+	case disk.TypeLow:
+		var d disk.Low
+		if json.Unmarshal(r.Data, &d) == nil {
+			return d.Withheld
+		}
+	case disk.TypeHeldAfter:
+		var d disk.Held
+		if json.Unmarshal(r.Data, &d) == nil {
+			return d.Withheld
+		}
+	}
+	return ""
 }
 
 // endedBy is the cause for which the dispatcher ended the Job a job.ended
@@ -633,14 +664,15 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	given.EndedBy, given.PodDeadline = how.endedBy, how.podDeadline
 	given.Once, given.Sessions = how.once, how.sessions
 	given.Rest = how.rest
+	given.CameBack = how.cameBack
 	// A notice a window holds, or tells after its grace, is not damped,
 	// nor one withheld as its Job was ended by the dispatcher.
-	if how.window == "" && how.endedBy == "" && how.podDeadline == "" && how.once == "" && how.sessions == nil && how.rest == "" {
+	if how.window == "" && how.endedBy == "" && how.podDeadline == "" && how.once == "" && how.sessions == nil && how.rest == "" && how.cameBack == "" {
 		if given.Damped, err = n.damped(ctx, r); err != nil {
 			return err
 		}
 	}
-	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.PodDeadline != "" || given.Once != "" || given.Rest != "" {
+	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.PodDeadline != "" || given.Once != "" || given.Rest != "" || given.CameBack != "" {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
@@ -1121,12 +1153,23 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s, under the line of %s ("+setting+"). "+
 			"The kubelet evicts the node's pods when free space reaches its own threshold, well under this.",
 			at(d.At), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
+		if !d.Since.IsZero() && d.Withheld == "" {
+			// Told once it had stayed under the line a while: not churn
+			// that the kubelet's image collection brings back.
+			no.Text = fmt.Sprintf("Since %s a node of the cluster has had less free than the line of %s ("+setting+") on %s, "+
+				"for longer than %s (dispatcher.disk.after): at %s it had %s free of %s. "+
+				"The kubelet evicts the node's pods when free space reaches its own threshold, well under this.",
+				at(d.Since), gib(d.Below), fsName, waited(d.After), at(d.At), gib(d.Free), gib(d.Capacity))
+		}
 		if i := d.Inodes; i != nil {
 			// Its inodes, at the line taken as a share of its size.
 			no.Title = fmt.Sprintf("A node of the cluster has %.1f%% of its inodes free", i.Share)
 			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free (%s of %s) on %s, under %.1f%%: the line of %s "+
 				"as a share of its %s ("+setting+"). With no inode free no file can be made, whatever the free space; the kubelet evicts on inodes too.",
 				at(d.At), i.Share, count(i.Free), count(i.Total), fsName, i.Line, gib(d.Below), gib(d.Capacity))
+			if !d.Since.IsZero() && d.Withheld == "" {
+				no.Text += fmt.Sprintf(" It has been under that line since %s, longer than %s (dispatcher.disk.after).", at(d.Since), waited(d.After))
+			}
 		}
 		if d.Holds {
 			no.Text += " " + holdsWords(d.HoldAbove)
@@ -1190,10 +1233,11 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
-	case disk.TypeHeld:
+	case disk.TypeHeld, disk.TypeHeldAfter:
 		var d disk.Held
-		// Told with the crossing of the same reading, where there was one.
-		if json.Unmarshal(r.Data, &d) != nil || d.Low != "" {
+		// Told with the crossing of the same reading, where there was one;
+		// one whose notice waits is told by its disk.held.after.
+		if json.Unmarshal(r.Data, &d) != nil || d.Low != "" || d.Waiting {
 			return no, false
 		}
 		no.Urgency, no.Importance = "now", "normal"
@@ -1211,7 +1255,18 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 					at(d.Since), i.Share, fsName, i.Line, gib(d.Below), gib(d.Capacity))
 			}
 		}
-		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+disk.TypeHeld))
+		if r.Type == disk.TypeHeldAfter {
+			no.Title = fmt.Sprintf("New sessions have been held for %s: a node of the cluster has %s of disk free", waited(d.After), gib(cmp.Or(d.Now, d.Free)))
+			if d.Inodes != nil {
+				no.Title = fmt.Sprintf("New sessions have been held for %s: a node of the cluster has %.1f%% of its inodes free", waited(d.After), d.Inodes.Share)
+			}
+			now := ""
+			if d.Now > 0 && d.Inodes == nil {
+				now = fmt.Sprintf(", with %s free", gib(d.Now))
+			}
+			no.Text += fmt.Sprintf(" It still held at %s%s, after %s (dispatcher.disk.after).", at(d.At), now, waited(d.After))
+		}
+		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+r.Type))
 	case TypeColdFailed:
 		var e struct {
 			Detail struct {
@@ -1571,6 +1626,15 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%d min", int(d.Minutes()))
 	}
 	return fmt.Sprintf("%dh%02d", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// waited is a wait as the disk watch records it (dispatcher.disk.after),
+// for a person.
+func waited(s string) string {
+	if d, err := time.ParseDuration(s); err == nil {
+		return span(d)
+	}
+	return line(s, 20)
 }
 
 // gib is a size of a disk for a person.
