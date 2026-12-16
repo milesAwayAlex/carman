@@ -1485,11 +1485,14 @@ func serve(ctx context.Context) error {
 		if os.Getenv("DISPATCHER_HOST_TOKEN") == "" {
 			place = ""
 		}
-		if w, err := sandboxWatch(ns, os.Getenv("DISPATCHER_SANDBOX_EVERY"), os.Getenv("DISPATCHER_SANDBOX_ORPHAN_AFTER"), os.Getenv("DISPATCHER_SANDBOX_UNOWNED_AFTER"), place, os.Getenv("DISPATCHER_HOST_USERS"), d, kubeClient,
+		if w, err := sandboxWatch(ns, os.Getenv("DISPATCHER_SANDBOX_EVERY"), os.Getenv("DISPATCHER_SANDBOX_ORPHAN_AFTER"), os.Getenv("DISPATCHER_SANDBOX_UNOWNED_AFTER"), os.Getenv("DISPATCHER_SANDBOX_OWNER_AFTER"), place, os.Getenv("DISPATCHER_HOST_USERS"), d, kubeClient,
 			sessionStates{lifecycle: lifecycle, messages: d}, logger); err != nil {
 			logger.Error("the sandbox owners watch is off", "error", err)
 		} else {
 			sandbox = w
+			if messages != nil {
+				w.Makers = sandboxMakers{lifecycle: lifecycle, messages: messages}
+			}
 			go w.Run(work)
 		}
 	}

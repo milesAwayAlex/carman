@@ -24,6 +24,12 @@ const (
 	TypeOrphan = "sandbox.orphan"
 	// TypeUnread: the watch could not list for UnreadAfter. Told.
 	TypeUnread = "sandbox.unread"
+	// TypeLeftover: orphans found in one pass whose owner is a session,
+	// told first to that session, or past one that is gone to the first
+	// session above it that is not (ADR 0138's path), by a message
+	// from the dispatcher; recorded, not told to the owner, who is told of
+	// what is still there OwnerAfter later (ADR new-trial-orphans-to-maker).
+	TypeLeftover = "sandbox.leftover"
 
 	Source   = "sandbox"
 	MarkName = "sandbox-owners"
@@ -57,6 +63,25 @@ type Listed struct {
 	At      time.Time `json:"at"`
 }
 
+// Leftovers is a sandbox.leftover's data: what one pass told first to the
+// sessions that made it, and when the owner is told of what is still
+// there.
+type Leftovers struct {
+	Groups     []Leftover `json:"groups"`
+	After      string     `json:"after"`
+	OwnerAfter string     `json:"owner_after"`
+	At         time.Time  `json:"at"`
+}
+
+// Leftover is one owner's orphans in one namespace, and the session they
+// were told to: the owner's own, or one above it, with why each passed
+// was.
+type Leftover struct {
+	Group
+	To     string   `json:"to"`
+	Passed []string `json:"passed,omitempty"`
+}
+
 // Unread is a sandbox.unread's data. Error stays in the log.
 type Unread struct {
 	Since time.Time `json:"since"`
@@ -80,6 +105,18 @@ type Lister interface {
 // Sessions says what the dispatcher knows of a session.
 type Sessions interface {
 	Session(ctx context.Context, id string) (SessionState, bool, error)
+}
+
+// Makers takes what a session left over to it first.
+type Makers interface {
+	// Taker is the session that takes what a session left: the session
+	// itself, or, where it is gone (closed, forgotten, a run that ended),
+	// the first session above its task that is not (ADR 0138); "" where
+	// none can, with why each passed was.
+	Taker(ctx context.Context, session string) (to string, passed []string, err error)
+	// Send sends body to the session as a message from the dispatcher,
+	// caused by the event named.
+	Send(ctx context.Context, to, body, event string) error
 }
 
 // Watch lists every so often.
@@ -110,8 +147,16 @@ type Watch struct {
 	// KeepPods is how long a pod a session ran in is remembered; thirty
 	// days when zero.
 	KeepPods time.Duration
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// Makers, where set, is told first of what a session left over (ADR
+	// new-trial-orphans-to-maker); the owner is told of it only where no
+	// session can take it, or it is still there OwnerAfter later. Nil:
+	// the owner at once, as before.
+	Makers Makers
+	// OwnerAfter is how long after its maker was told a leftover still
+	// there is told to the owner; an hour when zero.
+	OwnerAfter time.Duration
+	Logger     *slog.Logger
+	Now        func() time.Time
 }
 
 type state struct {
@@ -128,6 +173,18 @@ type state struct {
 	// Told are the entries told as orphans, by UID, with whose they were.
 	Told    map[string]string `json:"told,omitempty"`
 	Orphans int               `json:"orphans"`
+	// Asked are the entries told first to the session that made them (or
+	// one above it), by UID, for as long as they are there; Leftovers how
+	// many sandbox.leftover were recorded.
+	Asked     map[string]Asked `json:"asked,omitempty"`
+	Leftovers int              `json:"leftovers,omitempty"`
+	// Makers are the pods of the sandbox that made what is listed, as
+	// last seen, by UID: whose their workload was, for when they go.
+	Makers map[string]PodMaker `json:"makers,omitempty"`
+	// Wrote is when each session was last sent what was left, by its ID,
+	// and each group last told, by "group/" and its key: at most one
+	// message to a session, and one telling of a group, in OwnerAfter.
+	Wrote map[string]time.Time `json:"wrote,omitempty"`
 	// Digest is of the listing last recorded, and Listings how many were.
 	Digest   string `json:"digest,omitempty"`
 	Listings int    `json:"listings"`
@@ -135,6 +192,14 @@ type state struct {
 	FailingSince *time.Time `json:"failing_since,omitempty"`
 	UnreadTold   bool       `json:"unread_told,omitempty"`
 	Unread       int        `json:"unread,omitempty"`
+}
+
+// Asked is when a leftover was told to a session, which, and whose the
+// leftover was then (its owner's key).
+type Asked struct {
+	At      time.Time `json:"at"`
+	Session string    `json:"session"`
+	Key     string    `json:"key,omitempty"`
 }
 
 func (w *Watch) now() time.Time {
@@ -156,6 +221,13 @@ func (w *Watch) after() time.Duration {
 		return w.OrphanAfter
 	}
 	return 2 * time.Hour
+}
+
+func (w *Watch) ownerAfter() time.Duration {
+	if w.OwnerAfter > 0 {
+		return w.OwnerAfter
+	}
+	return time.Hour
 }
 
 func (w *Watch) grace() time.Duration {
@@ -251,6 +323,9 @@ func (w *Watch) resolve(ctx context.Context, st *state, now time.Time) ([]Entry,
 			r.hostUsers[u] = true
 		}
 	}
+	if st.Makers != nil {
+		r.makers = st.Makers
+	}
 	entries := r.entries()
 	if serr != nil {
 		// A session's state not read is no owner ended.
@@ -259,6 +334,13 @@ func (w *Watch) resolve(ctx context.Context, st *state, now time.Time) ([]Entry,
 	for k := range st.Gone {
 		if !r.touched[k] {
 			delete(st.Gone, k)
+		}
+	}
+	// A maker pod is kept while what it made is listed.
+	st.Makers = map[string]PodMaker{}
+	for uid := range r.makersUsed {
+		if m, ok := r.makers[uid]; ok {
+			st.Makers[uid] = m
 		}
 	}
 	return entries, nil
@@ -337,41 +419,59 @@ func (w *Watch) Pass(ctx context.Context) error {
 	if st.Told == nil {
 		st.Told = map[string]string{}
 	}
+	if st.Asked == nil {
+		st.Asked = map[string]Asked{}
+	}
 	groups := map[string]*Group{}
+	toMakers := map[string]*Group{}
+	add := func(to map[string]*Group, e Entry) {
+		g := Group{Owner: e.Owner, Namespace: e.Namespace, Sandbox: e.Sandbox}
+		k := g.Key()
+		if to[k] == nil {
+			to[k] = &g
+		}
+		to[k].Entries = append(to[k].Entries, e)
+	}
 	present := map[string]bool{}
 	for _, e := range entries {
 		present[e.UID] = true
 		if !Orphan(e, now, w.after(), w.grace()) {
 			// An owner that came back (a follow-up resumed its session)
-			// makes it an orphan anew when it ends again.
+			// makes it an orphan anew when it ends again. Its maker was
+			// told already: the owner is told then.
 			delete(st.Told, e.UID)
 			continue
 		}
 		if _, told := st.Told[e.UID]; told {
 			continue
 		}
-		g := Group{Owner: e.Owner, Namespace: e.Namespace, Sandbox: e.Sandbox}
-		k := g.Key()
-		if groups[k] == nil {
-			groups[k] = &g
+		if a, ok := st.Asked[e.UID]; ok && a.Key != "" && a.Key != e.Owner.Key() {
+			// Whose it is changed since its maker was told (a trial stood
+			// up again by another session): its new maker is told.
+			delete(st.Asked, e.UID)
 		}
-		groups[k].Entries = append(groups[k].Entries, e)
+		if a, ok := st.Asked[e.UID]; ok {
+			// Told to its maker: to the owner once OwnerAfter has
+			// passed and it is still there.
+			if now.Sub(a.At) < w.ownerAfter() {
+				continue
+			}
+			e.Maker, e.MakerAt = a.Session, a.At
+			add(groups, e)
+			continue
+		}
+		if w.Makers != nil && e.Sandbox && e.Owner.Session != "" {
+			add(toMakers, e)
+			continue
+		}
+		add(groups, e)
+	}
+	if err := w.tellMakers(ctx, &st, toMakers, groups, now, emit); err != nil {
+		return err
 	}
 	if len(groups) > 0 {
-		keys := make([]string, 0, len(groups))
-		for k := range groups {
-			keys = append(keys, k)
-		}
 		// The sandbox's first, then by owner.
-		slices.SortFunc(keys, func(a, b string) int {
-			if x, y := groups[a].Sandbox, groups[b].Sandbox; x != y {
-				if x {
-					return -1
-				}
-				return 1
-			}
-			return strings.Compare(a, b)
-		})
+		keys := sortedKeys(groups)
 		d := Orphans{After: w.after().String(), At: now}
 		for _, k := range keys {
 			d.Groups = append(d.Groups, *groups[k])
@@ -391,7 +491,130 @@ func (w *Watch) Pass(ctx context.Context) error {
 			delete(st.Told, uid)
 		}
 	}
+	for uid := range st.Asked {
+		if !present[uid] {
+			delete(st.Asked, uid)
+		}
+	}
 	return w.Log.SetMark(ctx, MarkName, st)
+}
+
+// sortedKeys are a set of groups' keys, the sandbox's first, then by owner.
+func sortedKeys(groups map[string]*Group) []string {
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if x, y := groups[a].Sandbox, groups[b].Sandbox; x != y {
+			if x {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	return keys
+}
+
+// tellMakers tells each group of leftovers to the session that takes it:
+// the session that made it, or the first above it that can (ADR
+// new-trial-orphans-to-maker), each session one message for all the
+// groups it takes, at most one in OwnerAfter (what waits goes in the
+// next); records what was told in one event and marks it, before the
+// owner's notice. A group no session can take, or whose sessions cannot
+// be read, or whose message is not sent, goes to the owner's groups. A
+// pass that stops after a message and before the mark sends it again at
+// the next.
+func (w *Watch) tellMakers(ctx context.Context, st *state, toMakers, groups map[string]*Group, now time.Time, emit func(id, typ, subject string, data any) error) error {
+	for s, t := range st.Wrote {
+		if now.Sub(t) >= w.ownerAfter() {
+			delete(st.Wrote, s)
+		}
+	}
+	if len(toMakers) == 0 {
+		return nil
+	}
+	if st.Wrote == nil {
+		st.Wrote = map[string]time.Time{}
+	}
+	toOwner := func(k string, g Group) {
+		if groups[k] == nil {
+			groups[k] = &Group{Owner: g.Owner, Namespace: g.Namespace, Sandbox: g.Sandbox}
+		}
+		groups[k].Entries = append(groups[k].Entries, g.Entries...)
+	}
+	recent := func(key string) bool {
+		t, ok := st.Wrote[key]
+		return ok && now.Sub(t) < w.ownerAfter()
+	}
+	type taken struct {
+		key    string
+		g      Group
+		passed []string
+	}
+	byTo := map[string][]taken{}
+	var tos []string
+	for _, k := range sortedKeys(toMakers) {
+		g := *toMakers[k]
+		if recent("group/" + k) {
+			continue // told within the hour: what it has since waits
+		}
+		to, passed, err := w.Makers.Taker(ctx, g.Owner.Session)
+		if err != nil && w.Logger != nil {
+			// Not known: to the owner rather than to nobody (ADR 0138).
+			w.Logger.Warn("the session that takes what a session left in the sandbox could not be read; the owner is told", "session", g.Owner.Session, "error", err)
+		}
+		if err != nil || to == "" {
+			toOwner(k, g)
+			continue
+		}
+		if recent(to) {
+			continue // that session was told within the hour: it waits
+		}
+		if byTo[to] == nil {
+			tos = append(tos, to)
+		}
+		byTo[to] = append(byTo[to], taken{k, g, passed})
+	}
+	id := fmt.Sprintf("%s/%d", TypeLeftover, st.Leftovers+1)
+	d := Leftovers{After: w.after().String(), OwnerAfter: w.ownerAfter().String(), At: now}
+	for _, to := range tos {
+		var parts []string
+		for _, t := range byTo[to] {
+			words := LeftoverWords(t.g, now, w.after(), w.ownerAfter())
+			if len(t.passed) > 0 {
+				words += fmt.Sprintf("(This came to you since the session that made them cannot take it (%s): a session's task goes up to the session that made it, or its parent's (ADR 0138). "+
+					"Act on it, or ask the owner yourself where it needs him.)\n", strings.Join(t.passed, "; "))
+			}
+			parts = append(parts, words)
+		}
+		if err := w.Makers.Send(ctx, to, strings.Join(parts, "\n---\n\n"), id); err != nil {
+			if w.Logger != nil {
+				w.Logger.Warn("what was left in the sandbox could not be sent to the session that takes it; the owner is told", "session", to, "error", err)
+			}
+			for _, t := range byTo[to] {
+				toOwner(t.key, t.g)
+			}
+			continue
+		}
+		st.Wrote[to] = now
+		for _, t := range byTo[to] {
+			st.Wrote["group/"+t.key] = now
+			for _, e := range t.g.Entries {
+				st.Asked[e.UID] = Asked{At: now, Session: to, Key: e.Owner.Key()}
+			}
+			d.Groups = append(d.Groups, Leftover{Group: t.g, To: to, Passed: t.passed})
+		}
+	}
+	if len(d.Groups) == 0 {
+		return nil
+	}
+	if err := emit(id, TypeLeftover, "", d); err != nil {
+		return err
+	}
+	st.Leftovers++
+	return w.Log.SetMark(ctx, MarkName, *st)
 }
 
 // digest is of what a listing says: each entry, its owner, whether the

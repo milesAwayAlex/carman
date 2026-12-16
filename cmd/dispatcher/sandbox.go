@@ -19,13 +19,15 @@ import (
 // dispatcher's own namespace, listed every DISPATCHER_SANDBOX_EVERY (5m),
 // an object an orphan DISPATCHER_SANDBOX_ORPHAN_AFTER (2h) after its owner
 // ended, or once seen with no owner for DISPATCHER_SANDBOX_UNOWNED_AFTER
-// (30m). What carries made-by/place naming the host place (place, where
+// (30m); what a session left is told to it first, and to the owner only
+// DISPATCHER_SANDBOX_OWNER_AFTER (1h) later if still there (ADR
+// new-trial-orphans-to-maker). What carries made-by/place naming the host place (place, where
 // the host role has a token) is the place's: in the sandbox where one of
 // the owner's own credentials made it (DISPATCHER_HOST_USERS, a JSON list
 // of usernames). The client is the
 // dispatcher's (its selector is not used: the watch reads everything of
 // both namespaces).
-func sandboxWatch(sandbox, every, after, unowned, place, hostUsers string, log owners.Log, client *kube.Client, sessions owners.Sessions, logger *slog.Logger) (*owners.Watch, error) {
+func sandboxWatch(sandbox, every, after, unowned, ownerAfter, place, hostUsers string, log owners.Log, client *kube.Client, sessions owners.Sessions, logger *slog.Logger) (*owners.Watch, error) {
 	w := &owners.Watch{Log: log, Sessions: sessions, Logger: logger}
 	if place != "" {
 		w.Places = []string{place}
@@ -38,7 +40,7 @@ func sandboxWatch(sandbox, every, after, unowned, place, hostUsers string, log o
 	for _, d := range []struct {
 		name, v string
 		to      *time.Duration
-	}{{"DISPATCHER_SANDBOX_EVERY", every, &w.Every}, {"DISPATCHER_SANDBOX_ORPHAN_AFTER", after, &w.OrphanAfter}, {"DISPATCHER_SANDBOX_UNOWNED_AFTER", unowned, &w.NoneGrace}} {
+	}{{"DISPATCHER_SANDBOX_EVERY", every, &w.Every}, {"DISPATCHER_SANDBOX_ORPHAN_AFTER", after, &w.OrphanAfter}, {"DISPATCHER_SANDBOX_UNOWNED_AFTER", unowned, &w.NoneGrace}, {"DISPATCHER_SANDBOX_OWNER_AFTER", ownerAfter, &w.OwnerAfter}} {
 		if d.v == "" {
 			continue
 		}
@@ -105,6 +107,29 @@ func (s sessionStates) Session(ctx context.Context, id string) (owners.SessionSt
 		}
 	}
 	return out, found, nil
+}
+
+// sandboxMakers tells a session what it left in the sandbox, or, where it
+// is gone, the first session above its task that is not (ADR
+// new-trial-orphans-to-maker, by ADR 0138's path).
+type sandboxMakers struct {
+	lifecycle *records.Service
+	messages  *message.Service
+}
+
+func (m sandboxMakers) Taker(ctx context.Context, session string) (string, []string, error) {
+	self := message.Maker{Session: session}
+	if m.lifecycle != nil {
+		var err error
+		if self, err = m.lifecycle.Self(ctx, session); err != nil {
+			return "", nil, err
+		}
+	}
+	return m.messages.TakerOf(ctx, self)
+}
+
+func (m sandboxMakers) Send(ctx context.Context, to, body, event string) error {
+	return m.messages.FromDispatcher(ctx, message.SessionAddress(to), body, message.Cause{Event: event, Type: owners.TypeLeftover, Source: owners.Source})
 }
 
 // sandboxMade is the watch as the API asks it at a task's finish; nil

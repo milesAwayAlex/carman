@@ -371,3 +371,50 @@ func TestAskTheMakerAnAnswerAfterAHandOverIsTheOwners(t *testing.T) {
 		t.Fatalf("the successor's answer to the owner's message: %+v %v", res, err)
 	}
 }
+
+// TestR10_ALeftoverGoesToItsSessionOrTheOneAbove (ADR
+// new-trial-orphans-to-maker): what a session left in the sandbox is for
+// that session; past it, once closed, for the first session above its
+// task that is not gone (ADR 0138's path), with why each was passed;
+// with every one gone, for nobody (the watch tells the owner). The
+// dispatcher's message reaches the one found.
+func TestR10_ALeftoverGoesToItsSessionOrTheOneAbove(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	start(t, s, cl, pod("desk", "pod-d"), "sess-desk", "tenant-isolation", message.Idle)
+	start(t, s, cl, pod("lead", "pod-l"), "sess-lead", "t-lead", message.Idle)
+	chain := []message.Maker{{Session: "sess-desk", Agent: "desk", Below: "t-lead", Of: "t-desk", Known: true}}
+	s.Makers = makerChains(map[string][]message.Maker{"sess-lead": chain})
+	self := message.Maker{Session: "sess-lead", Known: true}
+
+	to, passed, err := s.TakerOf(ctx, self)
+	if err != nil || to != "sess-lead" || len(passed) != 0 {
+		t.Fatalf("the session that made it: %q %v %v", to, passed, err)
+	}
+	because := message.Cause{Event: "sandbox.leftover/1", Type: "sandbox.leftover", Source: "sandbox"}
+	if err := s.FromDispatcher(ctx, message.SessionAddress(to), "Left over in the sandbox: job/x", because); err != nil {
+		t.Fatal(err)
+	}
+	got := unreadFor(t, inst, "session/sess-lead")
+	if len(got) != 1 || got[0].From != message.Dispatcher || got[0].Because == nil || got[0].Because.Event != "sandbox.leftover/1" {
+		t.Fatalf("its message: %+v", got)
+	}
+
+	if err := s.Closing(ctx, message.Caller{Owner: true}, message.ClosingRequest{Session: "sess-lead"}); err != nil {
+		t.Fatal(err)
+	}
+	to, passed, err = s.TakerOf(ctx, self)
+	if err != nil || to != "sess-desk" || len(passed) != 1 || !strings.Contains(passed[0], "closed by owner") {
+		t.Fatalf("past the closed session: %q %v %v", to, passed, err)
+	}
+
+	chain[0].Gone = "its conversation is forgotten (its archive is past its age)"
+	s.Makers = makerChains(map[string][]message.Maker{"sess-lead": chain})
+	to, passed, err = s.TakerOf(ctx, self)
+	if err != nil || to != "" || len(passed) != 2 {
+		t.Fatalf("with every one gone: %q %v %v", to, passed, err)
+	}
+	if got := unreadFor(t, inst, "owner"); len(got) != 0 {
+		t.Errorf("the owner got a message: it is the watch's to tell him: %+v", got)
+	}
+}

@@ -1378,7 +1378,8 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 	}
 	var all []orphan
 	var total owners.Entry
-	claims, unknown := 0, 0
+	claims, unknown, asked := 0, 0, 0
+	var first time.Time
 	whose := map[string]bool{}
 	sandboxes := map[string]bool{}
 	atHome := false
@@ -1394,6 +1395,14 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 			whose[g.Owner.Key()] = true
 		}
 		for _, e := range g.Entries {
+			if e.Maker != "" {
+				// Told first to the session that made it (ADR
+				// new-trial-orphans-to-maker), and still there.
+				asked++
+				if first.IsZero() || e.MakerAt.Before(first) {
+					first = e.MakerAt
+				}
+			}
 			all = append(all, orphan{e, g})
 			total.Pods, total.CPU, total.Memory, total.Storage = total.Pods+e.Pods, total.CPU+e.CPU, total.Memory+e.Memory, total.Storage+e.Storage
 			if e.Storage > 0 {
@@ -1431,6 +1440,15 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 	title := fmt.Sprintf("%d %s in %s with no owner alive", len(all), things, where)
 	head := fmt.Sprintf("In %s, %d %s %s no owner the dispatcher can find, or one that ended more than %s ago (%s; together %s). Nothing was deleted.",
 		where, len(all), things, have, line(d.After, 20), strings.Join(of, ", "), size)
+	switch {
+	case asked == 0:
+	case len(all) == 1:
+		head += fmt.Sprintf(" It was told first, at %s, to the session that made it or one above it, and is still there.", at(first))
+	case asked == 1:
+		head += fmt.Sprintf(" One was told first, at %s, to the session that made it or one above it, and is still there.", at(first))
+	default:
+		head += fmt.Sprintf(" %d of them were told first, from %s, to the sessions that made them or ones above them, and are still there.", asked, at(first))
+	}
 	end := fmt.Sprintf(" Each object, its owner and size, and any reason to keep it: %s, the record of %s.",
 		n.deploy("dispatch log --type "+owners.TypeOrphan), at(d.At))
 
@@ -1451,7 +1469,17 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 		if o.group.Owner.Kind == owners.KindNone {
 			w += fmt.Sprintf("of none known (%s)", line(o.group.Owner.Why, 80))
 		} else {
-			w += fmt.Sprintf("left by %s, which ended at %s", line(o.group.Owner.Words(), 120), at(o.group.Owner.Ended))
+			own := o.Owner
+			if own.Kind == "" {
+				own = o.group.Owner
+			}
+			ended := "which ended at"
+			if own.WorkloadGone {
+				// The workload its pod ran in went, or its owner ended,
+				// whichever came first (ADR new-trial-orphans-to-maker).
+				ended = "gone or ended by"
+			}
+			w += fmt.Sprintf("left by %s, %s %s", line(own.Words(), 120), ended, at(own.Ended))
 		}
 		if inSandbox && atHome && !o.group.Sandbox {
 			w += ", in the installation's namespace"

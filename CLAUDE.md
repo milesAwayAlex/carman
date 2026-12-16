@@ -336,7 +336,12 @@ Built so far:
   A trial installation runs there (ADR 0054, proposed): `scripts/trial.sh
   CONTEXT up|check|deploy|list|down`, with `agent.sandbox.trial` for its
   dispatcher to start Jobs; each session's beside the others', its
-  objects' names prefixed with its name.
+  objects' names prefixed with its name. What its dispatcher makes stays
+  the trial's maker's when its pod is replaced; what a session
+  leaves in the sandbox is told to that session first (or the one above
+  it, ADR 0138's path), and to the owner only where none can take it or
+  an hour later (`dispatcher.sandbox.ownerAfter`; ADR
+  new-trial-orphans-to-maker, proposed).
 
 - The dispatcher (ADR 0039, 0042): `cmd/dispatcher`, a service
   on the cluster with its own Postgres. It starts a task as a Job made from
