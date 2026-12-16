@@ -68,6 +68,7 @@
 # A failure of the script itself says its line.
 set -eEuo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 case " $* " in
 *" model "* | *" model-dry "* | *" model-dry-auto "*) harness_side claude 'its auto-mode parts (A7)' ;;
 *) harness_side claude 'the directing conversation on a Codex tier (C3)' ;;

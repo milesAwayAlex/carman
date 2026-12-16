@@ -584,11 +584,13 @@ renewal's standing, the secret held to its container, the turn's use in
 the proxy's log equal to what Codex said); `scripts/check-codex-pod.sh`
 tries the alarm against a stand-in, with no cluster. A renewal that
 fails tells the owner itself, before the token runs out: the renewal's
-container has the dispatcher's address and the agent role's shared token
-(the one dispatched jobs and the dreamer carry to record their use; it
-adds events of types the dispatcher does not keep to itself, and reaches
-the agent role's other routes, most of which act only for a pod's own
-token), and records `renewal.failed` (the kind,
+container has the dispatcher's address and the proxy's pod's token for
+its renewals (audience `dispatcher-renewal`, mounted there alone; ADR
+new-renewal-identity), which the dispatcher takes from the meter's pod
+alone and only for `renewal.failed`; from anyone else (an agent's pod,
+the agents' shared token, the meter) `renewal.failed` is refused and the
+refusal recorded (`renewal.refused`, nobody told). It records
+`renewal.failed` (the kind,
 the service's status and code, since when, when the token runs out;
 nothing of the token or account), which the dispatcher's notices compose
 as for a run's use. Once for each kind in a row of failures, which a
@@ -737,7 +739,14 @@ alone with the record's reason, or no harness: run once) and the inputs
 it needs; a row whose inputs are not given is `skipped`, and the
 benchmarks among the rows (`bench-transfer.sh`, `stream.sh`,
 `consolidate.sh`, `bench-stream.sh`) run only with `--bench`. Every row's
-script sources `scripts/harness.sh` and says, before it touches
+script sources `scripts/harness.sh` first, which takes out of the
+environment what names the installation it is run beside (the dispatcher,
+the memory, the cluster, the proxy and their tokens; `scripts/clean-env.sh`)
+and puts a stand-in for `notify-owner` first on the path, so that a check
+run by hand in an agent's pod reaches none of it; a check of an
+installation by design (it names `CONTEXT`), a benchmark on the owner's
+account and `consolidate.sh` say `harness_installation` and have the
+environment back (ADR new-renewal-identity). Each says, before it touches
 anything, which harnesses its side is built for, naming on the others
 each of its parts with the slice that builds it; the runner asks each
 that first, so a side not built costs nothing and is `not yet` with its

@@ -56,8 +56,9 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 
 // TypeRenewalFailed is a credential renewed beside the egress proxy (ADR
 // 0035) whose renewal failed, as the renewal says itself
-// (deploy/agent/codex-credential, through the agent role, as a run says
-// its use): one for each kind of failure in a row of them, the refusal
+// (deploy/agent/codex-credential, by the proxy's pod's token for its
+// renewals; the dispatcher takes it from nobody else but the owner, ADR
+// new-renewal-identity): one for each kind of failure in a row of them, the refusal
 // that ends the sign-in at once and the others once they have kept on.
 // The renewal counts and names them; the notice is its word.
 const TypeRenewalFailed = "renewal.failed"

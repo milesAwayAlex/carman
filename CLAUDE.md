@@ -650,8 +650,11 @@ Built so far:
   (provider codex) against what Codex said the turn used, and the proxy's
   log of the plan's host (`x-codex-plan-type=-`) against the plan's kind;
   a renewal that fails is told to the owner by the renewal itself, through
-  the dispatcher's log (`renewal.failed`, as the agent role; the notice
-  composed there): once for each kind in a row of failures, a refusal of
+  the dispatcher's log (`renewal.failed`, by the proxy's pod's token for
+  its renewals, mounted in the renewal's container alone; the dispatcher
+  takes it from nobody else but the owner, and records a refusal as
+  `renewal.refused`, ADR new-renewal-identity; the notice composed
+  there): once for each kind in a row of failures, a refusal of
   the sign-in at once as one that needs a new sign-in, the others once
   they have kept on six hours or half the margin is left, each with the
   time the token has left and nothing of the token or account;
@@ -799,7 +802,12 @@ Built so far:
   row's script sources `scripts/harness.sh`, takes `HARNESS` (claude
   unless set) and says first which harnesses its side is built for (as
   yet the first harness's, but for the checks of Codex alone); a new `scripts/check-*.sh` needs a row
-  and that line, which `scripts/test.sh` holds it to.
+  and that line, which `scripts/test.sh` holds it to. Sourced,
+  `scripts/harness.sh` clears what names the installation the check is
+  run beside (`scripts/clean-env.sh`), so a check run by hand in a pod
+  reaches none of it; a check of an installation by design names
+  `CONTEXT` and says `harness_installation 'WHY'` next, to have the
+  environment back (ADR new-renewal-identity).
 
 - Triggers (ADR 0063, proposed): `dispatcher.rules` start a task of a
   class when an event of a kind is in the log (`internal/dispatch/trigger`):
@@ -892,7 +900,9 @@ Go and git come from the Nix flake; nothing needs installing.
 - The checks reach nothing of the installation they are run beside (an
   agent's pod and the owner's machine name the real dispatcher, memory,
   cluster and proxy in the environment, with tokens): `scripts/test.sh`
-  clears those variables for all it runs (`scripts/clean-env.sh`), every
+  clears those variables for all it runs (`scripts/clean-env.sh`), and
+  `scripts/harness.sh` for a check run alone (but one of an installation
+  by design, which says `harness_installation`), every
   package's tests begin by clearing them too (`internal/testenv`; a new
   package's tests need the `TestMain` that calls `testenv.Clear()`), and
   the suite is run with them set to an address that records what reaches

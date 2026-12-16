@@ -77,6 +77,7 @@
 # .local/trial-keep/NAME-lead-TIME, which the trial's end leaves.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 case " $* " in
 *" model "*) harness_side claude 'auto mode'\''s classifier on the model (A7)' ;;
 *)

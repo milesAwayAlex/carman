@@ -18,6 +18,7 @@
 # is removed at the end, failed or not.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 # Codex's paths (ADR 0148, decision 5) are tried in both columns: a
 # session's volume is mounted whole, so the policies name Codex's paths
 # only in a standing agent's home, where its conversations

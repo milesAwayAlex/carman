@@ -9,6 +9,7 @@
 #   scripts/trial.sh CONTEXT down              afterwards
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_none
 
 cd "$(dirname "$0")/.."

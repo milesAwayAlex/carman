@@ -24,6 +24,21 @@
 #   harness_skip WHY                        what the check needs is not here: said, recorded,
 #                                           and it ends well (exit 0), as the check did before
 #
+# What it is run beside is not the check's (ADR new-renewal-identity): sourced,
+# this takes out of the environment what names the installation (the real
+# dispatcher, memory, cluster and proxy, and their tokens:
+# scripts/clean-env.sh, as scripts/test.sh does for all it runs), and puts
+# the checks' stand-in for notify-owner first on PATH. A check run by hand
+# in an agent's pod or on the owner's machine so reaches none of it. A
+# check of an installation by design (one that names CONTEXT, and a
+# benchmark on the owner's account) says so before anything else, and has
+# the environment back as it was:
+#
+#   harness_installation 'WHAT IT REACHES'
+#
+# scripts/test.sh holds the checks to it: every check sources this first,
+# and one that says harness_installation names CONTEXT.
+#
 # PARITY_PROBE=1 asks only the first: the check ends at its declaration,
 # 0 where its side is built (or it tries no harness), 3 not yet, 4 n/a, and
 # does nothing else (scripts/check-parity.sh asks every check so first).
@@ -37,6 +52,25 @@
 
 harness_check_name="$(basename "$0")"
 harness_bad_part=""
+
+# The environment as it was, kept aside (in this shell, not exported) for
+# harness_installation, then cleared. PATH comes back with it.
+harness_kept_names=()
+harness_kept_values=()
+for harness_name in $(compgen -e); do
+    harness_kept_names+=("$harness_name")
+    harness_kept_values+=("${!harness_name}")
+done
+unset harness_name
+. "$(dirname "${BASH_SOURCE[0]}")/clean-env.sh"
+
+harness_installation() {
+    [ -n "${1:-}" ] || { echo "harness_installation: say what the check reaches" >&2; exit 2; }
+    local i
+    for i in "${!harness_kept_names[@]}"; do
+        export "${harness_kept_names[$i]}=${harness_kept_values[$i]}"
+    done
+}
 
 # Whether HARNESS was set by whoever ran the check, rather than taken as
 # the first harness: a check of one harness alone keeps its own form when

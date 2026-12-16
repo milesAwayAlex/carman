@@ -40,6 +40,7 @@
 # (decision 9), with Codex's requirements of its own in its pod.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 harness_side claude codex
 
 cd "$(dirname "$0")/.."

@@ -60,6 +60,7 @@
 # .local/trial-keep/NAME-attended-TIME.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
+harness_installation 'the cluster CONTEXT names, by design'
 case " $* " in
 *" model "*) harness_side claude 'auto mode'\''s classifier on the model, at his terminal and in a headless turn (A7)' ;;
 *)
