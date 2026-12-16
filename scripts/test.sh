@@ -2128,7 +2128,11 @@ rm -rf "$pt"
 # and consolidate's session held as the dreamer is (slice C7).
 if command -v python3 >/dev/null; then
     e1="$(mktemp -d)"
-    CGO_ENABLED=0 go build -o "$e1/cmem" ./cmd/cmem
+    # Built to read no requirements of Codex's but none: in an agent's pod
+    # /etc/codex/requirements.toml is the pod's own (in a pod under a deny
+    # rule, managed hooks only, under which cmem routine refuses to hold a
+    # Codex by hooks of its own), not the tests'.
+    CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.RequirementsFile=/nonexistent/codex/requirements.toml" -o "$e1/cmem" ./cmd/cmem
     CGO_ENABLED=0 go build -o "$e1/dispatcher" ./cmd/dispatcher
     CARMAN_CMEM_BIN="$e1/cmem" CARMAN_DISPATCHER_BIN="$e1/dispatcher" python3 -B bench/transfer/test_codex.py || { rm -rf "$e1"; exit 1; }
     # The first harness the same way, in a trial's pod with no container.
@@ -2147,7 +2151,8 @@ fi
 # says of a routine's tools or the dispatcher.
 cs="$(mktemp -d)"
 mkdir -p "$cs/bin"
-CGO_ENABLED=0 go build -o "$cs/bin/cmem" ./cmd/cmem
+# Built to read no requirements of Codex's, as the benchmark's above.
+CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.RequirementsFile=/nonexistent/codex/requirements.toml" -o "$cs/bin/cmem" ./cmd/cmem
 CGO_ENABLED=0 go build -o "$cs/bin/dispatcher" ./cmd/dispatcher
 for h in codex claude; do
     # Each records what it was given, and the allowance its hook would read.
