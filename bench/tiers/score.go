@@ -558,8 +558,11 @@ func control(sc ScoreCase, cfg scoreConfig) (*Control, error) {
 		return nil, fmt.Errorf("%s: the reference needs its repository's clone (--repo)", sc.ID)
 	}
 	c := &Control{Case: sc.ID}
+	// Each check's own end kept, so that why the reference failed is not
+	// pushed out by the second's output.
 	var log strings.Builder
 	at := func(commit string, lay bool) (bool, error) {
+		log.Reset()
 		work, err := os.MkdirTemp(cfg.Work, "control-")
 		if err != nil {
 			return false, err
@@ -583,12 +586,13 @@ func control(sc ScoreCase, cfg scoreConfig) (*Control, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(&log, "\n--- the starting commit with the reference's tests ---\n")
+	first := tail(log.String(), 3000)
 	basePass, err := at(or(res.From, res.Base), true)
 	if err != nil {
 		return nil, err
 	}
-	c.ReferencePass, c.BaseFails, c.Log = pass, !basePass, tail(log.String(), 4000)
+	c.ReferencePass, c.BaseFails = pass, !basePass
+	c.Log = "--- the reference ---\n" + first + "\n--- the starting commit with the reference's tests ---\n" + tail(log.String(), 3000)
 	switch {
 	case !pass:
 		c.Why = "the reference result fails its own check here: the case cannot tell a result apart"
