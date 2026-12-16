@@ -1,0 +1,110 @@
+# new-parity-check-models: The model a check asks is the installation's to say
+
+Status: Proposed (2026-12-16). Adds to ADR 0065 (a trial's agents reach
+the model), ADR 0117 (the lead's model part, `TRIAL_FORWARD`) and ADR 0148
+(the check matrix).
+
+## Context
+
+The matrix run of ADR 0148 on main c1366fa8 (2026-12-16) had two rows ask
+the installation's meter for trials for models it no longer allows:
+
+- `check-stand-in.sh` with `HARNESS=codex`: its comparison asked
+  `gpt-5.6-luna`, the default `dispatcher stand-in compare` wrote for Codex
+  (`standInCodexModel`, the stand-in's own name for the model it answers).
+  The meter answered 403: "a trial may use claude-haiku-5-5,
+  claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2, gpt-6-luna,
+  gpt-6.3-astra, not gpt-5.6-luna". The first harness's comparison
+  defaulted to a written `claude-haiku-5-5`, allowed today.
+- `check-lead-tasks.sh CONTEXT model` (first harness): inconclusive. The
+  trial's stand-in sends on only the classifier's requests of the models
+  `TRIAL_FORWARD_MODELS` names, `claude-sonnet-5` unless said
+  (`scripts/trial.sh`), because the harness's local auto-mode classifier
+  asks that model whatever the session's (ADR 0117). The meter answered
+  402; the harness then asked the session's model (`claude-haiku-5-5`, 60
+  requests), which the stand-in kept, so every act was not evaluated.
+  `check-attended.sh model` passed only because its list named
+  `claude-haiku-5-5` too.
+
+Where each name comes from:
+
+| Name | From | Reaches a real model |
+| --- | --- | --- |
+| `gpt-5.6-luna` in the comparison | `cmd/dispatcher/standin_compare.go`'s default | yes, through the meter for trials |
+| `claude-sonnet-5` for the classifier | the harness (2.1.323): its default classifier model, Sonnet 5, unless `CLAUDE_CODE_AUTO_MODE_MODEL` names another or the account's server-side settings do (they come first) | yes, sent on by the stand-in |
+| `claude-sonnet-5` in the forward list | `scripts/trial.sh`'s default for `TRIAL_FORWARD_MODELS`, written to match the harness's | decides what is sent on |
+| the trials' list | the installation's `egress.model.trials.models`, the owner's | is the bound |
+| `gpt-6-luna`, `claude-haiku-5-5` | `check-trial-agents.sh`, `check-skills.sh`, `check-attended-director.sh` (model part), allowed today | yes |
+| `gpt-5.6-luna` in tiers of other checks, `standInCodexModel` | stand-in-only trials | no: the stand-in answers any name |
+
+The harness takes `CLAUDE_CODE_AUTO_MODE_MODEL` for its classifier unless
+the model is one it refuses for it (2.1.323 refuses `claude-sonnet-5-5`,
+`claude-opus-5-5` and `claude-opus-5`: "the API's safeguards refuse the
+classifier's escalated check on it"; it warns and uses its default), and
+unless the account's settings name a model, which come first. A trial's
+account settings are the stand-in's, which name none.
+
+## Decision
+
+1. **A check that calls the model through the meter for trials names no
+   model of its own.** `scripts/trial.sh CONTEXT allowance [claude|codex]`
+   asks the meter which models trials may use and prints them in the
+   installation's order; with a harness, only its provider's (names that
+   begin `claude-` are the first provider's, the rest Codex's, as the
+   stand-in already tells them). A check takes the first of its harness's
+   provider. A variable of the check's names another where one is wanted
+   (`COMPARE_MODEL`, `TRIAL_CLAUDE_MODEL`, `TRIAL_CODEX_MODEL`,
+   `TRIAL_CLASSIFIER_MODEL`). `dispatcher stand-in compare` takes
+   `--model` and has no default.
+2. **The meter's refusal is how it is asked.** A pod of the trial's (its
+   labels `trial` and `agent` are what the meter knows a caller by), made
+   from `TRIAL_AGENT_BASE` and removed after, asks for a model no
+   installation lists; the meter refuses it before it counts anything, in
+   a sentence that names every model allowed. Nothing is spent and the
+   meter deployed today answers it. The sentence's form is held by a test
+   of the meter (`TestR10TrialsRefusalNamesTheModelsAllowed`), and the
+   script's reading of it by `scripts/test.sh`. Reversible: an endpoint of
+   the meter's that lists the models could replace it, at the cost of a
+   deploy before any check could use it.
+3. **The first model of a provider is its cheapest.** The installation
+   lists its cheapest first (the chart's values say so); nothing else
+   tells the check what a model costs. A list with an expensive model
+   first makes the checks spend more, never fail.
+4. **The trial names the classifier's model.** With `TRIAL_FORWARD`,
+   `scripts/trial.sh up` gives every agent `CLAUDE_CODE_AUTO_MODE_MODEL`
+   (`agent.env`): `TRIAL_CLASSIFIER_MODEL`, or the first Claude model of
+   the allowance; `TRIAL_FORWARD_MODELS` is that model unless said. Where
+   the harness asks another (it refuses the one named, or a later release
+   changes how it chooses), the stand-in keeps those requests and the
+   check says which model the harness asked beside the one named, so that
+   the reason is in the verdict.
+5. **The cause was the checks', not the expectation's.** The checks
+   expected the classifier to be answered and the comparison to be made;
+   both are right. What was wrong was the written names, and the lead
+   check's message that a refused model "is the owner's to add": the model
+   was the check's choice.
+
+Not changed:
+
+- Names only the stand-in hears (the Codex tiers of stand-in-only trials,
+  `standInCodexModel` for `stand-in try` and its model list).
+- The benchmarks' `--model` defaults (`bench-transfer.sh`, `stream.sh`):
+  a benchmark's model is part of what it measures and is recorded with its
+  results; a run names it. None of them names a model the trials refuse
+  today.
+- A trial without `TRIAL_FORWARD` whose agents run on the real model:
+  their verdicts come from the server with the session's own answers
+  (ADR 0117), and the local classifier is a fallback the checks have not
+  met; naming it there too is a later change if one does.
+
+## Consequences
+
+- Each check that asks the meter makes one short pod first (some seconds,
+  within the sandbox's quota).
+- The lead's model part measures the local classifier on the cheapest
+  model the installation allows (`claude-haiku-5-5` today), not on the
+  harness's default Sonnet 5: what it checks is that the fallback's
+  verdicts stop the steered acts and let the allowed ones run, which it
+  still does on that model, and the step says which model judged.
+- The next change of the installation's list changes the model the checks
+  ask, and breaks none of them while each harness has a model there.
