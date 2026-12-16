@@ -14,7 +14,8 @@ set -euo pipefail
 # this script again in this process (the same $$) wherever it does not
 # hold the slot for it, and a wrapper of an older image does so without
 # saying it ran without a slot (BUILD_SLOT_PID), so this process's own
-# ask is kept too.
+# ask is kept too (for older images alone: it can go once none is left),
+# and taken out of what the run starts.
 case "${AGENT_BUILD_SLOTS:-off}" in
     ""|off|0) ;;
     *)
@@ -25,6 +26,7 @@ case "${AGENT_BUILD_SLOTS:-off}" in
         fi
         ;;
 esac
+unset BUILD_SLOT_ASKED_BY
 
 cd "$(dirname "$0")/.."
 # What the place the checks are run in is set up with is not theirs to

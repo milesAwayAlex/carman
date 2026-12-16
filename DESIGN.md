@@ -1465,9 +1465,8 @@ command, one slot, and no wait on one's own parent; a heavy command run
 without a slot, on any path (no slots, no client, mode `off`, no
 answer), is marked so too (`BUILD_SLOT=none`), so that one that asks for
 a slot for itself (`scripts/test.sh`, which keeps its own ask besides)
-is not handed back to the wrapper. The tool cache's
-wrapper, after this one on PATH, skips it when it looks for the image's
-command. Heavy commands run within the bounds in mode `on` only: Node's heap set to
+is not handed back to the wrapper. The tool cache's wrapper, after this
+one on PATH, skips it when it looks for the image's command. Heavy commands run within the bounds in mode `on` only: Node's heap set to
 `nodeHeapMiB` (3072) where unset (a higher one left, and said), pnpm's
 workspaces and turbo's tasks one at a time unless said.
 `scripts/test.sh` takes a slot for its whole run itself.

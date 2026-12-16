@@ -480,9 +480,9 @@ Built so far:
   `dispatcher slots mode on|record|off|default`, read at each ask): one
   ask of 2s at most, then the command replaces the wrapper (`exec`),
   unbounded, a helper beside it renewing and giving the lease; each end
-  records the wait it would have had. Off, no slots, no answer: `exec`,
-a heavy command marked as run without a slot (`BUILD_SLOT=none`), so
-that `scripts/test.sh` asks once. `dispatcher slots`
+  records the wait it would have had. Off, no slots, no answer: `exec`.
+  A heavy command run without a slot, on any path, is marked so
+  (`BUILD_SLOT=none`): `scripts/test.sh` asks once. `dispatcher slots`
   (with a line a day), `dispatcher status` and `carman top` show them.
 - What the pods use (ADR 0132, proposed): with
   `dispatcher.usage.enabled` the dispatcher keeps each pod's memory

@@ -477,8 +477,15 @@ lines, and a command that asks whatever the slots are, through each
 path), and the script keeps its own ask besides (section 2). The mark
 adds two variables a heavy command in mode `record` or `off` did not
 have before, which nothing but the wrapper and the script reads; what it
-runs inside is part of it, as in mode `on`, and asks for no slot (in
-mode `record`, is not counted apart). The final review's other nits
+runs inside is part of it, as in mode `on`, and asks for no slot. So in
+mode `record` only the outermost heavy command of a tree is counted (a
+`pnpm test` that runs `tsc`, a `turbo` that runs `go test`, whether it
+was given a lease or ran without one): `running` and `would_wait_ms`
+count trees, which is what mode `on` would hold to a slot; and a
+long-lived command started without a slot (in mode `off`, or while the
+dispatcher did not answer) keeps its mark after the owner turns the
+slots on, its heavy children taking none until it ends, as one started
+in a slot in mode `record` already did. The final review's other nits
 are below. Left, as small and unlikely, or for later:
 
 - the wrapper resolves the next command on PATH at each call (a few
@@ -487,8 +494,8 @@ are below. Left, as small and unlikely, or for later:
   terminal, is not passed on (it is taken for the terminal's ^C, which the
   command had already);
 - `BUILD_SLOT_PID` is checked by pid alone: a daemon started under a slot
-  whose holder is gone and whose pid is reused runs its later heavy
-  commands as nested, unslotted; and a tool that keeps PATH but drops the
+  (or, since every path marks, run without one) whose holder is gone and
+  whose pid is reused runs its later heavy commands as nested, unslotted; and a tool that keeps PATH but drops the
   environment (`env -i PATH=$PATH`, a tmux server started earlier) makes
   a nested call ask for a second slot, which with two such parents
   holding both waits until one ends;

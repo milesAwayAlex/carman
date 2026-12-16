@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,8 @@ func testShHead(t *testing.T) string {
 // not there, a slot held in mode record and in mode on. Each runs its
 // command once, marked (BUILD_SLOT none, or its lease), and ends; and
 // scripts/test.sh asks once under a wrapper of an older image too, which
-// marks nothing.
+// marks nothing; and a gone holder's mark left in the environment is
+// replaced by the wrapper's.
 func TestR6_ACommandThatAsksForItsOwnSlotIsRunOnce(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -85,7 +87,7 @@ DISPATCHER_TEST_AS_MAIN=1 exec %q "$@"
 	if err := os.WriteFile(filepath.Join(bin, "dispatcher"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ran := "echo \"ran ${BUILD_SLOT:-unmarked}\" >> \"$OUT\"\n"
+	ran := "echo \"ran ${BUILD_SLOT:-unmarked} ${BUILD_SLOT_PID:-} $$\" >> \"$OUT\"\n"
 	testSh := filepath.Join(dir, "test.sh")
 	os.WriteFile(testSh, []byte(testShHead(t)+ran), 0o755)
 	// One that asks whether or not the pod keeps slots.
@@ -107,6 +109,7 @@ fi
 		pod                    podMode
 		marked                 string
 		old                    bool
+		env                    []string
 	}{
 		{name: "no dispatcher's client, on heard", slots: "2", pod: podMode{Mode: slots.ModeOn}, marked: "none"},
 		{name: "no dispatcher's client, nothing heard", slots: "2", marked: "none"},
@@ -123,6 +126,13 @@ fi
 		// scripts/test.sh keeps its own ask (the same process, exec'ed
 		// again), where the pod's wrapper is older and marks nothing.
 		{name: "an older wrapper", url: url, slots: "2", marked: "unmarked", old: true},
+		// What a command left behind by a finished one carries: its
+		// holder's mark, the holder gone. The wrapper's mark is the one
+		// read.
+		{name: "a gone holder's mark, no dispatcher's client", slots: "2", marked: "none",
+			env: []string{"BUILD_SLOT=slot-gone", "BUILD_SLOT_PID=" + strconv.Itoa(gonePid(t))}},
+		{name: "a gone holder's mark, held in mode record", url: url, slots: "2", mode: slots.ModeRecord, marked: "slot-",
+			env: []string{"BUILD_SLOT=slot-gone", "BUILD_SLOT_PID=" + strconv.Itoa(gonePid(t))}},
 	} {
 		if tc.mode != "" {
 			svc.SetMode(context.Background(), tc.mode, "owner")
@@ -148,6 +158,7 @@ fi
 			if tc.old {
 				env = append(env, "OLD_WRAPPER=1")
 			}
+			env = append(env, tc.env...)
 			ctx, done := context.WithTimeout(context.Background(), 30*time.Second)
 			c := exec.CommandContext(ctx, script)
 			c.Env = env
@@ -159,12 +170,26 @@ fi
 			}
 			b, _ := os.ReadFile(out)
 			got := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-			if len(got) != 1 || !strings.HasPrefix(got[0], "ran "+tc.marked) {
+			if len(got) != 1 || !strings.HasPrefix(got[0], "ran "+tc.marked) || strings.HasPrefix(got[0], "ran slot-gone") {
 				t.Errorf("%s: ran %q, want once, marked %s", name, got, tc.marked)
+			} else if f := strings.Fields(got[0]); tc.marked == "none" && (len(f) != 4 || f[2] != f[3]) {
+				// Run without a slot, exec'ed: the mark names the
+				// command's own process.
+				t.Errorf("%s: ran %q, want BUILD_SLOT_PID its own pid", name, got)
 			}
 			if n, _ := os.ReadFile(starts); strings.TrimSpace(string(n)) != "1" {
 				t.Errorf("%s: dispatcher started %s times", name, strings.TrimSpace(string(n)))
 			}
 		}
 	}
+}
+
+// gonePid is the pid of a process that has ended.
+func gonePid(t *testing.T) int {
+	t.Helper()
+	c := exec.Command("/bin/true")
+	if err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return c.Process.Pid
 }
