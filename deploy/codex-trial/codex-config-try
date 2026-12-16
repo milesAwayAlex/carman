@@ -22,7 +22,8 @@
 # the MCP server listed, and its tool among the turn's tools; both
 # instruction files in what the model is sent; the sign-in still the
 # placeholder; and child-harness refusing Codex from a pod in auto and from
-# a restricted one. The last line is "codex-config: ok" or
+# a restricted one whose rules do not say what its tools name (slice C4).
+# The last line is "codex-config: ok" or
 # "codex-config: failed: ...".
 set -uo pipefail
 . /usr/local/lib/agent-env >/dev/null 2>&1
@@ -235,11 +236,13 @@ say "the managed hooks ran with no trust asked, at: $events"
 cmp -s "$CODEX_HOME/auth.json" /usr/local/lib/codex/auth.json || fail "Codex's sign-in is no longer the placeholder after the turn"
 say "the sign-in is still the placeholder after the turn"
 
-# From a pod in auto, or under a deny rule: refused, with the reason.
-for refused in "AGENT_EFFECTIVE_MODE=auto:auto mode" "AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory:restricted"; do
+# From a pod in auto, or restricted where the pod's rules (there: this
+# entry's, which have every tool) do not say what its tools name (slice
+# C4): refused, with the reason; a pod with no rules is refused otherwise.
+for refused in "AGENT_EFFECTIVE_MODE=auto:auto mode" "AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory:do not say what that is"; do
     said="$(env AGENT_TIERS="$tiers" AGENT_EFFECTIVE_MODE=bypassPermissions AGENT_DENIED_TOOLS= AGENT_PERMISSIONS= AGENT_INTERACTIVE= CMEM_ROUTINE_TOOLS=all ${refused%%:*} child-harness work-codex x 2>&1 >/dev/null)"
     rc=$?
     [ "$rc" = 2 ] && grep -q "${refused#*:}" <<<"$said" || fail "child-harness with ${refused%%:*}: exit $rc, said: $said"
 done
-say "child-harness refuses Codex from a pod in auto and restricted, each with its reason (under a deny rule it is held by the managed hook: scripts/check-codex-permit.sh)"
+say "child-harness refuses Codex from a pod in auto, and restricted with no allowance in the pod's rules, each with its reason (under a deny rule it is held by the managed hook: scripts/check-codex-permit.sh)"
 say ok
