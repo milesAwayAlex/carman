@@ -73,9 +73,10 @@ Built so far:
   (`deploy/agent`), through `cmem routine`, which retries what the memory
   refused up a ladder of models (ADRs 0027 to 0029). A routine states
   its result with `cmem routine-result`, which a later wake of its run
-  does not replace (ADR 0114, proposed). Its calls to memory and the
-  dispatcher outlast their restart (asked again, fifteen minutes in all),
-  so a deploy as a routine ends does not fail it.
+  does not replace (ADR 0114, proposed). Its end-of-attempt check of
+  memory and its records at the dispatcher outlast their restart (asked
+  again, fifteen minutes at most), so a deploy as a routine ends does not
+  fail it.
   `scripts/deploy.sh CONTEXT dreamer run|on|off|log`.
 - `flake.nix` and `nix/packages/`: the Nix packages. carman is meant to grow
   beyond memory, so each component is its own file under `nix/packages` and

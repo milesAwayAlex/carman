@@ -301,9 +301,12 @@ type command struct {
 	// rung is the ladder's rung the routine's attempt runs on (its model,
 	// effort, tier and harness).
 	rung rung
-	// awaited is how long a routine's run has waited, in all, for the
-	// memory service or the dispatcher to answer again (askAgain).
-	awaited time.Duration
+	// awaitServices: a routine's run, whose calls to the memory service
+	// and the dispatcher are asked again while they do not answer;
+	// awaitUntil, how long it waits for them, set when one first did not
+	// (askAgain).
+	awaitServices bool
+	awaitUntil    time.Time
 }
 
 // timeZero asks for what is current now.

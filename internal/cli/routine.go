@@ -8,7 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1137,42 +1139,56 @@ var pause = func(c *command, d time.Duration) {
 	}
 }
 
-// serviceRetry is how long, in all, a routine's run waits for the memory
-// service or the dispatcher to answer again (a restart, a rollout) before
-// it takes the failure, as a session's pod waits for the dispatcher with
-// its reports (ADR 0099; supervisor.ReportRetry); serviceRetryPause is the
-// pause after the nth failure: 5 s, doubling to a minute.
+// serviceRetry is how long a routine's run waits for the memory service
+// or the dispatcher to answer again (a restart, a rollout) before it takes
+// the failure: from the first call that found one away, for every call of
+// the run after it, so that its end is held fifteen minutes at most
+// whichever call meets the outage. A session's pod waits as long for the
+// dispatcher with its reports (ADR 0099; supervisor.ReportRetry), with the
+// same pauses (cmd/dispatcher's retryPause): serviceRetryPause is the pause
+// after the nth failure of a call, 5 s doubling to a minute. serviceNow is
+// the clock the wait is measured on. Tests replace them.
 var (
 	serviceRetry      = 15 * time.Minute
 	serviceRetryPause = func(n int) time.Duration { return min(5*time.Second<<min(n, 4), time.Minute) }
+	serviceNow        = time.Now
 )
 
-// askAgain calls f, and again while what it asks (the memory service or
-// the dispatcher, named in what) does not answer or answers with a
-// failure of its own (5xx): what a routine's run asks of them is a read,
-// or an event with its own id, taken once however often it is sent. A
-// refusal is final, and so is any failure once the run is cancelled or
-// has waited serviceRetry in all: a service away for longer is still the
-// run's failure.
+// askAgain calls f, and, in a routine's run (awaitServices), again while
+// what it asks (the memory service or the dispatcher, named in what) does
+// not answer or answers with a failure of its own (5xx): what the run asks
+// of them is a read, or an event with its own id, taken once however often
+// it is sent. A refusal is final, and so is any failure once the run is
+// cancelled or past its wait (serviceRetry): a service away for longer is
+// still the run's failure. Elsewhere (a message's run recording its use)
+// it is one call, as before.
 func (c *command) askAgain(what string, f func() error) error {
 	for n := 0; ; n++ {
 		err := f()
-		if err == nil || !answerAgain(err) || c.ctx.Err() != nil {
+		if err == nil || !c.awaitServices || !answerAgain(err) || c.ctx.Err() != nil {
 			return err
 		}
+		if c.awaitUntil.IsZero() {
+			c.awaitUntil = serviceNow().Add(serviceRetry)
+		}
 		wait := serviceRetryPause(n)
-		if c.awaited+wait > serviceRetry {
+		if serviceNow().Add(wait).After(c.awaitUntil) {
 			return err
 		}
 		fmt.Fprintf(c.stdout, "%s did not answer (%v); asking again in %s.\n", what, err, wait)
-		c.awaited += wait
 		pause(c, wait)
+		if c.ctx.Err() != nil {
+			return err
+		}
 	}
 }
 
 // answerAgain is whether an error of the memory's or the dispatcher's
-// client is worth asking again: no answer, or a failure of the service's
-// own, but not a refusal or a call that cannot be made here.
+// client is worth asking again: no answer (a connection refused, reset,
+// cut or timed out, a name not found while the service's address is
+// replaced) or a failure of the service's own (5xx); not a refusal, nor
+// what would fail the same way again (an address with no scheme, an
+// answer that does not decode, a call that cannot be made here).
 func answerAgain(err error) bool {
 	var memoryAnswer *statusError
 	var dispatcherAnswer *api.Refused
@@ -1184,7 +1200,13 @@ func answerAgain(err error) bool {
 	case errors.As(err, &dispatcherAnswer):
 		return dispatcherAnswer.Status >= 500
 	}
-	return true
+	var call *url.Error
+	if !errors.As(err, &call) {
+		return false
+	}
+	var dial *net.OpError
+	return errors.As(call.Err, &dial) || errors.Is(call.Err, io.EOF) || errors.Is(call.Err, io.ErrUnexpectedEOF) ||
+		errors.Is(call.Err, context.DeadlineExceeded) || call.Timeout()
 }
 
 func (c *command) routine(args []string) (err error) {
@@ -1248,6 +1270,8 @@ func (c *command) routine(args []string) (err error) {
 	// How the routine says what came of it (ADR 0114).
 	text = append(text, []byte(stateResult)...)
 	spent, carried, report := 0.0, "", ""
+	// The run's calls to memory and the dispatcher outlast their restart.
+	c.awaitServices = true
 	c.conversation = c.getenv("CMEM_ROUTINE_SESSION")
 	used := runUsage{Agent: c.getenv("AGENT_NAME"), Pod: c.podName(), Routine: strings.TrimSuffix(filepath.Base(c.flags.Arg(0)), ".md"),
 		Task: c.getenv("TASK_ID"), Session: c.conversation, Started: started, Tokens: map[string]int64{}}
@@ -2071,8 +2095,6 @@ func reportPart(report string) string {
 	return out
 }
 
-// emitReport records the part of the run's last report the loop reads,
-// when there is one. Like emitUsage, it never fails the run.
 // emit gives the dispatcher an event of the run's, asked again while it
 // does not answer (askAgain): the event's id makes a second sending the
 // same event.
@@ -2084,6 +2106,8 @@ func (c *command) emit(url, token string, req api.EmitRequest) error {
 	})
 }
 
+// emitReport records the part of the run's last report the loop reads,
+// when there is one. Like emitUsage, it never fails the run.
 func (c *command) emitReport(u runUsage, report string) {
 	part := reportPart(report)
 	url, token := c.getenv("DISPATCHER_URL"), c.getenv("DISPATCHER_TOKEN")
