@@ -521,8 +521,12 @@ def held_flags(harness: str, definitions: str, rules: Path) -> list[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CMEM_", "DISPATCHER_", "AGENT_"))}
     env["CMEM_ROUTINE_READ"] = definitions
     said = subprocess.run([str(cmem_arm.CMEM), "routine", "--flags", "--harness", harness, "--rules", str(rules)],
-                          check=True, capture_output=True, text=True, env=env).stdout
-    return shlex.split(said)
+                          capture_output=True, text=True, env=env)
+    if said.returncode != 0:
+        # A refusal (on Codex, where root's requirements run the managed
+        # hooks alone) is said as cmem said it, and no session starts.
+        raise SystemExit(f"cmem routine --flags gave no limits: {said.stderr.strip()}")
+    return shlex.split(said.stdout)
 
 
 def consolidation_sessions(probes: bool) -> int:

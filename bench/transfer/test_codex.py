@@ -17,12 +17,24 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+
+def managed_hooks_only() -> bool:
+    """Whether root's Codex requirements, where this runs, run the managed hooks
+    alone (as internal/harness.ManagedHooksOnly reads them)."""
+    try:
+        text = Path("/etc/codex/requirements.toml").read_text()
+    except FileNotFoundError:
+        return False
+    return re.search(r"(?m)^[ \t]*allow_managed_hooks_only[ \t]*=[ \t]*true\b", text) is not None
+
 
 # The made-up codex: it records what it was given, writes the conversation's
 # file as Codex does (a token_count with the plan's windows), answers as a
@@ -221,24 +233,34 @@ def main() -> int:
         # what passes no hook off, from `cmem routine --flags --harness
         # codex`; its definitions readable, nothing else; the run's checks
         # read its report.
+        # Where root's requirements run the managed hooks alone (a pod of an
+        # entry under a deny rule, as the director's), Codex would drop the
+        # hooks given on its command line: there the run is refused, before
+        # any session, by `cmem routine --flags`; elsewhere it runs held.
         before = set((tmp / "runs" / "transfer").iterdir())
         done = run("consolidate", "--harness", "codex", "--no-probes")
-        check(done.returncode == 0, f"consolidate on Codex ended {done.returncode}: {done.stderr[-800:]}")
-        made = sorted(set((tmp / "runs" / "transfer").iterdir()) - before)
-        summary = json.loads((made[0] / "consolidation.json").read_text()) if made and (made[0] / "consolidation.json").is_file() else {}
-        check(summary.get("harness") == "codex" and summary.get("dreamer_model") == "gpt-6-luna" and summary.get("held") is True,
-              f"consolidate on Codex: {summary.get('harness')}, {summary.get('dreamer_model')}, held {summary.get('held')}; {done.stdout[-600:]}")
-        check(summary.get("entries_before") == summary.get("entries_after") and summary.get("use", {}).get("input") == 5000,
-              f"consolidate on Codex read its session's use as {summary.get('use')}")
-        held = json.loads((tmp / "held.json").read_text()) if (tmp / "held.json").is_file() else {}
-        check(held.get("trust") is True and held.get("block") is True and "features.unified_exec_tty" in held.get("overrides", [])
-              and "web_search" in held.get("overrides", []), f"the consolidating session's flags: {held}")
-        check("You are working with limited tools" in held.get("start", "") and "cmem consolidate" in held.get("start", ""),
-              f"the consolidating session was not told its limits at its start: {held.get('start', '')[:300]}")
-        decisions = held.get("decisions", {})
-        want = {"cmem consolidate entries": "allow", "cat /etc/passwd": "deny", "cmem import claude-code /tmp": "deny", "sh -c 'cmem recall x'": "deny"}
-        check(all(decisions.get(k) == v for k, v in want.items()), f"the hook's decisions: {decisions}")
-        check([v for k, v in decisions.items() if k.endswith("/agents.yaml")] == ["allow"], f"the definitions were not readable: {decisions}")
+        if managed_hooks_only():
+            check(done.returncode != 0 and "runs the managed hooks alone" in done.stdout + done.stderr,
+                  f"consolidate on Codex under managed hooks alone was not refused (exit {done.returncode}): {(done.stdout + done.stderr)[-800:]}")
+            made = set((tmp / "runs" / "transfer").iterdir()) - before
+            check(not any((d / "consolidation.json").is_file() for d in made), "consolidate on Codex under managed hooks alone left a consolidation")
+        else:
+            check(done.returncode == 0, f"consolidate on Codex ended {done.returncode}: {done.stderr[-800:]}")
+            made = sorted(set((tmp / "runs" / "transfer").iterdir()) - before)
+            summary = json.loads((made[0] / "consolidation.json").read_text()) if made and (made[0] / "consolidation.json").is_file() else {}
+            check(summary.get("harness") == "codex" and summary.get("dreamer_model") == "gpt-6-luna" and summary.get("held") is True,
+                  f"consolidate on Codex: {summary.get('harness')}, {summary.get('dreamer_model')}, held {summary.get('held')}; {done.stdout[-600:]}")
+            check(summary.get("entries_before") == summary.get("entries_after") and summary.get("use", {}).get("input") == 5000,
+                  f"consolidate on Codex read its session's use as {summary.get('use')}")
+            held = json.loads((tmp / "held.json").read_text()) if (tmp / "held.json").is_file() else {}
+            check(held.get("trust") is True and held.get("block") is True and "features.unified_exec_tty" in held.get("overrides", [])
+                  and "web_search" in held.get("overrides", []), f"the consolidating session's flags: {held}")
+            check("You are working with limited tools" in held.get("start", "") and "cmem consolidate" in held.get("start", ""),
+                  f"the consolidating session was not told its limits at its start: {held.get('start', '')[:300]}")
+            decisions = held.get("decisions", {})
+            want = {"cmem consolidate entries": "allow", "cat /etc/passwd": "deny", "cmem import claude-code /tmp": "deny", "sh -c 'cmem recall x'": "deny"}
+            check(all(decisions.get(k) == v for k, v in want.items()), f"the hook's decisions: {decisions}")
+            check([v for k, v in decisions.items() if k.endswith("/agents.yaml")] == ["allow"], f"the definitions were not readable: {decisions}")
         counted = run("consolidate", "--harness", "codex", "--count")
         check(counted.stdout.startswith("13 sessions: 1 of gpt-6-luna consolidating"), f"the count of a consolidation is {counted.stdout!r}")
 
