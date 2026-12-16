@@ -58,7 +58,7 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 
 // TypeCodexRefused is the plan's host refusing the Codex sign-in a renewal
 // gave at the meter's ask, the host having refused the one before (the
-// meter's word, ADR new-codex-refresh-on-refusal; meter.TypeCodexRefused):
+// meter's word, ADR 0155; meter.TypeCodexRefused):
 // told once in a row of refusals, since a renewal does not cure it. A
 // renewal the service refused is the renewal's own renewal.failed.
 const TypeCodexRefused = "model.codex.refused"

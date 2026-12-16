@@ -1,9 +1,9 @@
-# new-codex-refresh-on-refusal: The meter asks Codex's renewal to renew at once a sign-in the plan's host refuses
+# 0155: The meter asks Codex's renewal to renew at once a sign-in the plan's host refuses
 
 Status: Proposed (2026-12-16). Adds to ADR 0148 (slices A3 and A5: the
 renewal `codex-credential` and the meter's second provider) and to ADR
 0035 (renewals beside the proxy); tells the owner through ADR 0043's
-notices. Builds on ADR 0150: who raises `renewal.failed` is unchanged.
+notices. Builds on ADR 0153: who raises `renewal.failed` is unchanged.
 
 ## Context
 

@@ -836,7 +836,7 @@ func TestR10_ARefusedRenewalIsTold(t *testing.T) {
 	}
 }
 
-// TestR10_ARenewedSignInRefusedIsTold (ADR new-codex-refresh-on-refusal):
+// TestR10_ARenewedSignInRefusedIsTold (ADR 0155):
 // the plan's host refusing the sign-in a renewal gave at the meter's ask
 // is told at once, as one a renewal does not cure: since when, what the
 // host said, when the renewal was asked, what a person does, and the

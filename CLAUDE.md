@@ -679,7 +679,7 @@ Built so far:
   meter asks the renewal to renew at once, by a file in a volume the two
   alone share, at most once in `egress.codex.refreshOnRefusal` minutes,
   and tells the owner once if the renewed token is refused too
-  (`model.codex.refused`; ADR new-codex-refresh-on-refusal);
+  (`model.codex.refused`; ADR 0155);
   `scripts/check-codex-credential.sh` and `scripts/check-codex-pod.sh` try
   the renewal and the alarm against stand-ins, with no cluster.
   The agent image carries the release and Codex's managed configuration

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// TestR10M8CodexRefusalOfTheSignIn (ADR new-codex-refresh-on-refusal):
+// TestR10M8CodexRefusalOfTheSignIn (ADR 0155):
 // which answers of the plan's host are its refusal of the sign-in. A 401
 // always (Codex itself renews on it); a 403 only when it says so the way
 // the host says a credential's error (the identity headers Codex reads, or
@@ -176,7 +176,7 @@ func steps(s []renewSeen) string {
 	return strings.Join(out, " ")
 }
 
-// TestR10M8ARefusedSignInIsRenewedOnce (ADR new-codex-refresh-on-refusal):
+// TestR10M8ARefusedSignInIsRenewedOnce (ADR 0155):
 // the plan's host refuses the sign-in (the stand-in's 401): the meter asks
 // the renewal once, by a file that holds no token, and not again for
 // refusals within the bound, however many; the renewal's new token passes,
@@ -239,7 +239,7 @@ func TestR10M8ARefusedSignInIsRenewedOnce(t *testing.T) {
 	}
 }
 
-// TestR10M8ARenewedSignInRefusedIsToldOnce (ADR new-codex-refresh-on-refusal):
+// TestR10M8ARenewedSignInRefusedIsToldOnce (ADR 0155):
 // the renewal's new token is refused too: the owner is told,
 // once in the row (model.codex.refused), and the renewal is asked no more;
 // a refused renewal leaves the token as it was, which asks again only past
@@ -305,7 +305,7 @@ func TestR10M8ARenewedSignInRefusedIsToldOnce(t *testing.T) {
 	}
 }
 
-// TestR10M8ARowIsTheRefusedPathsAndItsTime (ADR new-codex-refresh-on-refusal,
+// TestR10M8ARowIsTheRefusedPathsAndItsTime (ADR 0155,
 // the review's S2 and S3): another path passing (the model list)
 // does not end a row of refused turns, so a renewed token refused is still
 // told; a row with no ask in it ends recorded by nobody; and a token

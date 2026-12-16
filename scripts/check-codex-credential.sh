@@ -11,7 +11,7 @@
 # renewal is told to the owner once, with the time left and no secret, by
 # the token for the renewals alone (ADR 0153). Its part `meter`: the
 # meter's ask, the plan's host having refused the token (ADR
-# new-codex-refresh-on-refusal), renews once at once whatever time is left,
+# 0155), renews once at once whatever time is left,
 # at most once in the bound, and never offers a refused refresh token again;
 # a refusal at that ask is told once, by the renewal's own alarm.
 #

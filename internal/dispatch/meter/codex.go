@@ -436,7 +436,7 @@ func (c *Codex) build() {
 				refusal, signIn, code = codexCleanError(resp, header)
 				if signIn {
 					// The host refuses the sign-in itself: the renewal is
-					// asked to renew it (ADR new-codex-refresh-on-refusal).
+					// asked to renew it (ADR 0155).
 					c.log().Warn("the plan's host refused the sign-in", "status", status, "code", code, "path", rq.path, "agent", rq.who.Agent)
 					c.Renew.Refused(rq.token, status, code, rq.path)
 				}

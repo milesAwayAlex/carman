@@ -118,7 +118,7 @@ func (s *renewStage) seen() string {
 	return strings.Join(s.steps, " ")
 }
 
-// TestR10M8TheStandInRefusesAndTheRenewalCures (ADR new-codex-refresh-on-refusal):
+// TestR10M8TheStandInRefusesAndTheRenewalCures (ADR 0155):
 // the meter in front of the stand-in, which takes only the token
 // the host would now take: the stand-in's 401 (token_invalid) reaches the
 // pod as the meter's final refusal and asks the renewal once, however many

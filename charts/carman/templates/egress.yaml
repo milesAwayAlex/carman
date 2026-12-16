@@ -373,7 +373,7 @@ spec:
             {{- if $codexAsk }}
             # A sign-in the plan's host refuses: the renewal is asked to
             # renew it at once, at most once in so long (ADR
-            # new-codex-refresh-on-refusal). The ask holds no token.
+            # 0155). The ask holds no token.
             - name: METER_CODEX_REFRESH_ASK
               value: /run/codex-ask/refresh
             - name: METER_CODEX_REFRESH_EVERY

@@ -621,7 +621,7 @@ renewal takes a seed only newer than what it keeps, and renews two days
 before the token runs out.
 
 A token the plan's host refuses before then is renewed at once (ADR
-new-codex-refresh-on-refusal): the meter, on the host's refusal of the
+0155): the meter, on the host's refusal of the
 sign-in (a 401; a 403 only with a token's code or the host's
 `x-openai-authorization-error`, not one of the codes Codex knows as a
 policy's), writes an ask with no token in it to `/run/codex-ask/refresh`,

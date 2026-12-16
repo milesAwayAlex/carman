@@ -1099,7 +1099,7 @@ if command -v helm >/dev/null; then
         ! grep -q GOMEMLIMIT <<<"$off" ||
         { echo "the meter's GOMEMLIMIT is not four fifths of its container's limit with egress.codex on, or is set with it off" >&2; exit 1; }
     # M8: a sign-in the plan's host refuses is renewed at once (ADR
-    # new-codex-refresh-on-refusal): the meter writes its ask in a volume
+    # 0155): the meter writes its ask in a volume
     # in memory that it and the renewal's container alone mount, read-only
     # there; the bound, 30 minutes as shipped, in both; 0 renders none of
     # it, and what is not whole minutes of 5 or more fails the render.
