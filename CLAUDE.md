@@ -694,7 +694,12 @@ Built so far:
   memory, analytics, update check and plugins off), and each start lays
   out `CODEX_HOME` from the entry (`dispatcher harness codex-home`:
   `config.toml` with the MCP servers and `CLAUDE.md` as a fallback name,
-  the placeholder, the home's instructions as `AGENTS.md`, the skills);
+  the placeholder, the home's instructions as `AGENTS.md`, the skills;
+  after the plugins are installed, of each the entry names its skills
+  linked as `PLUGIN:SKILL` and its MCP servers as `plugin_PLUGIN_SERVER`,
+  what else it has, hooks, commands and agents, on the session's record:
+  slice C5, `internal/harness/plugins.go`, `check-attended.sh` with
+  `HARNESS=codex`);
   `child-harness TIER` starts a Codex tier's `codex exec` in bypass, only
   from a pod whose entry's effective mode is bypass (or auto with the tier
   released), and the pods of an entry with a free
