@@ -499,8 +499,8 @@ func TestR10_OnlyTheRenewalRaisesARenewalFailed(t *testing.T) {
 	}
 }
 
-// TestR10_OnlyTheMeterRaisesACodexRefused (ADR new-codex-refresh-on-
-// refusal): the plan's host refusing a renewed Codex sign-in is a notice
+// TestR10_OnlyTheMeterRaisesACodexRefused (ADR new-codex-refresh-on-refusal):
+// the plan's host refusing a renewed Codex sign-in is a notice
 // to the owner, raised by the meter (model.codex.refused, of the meter's
 // own types) and taken from it and the owner alone: an agent's pod, by the
 // shared token or its own, and the renewal's token are refused.

@@ -239,8 +239,8 @@ func TestR10M8ARefusedSignInIsRenewedOnce(t *testing.T) {
 	}
 }
 
-// TestR10M8ARenewedSignInRefusedIsToldOnce (ADR new-codex-refresh-on-
-// refusal): the renewal's new token is refused too: the owner is told,
+// TestR10M8ARenewedSignInRefusedIsToldOnce (ADR new-codex-refresh-on-refusal):
+// the renewal's new token is refused too: the owner is told,
 // once in the row (model.codex.refused), and the renewal is asked no more;
 // a refused renewal leaves the token as it was, which asks again only past
 // the bound (the renewal does not offer a refused refresh token again) and
@@ -305,8 +305,8 @@ func TestR10M8ARenewedSignInRefusedIsToldOnce(t *testing.T) {
 	}
 }
 
-// TestR10M8ARowIsTheRefusedPathsAndItsTime (ADR new-codex-refresh-on-
-// refusal, the review's S2 and S3): another path passing (the model list)
+// TestR10M8ARowIsTheRefusedPathsAndItsTime (ADR new-codex-refresh-on-refusal,
+// the review's S2 and S3): another path passing (the model list)
 // does not end a row of refused turns, so a renewed token refused is still
 // told; a row with no ask in it ends recorded by nobody; and a token
 // refused long after the ask (twice the bound) is no answer to it: it

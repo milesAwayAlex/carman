@@ -1114,8 +1114,8 @@ func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), lo
 }
 
 // codexRenew is what asks the renewal beside the proxy to renew the plan's
-// sign-in when the plan's host refuses it (ADR new-codex-refresh-on-
-// refusal), or nil where METER_CODEX_REFRESH_ASK names no file (a
+// sign-in when the plan's host refuses it (ADR new-codex-refresh-on-refusal),
+// or nil where METER_CODEX_REFRESH_ASK names no file (a
 // credential no renewal keeps: a trial's stand-in, the meter for trials).
 // METER_CODEX_REFRESH_EVERY bounds the asks (a duration, 30m as shipped).
 // Each step is recorded in the dispatcher's log where there is one.
