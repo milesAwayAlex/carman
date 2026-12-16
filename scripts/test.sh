@@ -2050,7 +2050,7 @@ grep -q 'get secret codex-trial-auth' "$pt/touched" || ptfail "TRIAL_CODEX_SIGNI
 rm -f "$pt/touched" "$pt/bin/go"
 # Made-up checks, each ending one way, and a made-up trial.sh that keeps
 # what it was asked.
-cp scripts/harness.sh "$pt/checks/"
+cp scripts/harness.sh scripts/clean-env.sh "$pt/checks/"
 mk() {  # NAME, then the body after the source line
     local n="$1"; shift
     { printf '#!/usr/bin/env bash\nset -euo pipefail\n. "$(dirname "$0")/harness.sh"\n'; printf '%s\n' "$@"; } > "$pt/checks/$n"

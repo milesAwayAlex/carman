@@ -157,6 +157,10 @@ type Server struct {
 	meterSaid    time.Time
 	meterBinding string
 	meterPlacing string
+	// The renewal events refused lately, by who sent them and the type:
+	// one is recorded a minute, with how many more came (renewalRefused).
+	refusedMu sync.Mutex
+	refused   map[string]*refusedCount
 	// meterPlacingOf: the models whose new session goes elsewhere than
 	// meterPlacing, and where.
 	meterPlacingOf map[string]string
@@ -253,18 +257,49 @@ func (s *Server) renewalRefused(r *http.Request, role Role, e dispatch.Event) {
 	case role == RoleAgent:
 		by = "the agents' shared token"
 	}
-	rec := map[string]any{"type": e.Type, "by": by, "role": role, "agent": c.Agent, "pod": c.Pod, "id": e.ID, "source": e.Source}
+	// One record a minute for each sender and type, with how many were
+	// refused since the last: a caller that sends again and again fills
+	// neither the log nor the database.
+	now := s.now()
+	key := by + "\x00" + clip(e.Type, 200)
+	s.refusedMu.Lock()
+	if s.refused == nil || len(s.refused) > 1000 {
+		s.refused = map[string]*refusedCount{}
+	}
+	rc := s.refused[key]
+	if rc != nil && now.Sub(rc.at) < time.Minute {
+		rc.more++
+		s.refusedMu.Unlock()
+		return
+	}
+	more := 0
+	if rc != nil {
+		more = rc.more
+	}
+	s.refused[key] = &refusedCount{at: now}
+	s.refusedMu.Unlock()
+	rec := map[string]any{"type": clip(e.Type, 200), "by": by, "role": role, "agent": c.Agent, "pod": c.Pod, "id": clip(e.ID, 200), "source": clip(e.Source, 200)}
+	if more > 0 {
+		rec["more_refused"] = more
+	}
 	if len(e.Data) > 0 && len(e.Data) <= 4096 && json.Valid(e.Data) {
 		rec["data"] = e.Data
 	}
 	data, _ := json.Marshal(rec)
-	ev := dispatch.Event{ID: "dispatcher/renewal-refused/" + randomID(), Type: TypeRenewalRefused, Subject: e.Subject, Source: "dispatcher", Data: data}
+	ev := dispatch.Event{ID: "dispatcher/renewal-refused/" + randomID(), Type: TypeRenewalRefused, Subject: clip(e.Subject, 200), Source: "dispatcher", Data: data}
 	if err := s.Store.Emit(context.WithoutCancel(r.Context()), ev); err != nil && s.Log != nil {
 		s.Log.Warn("a refused renewal event was not recorded", "by", by, "type", e.Type, "error", err)
 	}
 	if s.Log != nil {
 		s.Log.Warn("an event of a renewal from a caller that is not the renewal was refused", "by", by, "type", e.Type, "id", e.ID)
 	}
+}
+
+// refusedCount is when a refused renewal event of a sender and type was
+// last recorded, and how many have been refused since.
+type refusedCount struct {
+	at   time.Time
+	more int
 }
 
 // reader says whether the caller is an agent named as a reader.

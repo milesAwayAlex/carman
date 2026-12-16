@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
@@ -477,5 +478,23 @@ func TestR10_OnlyTheRenewalRaisesARenewalFailed(t *testing.T) {
 	}
 	if !strings.Contains(string(refused[2].Data), `"role":"meter"`) {
 		t.Errorf("the meter's refusal was recorded as %s", refused[2].Data)
+	}
+	// Sent again and again, it is recorded once a minute, with how many
+	// more came, and what the caller says is cut short.
+	at := time.Now()
+	s.Now = func() time.Time { return at }
+	long := `{"id":"` + strings.Repeat("x", 5000) + `","type":"renewal.failed","subject":"codex"}`
+	before := len(store.emitted)
+	for range 5 {
+		call("agent.pod.token", "POST", "/v1/events", long)
+	}
+	if got := len(store.emitted) - before; got != 0 {
+		t.Errorf("refused again within the minute: %d records more, want none", got)
+	}
+	at = at.Add(61 * time.Second)
+	call("agent.pod.token", "POST", "/v1/events", long)
+	last := store.emitted[len(store.emitted)-1]
+	if len(store.emitted)-before != 1 || !strings.Contains(string(last.Data), `"more_refused":5`) || len(last.Data) > 1000 {
+		t.Errorf("after the minute: %d records, the last %d bytes: %.300s", len(store.emitted)-before, len(last.Data), last.Data)
 	}
 }

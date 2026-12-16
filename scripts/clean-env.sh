@@ -23,6 +23,10 @@ unset cleared
 # (a check that expects a notice reads it). Made once, for the checks a
 # run of scripts/test.sh starts too.
 if [ -z "${CHECK_NOTIFIED:-}" ] || [ ! -x "$(dirname "$CHECK_NOTIFIED")/notify-owner" ]; then
+    # A check run alone makes its own; those of checks run a day ago and
+    # more are gone (nothing removes one when its check ends: a check's
+    # own EXIT trap would replace any set here).
+    find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'check-stubs.*' -user "$(id -u)" -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
     stubs="$(mktemp -d "${TMPDIR:-/tmp}/check-stubs.XXXXXX")"
     export CHECK_NOTIFIED="$stubs/notified"
     printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$CHECK_NOTIFIED" > "$stubs/notify-owner"
