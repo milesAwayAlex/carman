@@ -61,3 +61,39 @@ func TestR10NoticesAreListedWithWhoRaisedThem(t *testing.T) {
 		t.Errorf("listed:\n%s", out.String())
 	}
 }
+
+// TestR10_ANoticeThatDidNotGoOutIsListedAsFailed: `dispatcher notices`
+// says of a notice handed on that did not go out that it failed, after how
+// many attempts and why, and whether it may have gone; and of the notice
+// that named it, that it did (ADR new-lost-notice).
+func TestR10_ANoticeThatDidNotGoOutIsListedAsFailed(t *testing.T) {
+	at := time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC)
+	given := notice.Given{Notice: notice.Notice{Title: "agent-warm failed"}, About: "job.ended", RaisedBy: "dispatcher",
+		Because: &message.Cause{Event: "job.ended/7e529747", Type: "job.ended", Source: "job-watcher"}, Task: "notice/job.ended/7e529747"}
+	failed, _ := json.Marshal(notice.Failed{Given: given, Attempts: 6, Why: "job notice-x failed: BackoffLimitExceeded, exit code 75"})
+	killed, _ := json.Marshal(notice.Failed{Given: given, Attempts: 1, Why: "killed for its deadline", MayHaveGone: true})
+	carrier := given
+	carrier.Title, carrier.Carries = "agent-other failed", []string{"notice/job.ended/7e529747"}
+	sent, _ := json.Marshal(carrier)
+	byType := map[string][]api.Record{
+		notice.TypeFailed: {{Seq: 1, Event: dispatch.Event{Type: notice.TypeFailed, Time: at, Data: failed}},
+			{Seq: 2, Event: dispatch.Event{Type: notice.TypeFailed, Time: at, Data: killed}}},
+		notice.TypeSent: {{Seq: 3, Event: dispatch.Event{Type: notice.TypeSent, Time: at, Data: sent}}},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(byType[r.URL.Query().Get("type")])
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	if err := noticesCmd(context.Background(), &api.Client{URL: srv.URL, Token: "t"}, map[string][]string{}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"2026-12-15 08:30  failed    raised by dispatcher, on job.ended from job-watcher (job.ended/7e529747): agent-warm failed (did not go out after 6 attempts: job notice-x failed: BackoffLimitExceeded, exit code 75)",
+		"2026-12-15 08:30  failed    raised by dispatcher, on job.ended from job-watcher (job.ended/7e529747): agent-warm failed (did not go out after 1 attempt: killed for its deadline; it may have gone, killed while it ran)",
+		"2026-12-15 08:30  sent      raised by dispatcher, on job.ended from job-watcher (job.ended/7e529747): agent-other failed (naming 1 earlier that did not go out)",
+	}
+	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("listed:\n%s\nwant:\n%s", out.String(), strings.Join(want, "\n"))
+	}
+}

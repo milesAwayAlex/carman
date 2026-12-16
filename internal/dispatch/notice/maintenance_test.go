@@ -64,6 +64,14 @@ func (l *windowLog) Before(_ context.Context, typ, subject string, before int64,
 	}
 	return out, nil
 }
+func (l *windowLog) Event(_ context.Context, id string) (dispatch.Record, bool, error) {
+	for _, r := range l.recs {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return dispatch.Record{}, false, nil
+}
 func (l *windowLog) EventsOfTypes(_ context.Context, after int64, types []string, limit int) ([]dispatch.Record, error) {
 	var out []dispatch.Record
 	for _, r := range l.recs {

@@ -54,7 +54,7 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding}
+	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone}
 
 // TypeRenewalFailed is a credential renewed beside the egress proxy (ADR
 // 0035) whose renewal failed, as the renewal says itself
@@ -124,7 +124,7 @@ const (
 )
 
 // Types are the types of the records of notices.
-var Types = []string{TypeSent, TypeWithheld, TypeReplaced, TypeCalled}
+var Types = []string{TypeSent, TypeWithheld, TypeReplaced, TypeCalled, TypeFailed}
 
 // Given is a notice of the dispatcher's as the log keeps it (notice.sent,
 // notice.withheld): its words as they went, and who or what raised it and
@@ -147,6 +147,9 @@ type Given struct {
 	Replaced bool `json:"replaced,omitempty"`
 	// Task is the notice task that sends it.
 	Task string `json:"task,omitempty"`
+	// Carries are the tasks of earlier notices that did not go out, which
+	// it names in a line of its own (ADR new-lost-notice).
+	Carries []string `json:"carries_unsent,omitempty"`
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.
 	Damped string `json:"damped,omitempty"`
@@ -264,6 +267,8 @@ type Log interface {
 	// Before lists up to n events of a type about a subject before seq
 	// before, the latest first.
 	Before(ctx context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error)
+	// Event is the event of an ID, if there is one.
+	Event(ctx context.Context, id string) (dispatch.Record, bool, error)
 }
 
 // Notifier reads the log and gives the notices.
@@ -386,15 +391,18 @@ const Most = 900
 // held to a line; this is the last resort, that every notice the
 // dispatcher composes passes through, so that none is refused for its
 // length.
-func (n *Notifier) fit(no Notice, r dispatch.Record) Notice {
-	if utf8.RuneCountInString(no.Text) <= Most {
+func (n *Notifier) fit(no Notice, r dispatch.Record) Notice { return n.fitTo(no, r, Most) }
+
+// fitTo cuts a notice's text to most characters, as fit does.
+func (n *Notifier) fitTo(no Notice, r dispatch.Record, most int) Notice {
+	if utf8.RuneCountInString(no.Text) <= most {
 		return no
 	}
 	tail := fmt.Sprintf(" … (Cut to fit; all of it: %s.)", n.deploy("dispatch log --type "+r.Type))
-	if utf8.RuneCountInString(tail) > Most/3 {
+	if utf8.RuneCountInString(tail) > most/3 {
 		tail = " … (Cut to fit; all of it is in the dispatcher's log.)"
 	}
-	cut := string([]rune(no.Text)[:Most-utf8.RuneCountInString(tail)])
+	cut := string([]rune(no.Text)[:max(most-utf8.RuneCountInString(tail), 0)])
 	if k := strings.LastIndexAny(cut, " \n"); k > len(cut)/2 {
 		cut = cut[:k]
 	}
@@ -478,6 +486,9 @@ func (n *Notifier) Pass(ctx context.Context) error {
 	if err := n.storageDue(ctx); err != nil {
 		return err
 	}
+	if err := n.unsentDue(ctx); err != nil {
+		return err
+	}
 	return n.settle(ctx)
 }
 
@@ -490,6 +501,14 @@ func (n *Notifier) readWindows(ctx context.Context) error {
 func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	if r.Type == meter.TypeBinding {
 		return n.rest(ctx, r)
+	}
+	// A notice's own task's end: what did not go out is recorded and kept
+	// to be told, what went is forgotten (ADR new-lost-notice).
+	if (r.Type == dispatch.TypeDone || r.Type == dispatch.TypeFailed) && n.isNotice(r.Subject) {
+		return n.noticeEnded(ctx, r)
+	}
+	if r.Type == dispatch.TypeDone {
+		return nil
 	}
 	if r.Type == maintenance.TypeOpened || r.Type == maintenance.TypeClosed {
 		if n.Maintenance == nil {
@@ -676,7 +695,12 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
-	no = sent
+	// The notices that did not go out, not yet told, are named at its end.
+	var carrying *unsentState
+	if no, given.Carries, carrying, err = n.carry(ctx, sent, r, TaskID(id)); err != nil {
+		return err
+	}
+	given.Notice = no
 	payload, _ := json.Marshal(kube.Payload{Env: map[string]string{
 		"TASK_TITLE": no.Title, "TASK_TEXT": no.Text, "TASK_URGENCY": no.Urgency, "TASK_IMPORTANCE": no.Importance,
 	}})
@@ -684,8 +708,10 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		ID: TaskID(id), Class: n.Class, Priority: 1000, Payload: payload,
 		AttemptTimeout: 10 * time.Minute,
 		// A notice outlasts what fails it for a while: the egress proxy's
-		// restart (connection refused), the node's pressure.
-		Retries: Retries, RetryAfter: RetryAfter,
+		// restart (connection refused), the node's pressure, an outage of
+		// the cluster's DNS or of the messaging service (ADR
+		// new-lost-notice).
+		Retries: Retries, RetryAfter: RetryAfter, RetryDoubles: true,
 	}); err != nil {
 		return err
 	}
@@ -693,7 +719,10 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	// which does nothing, and records it then.
 	given.Task = TaskID(id)
 	data, _ := json.Marshal(given)
-	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
+	if err := n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data}); err != nil {
+		return err
+	}
+	return n.carried(ctx, carrying, r)
 }
 
 // Damp is how often a schedule or CronJob runs, at least, for a failure
@@ -782,10 +811,12 @@ func (n *Notifier) damped(ctx context.Context, r dispatch.Record) (string, error
 	return "", nil
 }
 
-// A notice's task is tried again Retries times, RetryAfter apart, when an
-// attempt fails.
+// A notice's task is tried again Retries times when an attempt fails,
+// RetryAfter after the first and twice the wait before at each next: 2,
+// 4, 8, 16 and 32 minutes, about an hour in all with the attempts (ADR
+// new-lost-notice).
 const (
-	Retries    = 3
+	Retries    = 5
 	RetryAfter = 2 * time.Minute
 )
 
@@ -925,14 +956,8 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("The CronJob %s (%q, %s) was due to run at %s, and no Job of it started within %s. It may be suspended, or the cluster was down past its catch-up. Look: %s, and %s.",
 			m.CronJob, m.Schedule, zoneOr(m.TimeZone), at(m.Tick), m.Grace, n.kubectl("get cronjob "+m.CronJob), n.kubectl("get events --field-selector involvedObject.name="+m.CronJob))
 	case dispatch.TypeFailed:
-		// A failed task is told by its Job's end, or its overrun; only a
-		// notice's own, tried again until its retries were spent (or not,
-		// its work being perhaps done), is logged here: no notice of a
-		// notice that failed, since it would go the same way.
-		var tr dispatch.Transition
-		if n.isNotice(r.Subject) && json.Unmarshal(r.Data, &tr) == nil && !tr.Overran {
-			n.Logger.Error("a notice did not go out", "task", r.Subject, "attempt", tr.Attempt)
-		}
+		// A failed task is told by its Job's end, or its overrun; a
+		// notice's own is taken in by handle (noticeEnded).
 		return no, false
 	case dispatch.TypeNotStarted, dispatch.TypeOverran:
 		if n.isNotice(r.Subject) {
