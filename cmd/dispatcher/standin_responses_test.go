@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -507,4 +508,48 @@ func TestM8_TheStandInSaysTheSkillsCodexListed(t *testing.T) {
 	if len(seen.Skills) != 2 || seen.Skills["trial:trial-note"] != 2 || seen.Skills["imagegen"] != 2 {
 		t.Errorf("skills seen: %v", seen.Skills)
 	}
+}
+
+// M8, ADR 0148 (A4) and ADR new-parity-check-models: a text's turn is in
+// the shape the plan's backend sends through the meter, as the comparison
+// of check-stand-in.sh saw it (2026-12-16): its events in the backend's
+// order with response.metadata after the text's delta, a message's fields
+// in the backend's order, no sequence number on the delta, and no header of
+// the plan's kind, which the meter takes off.
+func TestM8_TheStandInsCodexTextIsTheBackendsShape(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(tokenFile, []byte("the-trials-own\n"), 0o600)
+	srv := httptest.NewServer(newStandIn(tokenFile))
+	t.Cleanup(srv.Close)
+	turn := map[string]any{"model": "gpt-test", "stream": true, "store": false, "instructions": "be brief",
+		"input": []any{codexUser("Reply with the single word ok.")}}
+	resp, raw := codexAsk(t, srv.URL, "Bearer the-trials-own", turn)
+	if resp.StatusCode != 200 {
+		t.Fatalf("a turn: %d %s", resp.StatusCode, raw)
+	}
+	if h := resp.Header.Get("x-codex-plan-type"); h != "" {
+		t.Errorf("the stand-in says the plan's kind, %q, which the meter takes off every answer", h)
+	}
+	s := shapeOf(resp, raw)
+	want := "response.created response.in_progress response.output_item.added response.content_part.added response.output_text.delta response.metadata response.output_text.done response.content_part.done response.output_item.done response.completed"
+	if got := strings.Join(s.events, " "); got != want {
+		t.Errorf("the events:\n got %s\nwant %s", got, want)
+	}
+	if slices.Contains(s.fields["response.output_text.delta"], "sequence_number") {
+		t.Error("a text's delta has a sequence number, which the backend's has not")
+	}
+	order := func(event string, fields ...string) {
+		var seen []string
+		for _, f := range s.fields[event] {
+			if slices.Contains(fields, f) {
+				seen = append(seen, f)
+			}
+		}
+		if !slices.Equal(seen, fields) {
+			t.Errorf("%s: the fields in the order %v, the backend's %v", event, seen, fields)
+		}
+	}
+	order("response.output_item.done", "item.type", "item.id", "item.role", "item.status", "item.content", "item.content[].type", "item.content[].text", "item.content[].annotations")
+	order("response.content_part.added", "part.type", "part.text", "part.annotations")
+	order("response.metadata", "type", "sequence_number", "response_id", "metadata", "metadata.openai_chatgpt_moderation_metadata")
 }
