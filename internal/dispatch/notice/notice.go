@@ -19,6 +19,7 @@
 package notice
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -558,6 +559,9 @@ type giving struct {
 // of (Rest) as withheld, with why. One told is the dispatcher's message to
 // the owner, given as a message.
 func (n *Notifier) rest(ctx context.Context, r dispatch.Record) error {
+	if !bytes.Contains(r.Data, []byte(`"rested"`)) && !bytes.Contains(r.Data, []byte(`"full"`)) {
+		return nil
+	}
 	var w meter.Would
 	if json.Unmarshal(r.Data, &w) != nil {
 		return nil
