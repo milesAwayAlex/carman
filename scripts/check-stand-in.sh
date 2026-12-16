@@ -30,9 +30,9 @@
 #             installation has egress.codex on, ADR 0148, slice A5) and the
 #             stand-in, and their shapes are set side by side, as for the
 #             first harness (dispatcher stand-in compare --harness codex),
-#             on TRIAL_CODEX_MODEL (gpt-6-luna unless said: a model the
-#             meter for trials lets trials use; the turn, which reaches no
-#             meter, is on the stand-in's own); without TRIAL_MODEL it is
+#             on the model the comparison takes above (the first of Codex's
+#             the meter for trials lets trials use; the turn, which reaches
+#             no meter, is on the stand-in's own); without TRIAL_MODEL it is
 #             not run, and says why (n/a)
 #
 # It ends 0 when every part passes, 1 when one fails, and 3 (not yet) when
@@ -57,7 +57,7 @@ fi
 name="$(scripts/trial.sh "$context" name)"
 pre="$name-"
 # The model the comparison asks: the installation's to say, not this
-# check's (ADR new-parity-check-models).
+# check's (ADR 0157).
 model=""
 if [ -n "$api" ]; then
     model="${COMPARE_MODEL:-}"
