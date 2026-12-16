@@ -113,7 +113,7 @@ once). On 2026-12-16, 99 finished pods kept 15 old agent images in use,
 about 10 to 20 GiB, which image collection could not free: the warm
 image's runs (every deploy's and two a day) and the tool cache's were
 kept 14 days and a day by their templates, whatever
-`agent.keepFinishedSeconds` said. Since ADR new-finished-pods-ttl every
+`agent.keepFinishedSeconds` said. Since ADR 0157 every
 Job the platform makes is kept at most that value: at 12 hours and five
 deploys a day, about three agent images beyond the current one, about 5
 GiB (an estimate). The images such pods keep are counted in the
@@ -470,7 +470,7 @@ numbers above give.
 | `sessions.tierDeadlineSeconds` (the copy deadline) | 3600 | 1800 | The largest good copy is 4 to 6 minutes, and a wait for the nightly backup's lock is at most its 15 minutes. At 3600 one stuck copy held the only lane for 54 minutes, twice. |
 | `backup.connections` | 2 | 2 | Five restored 18% faster (77 s for 94) on a second, warmer run. The dump was slow at any number; the restore is fast at two. |
 | `sessions.tierResources` | 256Mi requested, 2Gi limit, no CPU limit | a CPU limit of 2, once the dependency directories are left out | restic had all 8 cores open to it for the 53 s of a full backup; a copy should not take the node from five sessions. Held to 2 cores a full copy would be slower (not measured) and the one lane nearer its bound; without the dependency directories the backup is 4 s at any limit. Its memory on a full lead volume was not measured. |
-| `agent.keepFinishedSeconds` | 43200 (chart 259200) | 43200 | A kept pod pins its image: at 5 deploys a day and 1.6 GiB an image, 12 hours pin about 5 GiB (estimate); three days pinned 20. Every Job the platform makes is held to it since ADR new-finished-pods-ttl; before, the warm image's runs were kept 14 days and the tool cache's a day ("What finished pods cost the image filesystem"). |
+| `agent.keepFinishedSeconds` | 43200 (chart 259200) | 43200 | A kept pod pins its image: at 5 deploys a day and 1.6 GiB an image, 12 hours pin about 5 GiB (estimate); three days pinned 20. Every Job the platform makes is held to it since ADR 0157; before, the warm image's runs were kept 14 days and the tool cache's a day ("What finished pods cost the image filesystem"). |
 | `dispatcher.disk.below`, state disk | 25Gi, 15Gi | 28Gi, 15Gi with per-session lead volumes; 15Gi, 12Gi with a shared tree | First line: eviction (9.4) and what the sessions already running may still write, 5 x 3.6 = 18. Second: eviction, one more volume, 2 to spare. With work trees of 0.88: 9.4 + 4.4. |
 | `dispatcher.disk.admitBelow` (in flight) | 25Gi, read on the state disk | the first line above: 28Gi, then 15Gi with a shared tree | The same arithmetic: under it nothing new may start, and what runs must be able to finish above eviction. |
 | the same lines, root disk | 25Gi, 15Gi, the state disk's numbers; in flight 10Gi, 7Gi of its own, not read by the hold | 10Gi, 7Gi, as in flight | Eviction is at 2.9 and a read-back's scratch is up to 5. At 25 the watch told twice on 12-10 with 20 GiB to spare. |

@@ -589,7 +589,7 @@ func TestR6_Volumes(t *testing.T) {
 
 	h.api.cronjobs["session-tier"] = cronJob("session-tier")
 	// Kept no longer than the installation keeps a finished run, as every
-	// Job the dispatcher makes (ADR new-finished-pods-ttl).
+	// Job the dispatcher makes (ADR 0157).
 	h.starter.KeepFinished = 600
 	j := VolumeJob{Name: "copy-1", Session: sid, Volume: second, ReadOnly: true, Env: map[string]string{"BACKUP_REPOSITORY": "s3:x"},
 		Command: []string{"session-tier", "copy"}}

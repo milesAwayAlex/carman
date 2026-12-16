@@ -60,7 +60,7 @@ spec:
       activeDeadlineSeconds: {{ .deadlineSeconds }}
       # Its runs, for their lines (scripts/deploy.sh CONTEXT tools log), as
       # long as any run's: a finished pod keeps its image on the node (ADR
-      # new-finished-pods-ttl).
+      # 0157).
       ttlSecondsAfterFinished: {{ int64 $.Values.agent.keepFinishedSeconds }}
       template:
         metadata:

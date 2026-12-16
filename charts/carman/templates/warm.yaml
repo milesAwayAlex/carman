@@ -29,7 +29,7 @@ spec:
   # here, for agent.keepFinishedSeconds (a managed cluster's logging keeps
   # them longer). A finished run's pod keeps the agent image of its day on
   # the node, so it is kept no longer than any other run's (ADR
-  # new-finished-pods-ttl).
+  # 0157).
   successfulJobsHistoryLimit: 30
   failedJobsHistoryLimit: 5
   jobTemplate:

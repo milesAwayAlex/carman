@@ -2976,7 +2976,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   renders says it (a watch's an hour at most), and the dispatcher gives
   it to a Job it makes, a session's and a volume job too, whose template
   says none or more. It deletes no finished pod itself (ADR
-  new-finished-pods-ttl).
+  0157).
 - Agents leave the cluster only through the egress proxy, which holds every
   credential and puts it on the request for its own host (ADR 0031, 0035),
   calling that host with the post-quantum key exchange offered first and

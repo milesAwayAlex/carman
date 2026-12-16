@@ -123,7 +123,7 @@ type Starter struct {
 	// it ends, or sooner where its template says so. A Job of the
 	// dispatcher's has no owner, so no CronJob's history limit prunes it;
 	// its pod keeps its image on the node for as long as it is kept (ADR
-	// new-finished-pods-ttl).
+	// 0157).
 	KeepFinished int64
 }
 
