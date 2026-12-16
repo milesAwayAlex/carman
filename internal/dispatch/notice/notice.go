@@ -1365,7 +1365,7 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 		for _, e := range g.Entries {
 			if e.Maker != "" {
 				// Told first to the session that made it (ADR
-				// new-trial-orphans-to-maker), and still there.
+				// 0150), and still there.
 				asked++
 				if first.IsZero() || e.MakerAt.Before(first) {
 					first = e.MakerAt

@@ -82,7 +82,7 @@ func toldOwners(t *testing.T, log *fakeLog) map[string]Owner {
 }
 
 // TestR10_WhatATrialsDispatcherMadeOutlivesItsPod (ADR
-// new-trial-orphans-to-maker): what a pod of the sandbox made stays its
+// 0150): what a pod of the sandbox made stays its
 // workload's when the pod goes in a rollout (the watch keeps whose the
 // pod's workload was): a trial's dispatcher's Jobs and claims are the
 // session's that stood the trial up, alive while the Deployment is listed
@@ -189,7 +189,7 @@ func TestR10_WhatATrialsDispatcherMadeOutlivesItsPod(t *testing.T) {
 	}
 }
 
-// TestR10_ATrialIsOrphanedWithItsMaker (ADR new-trial-orphans-to-maker):
+// TestR10_ATrialIsOrphanedWithItsMaker (ADR 0150):
 // with the trial up, what its dispatcher made is told as soon as the
 // task of the session that stood it up has ended OrphanAfter ago, with
 // the trial's own objects, under the task; another session that labels
@@ -242,7 +242,7 @@ func (f *fakeMakers) Tell(_ context.Context, session, body, event string) (strin
 }
 
 // TestR10_ALeftoverIsToldToItsMakerFirst (ADR
-// new-trial-orphans-to-maker): an orphan whose owner is a session is told
+// 0150): an orphan whose owner is a session is told
 // first to that session (or, as the dispatcher's messages find it, one
 // above it), with each object and the command that removes them, and
 // recorded as sandbox.leftover; the owner is told of it only once
@@ -444,7 +444,7 @@ func TestR10_ATrialsLeftoverSaysHowToTakeItDown(t *testing.T) {
 }
 
 // TestR10_ASessionIsToldOnceAnHourAtMost (ADR
-// new-trial-orphans-to-maker): what a session left that turns up after it
+// 0150): what a session left that turns up after it
 // was told (a controller of its still making objects) waits for the next
 // message, OwnerAfter after the last; meanwhile the first is the owner's
 // once its hour has passed.
@@ -482,7 +482,7 @@ func TestR10_ASessionIsToldOnceAnHourAtMost(t *testing.T) {
 	}
 }
 
-// TestR10_ANewMakerIsToldAfresh (ADR new-trial-orphans-to-maker): a
+// TestR10_ANewMakerIsToldAfresh (ADR 0150): a
 // leftover told to one maker that comes to be another's (its trial stood
 // up again from another session, which then ended too) is told to that
 // one, not straight to the owner.

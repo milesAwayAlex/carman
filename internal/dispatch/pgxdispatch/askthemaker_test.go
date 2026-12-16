@@ -373,7 +373,7 @@ func TestAskTheMakerAnAnswerAfterAHandOverIsTheOwners(t *testing.T) {
 }
 
 // TestR10_ALeftoverGoesToItsSessionOrTheOneAbove (ADR
-// new-trial-orphans-to-maker): what a session left in the sandbox is told
+// 0150): what a session left in the sandbox is told
 // by the dispatcher to that session; past it, once closed, to the first
 // session above its task that is not gone (ADR 0138's path), the message
 // saying why it came there; with every one gone, to nobody, for the watch

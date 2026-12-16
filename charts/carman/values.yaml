@@ -239,7 +239,7 @@ dispatcher:
     # first to that session, or past one closed or forgotten to the session above its
     # task (ADR 0138's path), with what removes it; the owner is told only
     # where no session can take it, or of what is still there `ownerAfter`
-    # later (ADR new-trial-orphans-to-maker; sandbox.leftover).
+    # later (ADR 0150; sandbox.leftover).
     ownerAfter: 1h
   # What the node's pods use (ADR 0132): with enabled, the
   # dispatcher reads every node's kubelet stats summary every `every` (as

@@ -337,7 +337,7 @@ Built so far:
   leaves in the sandbox is told to that session first (or the one above
   it, ADR 0138's path), and to the owner only where none can take it or
   an hour later (`dispatcher.sandbox.ownerAfter`; ADR
-  new-trial-orphans-to-maker, proposed).
+  0150, proposed).
 
 - The dispatcher (ADR 0039, 0042): `cmd/dispatcher`, a service
   on the cluster with its own Postgres. It starts a task as a Job made from

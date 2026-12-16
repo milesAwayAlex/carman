@@ -334,7 +334,7 @@ spec:
             # its owner ended an object is an orphan, and how long one is
             # seen with no owner before it is told; how long after a
             # session was told of what it left the owner is told of what is
-            # still there (ADR new-trial-orphans-to-maker).
+            # still there (ADR 0150).
             {{- range list "every" "orphanAfter" "unownedAfter" "ownerAfter" }}
             {{- $v := index $.Values.dispatcher.sandbox . }}
             {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $v)) }}{{ fail (printf "dispatcher.sandbox.%s: %q is not a duration (5m)" . (toString $v)) }}{{ end }}

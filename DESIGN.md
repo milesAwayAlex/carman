@@ -1269,7 +1269,7 @@ answered with what its sessions left in the sandbox (listed then), and
 how to say why it stays.
 
 What a pod of the sandbox made stays its workload's when the pod has
-gone (ADR new-trial-orphans-to-maker, proposed): the watch keeps in its
+gone (ADR 0150, proposed): the watch keeps in its
 mark, for each maker pod a listed object names, the workload it was part
 of and that workload's owner, so a trial's dispatcher's Jobs and claims
 are the trial's maker's after a rollout, alive while the Deployment is

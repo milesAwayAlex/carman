@@ -318,7 +318,7 @@ func (s *Service) inMakers(ctx context.Context, c Caller, session, to string) (b
 
 // FromDispatcherToMaker sends a message from the dispatcher to a session
 // about what it did (what it left in the sandbox, ADR
-// new-trial-orphans-to-maker), or, where that session is gone (closed,
+// 0150), or, where that session is gone (closed,
 // forgotten, a run that ended), to the first session above its task that
 // is not, by ADR 0138's path; a session whose task finished is
 // resumed for it as for any message. self is the session as a maker

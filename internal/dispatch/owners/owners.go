@@ -26,7 +26,7 @@
 // stays its workload's when the pod has gone (a rollout), alive while the
 // workload is listed and its owner alive; and what a session left is told to that session first, or the
 // session above its task, and to the owner only where none can take it or
-// it is still there an hour later (ADR new-trial-orphans-to-maker).
+// it is still there an hour later (ADR 0150).
 package owners
 
 import (
@@ -599,7 +599,7 @@ func (r *resolver) podOwner(uid string, o Object, depth int) Owner {
 }
 
 // PodMaker is a pod of the sandbox that made what is listed, as the watch
-// last saw it (ADR new-trial-orphans-to-maker): the workload it was part
+// last saw it (ADR 0150): the workload it was part
 // of (its UID, and KIND/NAME; the pod itself where none) with that
 // workload's trial label, and that workload's owner then.
 type PodMaker struct {

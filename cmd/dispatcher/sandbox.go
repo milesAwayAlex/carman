@@ -21,7 +21,7 @@ import (
 // ended, or once seen with no owner for DISPATCHER_SANDBOX_UNOWNED_AFTER
 // (30m); what a session left is told to it first, and to the owner only
 // DISPATCHER_SANDBOX_OWNER_AFTER (1h) later if still there (ADR
-// new-trial-orphans-to-maker). What carries made-by/place naming the host place (place, where
+// 0150). What carries made-by/place naming the host place (place, where
 // the host role has a token) is the place's: in the sandbox where one of
 // the owner's own credentials made it (DISPATCHER_HOST_USERS, a JSON list
 // of usernames). The client is the
@@ -111,7 +111,7 @@ func (s sessionStates) Session(ctx context.Context, id string) (owners.SessionSt
 
 // sandboxMakers tells a session what it left in the sandbox, or, where it
 // is gone, the first session above its task that is not (ADR
-// new-trial-orphans-to-maker, by ADR 0138's path).
+// 0150, by ADR 0138's path).
 type sandboxMakers struct {
 	lifecycle *records.Service
 	messages  *message.Service

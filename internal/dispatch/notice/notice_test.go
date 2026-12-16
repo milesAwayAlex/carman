@@ -1108,7 +1108,7 @@ func TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain(t *testing.T) {
 }
 
 // TestR10_ALeftoverToldToItsMakerFirstSaysSo (ADR
-// new-trial-orphans-to-maker): what was told first to the session that
+// 0150): what was told first to the session that
 // made it, and is still there an hour later, is told to the owner saying
 // so, with when; within the bound.
 func TestR10_ALeftoverToldToItsMakerFirstSaysSo(t *testing.T) {
