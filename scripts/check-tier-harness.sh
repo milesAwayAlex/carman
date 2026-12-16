@@ -135,7 +135,7 @@ task = t.get("task", t)
 assert task.get("harness_name") == "codex", "the task says harness %r" % task.get("harness_name")
 ' "$said" || die "a task on the Codex tier ($how): $said"
 done
-owner priority set work 1 >/dev/null 2>&1 || true
+owner priority set work --share 1 --default >/dev/null || die "the priority the queue item goes under was not set"
 item="$(owner priority add work 'on codex' --tier work-codex)" || die "a queue item on the Codex tier was not added: $item"
 grep -qF '(tier work-codex: gpt-6.3-astra)' <<<"$item" || die "the queue item on the Codex tier: $item"
 owner priority drop "$(awk '{print $1; exit}' <<<"$item")" 'the check runs none' >/dev/null || die "the queue item was not dropped"
