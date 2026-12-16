@@ -13,11 +13,11 @@ been done (`may_have_worked`, ADR 0125: a command killed while it ran may
 have sent), so the task was not tried again and ended failed. Nothing of
 the installation's `notify-owner` was recorded (`notice.called` is written
 after the command ends), so the notice had most likely not gone. The owner
-was never told, and `dispatcher notices` showed it `sent`. That night the
-cluster's name lookups failed on and off.
+was never told, and `dispatcher notices` showed it `sent`. The way out of
+the cluster was failing on and off at the time (name lookups).
 
-The log holds six notice tasks that ended failed in a week: four killed at
-their deadline after one attempt, two whose command failed on its own
+It was not the only one: notice tasks had ended failed before, most killed
+at their deadline after one attempt, some whose command failed on its own
 until their retries (three, two minutes apart) were spent. Each was only a
 line in the dispatcher's own log (ADR 0043: "A notice's failure is logged
 and not itself told").
@@ -26,8 +26,9 @@ What took the time is not known (the pod's log is gone), but the task's
 command runs the pod's whole setup first (`agent_setup`: the readiness
 wait, the installation's start steps, the harness's install, which waits
 without bound where the image has no copy of it), then the installation's
-command, which may take up to its own bound of its two ways (45 and 120
-seconds in the installation that had the incident). Together they can pass
+command, which may take up to its own bound of its two ways (an
+installation's command that tries a second way when the first fails may
+take minutes). Together they can pass
 300 seconds, and the deadline then kills an attempt that never sent.
 
 ## Decision
@@ -68,9 +69,20 @@ notice at a time carries them: once its task is done they are forgotten;
 if it fails, they are carried by the next, with it. Where no notice comes
 within 15 minutes of the last failure to tell them, a notice of its own,
 "Notices that did not reach you", carries them; one of those that fails is
-not itself named, since it said nothing more. What is to be told is kept
+not itself named, since it said nothing more, and each of those that fails
+in a row doubles the wait before the next (a cause that is not an outage,
+such as words the command refuses, would otherwise give one every 15
+minutes); a notice that goes ends the doubling. What is to be told is kept
 in a mark (`notices-unsent`), at most 50, the oldest dropped from it but
-not from the log. Nothing is carried while notices are off.
+not from the log and counted in the line ("N older, too many to keep").
+Nothing is carried while notices are off.
+
+**A message is named by its sender.** A notice of a message to the owner
+carries the message's words in its title, which `dispatcher notices`
+withholds from a reader whose agent did not take part (ADR 0096, 0134);
+the line that names it in another notice, read whole, says "a message to
+you from SENDER" instead. Its `notice.failed` keeps it whole, withheld as
+its `notice.sent` is.
 
 **No notice is sent twice for one event.** The notice that failed is never
 handed on again: the next one names it, and its words are in the log.
@@ -101,6 +113,10 @@ is a reversible addition left for later.
   service is lost.
 - An installation's `notify-owner` that writes no way is taken, when cut,
   for one that did not send.
+- A notice task that never starts (held pending) is neither sent nor
+  recorded as failed; it waits, shown by `dispatch status`, and goes when
+  it starts. A start-by for notice tasks would make it a failure; not done
+  here.
 - Reversible: the bounds, the retries and their doubling, the wait before a
   notice of its own, and how many are named or kept are constants in the
   chart and `internal/dispatch/notice`; the carrying can be removed without

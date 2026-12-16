@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -456,8 +457,9 @@ const TypeRetry = "task.retry"
 // retried times already tried again.
 func RetryWait(t TaskSpec, now time.Time, retried int) Wait {
 	wait := t.RetryAfter
-	if t.RetryDoubles {
-		wait <<= min(max(retried, 0), MaxRetries)
+	// Doubled, it stops short of what a duration holds.
+	for i := 0; t.RetryDoubles && i < min(retried, MaxRetries) && wait <= math.MaxInt64/2; i++ {
+		wait *= 2
 	}
 	return Wait{Type: TypeRetry, Subject: t.ID, Deadline: now.Add(wait)}
 }
