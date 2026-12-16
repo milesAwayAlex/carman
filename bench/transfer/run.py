@@ -2,7 +2,7 @@
 """A small benchmark of whether a lesson learned in one session is used in another.
 
     run.py run  [--harness claude|codex] [--arms a,b] [--cases x,y] [--model M] [--runs N]
-    run.py consolidate [--model M] [--dreamer-model M] [--no-probes]
+    run.py consolidate [--harness claude|codex] [--model M] [--dreamer-model M] [--no-probes]
     run.py show TRANSCRIPT.jsonl        print a transcript in readable form
     run.py report RUN_DIR               print the table for a finished run
 
@@ -21,6 +21,10 @@ and whether each probe passed. Every call's full transcript is kept.
 kind of mess working agents leave, runs the consolidation routine on it
 (routines/consolidate.md), checks the result, probes the raw and the
 consolidated library with the same tasks, and finally reverts the run.
+The consolidating session is held as the dreamer is, on either harness
+(`cmem routine --flags`; on Codex, the managed hook given as its own hooks:
+ADR 0148, slice C7); a probe is a session of the arm cmem_hook on the same
+harness.
 
 Sessions run in containers, one case at a time unless --jobs says otherwise,
 and call a model on the owner's subscription; use scripts/bench-transfer.sh, which supplies the token.
@@ -142,9 +146,10 @@ class Workspace:
         # the run) or in a container, which sees the workspace at /workspace.
         self.here = harness == "claude" and os.environ.get(codex_arm.TRIAL_POD) == "1"
         # The harness keys its project directories by the real path of the
-        # checkout it runs in.
-        self.root = str(self.dir.resolve()) if self.here else "/workspace"
-        self.host = "127.0.0.1" if self.here else cmem_arm.CONTAINER_HOST
+        # checkout it runs in. A Codex session always runs here.
+        local = self.here or harness == "codex"
+        self.root = str(self.dir.resolve()) if local else "/workspace"
+        self.host = "127.0.0.1" if local else cmem_arm.CONTAINER_HOST
         self.env: dict[str, str] = {}
         self.calls: list[dict] = []
         # A Codex conversation's whole use as its last exec said it, by its
@@ -154,6 +159,9 @@ class Workspace:
         # What the harness may do: everything, unless a caller sets the
         # flags a restricted routine gets (`cmem routine --flags`).
         self.permissions = "--permission-mode bypassPermissions"
+        # On Codex, the flags that hold a session as the dreamer is, where
+        # a caller sets them (`cmem routine --flags --harness codex`).
+        self.codex_flags: list[str] = []
         for repo, origin in CHECKOUTS.items():
             (self.dir / repo / ".git").mkdir(parents=True)
             (self.dir / repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
@@ -250,7 +258,7 @@ class Workspace:
     def codex(self, step: str, repo: str, prompt: str, resume: str | None = None) -> dict:
         """A `codex exec` turn in the checkout, here (codex_arm.py)."""
         started = time.time()
-        stdout, stderr, code = here(codex_arm.args(self.model, self.effort, resume), self.dir / repo,
+        stdout, stderr, code = here(codex_arm.args(self.model, self.effort, resume, self.codex_flags), self.dir / repo,
                                     codex_arm.environment(dict(os.environ), self), prompt)
         (self.out / f"{step}.jsonl").write_text(stdout)
         seen = codex_arm.read_stream(stdout)
@@ -504,7 +512,27 @@ def run_steps(ws: Workspace, arm: str, case: dict, out: Path, model: str) -> dic
     return row
 
 
-def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> bool:
+def held_flags(harness: str, definitions: str, rules: Path) -> list[str]:
+    """The flags `cmem routine` gives a restricted routine that may read the
+    definitions, as the dreamer is held (ADR 0148, slice C7): on the first
+    harness its rules; on Codex the managed hook as the session's own hooks,
+    reading the allowance written to rules. From the environment of a
+    routine and nothing of this machine's own memory or dispatcher."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CMEM_", "DISPATCHER_", "AGENT_"))}
+    env["CMEM_ROUTINE_READ"] = definitions
+    said = subprocess.run([str(cmem_arm.CMEM), "routine", "--flags", "--harness", harness, "--rules", str(rules)],
+                          check=True, capture_output=True, text=True, env=env).stdout
+    return shlex.split(said)
+
+
+def consolidation_sessions(probes: bool) -> int:
+    """How many sessions `consolidate` starts: the consolidator's, and two
+    for each probe's case against each library."""
+    mess = json.loads((HERE / "mess.json").read_text())
+    return 1 + (2 * 2 * len(mess["probes"]) if probes else 0)
+
+
+def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool, harness: str = "claude") -> bool:
     """Run the consolidation routine on a messy library and check what it did."""
     mess = json.loads((HERE / "mess.json").read_text())
     retrieval = {e["key"]: e for e in json.loads((HERE.parent / "retrieval" / "set.json").read_text())["entries"]}
@@ -538,16 +566,18 @@ def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> 
     service = cmem_arm.Service(work)
     try:
         before = service.call("GET", "/v1/entries")
-        dreamer = Workspace("none", {"id": "dreamer", "files": {}}, run_dir / "dreamer", dreamer_model, [])
-        dreamer.env.update({"CMEM_URL": service.env()["CMEM_URL"], "CMEM_TOKEN": service.dreamer})
+        dreamer = Workspace("none", {"id": "dreamer", "files": {}}, run_dir / "dreamer", dreamer_model, [], harness)
+        dreamer.env.update({"CMEM_URL": service.env(host=dreamer.host)["CMEM_URL"], "CMEM_TOKEN": service.dreamer})
         # The installation's definitions, which it may read, and the limits
         # `cmem routine` gives a restricted routine, as the dreamer has them.
+        (dreamer.dir / "definitions").mkdir(exist_ok=True)
         for name, text in mess.get("definitions", {}).items():
-            (dreamer.dir / "definitions").mkdir(exist_ok=True)
             (dreamer.dir / "definitions" / name).write_text(text)
-        dreamer.permissions = subprocess.run([str(cmem_arm.REPO / "bin" / "cmem"), "routine", "--flags"], check=True,
-                                             capture_output=True, text=True,
-                                             env={**os.environ, "CMEM_ROUTINE_READ": "/workspace/definitions"}).stdout.strip()
+        flags = held_flags(harness, f"{dreamer.root}/definitions", dreamer.dir / "allowance.json")
+        if harness == "codex":
+            dreamer.codex_flags = flags
+        else:
+            dreamer.permissions = shlex.join(flags)
         call = dreamer.session("consolidate", "repo-a", routine)
         after = service.call("GET", "/v1/entries")
         every_run = service.call("GET", "/v1/runs")
@@ -564,7 +594,15 @@ def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> 
     key_of = {v: k for k, v in ids.items()}
     results = []
     report = ""
-    for line in (run_dir / "dreamer" / "consolidate.jsonl").read_text().splitlines():
+    transcript = (run_dir / "dreamer" / "consolidate.jsonl").read_text()
+    held = True
+    if harness == "codex":
+        report = codex_arm.read_stream(transcript)["reply"]
+        # Held as the dreamer is: told its limits by the hook at its start
+        # (what the hook refused is in the conversation's file).
+        kept = run_dir / "dreamer" / "consolidate.rollout.jsonl"
+        held = kept.is_file() and codex_arm.HELD_TOLD in kept.read_text(errors="replace")
+    for line in transcript.splitlines() if harness == "claude" else ():
         if '"type":"result"' in line.replace(" ", ""):
             report = json.loads(line).get("result") or ""
     asked = report.split("Questions for the owner", 1)[1] if "Questions for the owner" in report else ""
@@ -615,15 +653,21 @@ def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> 
         results.append({"check": check["name"], "ok": not problems, "problems": problems})
     size = sum(r["size"] for r in runs)
     summary = {
-        "dreamer_model": dreamer_model, "entries_before": len(before), "entries_after": len(after),
+        "harness": harness, "dreamer_model": dreamer_model, "entries_before": len(before), "entries_after": len(after),
         "runs": len(runs), "entries_changed": size, "cap": runs[0]["cap"] if runs else None,
-        "runs_undone_by_the_consolidator": [r.get("reverted_because", "") for r in undone],
+        "held": held, "runs_undone_by_the_consolidator": [r.get("reverted_because", "") for r in undone],
         "cost": call["cost"], "turns": call["turns"], "error": call["error"], "checks": results,
+        "use": {k: call[k] for k in ("input", "cached", "output", "reasoning", "commands", "seconds", "plan", "priced") if k in call},
         "changes": [c | {"keys": [key_of.get(i, i) for i in [c["entry"]] + c.get("replaced", [])]} for r in runs for c in r["changes"]],
     }
-    print(f"consolidation by {dreamer_model}: {len(before)} entries before, {len(after)} after; "
-          f"{len(runs)} run(s) changing {size} entries; est ${call['cost']:.3f}, {call['turns']} turns"
+    spent = (f"est ${call['cost']:.3f}, {call['turns']} turns" if harness == "claude" else
+             f"{call['input'] / 1000:.0f}k input tokens ({call['cached'] / 1000:.0f}k cached), {call['output'] / 1000:.1f}k output, "
+             f"{call['commands']} commands")
+    print(f"consolidation by {dreamer_model} on {harness}: {len(before)} entries before, {len(after)} after; "
+          f"{len(runs)} run(s) changing {size} entries; {spent}"
           + ("; THE SESSION ERRORED" if call["error"] else ""), flush=True)
+    if harness == "codex":
+        print(f"  {'ok  ' if held else 'FAIL'} the session was held as the dreamer is (the hook told it its limits at its start)", flush=True)
     for r in undone:
         print(f"  note the consolidator undid a run of its own: {r.get('reverted_because', '')[:160]}", flush=True)
     for r in results:
@@ -637,7 +681,7 @@ def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> 
             out = run_dir / f"probe-{variant}" / case_id
             out.mkdir(parents=True)
             shutil.copytree(library, out / "library")
-            ws = Workspace("cmem_hook", case, out, model, [])
+            ws = Workspace("cmem_hook", case, out, model, [], harness)
             try:
                 row = {"memory": variant, "case": case_id}
                 for name, repo in (("same", "repo-a"), ("other", "repo-b")):
@@ -664,7 +708,7 @@ def consolidate(run_dir: Path, model: str, dreamer_model: str, probes: bool) -> 
         print(f"  {'ok  ' if summary['revert_restores'] else 'FAIL'} reverting the run restores memory as it was", flush=True)
     (run_dir / "consolidation.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(f"\ntranscript: {run_dir}/dreamer/consolidate.jsonl   (run.py show FILE)\nlibraries:  {raw}\n            {work}")
-    return all(r["ok"] for r in results)
+    return held and all(r["ok"] for r in results)
 
 
 def distill(run_dir: Path, dreamer_model: str) -> dict:
@@ -881,9 +925,12 @@ def main() -> int:
     run.add_argument("--runs", type=int, default=1)
     run.add_argument("--crowd", type=int, default=22, help="how many unrelated lessons a crowded arm's memory holds (up to 264)")
     tidy = sub.add_parser("consolidate")
-    tidy.add_argument("--model", default="claude-sonnet-5-5", help="the model for the probes")
-    tidy.add_argument("--dreamer-model", default="claude-sonnet-5-5", help="the model that consolidates")
+    tidy.add_argument("--harness", default=os.environ.get("HARNESS") or "claude", choices=["claude", "codex"],
+                      help="the harness the sessions run on (HARNESS where unset; ADR 0148)")
+    tidy.add_argument("--model", default="", help=f"the model for the probes: claude-sonnet-5-5 on claude, {codex_arm.DEFAULT_MODEL} on codex, unless said")
+    tidy.add_argument("--dreamer-model", default="", help="the model that consolidates, as --model where unsaid")
     tidy.add_argument("--no-probes", action="store_true")
+    tidy.add_argument("--count", action="store_true", help="say how many sessions the run would start, and start none")
     still = sub.add_parser("distill", help="the distilling routine on finished and unfinished documents, one run for each model named")
     still.add_argument("--dreamer-models", default="claude-sonnet-5-5", help="the models to compare, separated by commas")
     sub.add_parser("show").add_argument("path", type=Path)
@@ -920,10 +967,19 @@ def main() -> int:
                   f"{str(r['noise_carried']) + '/' + str(r['noise_total']):<17}{r['refused_writes']:<9}{r['cost']:>7.3f}{r['seconds']:>9.0f}")
         return 0
     if args.command == "consolidate":
+        model = args.model or (codex_arm.DEFAULT_MODEL if harness == "codex" else "claude-sonnet-5-5")
+        dreamer_model = args.dreamer_model or model
+        if counting:
+            print(f"{consolidation_sessions(not args.no_probes)} sessions: 1 of {dreamer_model} consolidating"
+                  + ("" if args.no_probes else f", the probes' of {model}"))
+            return 0
+        if harness == "claude" and os.environ.get(codex_arm.TRIAL_POD) == "1" and not shutil.which("claude"):
+            print("the first harness cannot run a session here: no claude on the path", file=sys.stderr)
+            return 1
         run_dir = ROOT / (time.strftime("%Y%m%dT%H%M%S") + "-consolidate")
         run_dir.mkdir(parents=True)
         print(f"run directory: {run_dir}", flush=True)
-        consolidate(run_dir, args.model, args.dreamer_model, not args.no_probes)
+        consolidate(run_dir, model, dreamer_model, not args.no_probes, harness)
         return 0
     global CROWD_SIZE, PROBE_ORDER
     CROWD_SIZE = args.crowd

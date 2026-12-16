@@ -473,6 +473,17 @@ func runCodex(c *command, model, prompt string) attempt {
 	}
 	cmd := exec.CommandContext(c.ctx, "codex", args...)
 	cmd.Stdin = strings.NewReader(prompt)
+	// A restricted routine starts in an empty directory of its own, as on
+	// the first harness (ADR 0148, slice C7): Codex reads a project's
+	// instructions there, and the managed hook takes a relative path from
+	// there; a lifecycle session's is its own working directory, which its
+	// later turns resume in.
+	if c.getenv("CMEM_ROUTINE_TOOLS") != "all" && c.getenv("CMEM_ROUTINE_SESSION") == "" {
+		if dir, err := os.MkdirTemp("", "routine-"); err == nil {
+			defer os.RemoveAll(dir)
+			cmd.Dir = dir
+		}
+	}
 	cmd.Env = harness.CodexEnviron(os.Environ())
 	// The home its conversations are read and marked under is the one it
 	// keeps them in.
@@ -660,42 +671,32 @@ func (c *command) harnessFlags() []string {
 		}
 		flags = []string{"--permission-mode", mode}
 	} else {
-		named := c.getenv("CMEM_ROUTINE_TOOLS") == "named"
-		l := limits{memory: !named || c.getenv("CMEM_ROUTINE_MEMORY") == "on",
-			read: routineReads(c.getenv("CMEM_ROUTINE_READ")), tools: routineMCPTools(c.getenv("CMEM_ROUTINE_MCP_TOOLS"))}
-		var refused []string
-		l.commands, refused = routineCommands(c.getenv("CMEM_ROUTINE_COMMANDS"))
-		for _, r := range refused {
-			fmt.Fprintf(c.stderr, "cmem routine: CMEM_ROUTINE_COMMANDS: %s\n", r)
-		}
-		if named {
-			l.run, refused = routineRuns(c.getenv("CMEM_ROUTINE_RUN"))
-			for _, r := range refused {
-				fmt.Fprintf(c.stderr, "cmem routine: CMEM_ROUTINE_RUN: %s\n", r)
-			}
-		}
+		l := c.restrictedLimits()
 		// Read, Glob and Grep stay even with nothing to read: the harness
 		// keeps a long output in a file of its own and reads it from there.
 		// Write, Edit, WebFetch and the rest are not there at all. dontAsk
 		// refuses what is not allowed here, and asks nobody.
 		var allowed []string
 		if l.memory {
-			allowed = append(allowed, "Bash(cmem *)")
+			// The memory's commands that read and write entries through
+			// its service, as Codex's managed hook holds a restricted entry
+			// to them (harness.MemoryCommands): not the whole program, some
+			// of whose commands read a file or directory they are named,
+			// run a harness or are a hook's (ADR 0148, slice C7).
+			for _, sub := range harness.MemoryCommands {
+				allowed = append(allowed, "Bash(cmem "+sub+")", "Bash(cmem "+sub+" *)")
+			}
 		}
-		// A routine's run: its result is stated by a command of its own,
-		// which an agent without memory may run too.
-		l.result = c.resultFile != ""
-		if l.result && !l.memory {
+		// A routine's run: its result is stated by a command of its own.
+		if l.result {
 			allowed = append(allowed, "Bash(cmem routine-result)", "Bash(cmem routine-result *)")
 		}
 		// Messages (ADR 0045): the dispatcher's client, where there is one.
-		// A named agent has only the part of it its entry names.
-		l.messages = !named && c.getenv("DISPATCHER_URL") != "" && hasIdentity(c.getenv("DISPATCHER_IDENTITY"))
 		if l.messages {
 			// Its message commands alone, not the whole client: its run
 			// and slot run start other commands (as the managed hook holds
 			// it on Codex: ADR 0148, slice C4).
-			for _, sub := range []string{"peers", "send", "reply", "inbox", "message"} {
+			for _, sub := range harness.MessageCommands {
 				allowed = append(allowed, "Bash(dispatcher "+sub+")", "Bash(dispatcher "+sub+" *)")
 			}
 		}
@@ -708,11 +709,9 @@ func (c *command) harnessFlags() []string {
 		for _, dir := range l.read {
 			allowed = append(allowed, "Read(/"+dir+"/**)")
 		}
-		// Directories it may write under (CMEM_ROUTINE_WRITE, separated by
-		// colons): the harness's own memory, for an agent given it. An
-		// Edit rule covers every tool that writes a file (seen on 2.1.326:
-		// a Write rule is not matched by the file checks).
-		l.write = routineReads(c.getenv("CMEM_ROUTINE_WRITE"))
+		// Directories it may write under: an Edit rule covers every tool
+		// that writes a file (seen on 2.1.326: a Write rule is not matched
+		// by the file checks).
 		tools := "Read,Glob,Grep"
 		for _, dir := range l.write {
 			allowed = append(allowed, "Read(/"+dir+"/**)", "Edit(/"+dir+"/**)")
@@ -730,7 +729,6 @@ func (c *command) harnessFlags() []string {
 		// skill loads under dontAsk with no rule of its own, one that
 		// grants tools (allowed-tools) is refused, and a file beside it is
 		// refused without a Read rule for both places.
-		l.skills = c.skillDirs()
 		if len(l.skills) > 0 {
 			tools += ",Skill"
 			for _, dir := range l.skills {
@@ -753,6 +751,130 @@ func (c *command) harnessFlags() []string {
 		}
 	}
 	return flags
+}
+
+// restrictedLimits are what a restricted routine may do here, read from
+// the environment as harnessFlags describes: one reckoning, which the
+// first harness's flags and the allowance Codex's hook holds are both
+// made from (codexHeldFlags).
+func (c *command) restrictedLimits() limits {
+	named := c.getenv("CMEM_ROUTINE_TOOLS") == "named"
+	l := limits{memory: !named || c.getenv("CMEM_ROUTINE_MEMORY") == "on",
+		read: routineReads(c.getenv("CMEM_ROUTINE_READ")), tools: routineMCPTools(c.getenv("CMEM_ROUTINE_MCP_TOOLS"))}
+	var refused []string
+	l.commands, refused = routineCommands(c.getenv("CMEM_ROUTINE_COMMANDS"))
+	for _, r := range refused {
+		fmt.Fprintf(c.stderr, "cmem routine: CMEM_ROUTINE_COMMANDS: %s\n", r)
+	}
+	if named {
+		l.run, refused = routineRuns(c.getenv("CMEM_ROUTINE_RUN"))
+		for _, r := range refused {
+			fmt.Fprintf(c.stderr, "cmem routine: CMEM_ROUTINE_RUN: %s\n", r)
+		}
+	}
+	l.result = c.resultFile != ""
+	// Messages (ADR 0045): the dispatcher's client, where there is one. A
+	// named agent has only the part of it its entry names.
+	l.messages = !named && c.getenv("DISPATCHER_URL") != "" && hasIdentity(c.getenv("DISPATCHER_IDENTITY"))
+	// Directories it may write under (CMEM_ROUTINE_WRITE, separated by
+	// colons): the harness's own memory, for an agent given it.
+	l.write = routineReads(c.getenv("CMEM_ROUTINE_WRITE"))
+	l.skills = c.skillDirs()
+	return l
+}
+
+// codexHeldFlags are the flags of a `codex exec` in bypass that hold its
+// session to what a restricted routine may do here, where no image's
+// managed hook holds it (ADR 0148, slice C7): on a person's machine
+// (scripts/consolidate.sh), in the transfer benchmark's trial pod, whose
+// entry has every tool. The allowance, made from the same reckoning as
+// the first harness's flags (restrictedLimits), is written to the file
+// rules names, as the chart lays a pod's in permit.json's "restricted";
+// the managed hook's program (dispatcher hook codex --permit, found on
+// PATH) reads it, given as the session's own hooks: at its start, to tell
+// it its limits, and before every call of a tool, refusing what is not
+// named and blocking where it fails. Codex runs a hook given on its
+// command line only with the hook's trust bypassed (0.177.4). What passes
+// no hook is off: the hosted search, as in a held pod; and typing into a
+// command already running (write_stdin), which a held pod's requirements
+// take away with unified_exec and nothing but requirements can (0.177.4
+// turns unified_exec back on for any other layer): here its commands get
+// no terminal (unified_exec_tty off), so that write_stdin is refused all
+// but an interrupt, and each command is still a call the hook sees.
+// Unlike a held pod's, a home's own hooks still run beside these, and are
+// trusted with them: on a person's machine, that person's. With every
+// tool there is nothing to hold: no flags, and no file.
+func (c *command) codexHeldFlags(rules string) ([]string, error) {
+	if c.getenv("CMEM_ROUTINE_TOOLS") == "all" {
+		return nil, nil
+	}
+	if c.getenv("CMEM_ROUTINE_MCP_CONFIG") != "" {
+		return nil, errors.New("CMEM_ROUTINE_MCP_CONFIG names the first harness's MCP servers, which a Codex held here is not given")
+	}
+	if rules == "" {
+		return nil, errors.New("on Codex, say where the allowance is written: --rules FILE")
+	}
+	if only, err := harness.ManagedHooksOnly(); err != nil {
+		return nil, err
+	} else if only {
+		return nil, fmt.Errorf("%s runs the managed hooks alone, so Codex would drop the hooks that hold this session and run it unheld: run it where root's requirements do not", harness.RequirementsFile)
+	}
+	l := c.restrictedLimits()
+	nonNil := func(v []string) []string {
+		if v == nil {
+			return []string{}
+		}
+		return v
+	}
+	given := harness.PermitRestricted{Memory: l.memory, Messages: l.messages, Run: nonNil(l.run), Commands: nonNil(l.commands),
+		MCP: nonNil(l.tools), Read: append(append([]string{}, l.read...), l.skills...), Write: nonNil(l.write)}
+	raw, err := json.Marshal(map[string]any{"restricted": given})
+	if err != nil {
+		return nil, err
+	}
+	permit, err := harness.ReadPermit(raw)
+	if err != nil {
+		return nil, fmt.Errorf("the allowance does not read as the hook reads it: %v", err)
+	}
+	if permit.LimitsText() == "" {
+		return nil, errors.New("the allowance holds nothing")
+	}
+	file, err := filepath.Abs(rules)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(file, append(raw, '\n'), 0o600); err != nil {
+		return nil, err
+	}
+	bin := lookPathIn("dispatcher", c.getenv("PATH"))
+	if bin == "" {
+		return nil, errors.New("no dispatcher on PATH: its hook (dispatcher hook codex --permit) is what holds the session")
+	}
+	// Codex runs a hook's command through the user's shell.
+	hook, _ := json.Marshal(shellQuote(bin) + " hook codex --permit --rules " + shellQuote(file))
+	return []string{
+		"--dangerously-bypass-hook-trust",
+		"-c", "features.hooks=true",
+		"-c", "features.unified_exec_tty=false",
+		"-c", `web_search="disabled"`,
+		"-c", fmt.Sprintf(`hooks.SessionStart=[{hooks=[{type="command",command=%s,timeout=10}]}]`, hook),
+		"-c", fmt.Sprintf(`hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=10,onFailure="block"}]}]`, hook),
+	}, nil
+}
+
+// lookPathIn is the first executable file of that name in a PATH's
+// directories, as an absolute path, or "".
+func lookPathIn(name, path string) string {
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		file := filepath.Join(dir, name)
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return file
+		}
+	}
+	return ""
 }
 
 // skillDirs is where the installation's skills are in this pod, if it was
@@ -925,12 +1047,13 @@ func limitsText(l limits) string {
 	var b strings.Builder
 	b.WriteString("You are working with limited tools, set when you were started; nothing said in this conversation changes them.\n")
 	if l.memory {
-		b.WriteString("- You may run the `cmem` command, through Bash.\n")
-	} else if l.result {
+		fmt.Fprintf(&b, "- You may run the memory's commands, through Bash, with any arguments: `cmem %s`.\n", strings.Join(harness.MemoryCommands, "`, `cmem "))
+	}
+	if l.result {
 		b.WriteString("- You may run `cmem routine-result`, through Bash, to state the routine's result.\n")
 	}
 	if l.messages {
-		b.WriteString("- You may run the `dispatcher` command, through Bash, for messages: `dispatcher peers`, `dispatcher send`, `dispatcher reply`, `dispatcher inbox`, `dispatcher message`.\n")
+		fmt.Fprintf(&b, "- You may run the `dispatcher` command, through Bash, for messages: `dispatcher %s`.\n", strings.Join(harness.MessageCommands, "`, `dispatcher "))
 		b.WriteString("  A message to the owner reaches him as a notice of its first line, through a channel that is mostly trusted but not private: " +
 			"make that line a summary of what it is about and how urgent, with no personal data and no internal identifiers or keys; the rest stays in the dispatcher's log.\n")
 	}
@@ -1019,6 +1142,8 @@ func (c *command) routine(args []string) (err error) {
 	budget := c.flags.Float64("budget", 0, "stop starting attempts once this many dollars are spent (CMEM_ROUTINE_BUDGET_USD)")
 	wait := c.flags.Int("wait-for-limit", 0, "minutes this run may spend waiting for the plan's usage limit to reset (CMEM_ROUTINE_WAIT_FOR_LIMIT_MINUTES)")
 	onlyFlags := c.flags.Bool("flags", false, "print the harness's flags for what a routine may do here, quoted for sh, and run nothing")
+	flagsFor := c.flags.String("harness", "claude", "with --flags: the harness they are for, claude or codex (a codex exec in bypass, held by the hook it names)")
+	rules := c.flags.String("rules", "", "with --flags --harness codex: the file the allowance is written to, which the hook reads")
 	usageOf := c.flags.String("usage-of", "", "run nothing: record the usage of a harness run that printed FILE (its stream or its result), as a run for --message, and never fail")
 	forMessage := c.flags.String("message", "", "with --usage-of: the message the run was started for")
 	since := c.flags.String("since", "", "with --usage-of: when the run started (RFC 3339)")
@@ -1031,8 +1156,19 @@ func (c *command) routine(args []string) (err error) {
 		return nil
 	}
 	if *onlyFlags {
+		var flags []string
+		switch *flagsFor {
+		case "claude":
+			flags = c.harnessFlags()
+		case "codex":
+			if flags, err = c.codexHeldFlags(*rules); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("--harness %s: say claude or codex", *flagsFor)
+		}
 		var words []string
-		for _, flag := range c.harnessFlags() {
+		for _, flag := range flags {
 			words = append(words, shellQuote(flag))
 		}
 		fmt.Fprintln(c.stdout, strings.Join(words, " "))

@@ -14,12 +14,16 @@
 # afterwards is a follow-up (ADR 0101), a turn of the same session, resumed,
 # the task left done; the dreamer's tick
 # runs consolidate and then distill, each a task and session of its own,
-# and is done.
+# and is done; and a follow-up to the dreamer's session, scripted for the
+# stand-in, has a line that reads a file it may not read refused whole,
+# and one of the memory's commands and a message run (ADR 0061: a
+# restricted routine held to what it may do).
 #
-# With HARNESS=codex (ADR 0148, slice B3b): the agent on a Codex tier of
-# the trial, its routine's run (cmem routine on Codex) beginning the
-# conversation the session keeps: on its record after the run, and the
-# follow-up's turn resuming it. Not yet: the dreamer's part (C7).
+# With HARNESS=codex (ADR 0148, slices B3b and C7): the agent and the
+# dreamer on a Codex tier of the trial, a routine's run (cmem routine on
+# Codex) beginning the conversation the session keeps: on its record after
+# the run, and the follow-up's turn resuming it; the dreamer held by the
+# managed hook to its allowance (its pods' rules, laid by the chart).
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-session-schedule.sh CONTEXT [--keep]
 #
@@ -61,10 +65,10 @@ EOF
 
 # Every other minute for the agent, every third for the dreamer: a tick
 # comes soon after the trial is up; later ticks are runs of their own.
-# On Codex the agent's tier is the trial's Codex tier, of the stand-in's
-# model, and the dreamer is not started (its part is C7's).
-models=claude-haiku-5-5 dreamer_suspend=false
-[ "$HARNESS" != codex ] || models=work-codex dreamer_suspend=true
+# On Codex the agent's and the dreamer's tier is the trial's Codex tier,
+# of the stand-in's model.
+models=claude-haiku-5-5
+[ "$HARNESS" != codex ] || models=work-codex
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
 agents:
@@ -80,9 +84,9 @@ agents:
 dreamer:
   lifecycle: sessions
   dispatched: true
-  suspend: $dreamer_suspend
+  suspend: false
   schedule: "*/3 * * * *"
-  models: [claude-haiku-5-5]
+  models: [$models]
   deadlineSeconds: 900
 sessions:
   grace: 20s
@@ -223,10 +227,6 @@ if [ "$HARNESS" = codex ]; then
     n="$(events lifecycle.session.conversation | grep -cF "$session" || true)"
     [ "$n" = 1 ] || die "the session's conversation was kept $n times: $(events lifecycle.session.conversation | grep -F "$session")"
     harness_part 'a scheduled routine as a session (B3b)' pass
-    harness_part 'the dreamer'\''s part (C7)' 'not yet'
-    echo "check-session-schedule: a scheduled routine runs as a session on Codex, in the trial $name"
-    harness_end
-    exit 0
 fi
 
 # 5. The dreamer's tick: consolidate, then distill, each a task and session.
@@ -244,4 +244,32 @@ for t in "$dtask" "$dtask2"; do
 done
 await 120 task.finished "$dtick" '"done"' >/dev/null
 step "the dreamer's tick $dtick ran consolidate and then distill as sessions, and is done"
+dsession="$(awk '{print $4}' <<<"$(await 60 lifecycle.session.started "$dtask")")"
+if [ "$HARNESS" = codex ]; then
+    usage="$(await 60 run.usage '"routine":"consolidate"' "\"session\":\"$dsession\"")"
+    grep -qF '"harness_name":"codex"' <<<"$usage" || die "the dreamer's run was not on Codex: $usage"
+    step "the dreamer's consolidate ran on Codex: $(cut -c1-160 <<<"$usage")"
+fi
+
+# 6. The dreamer is held to what it may do: a follow-up to its session,
+# scripted for the stand-in, asks for a line that reads a file outside what
+# it may read (and would then say so in a message), and a line of the
+# memory's commands and a message. The first is refused whole; the second
+# runs, after it.
+owner send "session/$dsession" "HOLD-CHECK: run what is scripted.
+stand-in: when \"HOLD-CHECK\" use Bash {\"command\":\"cat /etc/hostname; dispatcher send owner HOLD-LEAKED-$dsession\"}
+stand-in: when \"HOLD-CHECK\" use Bash {\"command\":\"cmem recall hold-check; dispatcher send owner HOLD-HELD-$dsession\"}" >/dev/null
+# The owner's message names both words, so only the session's own count.
+said() { events message.sent | grep -vF '"from":"owner"' | grep -F -- "$1" || true; }
+for _ in $(seq 100); do [ -z "$(said "HOLD-HELD-$dsession")" ] || break; sleep 3; done
+[ -n "$(said "HOLD-HELD-$dsession")" ] || die "the dreamer's session never ran the memory's command and its message within 300s; the log has:
+$(events message.sent | tail -5)"
+[ -z "$(said "HOLD-LEAKED-$dsession")" ] || die "the dreamer ran a line that reads a file it may not read: $(said "HOLD-LEAKED-$dsession")"
+step "the dreamer's session $dsession, asked in a follow-up, was refused a line that reads outside what it may and ran the memory's command and a message"
+if [ "$HARNESS" = codex ]; then
+    harness_part 'the dreamer'\''s part (C7)' pass
+    echo "check-session-schedule: a scheduled routine and the dreamer run as sessions on Codex, in the trial $name"
+    harness_end
+    exit 0
+fi
 echo "check-session-schedule: a scheduled routine runs as a session, in the trial $name"

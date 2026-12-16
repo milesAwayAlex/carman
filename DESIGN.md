@@ -866,8 +866,11 @@ honest path, as the first harness's rules in the home's settings are.
 `scripts/check-codex-permit.sh CONTEXT` tries the five conditions in a
 trial's pods against the stand-in, and `scripts/test.sh` asks the pinned
 release for its tools and holds them to the seam's table
-(`dispatcher harness codex-tools`; where the pod it runs in may start
-no Codex session, by the record of them in `internal/harness/testdata`).
+(`dispatcher harness codex-tools`), by the record of them in
+`internal/harness/testdata`: the turn less what root's requirements
+where it runs switch off (the table's column `off`, `dispatcher harness
+codex-off`), and the record alone where the pod may start no Codex
+session.
 
 Built (slice C4): a restricted entry (`tools: memory`, or a map) on a
 Codex tier runs in bypass under the same hook, held to an allowance the
@@ -886,6 +889,37 @@ starts a Codex held alike and gives it no `-c` or other setting. The
 way past the hook a free shell has (the environment of a Codex it
 starts) is not within those commands. `scripts/check-codex-permit.sh`
 tries it with a restricted job against the stand-in.
+
+Built (slice C7): a restricted routine on a Codex rung (the dreamer, a
+surveyor) runs the same way, its attempt in an empty directory of its
+own. The dreamer, which is no entry, has its allowance and requirements
+under keys of the chart's own (`_dreamer.json`, `_dreamer.toml`), its
+effective mode and its ladders as written in its pods; a dreamer of
+sessions keeps its ladders on one harness. On the first harness a
+restricted routine's memory rule is the same commands the hook allows
+(`harness.MemoryCommands`), no longer `cmem *`.
+`scripts/check-session-schedule.sh` tries the dreamer on Codex against
+the stand-in, a follow-up to its session refused a read outside what it
+may read; `scripts/check-trial-agents.sh` the surveyor on the model.
+
+Where no image holds Codex (a person's
+machine, the transfer benchmark's trial pod, whose entry has every
+tool), `cmem routine --flags --harness codex --rules FILE` holds a
+`codex exec` in bypass as the dreamer is held in its pod: it writes the
+allowance to FILE, from the same environment and the same reckoning as
+the first harness's flags (`restrictedLimits`), and prints the flags that
+give the session `dispatcher hook codex --permit --rules FILE` as its own
+`SessionStart` and `PreToolUse` hooks (by its whole path, blocking where
+it fails), their trust bypassed (Codex runs a hook given on its command
+line no other way), with the hosted search off and no terminal for its
+commands (`features.unified_exec_tty`), so that typing into a running
+command (`write_stdin`, which passes no hook and which only a held pod's
+requirements can take away) is refused. A home's own hooks still run
+beside them, as no requirement leaves the managed ones alone there. `scripts/consolidate.sh --harness codex` and
+the benchmark's `consolidate` on Codex start the consolidating session
+so; on the first harness `consolidate.sh` gives the restricted flags,
+the memory's commands alone where it gave `Bash(cmem *)`, in an empty
+directory with the user's own settings left out.
 
 Built (slice B2): `dispatcher hook codex`, the dispatcher's hook on
 Codex, in the image's managed hooks beside the memory's: at

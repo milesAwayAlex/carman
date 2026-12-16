@@ -1,10 +1,14 @@
 # The tools the pinned release of Codex offers the model in a home with
-# nothing set (ADR 0148, decision 9, condition 2), as `dispatcher harness
-# codex-tools` printed them from a turn against the stand-in.
-# scripts/test.sh holds this record to the release wherever a session of
-# Codex's may start, and holds the seam's table to the record in a pod
-# whose requirements (root's, decision 9) let none start. It is written
-# anew at a change of the pin, from where a session may start.
+# nothing set, where root's requirements switch none off (ADR 0148,
+# decision 9, condition 2), as `dispatcher harness codex-tools` printed
+# them from a turn against the stand-in: the same with the image's
+# managed configuration and with no /etc/codex at all (seen).
+# scripts/test.sh holds the seam's table to this record, and holds this
+# record to the release wherever a session of Codex's may start, less the
+# tools root's requirements there switch off by the table's column off
+# (an entry under a deny rule: write_stdin, and web_search where a rule
+# denies fetching). It is written anew at a change of the pin, from a pod
+# of an entry under no deny rule, or a machine with no /etc/codex.
 tag rust-v0.177.4
 apply_patch
 exec
