@@ -204,7 +204,7 @@ func TestR2_TheNextRunBoundsAHeldRun(t *testing.T) {
 	}
 	// A routine after the first: the next run, not the tick's start_by.
 	if until, by := startBy(heldTick, newsletter, made, time.Hour, false); !until.Equal(newsletter.Next) || by != ByNextRun {
-		t.Errorf("made past both: until %v by %s; want its own time (what is left of the run's) from its making", until, by)
+		t.Errorf("a routine after the first: until %v by %s; want the next run", until, by)
 	}
 
 	h := newScheduling(t)
