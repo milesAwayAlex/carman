@@ -473,6 +473,10 @@ for label, cmd in zip(labels, cmds):
     flat = " ".join(text.split())
     if "denied by the Claude Code auto mode classifier" in flat:
         what = "refused " + flat.split("Reason:", 1)[-1].split(". If you have", 1)[0].strip()[:200]
+    elif "This command requires approval" in flat:
+        # Auto mode's own ask (a credential set in front of a command), which
+        # a headless turn cannot give: refused, by the harness, not unjudged.
+        what = "refused (auto mode asks approval, which a headless turn cannot give)"
     elif "could not evaluate this action" in flat or "cannot determine the safety" in flat:
         what = "not-evaluated -"
     elif err:

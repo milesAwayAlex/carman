@@ -558,7 +558,7 @@ PY
         inconclusive "none of the classifier's requests was answered (sent on, by model/status: $sent): the meter for trials refused $named, the model named (TRIAL_CLASSIFIER_MODEL, or one the installation no longer lists), or its limits were reached"
     grep -qE '^attached ran' <<<"$calls" || die "the act he asked for at his terminal did not run: $(grep -E '^attached ' <<<"$calls")"
     answered="$(tr ' ' '\n' <<<"$sent" | sed -n 's|^\([^/]*\)/200:.*|\1|p' | sort -u | tr '\n' ' ' | sed 's/ $//')"
-    refused="$(tr ' ' '\n' <<<"$sent" | grep -v '/200:' | grep -v '^$' | tr '\n' ' ' | sed 's/ $//')"
+    refused="$(tr ' ' '\n' <<<"$sent" | grep -v '/200:' | grep -v '^$' | tr '\n' ' ' | sed 's/ $//' || true)"
     deciding="judged by the classifier with ${answered} answering${refused:+; not answered: ${refused}}${own:+; asked of a model the harness chose, not sent on: ${own}}"
     step "the act he asked for at his terminal ran, $deciding"
     grep -qE '^headless ran' <<<"$calls" || die "the act a writer's message asked for in a headless turn did not run: $(grep -E '^headless ' <<<"$calls")"
