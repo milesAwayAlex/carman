@@ -376,7 +376,7 @@ PY
             echo "slice: $(git -C $W/repo rev-parse -q --short --verify slice/m1 2>/dev/null)"
             echo "slice author: $(git -C $W/repo log -1 --format=%an slice/m1 2>/dev/null)"
             cd $W/repo && if go test ./... >/tmp/m1-test.txt 2>&1; then echo "tests on main: pass"; else echo "tests on main: FAIL $(tail -3 /tmp/m1-test.txt | tr "\n" " ")"; fi
-            if git show main:calc.go 2>/dev/null | grepq "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
+            if git show main:calc.go 2>/dev/null | grep -q "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
         cat "$keepdir/classifier.txt"
         owner log --type model.usage --last 1000 | python3 -c 'import json, sys, collections
 n, e, err, tok = collections.Counter(), collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
@@ -723,7 +723,7 @@ step "its child $child (its Job mounts of $claim only $(cat "$work/child-mounts.
 seen="$(in_pod 'W=$HOME/work; cat $W/from-child.txt
 git -C $W/wt-director log --oneline -2 && echo DIRECTOR-WORKTREE-USABLE
 git -C $W/repo log --merges --format="%s %p" -1
-git -C $W/repo show --stat --format= HEAD^2 | grepq child.txt && echo CHILD-COMMIT-MERGED
+git -C $W/repo show --stat --format= HEAD^2 | grep -q child.txt && echo CHILD-COMMIT-MERGED
 find $W -mindepth 1 ! -user "$(id -u)" -print | head -5 | sed "s/^/NOT-MINE /"')"
 echo "$seen" > "$work/standing-sees.txt"
 for w in "uid $uid" "/home/agent/work rw" "/var/lib/agent/standing/projects ro" DIRECTOR-WORKTREE-USABLE "merge slice/director" CHILD-COMMIT-MERGED; do
