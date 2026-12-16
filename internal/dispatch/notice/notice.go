@@ -1437,7 +1437,17 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 		if o.group.Owner.Kind == owners.KindNone {
 			w += fmt.Sprintf("of none known (%s)", line(o.group.Owner.Why, 80))
 		} else {
-			w += fmt.Sprintf("left by %s, which ended at %s", line(o.group.Owner.Words(), 120), at(o.group.Owner.Ended))
+			own := o.Owner
+			if own.Kind == "" {
+				own = o.group.Owner
+			}
+			ended := "which ended at"
+			if own.WorkloadGone {
+				// The workload its pod ran in went, or its owner ended,
+				// whichever came first (ADR 0150).
+				ended = "gone or ended by"
+			}
+			w += fmt.Sprintf("left by %s, %s %s", line(own.Words(), 120), ended, at(own.Ended))
 		}
 		if inSandbox && atHome && !o.group.Sandbox {
 			w += ", in the installation's namespace"

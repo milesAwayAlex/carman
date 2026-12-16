@@ -117,7 +117,7 @@ type sandboxMakers struct {
 	messages  *message.Service
 }
 
-func (m sandboxMakers) Tell(ctx context.Context, session, body, event string) (string, []string, error) {
+func (m sandboxMakers) Taker(ctx context.Context, session string) (string, []string, error) {
 	self := message.Maker{Session: session}
 	if m.lifecycle != nil {
 		var err error
@@ -125,7 +125,11 @@ func (m sandboxMakers) Tell(ctx context.Context, session, body, event string) (s
 			return "", nil, err
 		}
 	}
-	return m.messages.FromDispatcherToMaker(ctx, self, body, message.Cause{Event: event, Type: owners.TypeLeftover, Source: owners.Source})
+	return m.messages.TakerOf(ctx, self)
+}
+
+func (m sandboxMakers) Send(ctx context.Context, to, body, event string) error {
+	return m.messages.FromDispatcher(ctx, message.SessionAddress(to), body, message.Cause{Event: event, Type: owners.TypeLeftover, Source: owners.Source})
 }
 
 // sandboxMade is the watch as the API asks it at a task's finish; nil

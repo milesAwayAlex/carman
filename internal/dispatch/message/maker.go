@@ -316,17 +316,16 @@ func (s *Service) inMakers(ctx context.Context, c Caller, session, to string) (b
 	return false, nil
 }
 
-// FromDispatcherToMaker sends a message from the dispatcher to a session
-// about what it did (what it left in the sandbox, ADR
-// 0150), or, where that session is gone (closed,
-// forgotten, a run that ended), to the first session above its task that
-// is not, by ADR 0138's path; a session whose task finished is
-// resumed for it as for any message. self is the session as a maker
-// (records.Service.Self; a bare one where the lifecycle has none). It
-// says which session it went to, "" where none can take it (the owner's
-// then, the caller's to tell), and why each passed was; the message to
-// one above says that the session it is about is gone, and why.
-func (s *Service) FromDispatcherToMaker(ctx context.Context, self Maker, body string, because Cause) (string, []string, error) {
+// TakerOf is the session that takes what the dispatcher has to tell a
+// session about what it did (what it left in the sandbox, ADR
+// 0150): that session, or, where it is gone
+// (closed, forgotten, a run that ended), the first session above its task
+// that is not, by ADR 0138's path; a session whose task finished is
+// resumed for a message as for any. self is the session as a maker
+// (records.Service.Self; a bare one where the lifecycle has none). It says
+// "" where none can take it (the owner's then, the caller's to tell), and
+// why each passed was. The caller sends (FromDispatcher).
+func (s *Service) TakerOf(ctx context.Context, self Maker) (string, []string, error) {
 	if self.Session == "" {
 		return "", nil, nil
 	}
@@ -350,14 +349,6 @@ func (s *Service) FromDispatcherToMaker(ctx context.Context, self Maker, body st
 		if gone != "" {
 			passed = append(passed, k.Words()+": "+gone)
 			continue
-		}
-		text := body
-		if len(passed) > 0 {
-			text += fmt.Sprintf("\n(This came to you, %s, since the session it is about cannot take it (%s): a session's task goes up to the session that made it, or its parent's (ADR 0138). Act on it, or ask the owner yourself where it needs him.)\n",
-				k.Words(), strings.Join(passed, "; "))
-		}
-		if err := s.fromDispatcher(ctx, SessionAddress(k.Session), text, because); err != nil {
-			return "", nil, err
 		}
 		return k.Session, passed, nil
 	}

@@ -109,12 +109,14 @@ type Sessions interface {
 
 // Makers takes what a session left over to it first.
 type Makers interface {
-	// Tell sends body as a message from the dispatcher to the session,
-	// or, where it is gone (closed, forgotten, a run that ended), to the
-	// first session above its task that is not (ADR 0138), the
-	// message caused by the event named. It says which session it went
-	// to, "" where none can take it, and why each passed was.
-	Tell(ctx context.Context, session, body, event string) (to string, passed []string, err error)
+	// Taker is the session that takes what a session left: the session
+	// itself, or, where it is gone (closed, forgotten, a run that ended),
+	// the first session above its task that is not (ADR 0138); "" where
+	// none can, with why each passed was.
+	Taker(ctx context.Context, session string) (to string, passed []string, err error)
+	// Send sends body to the session as a message from the dispatcher,
+	// caused by the event named.
+	Send(ctx context.Context, to, body, event string) error
 }
 
 // Watch lists every so often.
@@ -179,8 +181,9 @@ type state struct {
 	// Makers are the pods of the sandbox that made what is listed, as
 	// last seen, by UID: whose their workload was, for when they go.
 	Makers map[string]PodMaker `json:"makers,omitempty"`
-	// Wrote is when each session was last sent what it left, by its ID:
-	// at most one message in OwnerAfter.
+	// Wrote is when each session was last sent what was left, by its ID,
+	// and each group last told, by "group/" and its key: at most one
+	// message to a session, and one telling of a group, in OwnerAfter.
 	Wrote map[string]time.Time `json:"wrote,omitempty"`
 	// Digest is of the listing last recorded, and Listings how many were.
 	Digest   string `json:"digest,omitempty"`
@@ -514,12 +517,15 @@ func sortedKeys(groups map[string]*Group) []string {
 	return keys
 }
 
-// tellMakers tells each group of leftovers to the session that made it,
-// or the first above it that can take it (ADR
-// 0150), records what was told in one event and
-// marks it, before the owner's notice; a group no session can take, or
-// whose sessions cannot be read, goes to the owner's groups. A pass that
-// stops after a message and before the mark sends it again at the next.
+// tellMakers tells each group of leftovers to the session that takes it:
+// the session that made it, or the first above it that can (ADR
+// 0150), each session one message for all the
+// groups it takes, at most one in OwnerAfter (what waits goes in the
+// next); records what was told in one event and marks it, before the
+// owner's notice. A group no session can take, or whose sessions cannot
+// be read, or whose message is not sent, goes to the owner's groups. A
+// pass that stops after a message and before the mark sends it again at
+// the next.
 func (w *Watch) tellMakers(ctx context.Context, st *state, toMakers, groups map[string]*Group, now time.Time, emit func(id, typ, subject string, data any) error) error {
 	for s, t := range st.Wrote {
 		if now.Sub(t) >= w.ownerAfter() {
@@ -532,32 +538,74 @@ func (w *Watch) tellMakers(ctx context.Context, st *state, toMakers, groups map[
 	if st.Wrote == nil {
 		st.Wrote = map[string]time.Time{}
 	}
-	id := fmt.Sprintf("%s/%d", TypeLeftover, st.Leftovers+1)
-	d := Leftovers{After: w.after().String(), OwnerAfter: w.ownerAfter().String(), At: now}
+	toOwner := func(k string, g Group) {
+		if groups[k] == nil {
+			groups[k] = &Group{Owner: g.Owner, Namespace: g.Namespace, Sandbox: g.Sandbox}
+		}
+		groups[k].Entries = append(groups[k].Entries, g.Entries...)
+	}
+	recent := func(key string) bool {
+		t, ok := st.Wrote[key]
+		return ok && now.Sub(t) < w.ownerAfter()
+	}
+	type taken struct {
+		key    string
+		g      Group
+		passed []string
+	}
+	byTo := map[string][]taken{}
+	var tos []string
 	for _, k := range sortedKeys(toMakers) {
 		g := *toMakers[k]
-		if t, ok := st.Wrote[g.Owner.Session]; ok && now.Sub(t) < w.ownerAfter() {
-			// One message a session in OwnerAfter: what it left since
-			// waits for the next, or for the owner after it.
-			continue
+		if recent("group/" + k) {
+			continue // told within the hour: what it has since waits
 		}
-		to, passed, err := w.Makers.Tell(ctx, g.Owner.Session, LeftoverWords(g, now, w.after(), w.ownerAfter()), id)
+		to, passed, err := w.Makers.Taker(ctx, g.Owner.Session)
 		if err != nil && w.Logger != nil {
 			// Not known: to the owner rather than to nobody (ADR 0138).
-			w.Logger.Warn("what a session left in the sandbox could not be told to it; the owner is told", "session", g.Owner.Session, "error", err)
+			w.Logger.Warn("the session that takes what a session left in the sandbox could not be read; the owner is told", "session", g.Owner.Session, "error", err)
 		}
 		if err != nil || to == "" {
-			if groups[k] == nil {
-				groups[k] = &Group{Owner: g.Owner, Namespace: g.Namespace, Sandbox: g.Sandbox}
-			}
-			groups[k].Entries = append(groups[k].Entries, g.Entries...)
+			toOwner(k, g)
 			continue
 		}
-		for _, e := range g.Entries {
-			st.Asked[e.UID] = Asked{At: now, Session: to, Key: e.Owner.Key()}
+		if recent(to) {
+			continue // that session was told within the hour: it waits
 		}
-		st.Wrote[g.Owner.Session] = now
-		d.Groups = append(d.Groups, Leftover{Group: g, To: to, Passed: passed})
+		if byTo[to] == nil {
+			tos = append(tos, to)
+		}
+		byTo[to] = append(byTo[to], taken{k, g, passed})
+	}
+	id := fmt.Sprintf("%s/%d", TypeLeftover, st.Leftovers+1)
+	d := Leftovers{After: w.after().String(), OwnerAfter: w.ownerAfter().String(), At: now}
+	for _, to := range tos {
+		var parts []string
+		for _, t := range byTo[to] {
+			words := LeftoverWords(t.g, now, w.after(), w.ownerAfter())
+			if len(t.passed) > 0 {
+				words += fmt.Sprintf("(This came to you since the session that made them cannot take it (%s): a session's task goes up to the session that made it, or its parent's (ADR 0138). "+
+					"Act on it, or ask the owner yourself where it needs him.)\n", strings.Join(t.passed, "; "))
+			}
+			parts = append(parts, words)
+		}
+		if err := w.Makers.Send(ctx, to, strings.Join(parts, "\n---\n\n"), id); err != nil {
+			if w.Logger != nil {
+				w.Logger.Warn("what was left in the sandbox could not be sent to the session that takes it; the owner is told", "session", to, "error", err)
+			}
+			for _, t := range byTo[to] {
+				toOwner(t.key, t.g)
+			}
+			continue
+		}
+		st.Wrote[to] = now
+		for _, t := range byTo[to] {
+			st.Wrote["group/"+t.key] = now
+			for _, e := range t.g.Entries {
+				st.Asked[e.UID] = Asked{At: now, Session: to, Key: e.Owner.Key()}
+			}
+			d.Groups = append(d.Groups, Leftover{Group: t.g, To: to, Passed: t.passed})
+		}
 	}
 	if len(d.Groups) == 0 {
 		return nil
