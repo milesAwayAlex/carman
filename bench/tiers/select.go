@@ -33,10 +33,15 @@ var (
 // a live system's state at the time, or a credential the trial does not
 // hold. Each is a pattern of the brief or its done criterion, and its
 // reason.
+// reContextRule is the standing rule on kubectl's context, which
+// excludes nothing by itself.
+var reContextRule = regexp.MustCompile("(?i)\\bkubectl only with `?--context[ =][\\w-]+`?")
+
 var excluded = []exclusion{
 	{regexp.MustCompile(`\bkubectl\s+(--context|get|exec|apply|logs|describe|delete|run|top|port-forward)\b`), "a live system: a cluster asked with kubectl"},
 	{regexp.MustCompile(`--context[ =]\S+`), "a live system: a cluster's context"},
 	{regexp.MustCompile(`\.sh\s+(sandbox|devvm|production|prod)\b`), "a live system: a script run against a cluster"},
+	{regexp.MustCompile(`\bcheck-[\w-]+\.sh\s+\$?CONTEXT\b|\btrial\.sh\b`), "a live system: a check or a trial run on a cluster"},
 	{regexp.MustCompile(`\bdeploy\.sh\b`), "a live system: an installation's deploy"},
 	{regexp.MustCompile(`\bdispatcher\s+(log|status|usage|plan|limits|account|peers|notices|dump|deployed|slots|caches|maintenance)\b`), "a live system: the installation's dispatcher's state"},
 	{regexp.MustCompile(`\bcarman\s+(top|status|plan|queue|inbox)\b`), "a live system: the installation's state"},
@@ -196,7 +201,18 @@ func judgeTask(t Task, byID map[string]Task, all []Task, cfg selectConfig) (cand
 		return candidate{}, "its repository (" + name + ") was not given"
 	}
 	text := t.Brief + "\n" + t.Done
-	for _, x := range append(append([]exclusion(nil), excluded...), cfg.Exclude...) {
+	// A standing rule that only limits which cluster kubectl may name
+	// ("Kubectl only with --context sandbox", given in many briefs whether
+	// or not the task touches one) is no use of a cluster; what else the
+	// brief says is matched as written.
+	ruleText := reContextRule.ReplaceAllString(text, " ")
+	for _, x := range excluded {
+		if x.re.MatchString(ruleText) {
+			return candidate{}, x.reason
+		}
+	}
+	// An installation's own exclusions read the brief whole.
+	for _, x := range cfg.Exclude {
 		if x.re.MatchString(text) {
 			return candidate{}, x.reason
 		}

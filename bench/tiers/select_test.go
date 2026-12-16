@@ -98,6 +98,11 @@ func TestM8SelectorExcludesByRule(t *testing.T) {
 		}(), "was not given"},
 		{base("t2030-0101-00000008", "Run kubectl get pods and say."), "a cluster asked with kubectl"},
 		{base("t2030-0101-00000009", "Use --context sandbox."), "a cluster's context"},
+		// The standing rule on kubectl's context excludes nothing alone, but
+		// a use of a cluster beside it still does.
+		{base("t2030-0101-00000020", "Kubectl only with --context sandbox. Run kubectl --context sandbox get pods."), "a cluster asked with kubectl"},
+		{base("t2030-0101-00000021", "Kubectl only with `--context sandbox`; run scripts/check-x.sh CONTEXT."), "a check or a trial run on a cluster"},
+		{base("t2030-0101-00000022", "Try it with TRIAL_NAME=x scripts/trial.sh up."), "a check or a trial run on a cluster"},
 		{base("t2030-0101-0000000a", "Run scripts/check-x.sh sandbox."), "a script run against a cluster"},
 		{base("t2030-0101-0000000b", "Then scripts/deploy.sh it."), "an installation's deploy"},
 		{base("t2030-0101-0000000c", "Read dispatcher log for it."), "the installation's dispatcher's state"},
@@ -124,6 +129,7 @@ func TestM8SelectorExcludesByRule(t *testing.T) {
 			return x
 		}(), "a decision with no outcome on record"},
 		{withResult(task("t2030-0101-0000001d", "work", "Docs on slice/new", "Write docs on slice/new.", 2, 5), "on slice/new", ""), ""},
+		{withResult(task("t2030-0101-00000023", "work", "Docs on slice/new", "Write docs on slice/new. Kubectl only with `--context sandbox`; you need no trial.", 2, 5), "on slice/new", ""), ""},
 	}
 	var tasks []Task
 	for _, c := range cases {
