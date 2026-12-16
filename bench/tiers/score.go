@@ -657,11 +657,11 @@ func overlay(src, commit, dir string, paths []string) (string, error) {
 // credential, nothing of the evaluating session's. Go's modules come from
 // the scorer's module cache read as a proxy on disk, into a cache of the
 // check's, so no check writes what a later build reads (review, scoped 3).
-func checkEnv(work string) []string {
-	env := []string{"HOME=" + filepath.Join(work, "home"), "TMPDIR=" + filepath.Join(work, "tmp"), "CI=1",
+func checkEnv(work, tmp string) []string {
+	env := []string{"HOME=" + filepath.Join(work, "home"), "TMPDIR=" + tmp,
 		"GOPATH=" + filepath.Join(work, "go"), "GOMODCACHE=" + filepath.Join(work, "go", "pkg", "mod"),
 		"GOCACHE=" + filepath.Join(work, "gocache"), "GOSUMDB=off"}
-	for _, d := range []string{"home", "tmp", "gocache", "go"} {
+	for _, d := range []string{"home", "gocache", "go"} {
 		os.MkdirAll(filepath.Join(work, d), 0o755)
 	}
 	for _, k := range []string{"PATH", "LANG", "LC_ALL", "GOFLAGS", "GOTOOLCHAIN"} {
@@ -692,13 +692,21 @@ func runCheck(dir, work string, check []string, timeout time.Duration, log *stri
 	if !filepath.IsAbs(check[0]) && strings.Contains(check[0], "/") {
 		cmd = exec.CommandContext(ctx, filepath.Join(dir, check[0]), check[1:]...)
 	}
-	cmd.Dir, cmd.Env = dir, checkEnv(work)
+	// Its temporary directory short, as a socket's path must be (a test
+	// that listens on a socket under it fails past 108 bytes).
+	tmp, err := os.MkdirTemp(shortTemp(), "bt")
+	if err != nil {
+		fmt.Fprintf(log, "no temporary directory: %v\n", err)
+		return false
+	}
+	defer func() { exec.Command("chmod", "-R", "u+w", tmp).Run(); os.RemoveAll(tmp) }()
+	cmd.Dir, cmd.Env = dir, checkEnv(work, tmp)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 10 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
+	err = cmd.Run()
 	if cmd.Process != nil {
 		// What the check left behind goes with it.
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -793,4 +801,13 @@ func scoreAll(rs []Run, dirs []string, cfg scoreConfig) (scores []Score, skipped
 		scores = append(scores, s)
 	}
 	return scores, skipped, failed, nil
+}
+
+// shortTemp is where a check's temporary directory goes: /tmp where it
+// is, so the path stays short.
+func shortTemp() string {
+	if fi, err := os.Stat("/tmp"); err == nil && fi.IsDir() {
+		return "/tmp"
+	}
+	return os.TempDir()
 }
