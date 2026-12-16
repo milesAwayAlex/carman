@@ -672,7 +672,7 @@ func TestR10M8CodexUnavailable(t *testing.T) {
 func TestR10M8CodexErrorBodies(t *testing.T) {
 	answer := func(code int, body string) (*http.Response, *Refusal, string) {
 		resp := &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
-		ref := codexCleanError(resp)
+		ref, _, _ := codexCleanError(resp, resp.Header.Clone())
 		b, _ := io.ReadAll(resp.Body)
 		return resp, ref, string(b)
 	}

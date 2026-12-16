@@ -29,12 +29,12 @@ of the sign-in (none where the upstream is not the plan's own host). The
 proxy holds no Codex token: the meter reads the renewal's files. */}}
 {{- define "egress.codex" -}}
 {{- $c := .Values.egress.codex | default dict }}
-{{- $out := dict "enabled" false "upstream" "" "renewals" list }}
+{{- $out := dict "enabled" false "upstream" "" "renewals" list "refreshEvery" 0 }}
 {{- /* What egress.watched was the plan's host's bucket: gone with it. */}}
 {{- range (list "atMost" "atMostEvery") }}{{- if hasKey $c . }}{{ fail (printf "egress.codex.%s is gone: the bucket was egress.watched's, which is gone (ADR 0148, decision 3); the plan's host is the meter's now, which holds each agent to its proxyLimit (dispatcher limit). Take it out of the values" .) }}{{ end }}{{- end }}
 {{- if and (hasKey $c "enabled") (not (kindIs "bool" $c.enabled)) }}{{ fail (printf "egress.codex.enabled is true or false, not %q" (toString $c.enabled)) }}{{ end }}
 {{- if $c.enabled }}
-{{- range $word, $_ := $c }}{{- if not (has $word (list "enabled" "secret" "account" "every" "upstream")) }}{{ fail (printf "egress.codex: %q is not one of enabled, secret, account, every, upstream" $word) }}{{ end }}{{- end }}
+{{- range $word, $_ := $c }}{{- if not (has $word (list "enabled" "secret" "account" "every" "upstream" "refreshOnRefusal")) }}{{ fail (printf "egress.codex: %q is not one of enabled, secret, account, every, upstream, refreshOnRefusal" $word) }}{{ end }}{{- end }}
 {{- if not .Values.egress.enabled }}{{ fail "egress.codex needs egress.enabled: the plan's host is the egress proxy's meter's" }}{{ end }}
 {{- if not (include "egress.model" .) }}{{ fail "egress.codex needs the meter beside the proxy (agent.modelCredential: proxy or both): the plan's host is the meter's, which holds the sign-in and counts what is used (ADR 0148, decision 3)" }}{{ end }}
 {{- $upstream := toString ($c.upstream | default "https://chatgpt.com") }}
@@ -59,6 +59,21 @@ kept and renewed on the renewals' volume; it writes the account's id
 beside the token, and the meter reads both from there. */}}
 {{- $env := dict "CODEX_ACCOUNT_KEY" "codex-account" }}
 {{- with $c.account }}{{- $_ := set $env "CODEX_ACCOUNT_NAME" . }}{{- end }}
+{{- /* A sign-in the plan's host refuses is renewed at once, at the
+meter's ask, at most once in so many minutes (ADR new-codex-refresh-on-
+refusal); 0: only inside the renewal's margin, as before. */}}
+{{- $every := 30 }}
+{{- if hasKey $c "refreshOnRefusal" }}
+{{- $r := $c.refreshOnRefusal }}
+{{- if not (or (kindIs "float64" $r) (kindIs "int64" $r) (kindIs "int" $r)) }}{{ fail (printf "egress.codex.refreshOnRefusal: %v is whole minutes, 5 or more (0: off)" $r) }}{{ end }}
+{{- if or (lt (float64 $r) 0.0) (ne (float64 (int $r)) (float64 $r)) (and (gt (int $r) 0) (lt (int $r) 5)) }}{{ fail (printf "egress.codex.refreshOnRefusal: %v is whole minutes, 5 or more (0: off)" $r) }}{{ end }}
+{{- $every = int $r }}
+{{- end }}
+{{- if gt (int $every) 0 }}
+{{- $_ := set $env "CODEX_METER_ASK" "/run/codex-ask/refresh" }}
+{{- $_ := set $env "CODEX_METER_ASK_EVERY" (toString (mul (int $every) 60)) }}
+{{- $_ := set $out "refreshEvery" (int $every) }}
+{{- end }}
 {{- $_ := set $out "renewals" (list (dict "key" "codex" "every" (int ($c.every | default 60)) "also" (list "codex-account") "command" (list "codex-credential" "token") "env" $env "seed" $secret)) }}
 {{- end }}
 {{- end }}

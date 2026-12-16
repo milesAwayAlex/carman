@@ -1588,6 +1588,12 @@ egress:
     secret: codex-sign-in
     account: ""
     every: 60
+    # Minutes: when the plan's host refuses the sign-in (a 401, or a 403
+    # that is the sign-in's), the meter asks the renewal to renew it at
+    # once, at most once in so long; the owner is told if the renewed token
+    # is refused too (ADR new-codex-refresh-on-refusal). 0: renewed only
+    # inside the renewal's margin.
+    refreshOnRefusal: 30
   # Addresses agent pods may ask for names, beside the name service's own
   # pods. A cluster whose nodes answer for the name service themselves (a
   # node-local cache) needs them listed: the service's address and the

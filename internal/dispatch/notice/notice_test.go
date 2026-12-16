@@ -1,6 +1,7 @@
 package notice
 
 import (
+	"carman/internal/dispatch/meter"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -724,6 +725,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
 		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
 		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
+		TypeCodexRefused:  CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -831,6 +833,49 @@ func TestR10_ARefusedRenewalIsTold(t *testing.T) {
 	if no, ok := compose(RenewalFailed{Key: "example", Kind: "ended", Since: told, Expires: told.Add(time.Hour)}); !ok ||
 		!strings.Contains(no.Title, "credential example has ended") || !strings.Contains(no.Text, "logs deploy/egress -c renew-example") {
 		t.Errorf("another key: %v %q / %q", ok, no.Title, no.Text)
+	}
+}
+
+// TestR10_ARenewedSignInRefusedIsTold (ADR new-codex-refresh-on-refusal):
+// the plan's host refusing the sign-in a renewal gave at the meter's ask
+// is told at once, as one a renewal does not cure: since when, what the
+// host said, when the renewal was asked, what a person does, and the
+// commands for the renewal's standing and the steps; nothing it was not
+// given in the shapes it may carry. Of the meter's type, and only that.
+func TestR10_ARenewedSignInRefusedIsTold(t *testing.T) {
+	if TypeCodexRefused != meter.TypeCodexRefused {
+		t.Fatalf("the notices watch %s, the meter says %s", TypeCodexRefused, meter.TypeCodexRefused)
+	}
+	n := &Notifier{Context: "local", Namespace: "carman"}
+	since := time.Date(2026, 12, 15, 15, 20, 0, 0, time.UTC)
+	compose := func(typ string, d any) (Notice, bool) {
+		t.Helper()
+		b, _ := json.Marshal(d)
+		return n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "meter/codex/refused/x", Type: typ, Time: since.Add(2 * time.Minute), Data: b}})
+	}
+	d := CodexRefused{Status: 401, Code: "token_invalidated", Path: "/backend-api/codex/responses", Since: since, Asked: since.Add(time.Second)}
+	no, ok := compose(TypeCodexRefused, d)
+	if !ok || no.Title != "The plan's host refuses the Codex sign-in even after a renewal" || no.Importance != "high" || no.Urgency != "now" ||
+		!strings.Contains(no.Text, "Since 2026-12-15 15:20 UTC the plan's host has refused the Codex sign-in the egress proxy holds (status 401 token_invalidated at /backend-api/codex/responses)") ||
+		!strings.Contains(no.Text, "At 2026-12-15 15:20 UTC the meter asked its renewal") || !strings.Contains(no.Text, "a renewal does not cure it") ||
+		!strings.Contains(no.Text, "codex login") || !strings.Contains(no.Text, "told once until a request passes") ||
+		!strings.Contains(no.Text, "kubectl --context local -n carman exec deploy/egress -c renew-codex -- codex-credential status") ||
+		!strings.Contains(no.Text, "scripts/deploy.sh local dispatch log --type model.codex.refresh") {
+		t.Errorf("a renewed sign-in refused: %v %q / %q", ok, no.Title, no.Text)
+	}
+	// A code or a path not in their shapes is not said.
+	d.Code, d.Path = "eyJhbGciOi.secret", "/elsewhere?token=x"
+	if no, ok = compose(TypeCodexRefused, d); !ok || strings.Contains(no.Text, "eyJ") || strings.Contains(no.Text, "token=") || !strings.Contains(no.Text, "(status 401)") {
+		t.Errorf("odd words: %v %q", ok, no.Text)
+	}
+	// What says no time, or no refusal's status, is none; the other steps are recorded, not told.
+	for _, bad := range []CodexRefused{{Status: 401, Since: since}, {Status: 401, Asked: since}, {Status: 200, Since: since, Asked: since}} {
+		if _, ok := compose(TypeCodexRefused, bad); ok {
+			t.Errorf("%+v gave a notice", bad)
+		}
+	}
+	if _, ok := compose(meter.TypeCodexRefresh, meter.CodexRefusal{Step: "asked", Status: 401, Since: since, Asked: since}); ok {
+		t.Error("an ask was told")
 	}
 }
 

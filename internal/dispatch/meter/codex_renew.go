@@ -1,0 +1,278 @@
+package meter
+
+// A refusal of the plan's sign-in by the plan's host (ADR new-codex-refresh-
+// on-refusal): the renewal beside the proxy (deploy/agent/codex-credential)
+// renews only inside its margin, two days before the token runs out, so a
+// token the host stops taking before then (2026-12-15: for hours, while the
+// refresh token still stood) is renewed by nobody. The meter, which sees
+// the host's answers, asks the renewal to renew at once, as Codex itself
+// does on a 401 (its auth manager's unauthorized recovery): once in Every
+// at most, by a file in a directory the two containers share and that
+// holds no token. What follows is recorded; the owner is told only when
+// the renewed token is refused too, once a row of refusals (a refused
+// renewal is told by the renewal itself, ADR 0148).
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// TypeCodexRefresh records a step of a refusal of the plan's sign-in
+// (asked: the renewal was asked to renew; passed: a request passed again,
+// with the renewed token or the same), and TypeCodexRefused the host's
+// refusal of a token the renewal gave after the meter's ask: the one the
+// owner is told of (the notices' TypeCodexRefused).
+const (
+	TypeCodexRefresh = "model.codex.refresh"
+	TypeCodexRefused = "model.codex.refused"
+)
+
+// CodexRefreshEvery is the bound on the meter's asks as shipped: at most
+// one in half an hour.
+const CodexRefreshEvery = 30 * time.Minute
+
+// CodexRefusal is what TypeCodexRefresh and TypeCodexRefused say: the step,
+// the host's status and its code where that is lowercase words, when the
+// row of refusals began, when the renewal was asked; nothing of the token
+// or the account.
+type CodexRefusal struct {
+	Step    string    `json:"step"` // asked, passed (TypeCodexRefresh); refused (TypeCodexRefused)
+	Status  int       `json:"status,omitempty"`
+	Code    string    `json:"code,omitempty"`
+	Path    string    `json:"path,omitempty"`
+	Since   time.Time `json:"since"`
+	Asked   time.Time `json:"asked,omitzero"`
+	Renewed bool      `json:"renewed,omitempty"` // passed: with a token other than the one refused at the ask
+	Unasked string    `json:"unasked,omitempty"` // asked: why the ask could not be written
+}
+
+// CodexRenew asks the renewal to renew the plan's sign-in when the host
+// refuses it. Shared by the meter's listeners that put that sign-in on
+// (the agents' and the trials'). A nil CodexRenew asks nothing.
+type CodexRenew struct {
+	// AskFile is where the renewal reads the ask: written whole, its
+	// content the time asked and what the host said. Nothing of the token.
+	AskFile string
+	// Every bounds the asks: at most one in so long (CodexRefreshEvery
+	// where 0).
+	Every time.Duration
+	// Emit records a step in the dispatcher's log (its ID makes the same
+	// step one event); nil: the meter's log alone.
+	Emit func(typ, id string, at time.Time, r CodexRefusal)
+	Log  *slog.Logger
+	Now  func() time.Time
+
+	mu       sync.Mutex
+	since    time.Time // a row of refusals runs since then; zero: none
+	asked    time.Time // the last ask, kept across rows for the bound
+	askedSig string    // the refused token's digest at the ask
+	told     bool      // the owner was told in this row
+}
+
+func (r *CodexRenew) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *CodexRenew) log() *slog.Logger {
+	if r.Log != nil {
+		return r.Log
+	}
+	return slog.Default()
+}
+
+// tokenSig is a token's digest, to tell a renewed token from the one
+// refused: never the token itself, nor kept past the row.
+func tokenSig(token string) string {
+	s := sha256.Sum256([]byte(strings.TrimPrefix(token, "Bearer ")))
+	return hex.EncodeToString(s[:8])
+}
+
+// Refused is a refusal of the sign-in token by the host, with its status and
+// code. The first in a row, or the first after Every, asks the renewal; one
+// of a token other than the one refused at the ask (the renewal's new
+// token) is told to the owner, once in the row, and asks no more.
+func (r *CodexRenew) Refused(token string, status int, code, path string) {
+	if r == nil {
+		return
+	}
+	now, sig := r.now(), tokenSig(token)
+	r.mu.Lock()
+	if r.since.IsZero() {
+		r.since = now
+	}
+	rec := CodexRefusal{Status: status, Code: code, Path: path, Since: r.since}
+	switch {
+	case r.told:
+		r.mu.Unlock()
+		return
+	case !r.asked.IsZero() && !r.asked.Before(r.since) && sig != r.askedSig:
+		// Renewed at the ask, and refused all the same: a renewal does
+		// not cure it.
+		r.told = true
+		rec.Step, rec.Asked = "refused", r.asked
+		r.mu.Unlock()
+		r.log().Error("the plan's host refuses the sign-in the renewal gave at the meter's ask; the owner is told", "status", status, "code", code, "path", path, "asked", r.asked.UTC().Format(time.RFC3339))
+		r.emit(TypeCodexRefused, "codex/refused/"+rec.Since.UTC().Format(time.RFC3339Nano), now, rec)
+		return
+	case !r.asked.IsZero() && now.Sub(r.asked) < r.every():
+		r.mu.Unlock()
+		return
+	}
+	r.asked, r.askedSig = now, sig
+	rec.Step, rec.Asked = "asked", now
+	r.mu.Unlock()
+	if err := r.write(now, status, code); err != nil {
+		rec.Unasked = "the ask could not be written: " + err.Error()
+		r.log().Error("the plan's host refuses the sign-in, and the renewal could not be asked to renew it", "status", status, "code", code, "error", err)
+	} else {
+		r.log().Warn("the plan's host refuses the sign-in; the renewal is asked to renew it at once", "status", status, "code", code, "path", path)
+	}
+	r.emit(TypeCodexRefresh, "codex/asked/"+now.UTC().Format(time.RFC3339Nano), now, rec)
+}
+
+// Passed is a request the host answered with the sign-in taken: it ends a
+// row of refusals, recorded (renewed or not), and tells nobody.
+func (r *CodexRenew) Passed(token string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.since.IsZero() {
+		r.mu.Unlock()
+		return
+	}
+	now := r.now()
+	rec := CodexRefusal{Step: "passed", Since: r.since}
+	if !r.asked.Before(r.since) {
+		rec.Asked, rec.Renewed = r.asked, tokenSig(token) != r.askedSig
+	}
+	r.since, r.told, r.askedSig = time.Time{}, false, ""
+	r.mu.Unlock()
+	r.log().Info("the plan's host takes the sign-in again", "since", rec.Since.UTC().Format(time.RFC3339), "renewed", rec.Renewed)
+	r.emit(TypeCodexRefresh, "codex/passed/"+now.UTC().Format(time.RFC3339Nano), now, rec)
+}
+
+func (r *CodexRenew) every() time.Duration {
+	if r.Every > 0 {
+		return r.Every
+	}
+	return CodexRefreshEvery
+}
+
+func (r *CodexRenew) emit(typ, id string, at time.Time, rec CodexRefusal) {
+	if r.Emit != nil {
+		r.Emit(typ, id, at, rec)
+	}
+}
+
+// write puts the ask where the renewal reads it, in one step.
+func (r *CodexRenew) write(at time.Time, status int, code string) error {
+	said := "status " + strconv.Itoa(status)
+	if code != "" {
+		said += " " + code
+	}
+	b, _ := json.Marshal(map[string]string{"asked": at.UTC().Format(time.RFC3339Nano), "said": said})
+	tmp := filepath.Join(filepath.Dir(r.AskFile), "."+filepath.Base(r.AskFile)+".new")
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, r.AskFile)
+}
+
+// codexPlainCode is the shape of a code said in the records: lowercase
+// words, as the host's and OAuth's are, which no token is.
+var codexPlainCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+
+// codexCredentialRefused says whether an error the plan's host answered is
+// its refusal of the sign-in, and its code (held to codexPlainCode, else
+// ""). A 401 always is (Codex itself renews on one, and on no other). A
+// 403 is when it says so the way the host says a credential's error, in
+// the identity headers Codex reads (x-openai-authorization-error, or
+// x-error-json whose error.code is a token's), or by a code of a token's
+// in its body; a 403 for a policy (inference_hook_denied, a workspace
+// denied, a program not enabled, a model not found, Cloudflare's page, a
+// 403 that says nothing) is not, and a renewal is not asked for it.
+func codexCredentialRefused(status int, h http.Header, body []byte) (bool, string) {
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return false, ""
+	}
+	// The code: the body's (error.code, detail.code), else the identity
+	// header's, the first that is plain words.
+	var b struct {
+		Error  json.RawMessage `json:"error"`
+		Detail json.RawMessage `json:"detail"`
+	}
+	var codes []string
+	if json.Unmarshal(bytes.TrimSpace(body), &b) == nil {
+		codes = append(codes, codeOf(b.Error), codeOf(b.Detail))
+	}
+	header := ""
+	if raw := strings.TrimSpace(h.Get("X-Error-Json")); raw != "" {
+		if dec, err := base64.StdEncoding.DecodeString(raw); err == nil {
+			var x struct {
+				Error json.RawMessage `json:"error"`
+			}
+			if json.Unmarshal(dec, &x) == nil {
+				header = codeOf(x.Error)
+			}
+		}
+	}
+	code := ""
+	for _, c := range append(codes, header) {
+		if codexPlainCode.MatchString(c) {
+			code = c
+			break
+		}
+	}
+	if status == http.StatusUnauthorized {
+		return true, code
+	}
+	if codexPolicyCodes[code] {
+		return false, code
+	}
+	return strings.TrimSpace(h.Get("X-Openai-Authorization-Error")) != "" || codexTokenCode(code) || codexTokenCode(header), code
+}
+
+// codeOf is an error's code: {"code": ...} or a string alone.
+func codeOf(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var o struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(raw, &o) == nil {
+		return o.Code
+	}
+	return ""
+}
+
+// codexTokenCode is a code that is a token's (token_expired,
+// token_invalidated, token_revoked, token_invalid, invalid_token).
+func codexTokenCode(code string) bool {
+	return strings.HasPrefix(code, "token_") || code == "invalid_token"
+}
+
+// codexPolicyCodes are the host's 403s for a policy, as Codex reads them
+// (codex-api's api_bridge.rs and error.rs): a renewal changes none of them.
+var codexPolicyCodes = map[string]bool{
+	CodexRefusalCode: true, "request_authorization_denied": true, "codex_workspace_access_denied": true,
+	"invalid_workspace_selected": true, "access_program_not_enabled": true, "misalignment_policy_violation": true,
+	"model_not_found": true, "usage_limit_reached": true,
+}

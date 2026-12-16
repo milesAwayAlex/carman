@@ -54,7 +54,32 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone}
+	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused}
+
+// TypeCodexRefused is the plan's host refusing the Codex sign-in a renewal
+// gave at the meter's ask, the host having refused the one before (the
+// meter's word, ADR new-codex-refresh-on-refusal; meter.TypeCodexRefused):
+// told once in a row of refusals, since a renewal does not cure it. A
+// renewal the service refused is the renewal's own renewal.failed.
+const TypeCodexRefused = "model.codex.refused"
+
+// CodexRefused is what a model.codex.refused says: the host's status and
+// its code, the path refused, since when the host refuses the sign-in, and
+// when the renewal was asked. Nothing of the token or the account.
+type CodexRefused struct {
+	Status int       `json:"status"`
+	Code   string    `json:"code"`
+	Path   string    `json:"path"`
+	Since  time.Time `json:"since"`
+	Asked  time.Time `json:"asked"`
+}
+
+// codexCode and codexPath are the shapes a model.codex.refused may carry
+// into a notice: a plain code, and the plan's path.
+var (
+	codexCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+	codexPath = regexp.MustCompile(`^/backend-api/[a-z/_-]{1,60}$`)
+)
 
 // TypeRenewalFailed is a credential renewed beside the egress proxy (ADR
 // 0035) whose renewal failed, as the renewal says itself
@@ -1331,6 +1356,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if d.Kind == "ended" || d.Kind == "denied" {
 			no.Importance = "high"
 		}
+	case TypeCodexRefused:
+		var d CodexRefused
+		if json.Unmarshal(r.Data, &d) != nil || d.Since.IsZero() || d.Asked.IsZero() || d.Status < 400 || d.Status > 499 {
+			return no, false
+		}
+		no.Title, no.Text = n.codexRefused(d)
+		no.Urgency, no.Importance = "now", "high"
 	case owners.TypeOrphan:
 		var d owners.Orphans
 		if json.Unmarshal(r.Data, &d) != nil || len(d.Groups) == 0 {
@@ -1422,6 +1454,29 @@ func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) 
 		text = fmt.Sprintf("The renewal of %s has failed since %s: %s. It is tried again after a wait; this is told once. %s Its standing: %s.",
 			what, at(d.Since), how, then, standing)
 	}
+	return title, text
+}
+
+// codexRefused is the notice of the plan's host refusing the sign-in the
+// renewal gave at the meter's ask: a renewal does not cure it, so a person
+// looks at the account and the sign-in.
+func (n *Notifier) codexRefused(d CodexRefused) (string, string) {
+	said := fmt.Sprintf("status %d", d.Status)
+	if codexCode.MatchString(d.Code) {
+		said += " " + d.Code
+	}
+	where := ""
+	if codexPath.MatchString(d.Path) {
+		where = " at " + d.Path
+	}
+	title := "The plan's host refuses the Codex sign-in even after a renewal"
+	text := fmt.Sprintf("Since %s the plan's host has refused the Codex sign-in the egress proxy holds (%s%s). At %s the meter asked its renewal to renew it at once; "+
+		"the renewal got a new token, and the host refuses that one too, so a renewal does not cure it: the agents' Codex requests are refused. "+
+		"A person looks at the account (its plan, its workspace, its access to Codex) and, if that stands, signs in again: codex login on their own machine, "+
+		"under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names. "+
+		"This is told once until a request passes. The renewal's standing: %s. The steps: %s.",
+		at(d.Since), said, where, at(d.Asked), n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"),
+		n.deploy("dispatch log --type model.codex.refresh"))
 	return title, text
 }
 

@@ -9,7 +9,11 @@
 # newer than the one kept, and keeps the one it replaces aside; as shipped it
 # renews two days before the token runs out. Its part `refusal`: a refused
 # renewal is told to the owner once, with the time left and no secret, by
-# the token for the renewals alone (ADR 0153).
+# the token for the renewals alone (ADR 0153). Its part `meter`: the
+# meter's ask, the plan's host having refused the token (ADR
+# new-codex-refresh-on-refusal), renews once at once whatever time is left,
+# at most once in the bound, and never offers a refused refresh token again;
+# a refusal at that ask is told once, by the renewal's own alarm.
 #
 # It reaches nothing of the installation it is run beside: harness.sh
 # clears the environment that names it (scripts/clean-env.sh), and the
@@ -87,7 +91,7 @@ jwt = lambda c: ".".join([part({"alg": "none"}), part(c), "sig"])
 print(json.dumps({"auth_mode": "chatgpt", "tokens": {"id_token": jwt({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-1", "chatgpt_plan_type": "plus"}}),
     "access_token": jwt({"exp": int(time.time()) + int(sys.argv[1]), "iat": int(time.time()) + int(sys.argv[3]), "n": 0, "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}), "refresh_token": sys.argv[2]}}))' "$1" "$2" "${3:-0}" > "$dir/seed/auth.json"
 }
-run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_ACCOUNT_NAME=team-a CODEX_RENEW_MARGIN="${MARGIN:-600}" CODEX_REFRESH_URL="${URL:-http://127.0.0.1:$port/oauth/token}" python3 -I deploy/agent/codex-credential "$@"; }
+run() { PATH="$dir/bin:$PATH" CODEX_METER_ASK="$dir/ask/refresh" CODEX_METER_ASK_EVERY=1800 CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_ACCOUNT_NAME=team-a CODEX_RENEW_MARGIN="${MARGIN:-600}" CODEX_REFRESH_URL="${URL:-http://127.0.0.1:$port/oauth/token}" python3 -I deploy/agent/codex-credential "$@"; }
 n_of() { python3 -I -c 'import base64, json, sys; p = sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))["n"])' "${1#Bearer }"; }
 next_answer() { python3 -I -c 'import sys, urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/" % sys.argv[1], data=sys.argv[2].encode(), method="PUT"))' "$port" "$1"; }
 asked() { python3 -I -c 'import json, sys, urllib.request; print(len(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["asked"]))' "$port"; }
@@ -332,4 +336,48 @@ done
 [ "$(grep -c 'renew-credential: k: not renewed: codex-credential: the owner could not be told the renewal did not get through' "$dir/fails.log")" = 1 ] ||
     die "renew-credential on a failure logged: $(cat "$dir/fails.log")"
 harness_part refusal pass
-echo "ok: Codex's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"
+# The meter's ask: the plan's host refused a token with days left. The next
+# round renews once, at once, with Codex's own reason for a renewal on a
+# refusal; the same ask is not taken twice; a new one within the bound is
+# not taken, and one past it is; what the meter says is held to a status and
+# a plain code. Nothing of it is told.
+mkdir -p "$dir/ask"
+meter_ask() {  # [SAID]
+    printf '{"asked": "%s", "said": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" "${1:-status 401 token_invalid}" > "$dir/ask/.refresh.new" &&
+        mv "$dir/ask/.refresh.new" "$dir/ask/refresh"
+}
+reason() { python3 -I -c 'import json,sys,urllib.request; print(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["asked"][-1].get("refresh_reason"))' "$port"; }
+rm -rf "$dir/store" "$dir/emitted" "$dir/emit-tries"; seed 600000 "$(good)" -100
+was="$(asked)"
+[ "$(n_of "$(told token)")" = 0 ] && [ "$(asked)" = "$was" ] || die "a token with days left was renewed with no ask"
+meter_ask
+out="$(told token 2>&1)" || die "the meter's ask: $out"
+[ "$(asked)" = $((was + 1)) ] && [ "$(n_of "$(tail -1 <<<"$out")")" -ge 1 ] && [ "$(reason)" = unauthorized_recovery ] ||
+    die "the meter's ask did not renew at once: $out"
+grep -q "^log: codex-credential: renewing at the meter's ask: the plan's host refused the token (status 401 token_invalid)" <<<"$out" ||
+    die "the meter's ask was said as: $out"
+told token >/dev/null && [ "$(asked)" = $((was + 1)) ] || die "the meter's ask was taken twice"
+grep -q '"meter_ask_taken": "20' <<<"$(told status)" || die "status does not say the meter's ask: $(told status)"
+meter_ask 'eyJToken.Shaped'
+out="$(told token 2>&1)" || die "an ask within the bound: $out"
+[ "$(asked)" = $((was + 1)) ] && grep -q "the meter's ask (a refusal) is not taken: one was taken less than 1800s ago" <<<"$out" && ! grep -q eyJToken <<<"$out" ||
+    die "an ask within the bound was taken, or said as: $out"
+python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["meter_taken"] -= 1801; json.dump(s, open(p, "w"))' "$dir/store/state.json"
+meter_ask
+told token >/dev/null 2>&1 && [ "$(asked)" = $((was + 2)) ] || die "an ask past the bound was not taken"
+[ "$(emitted)" = 0 ] || die "a renewal at the meter's ask told the owner: $(cat "$dir/emitted")"
+# Refused at the meter's ask: told once, at once, by the renewal's alarm;
+# a later ask does not offer the refused refresh token again.
+python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["meter_taken"] -= 1801; json.dump(s, open(p, "w"))' "$dir/store/state.json"
+next_answer '[401, {"error": {"code": "refresh_token_invalidated"}}]'
+meter_ask
+out="$(told token 2>&1)" && die "a renewal refused at the meter's ask handed on a token: $out"
+[ "$(asked)" = $((was + 3)) ] && [ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"ended\\", \\"said\\": \\"status 401 refresh_token_invalidated\\"' "$dir/emitted" ||
+    die "a renewal refused at the meter's ask was told as: $(cat "$dir/emitted" 2>/dev/null) / $out"
+python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["meter_taken"] -= 1801; json.dump(s, open(p, "w"))' "$dir/store/state.json"
+meter_ask
+out="$(told token 2>&1)" || true
+[ "$(asked)" = $((was + 3)) ] && [ "$(emitted)" = 1 ] && grep -q "the meter's ask (status 401 token_invalid) is not taken: the refresh token was refused" <<<"$out" ||
+    die "after a refusal the meter's ask offered the refresh token again, or told twice: $out"
+harness_part meter pass
+echo "ok: Codex's renewal takes a sign-in once, renews when due, when asked and at the meter's ask, keeps what comes back, and says a refusal without a token"
