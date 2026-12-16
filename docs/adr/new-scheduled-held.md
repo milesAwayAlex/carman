@@ -52,13 +52,15 @@ scheduled start is to be checked for the same fault.
   Job that ran them all, but a hold before any of them is not counted:
   each routine after the first is made with what is left of the run's
   time (the timeout less what those before it ran, each from its start
-  to its end) to run from its own start, and the same rule for its start
-  below. One with nothing left is not begun, and the tick fails as
+  to its end; a deadline the owner extended counts from the extension,
+  his grant being new time) to run from its own start, and the rule for
+  its start below. One with nothing left is not begun, and the tick fails as
   before ("passed its time before the routine began"): that run started
   and ran out of time.
 - **Its time to start.** The tick waits for a routine's start until the
-  earlier of its `start_by` (the schedule's `startWithin`) and the
-  schedule's next tick (the starter reads it from the schedule the
+  earlier of its `start_by` (the schedule's `startWithin`; the first
+  routine's only, as it bounds the run's start) and the schedule's next
+  tick (the starter reads it from the schedule the
   tick's ID names) of those still ahead when the routine's task is made.
   With neither (none known; or both past: the tick's own task held in its
   pool past its `start_by`, which the dispatcher told as not started and

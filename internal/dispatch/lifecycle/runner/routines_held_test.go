@@ -182,24 +182,28 @@ func TestR10_ARunNeverStartedDidNotRun(t *testing.T) {
 func TestR2_TheNextRunBoundsAHeldRun(t *testing.T) {
 	made := time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)
 	hourly := RoutineRun{Next: made.Add(time.Hour)}
-	if until, by := startBy(heldTick, hourly, made, heldTick.AttemptTimeout); !until.Equal(hourly.Next) || by != ByNextRun {
+	if until, by := startBy(heldTick, hourly, made, heldTick.AttemptTimeout, true); !until.Equal(hourly.Next) || by != ByNextRun {
 		t.Errorf("hourly: until %v by %s; want the next run", until, by)
 	}
-	if until, by := startBy(heldTick, newsletter, made, heldTick.AttemptTimeout); !until.Equal(heldTick.StartBy) || by != ByStartBy {
+	if until, by := startBy(heldTick, newsletter, made, heldTick.AttemptTimeout, true); !until.Equal(heldTick.StartBy) || by != ByStartBy {
 		t.Errorf("daily: until %v by %s; want its start_by", until, by)
 	}
 	bare := heldTick
 	bare.StartBy = time.Time{}
-	if until, by := startBy(bare, RoutineRun{}, made, heldTick.AttemptTimeout); !until.Equal(made.Add(130*time.Minute)) || by != ByItsTime {
+	if until, by := startBy(bare, RoutineRun{}, made, heldTick.AttemptTimeout, true); !until.Equal(made.Add(130*time.Minute)) || by != ByItsTime {
 		t.Errorf("neither: until %v by %s; want its own time", until, by)
 	}
 	// The tick's own task started past its start_by (told as not started
 	// by the dispatcher, and run late as a Job's is): its own time.
 	late := heldTick.StartBy.Add(time.Minute)
-	if until, by := startBy(heldTick, newsletter, late, heldTick.AttemptTimeout); !until.Equal(newsletter.Next) || by != ByNextRun {
+	if until, by := startBy(heldTick, newsletter, late, heldTick.AttemptTimeout, true); !until.Equal(newsletter.Next) || by != ByNextRun {
 		t.Errorf("made past its start_by: until %v by %s; want the next run, still ahead", until, by)
 	}
-	if until, by := startBy(heldTick, RoutineRun{Next: heldTick.StartBy}, late, time.Hour); !until.Equal(late.Add(time.Hour)) || by != ByItsTime {
+	if until, by := startBy(heldTick, RoutineRun{Next: heldTick.StartBy}, late, time.Hour, true); !until.Equal(late.Add(time.Hour)) || by != ByItsTime {
+		t.Errorf("made past both: until %v by %s; want its own time (what is left of the run's) from its making", until, by)
+	}
+	// A routine after the first: the next run, not the tick's start_by.
+	if until, by := startBy(heldTick, newsletter, made, time.Hour, false); !until.Equal(newsletter.Next) || by != ByNextRun {
 		t.Errorf("made past both: until %v by %s; want its own time (what is left of the run's) from its making", until, by)
 	}
 
@@ -311,8 +315,9 @@ func TestR10_ARunThatBeganAsItWasEndedIsNotToldNotRun(t *testing.T) {
 // TestR2_ARoutineAfterTheFirstHeldIsNotFailed (review, must 2): of a
 // tick's two routines, the first runs an hour of the run's 2h10m; the
 // second's session is then held for disk past the run's whole time. It is
-// not failed: it has the 1h10m left from its own start, and, held until
-// its time to start is over, it did not run; the first routine's own
+// not failed: it has the 1h10m left from its own start, and, held past
+// the tick's start_by (which bounds the run's start, not this one's) until
+// the schedule's next run, it did not run; the first routine's own
 // session's start is ended in the dispatcher with it.
 func TestR2_ARoutineAfterTheFirstHeldIsNotFailed(t *testing.T) {
 	h := newScheduling(t)
@@ -356,7 +361,7 @@ func TestR2_ARoutineAfterTheFirstHeldIsNotFailed(t *testing.T) {
 		f = h.wakeBy(t, n, two)
 	}
 	second, _, _ = h.records.Task(ctx, second.ID)
-	if second.State != records.Cancelled || !strings.Contains(f.Message, "the routine digest did not run") || len(h.notRuns()) != 1 || !h.now.Equal(heldTick.StartBy) {
+	if second.State != records.Cancelled || !strings.Contains(f.Message, "the routine digest did not run") || len(h.notRuns()) != 1 || !h.now.Equal(two.Next) {
 		t.Errorf("at its start_by: %s %+v, tick %+v, not run %d", second.State, second.Result, f, len(h.notRuns()))
 	}
 	var refused bool

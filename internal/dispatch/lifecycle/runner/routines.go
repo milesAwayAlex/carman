@@ -210,7 +210,7 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 		if ok {
 			made = t.Created
 		}
-		until, by := startBy(a.Task, run, made, left)
+		until, by := startBy(a.Task, run, made, left, i == 0)
 		if ok && !now.Before(until) {
 			return r.notRun(ctx, a, run, i, t, until, by)
 		}
@@ -245,18 +245,24 @@ const (
 
 // startBy is when a tick's routine, its task made at made with left of
 // the run's time, is to have begun at the latest, and by what: the earlier
-// of the tick's start_by and the schedule's next tick that are after its
-// making; with neither (none known, or both past: the tick's own task held
+// of the tick's start_by (the first routine's only: it bounds the run's
+// start) and the schedule's next tick that are after its making; with neither (none known, or both past: the tick's own task held
 // in its pool past its start_by, which the dispatcher told as not started
 // and then starts late as a Job's tick does, ADR 0059; or the routines
 // before it ran long), its own time from its making.
-func startBy(tick dispatch.TaskSpec, run RoutineRun, made time.Time, left time.Duration) (time.Time, string) {
+func startBy(tick dispatch.TaskSpec, run RoutineRun, made time.Time, left time.Duration, first bool) (time.Time, string) {
 	var until time.Time
 	by := ByItsTime
+	startBy := tick.StartBy
+	if !first {
+		// The tick's start_by bounds the run's start, which the first
+		// routine's was.
+		startBy = time.Time{}
+	}
 	for _, c := range []struct {
 		at time.Time
 		by string
-	}{{tick.StartBy, ByStartBy}, {run.Next, ByNextRun}} {
+	}{{startBy, ByStartBy}, {run.Next, ByNextRun}} {
 		if c.at.After(made) && (until.IsZero() || c.at.Before(until)) {
 			until, by = c.at, c.by
 		}
