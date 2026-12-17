@@ -183,7 +183,7 @@ type Given struct {
 	Carries []string `json:"carries_unsent,omitempty"`
 	// CarriesRecovered are the sessions told failing whose storage step
 	// succeeded since, which it names in a line of its own (ADR
-	// new-copy-notices).
+	// 0163).
 	CarriesRecovered []string `json:"carries_recovered,omitempty"`
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.

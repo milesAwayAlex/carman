@@ -36,7 +36,7 @@ import (
 //     told again. So is one that has not failed for storageStale (woken,
 //     its copy abandoned, or the copies paused).
 //
-// And (ADR new-copy-notices):
+// And (ADR 0163):
 //
 //   - A session's first failure of a step the tiers try again by
 //     themselves (copy, archive, forget), of a kind a retry can fix (the
@@ -650,7 +650,7 @@ func (n *Notifier) storageCold(ctx context.Context, r dispatch.Record, no Notice
 }
 
 // StorageRecoveredMark keeps the sessions told failing whose step then
-// succeeded, not yet noted in a notice that went (ADR new-copy-notices).
+// succeeded, not yet noted in a notice that went (ADR 0163).
 const StorageRecoveredMark = "notices.storage-recovered"
 
 // storageRecoveredMost bounds what the mark keeps, the oldest dropped and

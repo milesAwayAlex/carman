@@ -1,4 +1,4 @@
-# new-copy-notices: An empty volume needs no copy, and a failure a retry fixes is told only if the retry fails
+# 0163: An empty volume needs no copy, and a failure a retry fixes is told only if the retry fails
 
 Status: Proposed (2026-12-17). Amends ADR 0099 (the cold tier: a volume
 with nothing to keep) and ADR 0143 (a session's first failure, and its

@@ -60,7 +60,7 @@ Built so far:
   with no copy, and woken on a new, empty volume; a copy's first failure
   a retry can fix (the store unreachable or refusing a moment) is told
   only if its next try fails too, and a success after a told failure is
-  a line in the next notice (ADR new-copy-notices, proposed). Nothing
+  a line in the next notice (ADR 0163, proposed). Nothing
   it puts on a cluster carries the project's name, and
   `scripts/chart-export.sh NAME DIR` writes it out under another (ADR 0032). `.github/workflows/images.yml` publishes
   the two images.

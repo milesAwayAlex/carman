@@ -252,7 +252,7 @@ above only if the session's next try of the step fails too, and
 forgotten, never told, if it succeeds. A session told of whose step
 then succeeds is named in a line ("Since told failing, these
 succeeded: ...") in the next notice the dispatcher hands on, not in one
-of its own (mark `notices.storage-recovered`; ADR new-copy-notices,
+of its own (mark `notices.storage-recovered`; ADR 0163,
 proposed).
 The notice of a failed Job that ran a lifecycle session's pod
 says why it ended (killed for memory at its limit, evicted) and that the
@@ -2156,7 +2156,7 @@ seconds, from the records alone:
   holds the volume of) it runs no restic; otherwise it forgets the cold
   copies the empty one replaces. An empty copy is not archived, and a wake
   gives the session a new, empty volume with no Job (ADR
-  new-copy-notices, proposed).
+  0163, proposed).
 - **Wake of a cold session.** The runner asks the tiers for the volume
   before every wake (`Ensure`): a cold or archived session is restored to a
   new volume first (a Job: restic checks every blob it fetches and every
