@@ -98,7 +98,7 @@ func TestR2ReopenPlan(t *testing.T) {
 	if o := by["beta"]; o.ID != "s-b" || o.Dir != "/w/b" || o.Model != "claude-opus-5-5" || !strings.Contains(o.Why, "busy when the last pod went") {
 		t.Errorf("a session the dispatcher names: %+v", o)
 	}
-	// What it waited on is said in why it is opened (ADR new-reopen-busy).
+	// What it waited on is said in why it is opened (ADR 0161).
 	if o := by["alpha"]; !strings.HasSuffix(o.Why, "it was idle when the last pod went, waiting on a background shell of yours (pid 7): sleep 600") {
 		t.Errorf("what a session waited on is not said: %q", o.Why)
 	}

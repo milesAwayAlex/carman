@@ -33,7 +33,7 @@ type ToReopen struct {
 	Was   string `json:"was"`             // busy or idle, when its pod went
 	// Waited is what it was waiting on when its pod went, in words: what
 	// its harness left running behind its last turn, if it was idle, and
-	// its open child tasks (ADR new-reopen-busy). Busy, or idle with any,
+	// its open child tasks (ADR 0161). Busy, or idle with any,
 	// it was at work, and is owed the note.
 	Waited []string `json:"waited,omitempty"`
 	// Active is when it was last at work: its last word, when it went

@@ -176,7 +176,7 @@ func whatRuns(procs map[int]Proc, self, harnessPID int, registered map[int]bool,
 // behind its turn, in words: its background shells, and the subagents its
 // conversation launched in the background and was not told have ended.
 // A standing pod's session says it at each turn's end, so that the pod's
-// next start knows it was at work (ADR new-reopen-busy).
+// next start knows it was at work (ADR 0161).
 func Behind(harnessPID int, transcript string, k harness.Kind) []string {
 	return whatRuns(Procs(), -1, harnessPID, nil, transcript, k).words()
 }

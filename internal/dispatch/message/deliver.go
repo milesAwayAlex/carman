@@ -332,7 +332,7 @@ type Presence struct {
 	// Waiting, with idle: what its harness left running behind the turn
 	// that ended (a standing pod's session, its hook at the turn's end):
 	// its background shells and subagents, in words (ADR
-	// new-reopen-busy).
+	// 0161).
 	Waiting []string `json:"waiting,omitempty"`
 }
 
@@ -417,7 +417,7 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	}
 	did := p.Compacted != "" && s.compacted(&x)
 	// What it left running behind its turn, while it is idle: said at the
-	// turn's end, kept through a compaction's word (ADR new-reopen-busy).
+	// turn's end, kept through a compaction's word (ADR 0161).
 	if state == Idle {
 		x.Waiting = boundWaiting(p.Waiting)
 		if len(p.Waiting) == 0 && p.Compacted != "" && found {

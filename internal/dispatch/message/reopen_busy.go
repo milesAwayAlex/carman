@@ -11,7 +11,7 @@ import (
 )
 
 // A standing session at work when its pod went is taken up again by the
-// dispatcher (ADR new-reopen-busy): the pod's start asks which sessions
+// dispatcher (ADR 0161): the pod's start asks which sessions
 // went with the last pod (Reopening), and each that was in a turn, or idle
 // with something it waited on, is owed the note. The router's sweep sends
 // it as a message from the dispatcher once the session is open again, and
@@ -113,7 +113,7 @@ func (s *Service) oweNote(ctx context.Context, c Caller, x Session, was string, 
 }
 
 // ReopenNote is the note a session at work when its pod went is sent (ADR
-// new-reopen-busy; ADR 0136's words): when its pod restarted, what it
+// 0161; ADR 0136's words): when its pod restarted, what it
 // was doing, what is gone and what is kept.
 func ReopenNote(o ReopenOwed) string {
 	var b strings.Builder

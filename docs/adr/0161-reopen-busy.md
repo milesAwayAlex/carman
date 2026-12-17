@@ -1,4 +1,4 @@
-# new-reopen-busy: A standing session at work when its pod went is taken up again by the dispatcher; one that was idle is left idle
+# 0161: A standing session at work when its pod went is taken up again by the dispatcher; one that was idle is left idle
 
 Status: Proposed (2026-12-16). Amends ADR 0136 for a standing pod's
 start: the note is the dispatcher's message, and only to a session that

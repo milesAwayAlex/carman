@@ -456,7 +456,7 @@ Built so far:
   doing, its background shells, monitors and watchers there are gone, its
   timed messages, watches and child tasks are kept, and to check what it
   waited on; one idle with nothing is left idle; a note not taken in
-  `waitNotice` is told to the owner once, by name (ADR new-reopen-busy,
+  `waitNotice` is told to the owner once, by name (ADR 0161,
   proposed; `scripts/check-unheard.sh` part 5). Opened without the
   dispatcher's word (`agent-open --all`), or by the watcher for a
   message, one on a conversation from before the container is given that

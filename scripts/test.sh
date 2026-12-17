@@ -2914,7 +2914,7 @@ AGENT_OPEN_HOW="the pod's start: it was busy when the last pod went" open --star
     grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5' '-'\$" "$fake/calls" &&
     who | grepq "^went  *opened by the pod's start, from the dispatcher's record" && [ "$(awk -F '\t' '$1 == "went" {print $2 "|" $3}' "$fake/list")" = "$fake/w|" ] ||
     { echo "agent-open --start-one does not open a session on its conversation and model, say so first, and remember it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
-# ADR new-reopen-busy: --start-one gives no first prompt (the dispatcher
+# ADR 0161: --start-one gives no first prompt (the dispatcher
 # sends the note to a session that was at work, and one that was idle
 # stays idle); --all, the start without the dispatcher's word, opens each
 # as the pod's start, which gives the note where it is due (ADR 0136).

@@ -294,7 +294,7 @@ type Session struct {
 	// background shells and subagents, in words), as its hook said at the
 	// turn's end: kept while it is idle, and through its pod's going, so
 	// that the pod's next start knows it was at work (ADR
-	// new-reopen-busy).
+	// 0161).
 	Waiting []string `json:"waiting,omitempty"`
 	// Reroute is when its end's routing of what waits for it began, while
 	// that routing has not been done: put on record with its end, so
@@ -577,7 +577,7 @@ type Service struct {
 	Makers func(ctx context.Context, session string) ([]Maker, error)
 	// OpenChildren are a session's child tasks that are not finished (made
 	// by it), each in words: work it waited on when its pod went (ADR
-	// new-reopen-busy). Nil: none is known.
+	// 0161). Nil: none is known.
 	OpenChildren func(ctx context.Context, session string) ([]string, error)
 	Log          *slog.Logger
 	Now          func() time.Time

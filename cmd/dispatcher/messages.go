@@ -698,7 +698,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		if left := runsBehind(kind, in.TranscriptPath); len(left) > 0 {
 			// What it waits on, on its record: the pod's next start
 			// takes it up if the pod goes before it ends (ADR
-			// new-reopen-busy).
+			// 0161).
 			_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: message.Idle,
 				Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Waiting: left}, nil)
 		} else {
@@ -737,7 +737,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 // runsBehind is what a standing pod's session's harness left running
 // behind the turn that ends (its background shells and subagents), in
 // words; nothing elsewhere: a lifecycle session's pod has its stop gate,
-// and the owner's machine no pod to restart (ADR new-reopen-busy).
+// and the owner's machine no pod to restart (ADR 0161).
 func runsBehind(kind, transcript string) []string {
 	if kind != "interactive" || os.Getenv("AGENT_INTERACTIVE") == "" || os.Getenv("DISPATCHER_SUPERVISED") != "" || os.Getenv("DISPATCHER_PLACE") != "" {
 		return nil

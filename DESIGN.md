@@ -444,7 +444,7 @@ one whose window is there already holds no place. What is not opened (its
 directory gone, no conversation in the home) is listed with why in the
 pod's log. `agent.reopen.atStart: false` opens none at the start.
 A session at work when the pod went is taken up again by the dispatcher
-(ADR new-reopen-busy, proposed): at the end of each turn a standing
+(ADR 0161, proposed): at the end of each turn a standing
 session's hook says what its harness left running (background shells, and
 subagents its conversation launched and was not told ended), kept on its
 record while it is idle (`waiting`); `/v1/attend/reopen` gives with each

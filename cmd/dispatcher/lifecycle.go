@@ -154,7 +154,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		// owner goes to that session (ADR 0138).
 		messages.Makers = s.Makers
 		// A session's open child tasks are work it waited on when its pod
-		// went (ADR new-reopen-busy).
+		// went (ADR 0161).
 		messages.OpenChildren = func(ctx context.Context, session string) ([]string, error) {
 			open, err := s.Tasks(ctx, records.TaskFilter{})
 			if err != nil {

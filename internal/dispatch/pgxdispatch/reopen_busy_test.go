@@ -13,7 +13,7 @@ import (
 )
 
 // A standing session at work when its pod went is taken up again by the
-// dispatcher, and one that was idle is left idle (ADR new-reopen-busy).
+// dispatcher, and one that was idle is left idle (ADR 0161).
 
 // sentTo are the dispatcher's messages to an address, in order.
 func sentTo(t *testing.T, s *message.Service, to string) []message.Message {

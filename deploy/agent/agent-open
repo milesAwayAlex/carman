@@ -36,7 +36,7 @@
 #                                Resumed with no first prompt: the dispatcher sends the note
 #                                (the pod restarted, what of its ended there) as a message to
 #                                one that was at work when the last pod went, and one that was
-#                                idle stays idle (ADR new-reopen-busy). Opened by --all, the
+#                                idle stays idle (ADR 0161). Opened by --all, the
 #                                start without the dispatcher's word, a session on a
 #                                conversation from before this container is given the note as
 #                                its first prompt (dispatcher reopen --note; ADR 0136)
@@ -230,7 +230,7 @@ case "${1:-}" in
     printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$own" "$by" "$first" >> "$list"
     # No first prompt here: the dispatcher sends the note, as a message, to
     # a session that was at work when the last pod went, and one that was
-    # idle stays idle (ADR new-reopen-busy).
+    # idle stays idle (ADR 0161).
     open_window "$name" "$dir" "$id" "$model"
     ;;
 --reopen)

@@ -14,7 +14,7 @@
 #      has gone the line is typed;
 #   3. the same with a line left half typed in the window: nothing is typed
 #      until the line is cleared;
-#   5. the pod is killed with sessions at work (ADR new-reopen-busy): one in
+#   5. the pod is killed with sessions at work (ADR 0161): one in
 #      a turn, one idle with a command in the background, and one in a turn
 #      whose directory is then gone; and the session above, idle. The two
 #      at work that open again each take the dispatcher's note in a turn,
@@ -268,7 +268,7 @@ await_message "$id" '"how":"prompt"' 60 >/dev/null
 step "a line left half typed in its window is not sent off with the watcher's; cleared, the line is typed ($id)"
 
 
-# 5. The pod goes with sessions at work (ADR new-reopen-busy): one in a
+# 5. The pod goes with sessions at work (ADR 0161): one in a
 #    turn (an answer of the stand-in's that takes two minutes), one idle with a command in the background, one
 #    in a turn whose directory is gone before the pod comes back, and the
 #    session of the parts above, idle. The pod is killed (its container

@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-10). Amends ADR 0129: a session it opens again
 is given a first prompt, and so runs a turn. Amended by ADR
-new-reopen-busy: at a standing pod's start with the dispatcher's word,
+0161: at a standing pod's start with the dispatcher's word,
 the note is the dispatcher's message, and only to a session at work.
 
 ## Context

@@ -193,7 +193,7 @@ func planReopen(from *message.Reopen, list []remembered, look reopenLook, by str
 
 // waitedOn says what a session was waiting on when its pod went, for the
 // reason it is opened: the dispatcher sends such a session the note (ADR
-// new-reopen-busy).
+// 0161).
 func waitedOn(w []string) string {
 	if len(w) == 0 {
 		return ""
