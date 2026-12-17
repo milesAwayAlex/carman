@@ -262,7 +262,11 @@ func (s *Service) FromDispatcher(ctx context.Context, to, body string, because C
 // held it, or "", for the command's answer. An ask for more goes in parts
 // too (Asks), for the owner's notice of it.
 func (s *Service) FromDispatcherFor(ctx context.Context, to, body, countsAs string, ask *Ask) (string, error) {
-	detail, err := s.routeFromDispatcher(ctx, Message{To: to, Body: body, CountsAs: countsAs, Asks: ask}, Cause{})
+	m := Message{To: to, Body: body, CountsAs: countsAs, Asks: ask}
+	if ask != nil {
+		m.ID = ask.Message
+	}
+	detail, err := s.routeFromDispatcher(ctx, m, Cause{})
 	if err != nil {
 		return "", err
 	}
@@ -298,7 +302,10 @@ func (s *Service) fromDispatcherOf(ctx context.Context, m Message, because Cause
 // routeFromDispatcher sends a message from the dispatcher and says what
 // routing it did.
 func (s *Service) routeFromDispatcher(ctx context.Context, m Message, because Cause) (string, error) {
-	m.ID, m.From, m.Agent, m.Sent = newID(), Dispatcher, Dispatcher, s.now().UTC()
+	if m.ID == "" {
+		m.ID = newID()
+	}
+	m.From, m.Agent, m.Sent = Dispatcher, Dispatcher, s.now().UTC()
 	if because != (Cause{}) {
 		m.Because = &because
 	}

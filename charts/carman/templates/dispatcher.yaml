@@ -264,6 +264,10 @@ spec:
               value: {{ .Values.dispatcher.notices.class | quote }}
             - name: DISPATCHER_CONTEXT_NAME
               value: {{ .Values.dispatcher.notices.context | quote }}
+            # An ask's notice names carman give|no, or with false
+            # scripts/deploy.sh (ADR new-carman-give).
+            - name: DISPATCHER_NOTICE_CARMAN
+              value: {{ ternary "on" "off" (ne .Values.dispatcher.notices.carman false) | quote }}
             {{- with .Values.dispatcher.disk }}
             {{- if .enabled }}
             # The nodes' free disk space (ADR 0124): the lines

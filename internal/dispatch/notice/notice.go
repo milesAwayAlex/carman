@@ -311,6 +311,10 @@ type Notifier struct {
 	Class string
 	// Context and Namespace are named in the commands a notice suggests.
 	Context, Namespace string
+	// NoCarman: the owner has no carman, so an ask's notice names
+	// scripts/deploy.sh rather than carman give|no (ADR
+	// new-carman-give). False, as the chart's carman: true gives.
+	NoCarman bool
 	// SessionDeadlines says that the session runner runs here, which puts
 	// a session's pod its Job's deadline ended on record and tells the
 	// owner of a turn it cut that nothing takes up (ADR
@@ -1798,7 +1802,8 @@ func answerer(from, agent, name string) string {
 
 // askNotice is the notice of a task's ask for more (dispatcher task ask):
 // what it asks, in the asker's words, cut short to fit, the owner's
-// command that gives it, and how to say no. The message keeps all of it,
+// command that gives it, and how to say no: carman give|no by the
+// message's id, or, where the owner has no carman, scripts/deploy.sh. The message keeps all of it,
 // with where the task stands. The asker's words are made one line, so
 // that they cannot start a line of their own in the shape of the
 // owner's commands. When what is around the words passes MaxText alone,
@@ -1806,12 +1811,18 @@ func answerer(from, agent, name string) string {
 func (n *Notifier) askNotice(no Notice, id string, a message.Ask) Notice {
 	sess := message.SessionAddress(a.Session)
 	no.Title = fmt.Sprintf("Task %s asks for more: %s", a.Task, line(a.What, 100))
-	give := n.deploy("dispatch task extend " + a.Task + " " + a.Flags)
-	if strings.Contains(a.Flags, "--budget") {
-		give += "\n(A budget is its whole new budget.)"
+	// carman's: it reads the ask by its message's id, shows where the
+	// task stands and asks before it gives what was asked.
+	tail := fmt.Sprintf("\n\nTo give it: carman give %s\nTo say no, or what instead: carman no %s 'WHY'\n(carman give shows where the task stands first; carman asks lists what waits.)",
+		id, id)
+	if n.NoCarman {
+		give := n.deploy("dispatch task extend " + a.Task + " " + a.Flags)
+		if strings.Contains(a.Flags, "--budget") {
+			give += "\n(A budget is its whole new budget.)"
+		}
+		tail = fmt.Sprintf("\n\nTo give it: %s\nTo say no, or what instead: %s\nAll of it, with where the task stands: %s",
+			give, n.deploy("dispatch send "+sess+" 'WHY'"), n.deploy("dispatch message "+id))
 	}
-	tail := fmt.Sprintf("\n\nTo give it: %s\nTo say no, or what instead: %s\nAll of it, with where the task stands: %s",
-		give, n.deploy("dispatch send "+sess+" 'WHY'"), n.deploy("dispatch message "+id))
 	var head string
 	room := 0
 	for _, most := range [][2]int{{80, 200}, {80, 60}, {40, 30}, {20, 20}} {

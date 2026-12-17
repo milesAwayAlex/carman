@@ -260,6 +260,9 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 	}
 	var to, body string
 	var ask *message.Ask
+	// Its message's id is chosen here, so that the task can name the ask
+	// it carries (TaskAsk), and the owner answer it by that id.
+	mid := message.NewID()
 	_, err = s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
@@ -297,8 +300,9 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 			fmt.Fprintf(&b, "To give it:\n\ndispatcher task extend %s %s\n\n(A budget is its whole new budget.) To say no, or what instead: dispatcher send session/%s 'WHY'.", t.ID, m.flags(), session)
 		}
 		body = b.String()
-		ask = &message.Ask{Task: t.ID, Title: t.Title, Session: a.session, What: m.words(), Flags: m.flags(), Words: why}
-		return TaskAsked, map[string]any{"to": to, "budget": m.Budget, "deadline": m.Deadline, "children": m.Children, "hard": m.Hard, "session": session}, nil
+		ask = &message.Ask{Task: t.ID, Title: t.Title, Session: a.session, What: m.words(), Flags: m.flags(), Words: why, Message: mid}
+		t.Ask = TaskAsk{Message: mid, At: tx.Now(), Session: a.session, To: to, More: m}
+		return TaskAsked, map[string]any{"to": to, "budget": m.Budget, "deadline": m.Deadline, "children": m.Children, "hard": m.Hard, "session": session, "message": mid}, nil
 	})
 	if err != nil {
 		return "", err
@@ -319,6 +323,9 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 			// Not sent: not counted, so it may be said again at once.
 			if _, e := s.act(ctx, id, func(_ Tx, t *Task) (string, map[string]any, error) {
 				t.Asked = time.Time{}
+				if t.Ask.Message == mid {
+					t.Ask = TaskAsk{} // no message carries it: nothing to answer
+				}
 				return TaskAsked, map[string]any{"unsent": true}, nil
 			}); e != nil {
 				return to, fmt.Errorf("the ask was not sent (%v), and is still counted (%v); ask again in an hour", err, e)
@@ -340,6 +347,13 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 // tasks under it that its limit held go on as well, and a task whose
 // session is live is told what it was given.
 func (s *Service) Grant(ctx context.Context, c message.Caller, session, id string, m More) (Task, error) {
+	return s.grant(ctx, c, session, id, m, "")
+}
+
+// grant is Grant; with ask (a message's id), it gives what that ask
+// asked, the task's latest and not yet answered (Give), and m is not
+// read.
+func (s *Service) grant(ctx context.Context, c message.Caller, session, id string, m More, ask string) (Task, error) {
 	a, err := s.actor(ctx, c, session)
 	if err != nil {
 		return Task{}, err
@@ -351,6 +365,12 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 	var byParent, byMaker bool
 	waiting := s.waitingFor(ctx, id)
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if ask != "" {
+			if err := askOpen(*t, ask); err != nil {
+				return "", nil, err
+			}
+			m = t.Ask.More
+		}
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
 		}
@@ -394,6 +414,12 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		}
 		t.Asked = time.Time{} // answered: it may ask again
 		data := map[string]any{"budget": t.Budget, "deadline": t.Deadline, "by": a.who}
+		// Whatever it is given answers its open ask, the one it asked
+		// for or not: a later give of that ask is refused as answered.
+		if !m.empty() && t.Ask.Message != "" && t.Ask.Answer == "" {
+			t.Ask.Answer, t.Ask.AnsweredBy, t.Ask.AnsweredAt = AskGiven, a.who, now
+			data["ask"] = t.Ask.Message
+		}
 		if m.Children > 0 {
 			data["children"] = m.Children
 		}

@@ -173,6 +173,10 @@ type Ask struct {
 	What    string `json:"what"`
 	Flags   string `json:"flags"`
 	Words   string `json:"words,omitempty"`
+	// Message is the id the message that carries it is sent under,
+	// which the asker chose so that its task names the ask by it (ADR
+	// new-carman-give); the message's own ID, not kept twice.
+	Message string `json:"-"`
 }
 
 // StartsUnderGrant says whether a message, to a lifecycle agent by name,

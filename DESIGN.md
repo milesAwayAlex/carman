@@ -123,8 +123,14 @@ before. A task's ask for more that goes to the owner (`dispatcher
 task ask`) is a notice of its own shape, from the parts the dispatcher's
 message carries (`asks`): what is asked, the asker's words cut short to
 fit notify-owner's 900 characters, the owner's command that gives it
-(`scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`), how to say
-no (`dispatch send session/ID 'WHY'`) and how to read all of it. A sender's new messages (not answers; not the owner's, nor
+and how to say no: `carman give ID` and `carman no ID 'WHY'` by the id
+of the ask's message (ADR new-carman-give, proposed), or, where
+`dispatcher.notices.carman` is false (the owner has no carman),
+`scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`, `dispatch
+send session/ID 'WHY'` and how to read all of it. The task keeps its
+latest ask (`ask`: that message's id, when, the asking session, to whom
+it went, what it asked, and how it was answered); any grant of more
+answers it, and `carman no` marks it refused. A sender's new messages (not answers; not the owner's, nor
 the dispatcher's own, such as a child's end told to its parent, revive
 and nudges) start at
 most `dispatcher.messages.runsPerSender` runs in `runsPeriod` (24 in three
@@ -386,7 +392,18 @@ the owner's list through it, an item with no priority named going under
 the default one; `carman
 inbox` shows what is unread for him, with each message's first lines, and
 `carman inbox --read` or `carman read ID` marks it read. Going to a session
-marks read what that session sent him. What only the owner may ask (the
+marks read what that session sent him. A task's ask for more is
+answered there too (ADR new-carman-give, proposed): `carman asks` lists
+the open asks that went to him, newest first, each with the command
+that gives it; `carman give ASK` (the ask's message id, or the task's
+for its latest) shows who asks, what as the ask recorded it, its words
+and where the task stands, asks y/N at a terminal (`--yes` to skip),
+and gives it as `task extend` does (`/v1/lifecycle/asks/ID`, the owner
+and his machine only); `carman no ASK ['WHY']` sends WHY to the asking
+session as his message answering the ask's, and marks the ask refused.
+Both refuse an ask answered already, one its task has asked again
+since, and one whose task is finished, saying which. A no does not let
+the session ask again before its hour. What only the owner may ask (the
 log's events and tasks, his inbox) is asked with the owner's token, read
 from the file `CARMAN_OWNER_TOKEN_FILE` names; the machine's token still
 reads neither.

@@ -223,6 +223,10 @@ type Task struct {
 	// Asked is when its session last asked for more (Ask), cleared when
 	// it is given more: one ask an hour meanwhile.
 	Asked time.Time `json:"asked,omitzero"`
+	// Ask is its session's latest ask for more, by the message that
+	// carried it, and how it was answered (ADR new-carman-give); zero
+	// where it asked none since asks were recorded.
+	Ask TaskAsk `json:"ask,omitzero"`
 	// Decision: a child on the strongest model made to decide what its
 	// parent's session could not after gathering data; it decides, or
 	// escalates to the owner, who is told.

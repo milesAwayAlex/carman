@@ -19,6 +19,10 @@
 //	carman queue drop|first|again ID
 //	carman inbox [--read]     what is unread for the owner; --read marks it all read
 //	carman read ID...         mark messages read
+//	carman asks               the asks for more that wait on the owner, newest first
+//	carman give ASK [--yes]   show a task's ask and give what it asked (ASK: the ask's
+//	                          message id, or the task's id for its latest)
+//	carman no ASK ['WHY']     say no to it: WHY goes to the asking session
 //
 // It needs no checkout. Its configuration is the environment:
 // CARMAN_CONTEXT (the kubectl context of the installation's cluster),
@@ -57,6 +61,9 @@ carman queue add 'WHAT' [--in PRIORITY] [--hard] [--model MODEL] [--scope repo:H
 carman queue drop|first|again ID                      an item is not to be done; goes first; waits again after failing
 carman inbox [--read]                                 what is unread for you; --read marks all of it read
 carman read MESSAGE-ID...                             mark messages read
+carman asks                                           the tasks' asks for more that wait on you, newest first
+carman give ASK [--yes]                               show an ask and give what it asked, after y at the prompt
+carman no ASK ['WHY']                                 say no to an ask: WHY goes to the session that asked
 
 A new session: --in says which standing agent's pod (not needed when there is
 one; asked for on a terminal when there are several). --dir is a directory in
@@ -102,6 +109,17 @@ status, plan, task list --items, priority add|drop|first|again); status, plan, t
 marking read need the owner's token, queue takes the machine's when there is
 no owner's. Priorities themselves are set from a checkout (dispatch priority set).
 
+An ask (dispatcher task ask) is named by the id of the message that carried
+it, as its notice says, or by its task's id for its latest. carman give shows
+who asks, what (as the ask recorded it), its words and where the task stands,
+asks y/N at a terminal (--yes skips it; elsewhere it is needed), and gives it as
+dispatcher task extend does. It refuses an ask answered already (given, or
+said no to with carman no), one its task has asked again since, and one whose
+task is finished, saying which. carman no sends WHY to the asking session as
+your message, answering the ask's, and marks the ask answered; it does not let
+the session ask again before its hour. asks, give and no are the owner's
+(CARMAN_OWNER_TOKEN_FILE).
+
 Configuration, from the environment: CARMAN_CONTEXT, CARMAN_NAMESPACE (carman),
 CARMAN_DISPATCHER_URL and CARMAN_DISPATCHER_TOKEN (or DISPATCHER_URL and
 DISPATCHER_TOKEN), CARMAN_KUBECTL (kubectl), CARMAN_CHECKOUT (optional),
@@ -121,6 +139,8 @@ func main() {
 		os.Exit(topCmd(rest))
 	case word == "inbox" || word == "read":
 		os.Exit(inboxCmd(word, rest, os.Stdout))
+	case word == "asks" || word == "give" || word == "no":
+		os.Exit(asksCmd(word, rest, os.Stdin, os.Stdout, os.Stderr, isTerminal(os.Stdin)))
 	case views[word].Ask != nil:
 		os.Exit(viewCmd(word, rest))
 	}

@@ -1242,7 +1242,8 @@ func serve(ctx context.Context) error {
 		contextName = "CONTEXT"
 	}
 	notices := &notice.Notifier{Log: d, Enabled: os.Getenv("DISPATCHER_NOTICES") == "on", Class: os.Getenv("DISPATCHER_NOTICE_CLASS"),
-		Context: contextName, Namespace: namespace, Place: os.Getenv("DISPATCHER_PLACE"), Logger: logger}
+		Context: contextName, Namespace: namespace, Place: os.Getenv("DISPATCHER_PLACE"), Logger: logger,
+		NoCarman: os.Getenv("DISPATCHER_NOTICE_CARMAN") == "off"}
 	if notices.Class == "" {
 		notices.Class = "notify"
 	}

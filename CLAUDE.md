@@ -618,7 +618,15 @@ Built so far:
   `plan` and `priority list` (`carman queue add|drop|first|again` its
   `priority add|drop|first|again`), and `carman inbox [--read]` and `carman read
   ID` show and mark what is unread for the owner, as the owner (the token
-  in the file `CARMAN_OWNER_TOKEN_FILE` names); going to a session marks
+  in the file `CARMAN_OWNER_TOKEN_FILE` names). `carman asks`, `carman
+  give ASK [--yes]` and `carman no ASK ['WHY']` answer a task's ask for
+  more by its message's id (or the task's): the task keeps its latest
+  ask, give shows it and where the task stands and gives what it asked
+  after y/N, no sends WHY to the asking session as the owner's answer,
+  and an ask answered, asked again since or of a finished task is
+  refused; the ask's notice names them, or `scripts/deploy.sh` where
+  `dispatcher.notices.carman` is false (ADR new-carman-give, proposed;
+  `/v1/lifecycle/asks`). Going to a session marks
   read what it sent him and records the visit, and the list says which
   sessions need him: those with unread messages, and those that finished
   a turn since he last went to them (`idle, finished 07:25, not seen`).
