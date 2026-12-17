@@ -313,7 +313,7 @@ type Notifier struct {
 	Context, Namespace string
 	// NoCarman: the owner has no carman, so an ask's notice names
 	// scripts/deploy.sh rather than carman give|no (ADR
-	// new-carman-give). False, as the chart's carman: true gives.
+	// new-carman-give). False, as the chart's dispatcher.notices.shortAnswers: true gives.
 	NoCarman bool
 	// SessionDeadlines says that the session runner runs here, which puts
 	// a session's pod its Job's deadline ended on record and tells the

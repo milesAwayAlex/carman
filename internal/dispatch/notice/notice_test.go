@@ -954,7 +954,7 @@ func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 // 900 characters; it is a shape of its own, and a sender's message that
 // claims to be an ask keeps the shape of any message.
 func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
-	// Where the owner has no carman (dispatcher.notices.carman: false).
+	// Where the owner has no carman (dispatcher.notices.shortAnswers: false).
 	n := &Notifier{Context: "CTX", Namespace: "ns", NoCarman: true}
 	compose := func(from string, ask message.Ask) Notice {
 		t.Helper()
@@ -1025,7 +1025,7 @@ func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
 }
 
 // TestR10AnAskNoticeNamesCarman (ADR new-carman-give): as shipped
-// (dispatcher.notices.carman: true) the notice of an ask says carman give
+// (dispatcher.notices.shortAnswers: true) the notice of an ask says carman give
 // and carman no by the message's id, in place of the scripts/deploy.sh
 // lines, and names no checkout; it is still within MaxText, the asker's
 // words still one line, so that a command forged in them starts no line

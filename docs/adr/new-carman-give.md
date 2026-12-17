@@ -61,7 +61,7 @@ grant), for its one ask an hour.
    which away from a terminal is needed) and `carman no ASK ['WHY']`. ASK
    is the message's id or the task's. They use the owner's token from
    `CARMAN_OWNER_TOKEN_FILE`, as `carman inbox` does.
-6. **The notice names carman.** With `dispatcher.notices.carman` (true as
+6. **The notice names carman.** With `dispatcher.notices.shortAnswers` (true as
    shipped) it says `carman give ID` and `carman no ID 'WHY'`, the
    message's id being short (`MMDD-HHMM-` and twelve hex digits), and no
    longer the context or the flags. Set false, where the owner has no
@@ -81,8 +81,10 @@ grant), for its one ask an hour.
 - The no's words are prefixed with which ask they answer ("No to your
   ask for more for task T (WHAT).") so a session woken by them knows what
   they are about; with no WHY it is told to go on within what it has.
-- The value is named for the program (`carman`) rather than for a
-  negative, so that it reads true for the shipped case.
+- The value (`shortAnswers`) says what the notice does, not the
+  program's name: what the chart deploys does not name the project (ADR
+  0032), and it reads true for the shipped case. The dispatcher's own
+  words name carman, as its other notices already do (`carman go`).
 
 ## Consequences
 

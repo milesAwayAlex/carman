@@ -125,7 +125,7 @@ message carries (`asks`): what is asked, the asker's words cut short to
 fit notify-owner's 900 characters, the owner's command that gives it
 and how to say no: `carman give ID` and `carman no ID 'WHY'` by the id
 of the ask's message (ADR new-carman-give, proposed), or, where
-`dispatcher.notices.carman` is false (the owner has no carman),
+`dispatcher.notices.shortAnswers` is false (the owner has no carman),
 `scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`, `dispatch
 send session/ID 'WHY'` and how to read all of it. The task keeps its
 latest ask (`ask`: that message's id, when, the asking session, to whom
