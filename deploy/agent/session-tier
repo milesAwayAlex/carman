@@ -78,7 +78,8 @@
 # names.
 #
 # A volume with nothing a cold copy keeps (empty, or holding at its root
-# only directories SESSION_COLD_EXCLUDE names) is not copied: restic
+# only directories SESSION_COLD_EXCLUDE names and an empty lost+found) is
+# not copied: restic
 # keeps no empty snapshot, and there is nothing to read back. The copy says
 # so, with "empty":true and no snapshot, and the dispatcher records the
 # session cold with nothing in the store (a wake gives it a new, empty
@@ -309,13 +310,18 @@ unlock_stale() {
 }
 # Whether DIR holds nothing a cold copy keeps: no entry at its root but
 # directories (not links) whose names SESSION_COLD_EXCLUDE gives, whose
-# contents a cold copy leaves out.
+# contents a cold copy leaves out, and an empty lost+found (a filesystem
+# just made has one). What cannot be read is something.
 holds_nothing() {  # DIR
     python3 -I - "$1" "$exclude" <<'PY'
 import os, sys
 root, names = sys.argv[1], set(sys.argv[2].split())
 for e in os.scandir(root):
-    if e.name not in names or e.is_symlink() or not e.is_dir():
+    if e.is_symlink() or not e.is_dir():
+        sys.exit(1)
+    if e.name == "lost+found" and not os.listdir(e.path):
+        continue
+    if e.name not in names:
         sys.exit(1)
 PY
 }

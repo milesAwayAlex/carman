@@ -392,8 +392,8 @@ func TestR10StorageHeldByAWindow(t *testing.T) {
 	}
 }
 
-// deniedSaid is what a copy said on 2026-12-17 when the store answered a
-// Stat with a refusal, and the copy's next try 47 minutes later succeeded.
+// deniedSaid is what a copy says when the store answers its first Stat
+// with a refusal (a 403, which restic's S3 client words "Access Denied").
 const deniedSaid = "session-tier: stale locks could not be removed; going on: s3:http://192.0.2.10:7070/bucket/state\n" +
 	"Stat(<config/>) failed: Stat: Access Denied.\n" +
 	"session-tier: the repository can be neither read nor made; restic said: Stat(<config/>) failed: Stat: Access Denied. | " +
@@ -410,7 +410,7 @@ func TestR10StorageARetryFixesItUntold(t *testing.T) {
 	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	n.Pass(ctx)
-	s := "720c5189-016c-4f4f-9d7d-1a4f4b3592a3"
+	s := "a1a1a1a1-0000-4000-8000-000000000001"
 	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "failed", deniedSaid))
 	n.Pass(ctx)
 	now = now.Add(StorageWindow + StorageBatch)
@@ -446,7 +446,7 @@ func TestR10StorageTheNextTryFailsToo(t *testing.T) {
 	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	n.Pass(ctx)
-	a, b := "720c5189-016c-4f4f-9d7d-1a4f4b3592a3", "e0117ffc-a7a6-4c5a-bccf-a660527f9075"
+	a, b := "a1a1a1a1-0000-4000-8000-000000000001", "b2b2b2b2-0000-4000-8000-000000000002"
 	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "failed", deniedSaid))
 	// Not of a kind a retry fixes: told from its first, as before.
 	f.add(kube.TypeJobEnded, "copy", copyEnded(b, now, "failed", `session-tier: restic did not keep the copy; restic said: {"message_type":"exit_error","code":1,"message":"Fatal: unable to save snapshot: snapshot is empty"}`))
@@ -479,7 +479,7 @@ func TestR10StorageTheNextTryFailsToo(t *testing.T) {
 	}
 
 	// Held, and the next try fails another way: told, in that way's words.
-	c := "c0c0c0c0-016c-4f4f-9d7d-1a4f4b3592a3"
+	c := "c3c3c3c3-0000-4000-8000-000000000003"
 	now = now.Add(time.Minute)
 	f.add(kube.TypeJobEnded, "archive", archiveEnded(c, now, "session-tier: restic restore was ended at nine tenths of the Job's 3600s"))
 	n.Pass(ctx)
@@ -515,7 +515,7 @@ func TestR10StorageSuccessToldInTheNext(t *testing.T) {
 	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	n.Pass(ctx)
-	s := "81e02a52-f653-4a1b-bf00-48bfd2176bfa"
+	s := "d4d4d4d4-0000-4000-8000-000000000004"
 	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "failed", roomSaid("b77a274203ecf3620064a7b383ca3b76995073079bf0d48d060af5af361f4958", 17)))
 	n.Pass(ctx)
 	now = now.Add(StorageWindow)
@@ -536,7 +536,7 @@ func TestR10StorageSuccessToldInTheNext(t *testing.T) {
 	n.Pass(ctx)
 	sent := given(f, TypeSent)
 	if len(sent) != 2 || len(sent[1].CarriesRecovered) != 1 || sent[1].CarriesRecovered[0] != s ||
-		!strings.Contains(sent[1].Text, "Since told failing, these succeeded: the copy to the store of session 81e02a52 at 2026-12-17 04:41 UTC (told failing at 2026-12-17 02:41 UTC).") ||
+		!strings.Contains(sent[1].Text, "Since told failing, these succeeded: the copy to the store of session d4d4d4d4 at 2026-12-17 04:41 UTC (told failing at 2026-12-17 02:41 UTC).") ||
 		sent[1].Title != "agent-x failed" || utf8.RuneCountInString(sent[1].Text) > Most {
 		t.Fatalf("the next notice: %+v", sent)
 	}
@@ -562,13 +562,118 @@ func TestR10StorageRetryableKinds(t *testing.T) {
 		roomSaid("5e5e5e5e5e5e", 500):             false,
 		"Access Denied (not session-tier's line)": false,
 	} {
-		if got := retryable(copyEnded("720c5189-016c-4f4f-9d7d-1a4f4b3592a3", now, "failed", said)); got != want {
+		if got := retryable(copyEnded("a1a1a1a1-0000-4000-8000-000000000001", now, "failed", said)); got != want {
 			t.Errorf("retryable = %v, want %v: %s", got, want, said)
 		}
 	}
-	killed := copyEnded("720c5189-016c-4f4f-9d7d-1a4f4b3592a3", now, "failed", deniedSaid)
+	killed := copyEnded("a1a1a1a1-0000-4000-8000-000000000001", now, "failed", deniedSaid)
 	killed.Why.Killed = "memory"
 	if retryable(killed) {
 		t.Errorf("a Job the cluster killed taken as one a retry can fix")
+	}
+}
+
+// TestR10StorageCarriedLinesBothFit: a notice that carries both the
+// notices that did not go out and a success after a told failure keeps
+// both lines whole; the body alone is cut (review finding 1).
+func TestR10StorageCarriedLinesBothFit(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	now := time.Date(2026, 12, 17, 4, 0, 0, 0, time.UTC)
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	f.SetMark(ctx, UnsentMark, unsentState{Unsent: []unsent{{Task: "notice/x/1", Title: "An earlier notice", At: now.Add(-time.Hour), Since: now.Add(-time.Hour)}}})
+	n.recovered(ctx, storageRecovered{Step: "copy", Session: "d4d4d4d4-0000-4000-8000-000000000004", Told: now.Add(-2 * time.Hour), At: now.Add(-time.Minute)})
+	f.add(kube.TypeJobEnded, "agent-x", kube.JobEnded{Job: "agent-x-1", Template: "agent-x", By: "by-hand", Outcome: "failed", Reason: "BackoffLimitExceeded"})
+	r := f.recs[len(f.recs)-1]
+	if err := n.give(ctx, r, Notice{Title: "long", Text: strings.Repeat("word ", 300), Urgency: "today", Importance: "normal"}, giving{}); err != nil {
+		t.Fatal(err)
+	}
+	g := given(f, TypeSent)
+	if len(g) != 1 {
+		t.Fatalf("sent %d", len(g))
+	}
+	text := g[0].Text
+	if utf8.RuneCountInString(text) > Most || !strings.Contains(text, "\nAn earlier notice did not reach you: “An earlier notice”") ||
+		!strings.HasSuffix(text, "(told failing at 2026-12-17 02:00 UTC).") || !strings.Contains(text, "Cut to fit") {
+		t.Fatalf("both lines not kept whole within %d: %s", Most, text)
+	}
+}
+
+// TestR10StorageHeldReplayedAndGroupTold: a held failure taken in again
+// (a window's settling read after a restart) is not its own next try; a
+// held session whose group's kind was told is told in the hour's batch, as
+// told for others (review findings 4, 6).
+func TestR10StorageHeldReplayedAndGroupTold(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	now := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC)
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	a, b := "a1a1a1a1-0000-4000-8000-000000000001", "b2b2b2b2-0000-4000-8000-000000000002"
+	f.add(kube.TypeJobEnded, "copy", copyEnded(b, now, "failed", deniedSaid))
+	r := f.recs[len(f.recs)-1]
+	for range 2 {
+		if _, err := n.storageEnded(ctx, r, Notice{}, "w1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, _ := n.storage(ctx)
+	if _, hs := st.held("copy", b); hs == nil || hs.Tries != 1 {
+		t.Fatalf("a held failure taken in twice is no longer held: %+v", st.Groups)
+	}
+	// a fails twice (told), then succeeds; b, held in the same group,
+	// fails again: told in the hour's batch, as told before for others.
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "failed", deniedSaid))
+	n.Pass(ctx)
+	now = now.Add(20 * time.Minute)
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "failed", deniedSaid))
+	n.Pass(ctx)
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	if len(f.submitted) != 1 {
+		t.Fatalf("a not told once: %d", len(f.submitted))
+	}
+	now = now.Add(time.Minute)
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "succeeded", ""))
+	f.add(kube.TypeJobEnded, "copy", copyEnded(b, now, "failed", deniedSaid))
+	n.Pass(ctx)
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	if len(f.submitted) != 1 {
+		t.Fatalf("b told within the window of a kind told before: %d", len(f.submitted))
+	}
+	now = now.Add(StorageBatch)
+	n.Pass(ctx)
+	sent := given(f, TypeSent)
+	if len(sent) != 2 || sent[1].Sessions[0] != b || !strings.Contains(sent[1].Text, "as told at") {
+		t.Fatalf("b's batch: %+v", sent)
+	}
+}
+
+// TestR10StorageNoSuccessLineForAWithheldNotice: a failure recorded while
+// notices were off was never sent; its success is not said as "told
+// failing" once they are on (review finding 7).
+func TestR10StorageNoSuccessLineForAWithheldNotice(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	now := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC)
+	n := &Notifier{Log: f, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	s := "d4d4d4d4-0000-4000-8000-000000000004"
+	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "failed", roomSaid("5e5e5e5e5e5e", 17)))
+	n.Pass(ctx)
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	n.Enabled = true
+	now = now.Add(time.Hour)
+	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "succeeded", ""))
+	f.add(kube.TypeJobEnded, "agent-x", kube.JobEnded{Job: "agent-x-1", Template: "agent-x", By: "by-hand", Outcome: "failed", Reason: "BackoffLimitExceeded"})
+	n.Pass(ctx)
+	if sent := given(f, TypeSent); len(sent) != 1 || strings.Contains(sent[0].Text, "Since told failing") {
+		t.Fatalf("a withheld notice's success said as told: %+v", sent)
 	}
 }

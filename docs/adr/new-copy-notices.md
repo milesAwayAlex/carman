@@ -27,23 +27,14 @@ Jobs' failures are already damped (told only when the run before failed
 too, DESIGN.md), and ADR 0152 rides out an outage of the way to the owner
 for an hour before it tells.
 
-What "Access Denied" was, as far as the records tell. restic's S3 client
-says "Access Denied." for any 403 to a request whose answer has no body,
-as a Stat (HEAD) is: the words name no reason, and the store's own reason
-(a refused credential, a signature or clock it rejects, a policy, a front
-that refuses) is not in the answer. In the dispatcher's log, the
-installation ran that hour in short bursts about fifteen minutes apart
-(02:03 to 03:03 UTC: scheduled ticks submitted six to seven minutes late,
-the owner's attached session reconnecting at each), which is what a
-machine the cluster runs on does when it sleeps with brief wakes; the
-failed copy started in the last seconds of one burst, fifteen seconds
-after another session's copy had succeeded, and the next burst came
-fifteen minutes later. It was not load (the installation was idle) and
-not a lasting clock skew after the restart of the cluster's machine five
-hours before (22 copies succeeded between the two, and four in the next
-hour). A refusal by the store, or the clock, in the moment that machine
-went back to sleep fits the records; which of them, they cannot say.
-Either way it was a moment's refusal, and a retry fixed it.
+What "Access Denied" says. restic's S3 client says "Access Denied." for
+any 403 to a request whose answer has no body, as a Stat (HEAD) is: the
+words name no reason, and the store's own (a refused credential, a
+signature or clock it rejects, a policy, a front that refuses) is not in
+the answer. The records showed a moment's refusal: copies of other
+sessions succeeded seconds before it and shortly after, the installation
+was idle, and the copies of the hours before had succeeded, so neither
+load nor a lasting clock skew.
 
 ## Decision
 
@@ -51,8 +42,9 @@ Either way it was a moment's refusal, and a retry fixed it.
 
 - **Nothing to keep.** A volume whose root holds nothing, or only
   directories (not links) named in `sessions.coldExclude`, whatever they
-  hold: a cold copy would keep nothing of it but empty directories that
-  its restore removes (ADR 0139).
+  hold, and an empty `lost+found` (a filesystem just made has one): a
+  cold copy would keep nothing of it but empty directories that its
+  restore removes (ADR 0139). What cannot be read counts as something.
 - **Recorded empty.** `session-tier copy` makes no snapshot and reads
   nothing back; it says `{"copy":...,"snapshot":"","empty":true,...}`,
   and why in its log. The dispatcher records the session cold
@@ -93,17 +85,22 @@ Either way it was a moment's refusal, and a retry fixed it.
   failure is forgotten and never told.
 - **Not for ever.** A held failure with no next try for twelve hours (the
   session woken, the copies paused) is forgotten, as a told one is.
+- **Once.** The held failure's own Job's end taken in again (a
+  maintenance window's settling read again after a restart) is not its
+  next try.
 
 ### 3. A success after a told failure is said in the next notice
 
 A session told failing whose step then succeeds is kept in the mark
 `notices.storage-recovered`, and the next notice the dispatcher hands on,
 whatever it is about, ends with a line: "Since told failing, these
-succeeded: the copy to the store of session 720c5189 at 03:18 UTC (told
+succeeded: the copy to the store of session 5e5e5e5e at 03:18 UTC (told
 failing at 03:03 UTC)." (three named at most, the others counted), within
-the channel's 900 characters, its `notice.sent` naming them
-(`carries_recovered`). It is not a notice of its own. Kept only while
-notices are on, twenty at most.
+the channel's 900 characters (the notice's body is cut, not this line or
+ADR 0152's line of notices that did not reach him), its `notice.sent`
+naming them (`carries_recovered`). It is not a notice of its own. Only a
+failure whose notice went (notices on) is said so; twenty kept at most,
+and a notice handed on forgets only those it named.
 
 ## What is reversible, and was decided here
 
@@ -139,23 +136,43 @@ No document said these; each is a change to one function or constant:
   keep forgets it.
 - One more mark (`notices.storage-recovered`) and one more field on a
   notice's record (`carries_recovered`).
+- The dispatcher is to be deployed with or before the agent image that
+  carries the new `session-tier`: an older dispatcher reads an empty
+  copy's line, which names no snapshot, as no result, and tries it again
+  at the backoff, as the empty volume failed before.
+- A volume is now deleted on what the copy's Job sees at its mount, where
+  before an empty-looking one failed and stayed. A copy of a volume with
+  something in it already trusts that mount (it is copied, read back
+  against the mount and deleted), so this adds no new trust; the size the
+  session's last pod measured (`VolumeBytes`) is not set against it, as
+  left-out directories may be most of a volume.
+- A failure held by a maintenance window is taken in after the window's
+  grace, after its next try's success may have been: it is then held for
+  a try that has already succeeded, and the session's next failure within
+  twelve hours is told as its second. Bounded; not worth a look back
+  through the log at each settling.
 
 ## Checks
 
 - `scripts/check-session-tier.sh`: an empty volume, and one holding at
-  its root only left-out directories, recorded empty with no snapshot and,
+  its root only left-out directories and an empty `lost+found`, recorded empty with no snapshot and,
   with `SESSION_FIRST_COPY=1`, no restic run (a restic that fails, first
   on the path, is never called); a file or another directory beside them
-  copied as before; an emptied volume's copy forgetting the copies before
+  (a link named as one, a `lost+found` that holds a file) copied as
+  before; an emptied volume's copy forgetting the copies before
   it; no repository yet, nothing to forget.
 - `internal/dispatch/lifecycle/tiers` (`TestR6_AnEmptyVolumeNeedsNoCopy`,
-  `TestR6_CopiesBeforeAreForgottenWithAnEmptyOne`): recorded cold and
+  `TestR6_AnEmptyCopyIsToldOfCopiesBefore`): recorded cold and
   empty, the volume deleted, never archived, woken on a new volume with
   no Job; the first copy's Job told so, not one with a copy before.
 - `internal/dispatch/notice` (`TestR10StorageARetryFixesItUntold`,
   `TestR10StorageTheNextTryFailsToo`, `TestR10StorageSuccessToldInTheNext`,
-  `TestR10StorageRetryableKinds`): the night's refusal never told once its
+  `TestR10StorageRetryableKinds`, `TestR10StorageCarriedLinesBothFit`,
+  `TestR10StorageHeldReplayedAndGroupTold`,
+  `TestR10StorageNoSuccessLineForAWithheldNotice`): the night's refusal never told once its
   next try succeeded; told as from its first failure when the next try
   fails, of the same or another kind; a lasting failure told at its first
   as before; a success after a told failure a line in the next notice,
-  once.
+  once, beside ADR 0152's line, both whole; a held failure taken in again
+  not its own next try; a held session of a kind told before told in the
+  hour's batch; no such line for a failure whose notice was withheld.

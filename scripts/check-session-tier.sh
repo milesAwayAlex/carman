@@ -385,7 +385,7 @@ e=14141414-2222-4333-8444-555555555555 ev="$t/volume-empty"
 mkdir -p "$ev" "$t/never"
 printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$t/never.log" > "$t/never/restic" && chmod +x "$t/never/restic"
 for layout in none deps; do
-    [ "$layout" = none ] || { mkdir -p "$ev/node_modules/dep" "$ev/.pnpm-store/v10" && echo y > "$ev/node_modules/dep/index.js"; }
+    [ "$layout" = none ] || { mkdir -p "$ev/node_modules/dep" "$ev/.pnpm-store/v10" "$ev/lost+found" && echo y > "$ev/node_modules/dep/index.js"; }
     eout="$(PATH="$t/never:$PATH" SESSION_FIRST_COPY=1 SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$e" "$e-c0" "$ev" 2> "$t/e.err")" ||
         fail "an empty volume ($layout) was not recorded empty: $(tail -n 2 "$t/e.err")"
     [ "$eout" = "{\"copy\":\"$e-c0\",\"snapshot\":\"\",\"empty\":true,\"files\":0,\"bytes\":0,\"forgot\":\"\"}" ] ||
@@ -394,12 +394,14 @@ for layout in none deps; do
     grep -q '^session-tier: .* holds nothing a cold copy keeps' "$t/e.err" || fail "an empty copy does not say why it kept nothing: $(cat "$t/e.err")"
 done
 ! restic -r "$t/repo" snapshots --json --tag "session=$e" | grepq '"id"' || fail "an empty volume left a snapshot"
-# Something to keep: copied as any volume.
-for extra in "file" "dir"; do
-    if [ "$extra" = file ]; then echo k > "$ev/kept"; else mkdir "$ev/work"; fi
+# Something to keep: copied as any volume (a link named as a left-out
+# directory, or a lost+found that holds a file, too).
+for extra in file dir link lost; do
+    case "$extra" in file) echo k > "$ev/kept" ;; dir) mkdir "$ev/work" ;; link) rm -rf "$ev/.pnpm-store" && ln -s node_modules "$ev/.pnpm-store" ;; lost) echo k > "$ev/lost+found/kept" ;; esac
     eout="$(SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$e" "$e-c1-$extra" "$ev" 2> "$t/e.err")" || fail "a volume with a $extra beside dependencies was not copied: $(tail -n 2 "$t/e.err")"
     grepq '"snapshot":"[0-9a-f]\{64\}"' <<<"$eout" && ! grepq '"empty"' <<<"$eout" || fail "a volume with a $extra was taken as empty: $eout"
-    rm -rf "$ev/kept" "$ev/work"
+    rm -rf "$ev/kept" "$ev/work" "$ev/lost+found/kept"
+    [ ! -L "$ev/.pnpm-store" ] || { rm "$ev/.pnpm-store" && mkdir -p "$ev/.pnpm-store/v10"; }
 done
 # Emptied after a copy: the copies before go, with the empty one, unless
 # the dispatcher said there are none.

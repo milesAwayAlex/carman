@@ -103,9 +103,10 @@ func isOwnUnsent(task string) bool { return strings.HasPrefix(task, TaskID(unsen
 
 // carry puts the notices not yet told, and not carried by another, in a
 // notice about to be handed on as task: a line at the end of its text,
-// within Most. It says which it carries, and the state to keep once the
-// notice is handed on (nil when it carries none).
-func (n *Notifier) carry(ctx context.Context, no Notice, r dispatch.Record, task string) (Notice, []string, *unsentState, error) {
+// within Most less room, which a line after it takes. It says which it
+// carries, and the state to keep once the notice is handed on (nil when
+// it carries none).
+func (n *Notifier) carry(ctx context.Context, no Notice, r dispatch.Record, task string, room int) (Notice, []string, *unsentState, error) {
 	st, err := n.unsentState(ctx)
 	if err != nil {
 		return no, nil, nil, err
@@ -152,7 +153,7 @@ func (n *Notifier) carry(ctx context.Context, no Notice, r dispatch.Record, task
 	if no.Text == "" {
 		no.Text = carried
 	} else {
-		no = n.fitTo(no, r, Most-len([]rune(carried))-1)
+		no = n.fitTo(no, r, Most-len([]rune(carried))-1-room)
 		no.Text += "\n" + carried
 	}
 	return no, tasks, &st, nil

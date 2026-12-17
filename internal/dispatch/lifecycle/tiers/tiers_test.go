@@ -1704,11 +1704,11 @@ func TestR6_AnEmptyVolumeNeedsNoCopy(t *testing.T) {
 	}
 }
 
-// TestR6_CopiesBeforeAreForgottenWithAnEmptyOne: where the record names a
+// TestR6_AnEmptyCopyIsToldOfCopiesBefore: where the record names a
 // copy in the store (an earlier round's, or a session it holds the volume
 // of), the copy's Job is not told it is the first, so that an empty volume
 // still forgets the copies it replaces.
-func TestR6_CopiesBeforeAreForgottenWithAnEmptyOne(t *testing.T) {
+func TestR6_AnEmptyCopyIsToldOfCopiesBefore(t *testing.T) {
 	r := &Reconciler{}
 	for _, s := range []Session{
 		hot(func(s *Session) { s.Cold = &Copy{Repository: "r", Snapshot: "5e5e"} }),

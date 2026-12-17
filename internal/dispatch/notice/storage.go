@@ -107,6 +107,9 @@ type storageSession struct {
 	// Held: its first failure, of a kind a retry can fix, waits for its
 	// next try: told (as a first failure) if that fails too.
 	Held bool `json:"held,omitempty"`
+	// Sent: its first notice went to the owner (notices on), not only
+	// recorded withheld; a success after it is said in the next notice.
+	Sent bool `json:"sent,omitempty"`
 }
 
 func (g *storageGroup) session(id string) *storageSession {
@@ -346,9 +349,13 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 	var since time.Time
 	tries := 0
 	if hg, hs := st.held(step, j.StepOf); hs != nil {
+		if hs.Job == j.Job {
+			return true, nil // the held failure itself, taken in again: not a next try
+		}
 		since, tries = hs.Since, hs.Tries
+		// Its group is dropped only once the next is chosen: it may be the
+		// same, and keep when the kind was told.
 		hg.Sessions = slices.DeleteFunc(hg.Sessions, func(x *storageSession) bool { return x == hs })
-		st.drop()
 	} else if retriedSteps[step] && retryable(j) && !st.failing(step, j.StepOf) {
 		// Its first failure, of a kind a retry can fix: held for its next try.
 		g := st.group(step, kind, reason)
@@ -369,6 +376,7 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 		}
 		g.Sessions = append(g.Sessions, s)
 	}
+	st.drop()
 	s.Job, s.Last, s.Tries, s.Reason = j.Job, j.Ended, s.Tries+1, reason
 	var why string
 	switch {
@@ -417,13 +425,13 @@ func (st *storageState) group(step, kind, reason string) *storageGroup {
 }
 
 // succeeded forgets a session's failures of a step; it says when the
-// owner was told of them, if he was.
+// owner was told of them, if a notice of them went to him.
 func (st *storageState) succeeded(step, session string) *time.Time {
 	var told *time.Time
 	for _, g := range st.Groups {
 		if g.Step == step {
 			g.Sessions = slices.DeleteFunc(g.Sessions, func(s *storageSession) bool {
-				if s.ID == session && s.Told != nil && (told == nil || s.Told.Before(*told)) {
+				if s.ID == session && s.Told != nil && s.Sent && (told == nil || s.Told.Before(*told)) {
 					told = s.Told
 				}
 				return s.ID == session
@@ -512,7 +520,7 @@ func (n *Notifier) storageTell(ctx context.Context, g *storageGroup, e storageEv
 		if again {
 			s.Again = &t
 		} else {
-			s.Told = &t
+			s.Told, s.Sent = &t, n.Enabled
 		}
 	}
 	if g.Told == nil {
@@ -682,21 +690,19 @@ func (n *Notifier) recovered(ctx context.Context, x storageRecovered) error {
 	return n.Log.SetMark(ctx, StorageRecoveredMark, st)
 }
 
-// carryRecovered puts in a notice about to be handed on a line naming the
-// sessions told failing whose step has succeeded since, within Most. It
-// says which it names, and whether there were any to forget once the
-// notice is handed on.
-func (n *Notifier) carryRecovered(ctx context.Context, no Notice, r dispatch.Record) (Notice, []string, bool, error) {
+// recoveredLine is the line that names, in the next notice handed on,
+// the sessions told failing whose step has succeeded since ("" for none),
+// and what it names, for carriedRecovered to forget.
+func (n *Notifier) recoveredLine(ctx context.Context) (string, storageRecoveredState, error) {
 	var st storageRecoveredState
 	if _, err := n.Log.Mark(ctx, StorageRecoveredMark, &st); err != nil {
-		return no, nil, false, err
+		return "", st, err
 	}
 	if len(st.Recovered) == 0 && st.Dropped == 0 {
-		return no, nil, false, nil
+		return "", st, nil
 	}
-	var items, ids []string
+	var items []string
 	for _, x := range st.Recovered {
-		ids = append(ids, x.Session)
 		if len(items) < storageRecoveredNamed {
 			items = append(items, fmt.Sprintf("the %s of session %s at %s (told failing at %s)", stepWords(x.Step), short(x.Session), at(x.At), at(x.Told)))
 		}
@@ -704,17 +710,17 @@ func (n *Notifier) carryRecovered(ctx context.Context, no Notice, r dispatch.Rec
 	if more := len(st.Recovered) - len(items) + st.Dropped; more > 0 {
 		items = append(items, fmt.Sprintf("%d more", more))
 	}
-	carried := fmt.Sprintf("Since told failing, these succeeded: %s.", strings.Join(items, ", "))
-	if no.Text == "" {
-		no.Text = carried
-	} else {
-		no = n.fitTo(no, r, Most-utf8.RuneCountInString(carried)-1)
-		no.Text += "\n" + carried
-	}
-	return no, ids, true, nil
+	return fmt.Sprintf("Since told failing, these succeeded: %s.", strings.Join(items, ", ")), st, nil
 }
 
-// carriedRecovered forgets what a notice handed on noted.
-func (n *Notifier) carriedRecovered(ctx context.Context) error {
-	return n.Log.SetMark(ctx, StorageRecoveredMark, storageRecoveredState{})
+// carriedRecovered forgets what a notice handed on named, and only that:
+// a success taken in meanwhile is kept for the next.
+func (n *Notifier) carriedRecovered(ctx context.Context, named storageRecoveredState) error {
+	var st storageRecoveredState
+	if _, err := n.Log.Mark(ctx, StorageRecoveredMark, &st); err != nil {
+		return err
+	}
+	st.Recovered = slices.DeleteFunc(st.Recovered, func(x storageRecovered) bool { return slices.Contains(named.Recovered, x) })
+	st.Dropped = max(st.Dropped-named.Dropped, 0)
+	return n.Log.SetMark(ctx, StorageRecoveredMark, st)
 }

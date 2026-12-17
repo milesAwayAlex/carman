@@ -734,15 +734,31 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
-	// The notices that did not go out, not yet told, are named at its end.
-	var carrying *unsentState
-	if no, given.Carries, carrying, err = n.carry(ctx, sent, r, TaskID(id)); err != nil {
+	// The notices that did not go out, not yet told, are named at its end,
+	// then the sessions told failing whose step has succeeded since; the
+	// body alone is cut to leave room for both lines.
+	recovered, noted, err := n.recoveredLine(ctx)
+	if err != nil {
 		return err
 	}
-	// And the sessions told failing whose step has succeeded since.
-	var noted bool
-	if no, given.CarriesRecovered, noted, err = n.carryRecovered(ctx, no, r); err != nil {
+	room := 0
+	if recovered != "" {
+		room = utf8.RuneCountInString(recovered) + 1
+	}
+	var carrying *unsentState
+	if no, given.Carries, carrying, err = n.carry(ctx, sent, r, TaskID(id), room); err != nil {
 		return err
+	}
+	if recovered != "" {
+		if no.Text == "" {
+			no.Text = recovered
+		} else {
+			no = n.fitTo(no, r, Most-room)
+			no.Text += "\n" + recovered
+		}
+		for _, x := range noted.Recovered {
+			given.CarriesRecovered = append(given.CarriesRecovered, x.Session)
+		}
 	}
 	given.Notice = no
 	payload, _ := json.Marshal(kube.Payload{Env: map[string]string{
@@ -766,8 +782,8 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	if err := n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data}); err != nil {
 		return err
 	}
-	if noted {
-		if err := n.carriedRecovered(ctx); err != nil {
+	if recovered != "" {
+		if err := n.carriedRecovered(ctx, noted); err != nil {
 			return err
 		}
 	}

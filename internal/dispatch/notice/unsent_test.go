@@ -241,7 +241,7 @@ func TestR10_TheLineThatNamesLostNoticesFits(t *testing.T) {
 	}
 	l.marks[UnsentMark], _ = json.Marshal(st)
 	r := dispatch.Record{Event: dispatch.Event{ID: "job.ended/1", Type: "job.ended"}}
-	no, tasks, _, err := n.carry(context.Background(), Notice{Title: "t", Text: strings.Repeat("word ", 180)}, r, "notice/job.ended/1")
+	no, tasks, _, err := n.carry(context.Background(), Notice{Title: "t", Text: strings.Repeat("word ", 180)}, r, "notice/job.ended/1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

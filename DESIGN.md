@@ -2148,7 +2148,7 @@ seconds, from the records alone:
   archive made of the copy too), and the next turn the session runs is
   told to run its install again, once. A volume with nothing a cold copy
   keeps (empty, or holding at its root only directories
-  `sessions.coldExclude` names) is not copied, restic keeping no empty
+  `sessions.coldExclude` names and an empty `lost+found`) is not copied, restic keeping no empty
   snapshot: the copy says `"empty":true` with no snapshot, the record
   keeps the session cold with an empty copy (`Copy.Empty`), and the volume
   goes as after a copy that read back. With `SESSION_FIRST_COPY=1` (the
