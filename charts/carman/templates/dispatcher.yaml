@@ -217,6 +217,10 @@ spec:
               value: {{ .Values.dispatcher.image | quote }}
             - name: DISPATCHER_MAX_RUNNING
               value: {{ .Values.dispatcher.maxRunning | quote }}
+            # Every Job it makes is kept no longer than the installation's
+            # finished runs (ADR 0158).
+            - name: DISPATCHER_KEEP_FINISHED
+              value: {{ int64 .Values.agent.keepFinishedSeconds | quote }}
             # Places kept for scheduled work, of so high a priority (ADR 0059).
             - name: DISPATCHER_RESERVE_PLACES
               value: {{ .Values.dispatcher.reserve.places | quote }}
@@ -260,6 +264,10 @@ spec:
               value: {{ .Values.dispatcher.notices.class | quote }}
             - name: DISPATCHER_CONTEXT_NAME
               value: {{ .Values.dispatcher.notices.context | quote }}
+            # An ask's notice names the owner's program's give and no,
+            # or with false scripts/deploy.sh.
+            - name: DISPATCHER_NOTICE_SHORT_ANSWERS
+              value: {{ ternary "on" "off" (ne .Values.dispatcher.notices.shortAnswers false) | quote }}
             {{- with .Values.dispatcher.disk }}
             {{- if .enabled }}
             # The nodes' free disk space (ADR 0124): the lines

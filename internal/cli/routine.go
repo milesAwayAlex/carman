@@ -8,7 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1137,6 +1139,76 @@ var pause = func(c *command, d time.Duration) {
 	}
 }
 
+// serviceRetry is how long a routine's run waits for the memory service
+// or the dispatcher to answer again (a restart, a rollout) before it takes
+// the failure: from the first call that found one away, for every call of
+// the run after it, so that its end is held fifteen minutes at most
+// whichever call meets the outage. A session's pod waits as long for the
+// dispatcher with its reports (ADR 0099; supervisor.ReportRetry), with the
+// same pauses (cmd/dispatcher's retryPause): serviceRetryPause is the pause
+// after the nth failure of a call, 5 s doubling to a minute. serviceNow is
+// the clock the wait is measured on. Tests replace them.
+var (
+	serviceRetry      = 15 * time.Minute
+	serviceRetryPause = func(n int) time.Duration { return min(5*time.Second<<min(n, 4), time.Minute) }
+	serviceNow        = time.Now
+)
+
+// askAgain calls f, and, in a routine's run (awaitServices), again while
+// what it asks (the memory service or the dispatcher, named in what) does
+// not answer or answers with a failure of its own (5xx): what the run asks
+// of them is a read, or an event with its own id, taken once however often
+// it is sent. A refusal is final, and so is any failure once the run is
+// cancelled or past its wait (serviceRetry): a service away for longer is
+// still the run's failure. Elsewhere (a message's run recording its use)
+// it is one call, as before.
+func (c *command) askAgain(what string, f func() error) error {
+	for n := 0; ; n++ {
+		err := f()
+		if err == nil || !c.awaitServices || !answerAgain(err) || c.ctx.Err() != nil {
+			return err
+		}
+		if c.awaitUntil.IsZero() {
+			c.awaitUntil = serviceNow().Add(serviceRetry)
+		}
+		wait := serviceRetryPause(n)
+		if serviceNow().Add(wait).After(c.awaitUntil) {
+			return err
+		}
+		fmt.Fprintf(c.stdout, "%s did not answer (%v); asking again in %s.\n", what, err, wait)
+		pause(c, wait)
+		if c.ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+// answerAgain is whether an error of the memory's or the dispatcher's
+// client is worth asking again: no answer (a connection refused, reset,
+// cut or timed out, a name not found while the service's address is
+// replaced) or a failure of the service's own (5xx); not a refusal, nor
+// what would fail the same way again (an address with no scheme, an
+// answer that does not decode, a call that cannot be made here).
+func answerAgain(err error) bool {
+	var memoryAnswer *statusError
+	var dispatcherAnswer *api.Refused
+	switch {
+	case errors.Is(err, errNoService):
+		return false
+	case errors.As(err, &memoryAnswer):
+		return memoryAnswer.status >= 500
+	case errors.As(err, &dispatcherAnswer):
+		return dispatcherAnswer.Status >= 500
+	}
+	var call *url.Error
+	if !errors.As(err, &call) {
+		return false
+	}
+	var dial *net.OpError
+	return errors.As(call.Err, &dial) || errors.Is(call.Err, io.EOF) || errors.Is(call.Err, io.ErrUnexpectedEOF) ||
+		errors.Is(call.Err, context.DeadlineExceeded) || call.Timeout()
+}
+
 func (c *command) routine(args []string) (err error) {
 	models := c.flags.String("models", c.getenv("CMEM_ROUTINE_MODELS"), "the ladder: models to try in order, separated by commas; a name may repeat")
 	budget := c.flags.Float64("budget", 0, "stop starting attempts once this many dollars are spent (CMEM_ROUTINE_BUDGET_USD)")
@@ -1198,6 +1270,8 @@ func (c *command) routine(args []string) (err error) {
 	// How the routine says what came of it (ADR 0114).
 	text = append(text, []byte(stateResult)...)
 	spent, carried, report := 0.0, "", ""
+	// The run's calls to memory and the dispatcher outlast their restart.
+	c.awaitServices = true
 	c.conversation = c.getenv("CMEM_ROUTINE_SESSION")
 	used := runUsage{Agent: c.getenv("AGENT_NAME"), Pod: c.podName(), Routine: strings.TrimSuffix(filepath.Base(c.flags.Arg(0)), ".md"),
 		Task: c.getenv("TASK_ID"), Session: c.conversation, Started: started, Tokens: map[string]int64{}}
@@ -1336,9 +1410,13 @@ func (c *command) routine(args []string) (err error) {
 			continue
 		}
 
-		// What the attempt was refused and did not then do.
+		// What the attempt was refused and did not then do. The memory
+		// service restarting as the attempt ends (a deploy) is waited out:
+		// it is no failure of the routine.
 		var runs []memory.Run
-		if err := c.call(http.MethodGet, "/v1/runs", nil, &runs); err != nil {
+		if err := c.askAgain("the memory service", func() error {
+			return c.call(http.MethodGet, "/v1/runs", nil, &runs)
+		}); err != nil {
 			return err
 		}
 		var open []memory.Refusal
@@ -1797,11 +1875,9 @@ func (c *command) emitUsage(u runUsage) {
 	if who == "" {
 		who = "routine"
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 10*time.Second)
-	defer cancel()
 	req := api.EmitRequest{ID: "run.usage/" + who + "/" + u.Routine + "/" + u.Started.Format(time.RFC3339Nano),
 		Type: "run.usage", Source: "routine", Subject: who, Data: data}
-	if err := (&api.Client{URL: url, Token: token}).Do(ctx, http.MethodPost, "/v1/events", nil, req, nil); err != nil {
+	if err := c.emit(url, token, req); err != nil {
 		fmt.Fprintf(c.stderr, "cmem routine: this run's usage is not recorded: %v\n", err)
 		return
 	}
@@ -2019,6 +2095,17 @@ func reportPart(report string) string {
 	return out
 }
 
+// emit gives the dispatcher an event of the run's, asked again while it
+// does not answer (askAgain): the event's id makes a second sending the
+// same event.
+func (c *command) emit(url, token string, req api.EmitRequest) error {
+	return c.askAgain("the dispatcher", func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 10*time.Second)
+		defer cancel()
+		return (&api.Client{URL: url, Token: token}).Do(ctx, http.MethodPost, "/v1/events", nil, req, nil)
+	})
+}
+
 // emitReport records the part of the run's last report the loop reads,
 // when there is one. Like emitUsage, it never fails the run.
 func (c *command) emitReport(u runUsage, report string) {
@@ -2036,11 +2123,9 @@ func (c *command) emitReport(u runUsage, report string) {
 	}
 	data, _ := json.Marshal(map[string]any{"agent": u.Agent, "routine": u.Routine, "task": u.Task, "started": u.Started,
 		"written_by": "agent", "report": part})
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 10*time.Second)
-	defer cancel()
 	req := api.EmitRequest{ID: TypeRoutineReport + "/" + who + "/" + u.Routine + "/" + u.Started.Format(time.RFC3339Nano),
 		Type: TypeRoutineReport, Source: "routine", Subject: who, Data: data}
-	if err := (&api.Client{URL: url, Token: token}).Do(ctx, http.MethodPost, "/v1/events", nil, req, nil); err != nil {
+	if err := c.emit(url, token, req); err != nil {
 		fmt.Fprintf(c.stderr, "cmem routine: this run's report is not recorded: %v\n", err)
 	}
 }

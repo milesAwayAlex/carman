@@ -2168,6 +2168,46 @@ rm -f "$pt/touched"; up
 rm -f "$pt/touched"; up env TRIAL_CODEX_SIGNIN=1
 grep -q 'get secret codex-trial-auth' "$pt/touched" || ptfail "TRIAL_CODEX_SIGNIN did not look for the sign-in's secret"
 rm -f "$pt/touched" "$pt/bin/go"
+# M8, ADR 0157: a check that calls the model through the
+# meter for trials asks it which models trials may use (trial.sh
+# allowance), from a pod of the trial's own that asks for a model no
+# installation lists, and takes the first of its harness's provider:
+# against a made-up kubectl whose pod's log is the meter's refusal.
+mkdir -p "$pt/allow"
+cat > "$pt/allow/kubectl" <<SH
+#!/bin/sh
+case "\$*" in
+*" apply -f -"*) cat > "$pt/allow/applied" ;;
+*" get pod "*) echo Succeeded ;;
+*" logs "*) cat "$pt/allow/said" ;;
+esac
+exit 0
+SH
+chmod +x "$pt/allow/kubectl"
+allow() { env TRIAL_NAME=pa TRIAL_NAMESPACE=ns TRIAL_AGENT_BASE=base TRIAL_MODEL=http://meter:3131 PATH="$pt/allow:$PATH" "$@"; }
+printf '%s\n' '402 {"type":"error","error":{"type":"permission_error","message":"the egress proxy refuses this call to the model: a trial may use claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna, gpt-6.3-astra, not no-model-of-any-installation; the installation lists the models trials may use (egress.model.trials.models)"}}' > "$pt/allow/said"
+[ "$(allow scripts/trial.sh none allowance | tr '\n' ' ')" = "claude-haiku-5-5 claude-sonnet-5-5 gpt-6-luna gpt-6.3-astra " ] ||
+    ptfail "trial.sh allowance did not print the models the meter's refusal names, in its order: $(allow scripts/trial.sh none allowance 2>&1)"
+[ "$(allow scripts/trial.sh none allowance claude | head -1)" = claude-haiku-5-5 ] && [ "$(allow scripts/trial.sh none allowance codex | tr '\n' ' ')" = "gpt-6-luna gpt-6.3-astra " ] ||
+    ptfail "trial.sh allowance did not split the models by the harness's provider"
+grep -qF 'trial: "pa"' "$pt/allow/applied" && grep -qF 'agent: allowance' "$pt/allow/applied" && grep -qF 'reaches-the-model: "true"' "$pt/allow/applied" && grep -qF 'image: base' "$pt/allow/applied" ||
+    ptfail "trial.sh allowance did not ask from a pod the meter knows as the trial's: $(cat "$pt/allow/applied")"
+asked="$(sed -n 's/.*echo \([A-Za-z0-9+/=]*\) | base64 -d.*/\1/p' "$pt/allow/applied" | base64 -d)"
+grep -qF '"model": "no-model-of-any-installation"' <<<"$asked" && grep -qF 'http://meter:3131/v1/messages' <<<"$asked" ||
+    ptfail "trial.sh allowance's pod does not ask the meter for trials for a model no installation lists: $asked"
+printf '%s\n' '402 {"error":{"message":"... a trial may use claude-haiku-5-5, not no-model-of-any-installation; ..."}}' > "$pt/allow/said"
+code=0; allow scripts/trial.sh none allowance codex >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'no model for codex' "$pt/err" || ptfail "trial.sh allowance codex where the meter allows no Codex model ended $code: $(cat "$pt/err")"
+printf '%s\n' '403 {"error":{"message":"the egress proxy does not know this pod"}}' > "$pt/allow/said"
+code=0; allow scripts/trial.sh none allowance >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'does not know this pod' "$pt/err" || ptfail "trial.sh allowance with no list in the meter's answer ended $code: $(cat "$pt/err")"
+code=0; allow env -u TRIAL_MODEL scripts/trial.sh none allowance >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'set TRIAL_MODEL' "$pt/err" || ptfail "trial.sh allowance with no TRIAL_MODEL ended $code"
+# The stand-in sends on the models the trial was given, and none written
+# in trial.sh (the harness's own classifier model was, and the trials
+# stopped allowing it).
+grep -qF '{"name": "STAND_IN_FORWARD_MODELS", "value": os.environ["TRIAL_FORWARD_MODELS"]}' scripts/trial.sh ||
+    ptfail "trial.sh gives the stand-in a forward list of models it names itself, not the trial's"
 # Made-up checks, each ending one way, and a made-up trial.sh that keeps
 # what it was asked.
 cp scripts/harness.sh scripts/clean-env.sh "$pt/checks/"
@@ -2871,9 +2911,18 @@ grep -q '^dispatcher closing plain --how forgotten (agent-open --forget).* \[ses
 export AGENT_ATTACH_DIR="$fake/attach"
 AGENT_OPEN_HOW="the pod's start: it was busy when the last pod went" open --start-one went "$fake/w" conv-1 claude-opus-5-5
 [ "$(grep -n -e "^dispatcher opening went --how the pod's start: it was busy when the last pod went\$" -e '^new-window ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] &&
-    grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5' 'start'\$" "$fake/calls" &&
+    grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5' '-'\$" "$fake/calls" &&
     who | grepq "^went  *opened by the pod's start, from the dispatcher's record" && [ "$(awk -F '\t' '$1 == "went" {print $2 "|" $3}' "$fake/list")" = "$fake/w|" ] ||
     { echo "agent-open --start-one does not open a session on its conversation and model, say so first, and remember it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
+# ADR 0161: --start-one gives no first prompt (the dispatcher
+# sends the note to a session that was at work, and one that was idle
+# stays idle); --all, the start without the dispatcher's word, opens each
+# as the pod's start, which gives the note where it is due (ADR 0136).
+: > "$fake/calls"
+FAKE_WINDOWS= open --all >/dev/null 2>&1
+grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went '-' '-' 'start'\$" "$fake/calls" ||
+    { echo "agent-open --all does not open a remembered session as the pod's start, which gives the note: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/calls"
 : > "$fake/calls"; code=0
 FAKE_WINDOWS=went open --start-one went "$fake/w" conv-1 - || code=$?
 [ "$code" = 6 ] && ! grep -q -e new-window -e '^dispatcher' "$fake/calls" ||
@@ -3071,6 +3120,52 @@ grep -q '^cmem turn --which$' "$fake/seen" && grep -q '^dispatcher take --messag
 grep -q '^cmem turn --message m3$' "$fake/seen" && ! grep -q '^claude' "$fake/seen" ||
     { echo "agent-resume runs a message on the first harness where cmem turn --which said nothing and the tiers name Codex: $(tr '\n' ';' < "$fake/seen")" >&2; rm -rf "$fake"; exit 1; }
 rm -rf "$fake"
+# A deploy says which step failed (ADR 0160; no requirement
+# of REQUIREMENTS.md is about the deploy script): the step by a name a person
+# reads, the failing command's exit code, a hint where its output is the
+# network's, and a bounded retry of the registry-auth step alone. First a
+# stub step that fails, then the script's own registry-auth step.
+steps="$(mktemp -d)"
+(
+    . scripts/deploy-steps.sh
+    trap deploy_steps_report EXIT
+    ( run_step "stub step" sh -c 'echo "dial tcp: lookup example.invalid: no such host" >&2; exit 9' ) 2>"$steps/net" && rc=0 || rc=$?
+    [ "$rc" = 9 ] && grep -qF 'step stub step failed (exit 9): sh -c' "$steps/net" && grep -qi 'network failure' "$steps/net" ||
+        { echo "a failing step does not say its name, its exit code and that it was the network: rc=$rc: $(cat "$steps/net")" >&2; exit 1; }
+    ( run_step "other step" sh -c 'echo "permission denied" >&2; exit 4' ) 2>"$steps/plain" && rc=0 || rc=$?
+    [ "$rc" = 4 ] && grep -qF 'step other step failed (exit 4)' "$steps/plain" && ! grep -qi 'network' "$steps/plain" ||
+        { echo "a step that failed for another reason says it was the network, or not its exit code: rc=$rc: $(cat "$steps/plain")" >&2; exit 1; }
+    ( set -e; trap deploy_steps_report EXIT; step "plain step"; sh -c 'exit 3' ) 2>"$steps/set" && rc=0 || rc=$?
+    [ "$rc" = 3 ] && grep -qF 'stopped in step plain step (exit 3)' "$steps/set" ||
+        { echo "a plain command's failure does not name the step it was in: rc=$rc: $(cat "$steps/set")" >&2; exit 1; }
+    # A step that passed is not the one a later failure is put to.
+    ( set -e; trap deploy_steps_report EXIT; run_step "done step" true; sh -c 'exit 3' ) 2>"$steps/after" && rc=0 || rc=$?
+    [ "$rc" = 3 ] && ! grep -q 'done step' "$steps/after" ||
+        { echo "a failure after a step that passed is put to that step: rc=$rc: $(cat "$steps/after")" >&2; exit 1; }
+    # A failed image build is named and shown again with its output (-q holds it back).
+    docker() { case " $* " in *" -q "*) echo "pull failed" >&2 ;; *) echo "step 1/4: FROM base" ;; esac; return 6; }
+    ( build_image img:1 /nonexistent --build-arg X=1 ) >"$steps/bout" 2>"$steps/berr" && rc=0 || rc=$?
+    [ "$rc" = 6 ] && grep -qF 'step image build failed (exit 6): docker build -q' "$steps/berr" && grep -qF 'step 1/4: FROM base' "$steps/berr" ||
+        { echo "a failed image build does not say its step and show its output: rc=$rc: $(cat "$steps/berr")" >&2; exit 1; }
+    unset -f docker
+    # A secret in a step's command is not shown where the step has a name of its own.
+    ( CARMAN_REGISTRY_AUTH='echo tok-SECRET >&2; exit 2'; registry_auth_command() { bash -c "$CARMAN_REGISTRY_AUTH"; }; run_step "registry auth" registry_auth_command ) 2>"$steps/sec" && rc=0 || rc=$?
+    [ "$rc" = 2 ] && grep -qF 'step registry auth failed (exit 2): registry_auth_command' "$steps/sec" ||
+        { echo "a step does not say its command by the name given: rc=$rc: $(cat "$steps/sec")" >&2; exit 1; }
+) || { rm -rf "$steps"; exit 1; }
+deploy() { env CARMAN_REGISTRY=registry.invalid CARMAN_REGISTRY_AUTH_WAIT=0 CARMAN_REGISTRY_AUTH_TRIES=3 "$@" scripts/deploy.sh none 2>"$steps/err" >/dev/null; }
+rc=0; deploy CARMAN_REGISTRY_AUTH='echo "dial tcp: lookup auth.invalid: no such host" >&2; exit 7' || rc=$?
+[ "$rc" = 7 ] && grep -qF 'step registry auth failed (exit 7)' "$steps/err" && grep -qi 'network failure' "$steps/err" &&
+    [ "$(grep -c 'step registry auth failed' "$steps/err")" = 3 ] && grep -qF 'gave up after 3 tries' "$steps/err" ||
+    { echo "the deploy's registry-auth step is not tried three times, or does not name itself, its exit code and the network: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
+rc=0; deploy CARMAN_REGISTRY_AUTH_TRIES=2 CARMAN_REGISTRY_AUTH="echo bad >&2; exit 5" || rc=$?
+[ "$rc" = 5 ] && [ "$(grep -c 'step registry auth failed' "$steps/err")" = 2 ] && ! grep -qi 'network failure' "$steps/err" ||
+    { echo "the registry-auth step's tries are not bounded by CARMAN_REGISTRY_AUTH_TRIES, or a refusal is called the network: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
+# One that passes on the second try goes on (to what fails here: no cluster named none).
+rc=0; deploy CARMAN_REGISTRY_AUTH="[ -e $steps/once ] || { touch $steps/once; echo 'connection refused' >&2; exit 1; }" CARMAN_IMAGE=x CARMAN_AGENT_IMAGE=x DISPATCHER_IMAGE=x || rc=$?
+[ "$rc" != 0 ] && grep -q 'try 1 of 3 failed' "$steps/err" && ! grep -q 'gave up' "$steps/err" && ! grep -q 'try 2 of 3 failed' "$steps/err" ||
+    { echo "the registry-auth step is not tried again after a failure, or is after a pass: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
+rm -rf "$steps"
 # A deploy publishes the definition's routines and commands (ADR
 # 0086) and its skills (ADR 0089): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map

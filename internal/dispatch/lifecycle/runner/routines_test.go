@@ -20,6 +20,20 @@ type scheduling struct {
 	ended map[string]dispatch.Finished
 }
 
+// notRuns are the lifecycle.routine.not-run events in the records' log, by
+// ID (the log keeps one of an ID).
+func (h *scheduling) notRuns() map[string]records.NotRun {
+	out := map[string]records.NotRun{}
+	for _, e := range h.mem.Events() {
+		if e.Type == records.RoutineNotRun {
+			var n records.NotRun
+			json.Unmarshal(e.Data, &n)
+			out[e.ID] = n
+		}
+	}
+	return out
+}
+
 func newScheduling(t *testing.T) *scheduling {
 	h := &scheduling{reviving: newReviving(t), ended: map[string]dispatch.Finished{}}
 	// The agent's template has a ladder of its own for one routine.
@@ -39,6 +53,22 @@ func newScheduling(t *testing.T) *scheduling {
 		return nil
 	}
 	return h
+}
+
+// begin starts a routine's session as the dispatcher does once nothing
+// holds it: its start's task, submitted at its making, is started (the
+// runner amends its Job), which begins the task's time.
+func (h *scheduling) begin(t *testing.T, sid string) {
+	t.Helper()
+	for _, st := range h.submitted {
+		if st.ID == "lifecycle-start/"+sid {
+			if err := h.starter.Start(context.Background(), dispatch.Attempt{Task: st, Number: 1, Name: dispatch.AttemptName(st.ID, 1)}); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no start was submitted for session %s", sid)
 }
 
 func dig(m map[string]any, path ...string) any {
@@ -74,8 +104,8 @@ func TestR2_ATickRunsItsRoutinesAsTasksInTurn(t *testing.T) {
 	}
 	task, ok, _ := h.records.Task(ctx, first)
 	if !ok || task.Routine != "tidy" || task.Scheduled != tick.ID || task.Creator != "owner" || task.Budget != 3_000_000 ||
-		task.Agent != "builder" || len(task.Sessions) != 1 || task.Done == "" || !task.Deadline.Equal(task.Created.Add(40*time.Minute)) {
-		t.Fatalf("the first routine's task = %+v; want its deadline the tick's", task)
+		task.Agent != "builder" || len(task.Sessions) != 1 || task.Done == "" || task.RunFor != 40*time.Minute || !task.Deadline.IsZero() {
+		t.Fatalf("the first routine's task = %+v; want the tick's time to run from its start, no deadline before it", task)
 	}
 	s, _, _ := h.records.Session(ctx, task.Sessions[0])
 	if s.Profile.Model != "claude-opus-5-5" {
@@ -83,8 +113,15 @@ func TestR2_ATickRunsItsRoutinesAsTasksInTurn(t *testing.T) {
 	}
 	f := h.ended[RoutineEvent(attempt(1, nil).Name)]
 	if f.Outcome != dispatch.OutcomeWaiting || f.Wait == nil || f.Wait.Type != "lifecycle.task.finished" || f.Wait.Subject != first ||
-		!f.Wait.Deadline.Equal(task.Created.Add(40*time.Minute+15*time.Minute)) {
-		t.Fatalf("attempt 1 ended %+v; want waiting for its task's end, by the tick's deadline and the wrap-up's length (ADR 0102)", f)
+		!f.Wait.Deadline.Equal(task.Created.Add(40*time.Minute)) {
+		t.Fatalf("attempt 1 ended %+v; want waiting for its task's end, by its time to start (its own time: the tick has no start_by)", f)
+	}
+	// Its session starts five minutes on: the run's time begins then.
+	h.now = h.now.Add(5 * time.Minute)
+	h.begin(t, task.Sessions[0])
+	task, _, _ = h.records.Task(ctx, first)
+	if !task.Deadline.Equal(h.now.Add(40*time.Minute)) || !task.DeadlineFrom.Equal(h.now) {
+		t.Fatalf("begun: deadline %v from %v; want 40m from its start", task.Deadline, task.DeadlineFrom)
 	}
 	if _, ok, _ := h.records.Task(ctx, RoutineTask(tick.ID, "distil-notes")); ok {
 		t.Fatal("the second routine's task was made before the first finished")
@@ -101,6 +138,7 @@ func TestR2_ATickRunsItsRoutinesAsTasksInTurn(t *testing.T) {
 	h.pod("p1", sid)
 	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.now = h.now.Add(20 * time.Minute)
 	reply := h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Finish: records.Done, Result: "## Report\n\nTidied three entries."}).(map[string]string)
 	if reply["ended"] == "" {
 		t.Errorf("the reply to the routine's end = %v; want that the session has ended", reply)
@@ -121,9 +159,12 @@ func TestR2_ATickRunsItsRoutinesAsTasksInTurn(t *testing.T) {
 	if s.Profile.Model != "claude-fable-5-2" {
 		t.Errorf("distil-notes's session starts on %s; want its own ladder's first", s.Profile.Model)
 	}
+	// The first ran 20 minutes of the run's 40: the second has the rest,
+	// from its own start, and the same time to start.
+	ran := task.Finished.Sub(task.DeadlineFrom)
 	if f2 := h.ended[RoutineEvent(attempt(2, nil).Name)]; f2.Outcome != dispatch.OutcomeWaiting || f2.Wait.Subject != second.ID ||
-		!f2.Wait.Deadline.Equal(f.Wait.Deadline) {
-		t.Errorf("attempt 2 ended %+v; want waiting for the second's end, by the same deadline", f2)
+		ran != 20*time.Minute || second.RunFor != 40*time.Minute-ran || !second.Deadline.IsZero() || !f2.Wait.Deadline.Equal(second.Created.Add(second.RunFor)) {
+		t.Errorf("attempt 2 ended %+v, the second runs for %v (the first ran %v); want what is left of the run's time, from its start", f2, second.RunFor, ran)
 	}
 	if _, err := h.records.FinishAs(ctx, "dispatcher", second.ID, records.Done, records.Result{First: "distilled"}); err != nil {
 		t.Fatal(err)
@@ -166,11 +207,14 @@ func TestR2_ATickPastItsTimeFailsItsRoutine(t *testing.T) {
 	h.runner.StartRoutines(ctx, attempt(1, nil), run2)
 	first := RoutineTask(tick.ID, "tidy")
 	f := h.ended[RoutineEvent(attempt(1, nil).Name)]
-	h.now = f.Wait.Deadline.Add(time.Second)
+	task, _, _ := h.records.Task(ctx, first)
+	h.begin(t, task.Sessions[0])
+	task, _, _ = h.records.Task(ctx, first)
+	h.now = task.Deadline.Add(15*time.Minute + time.Second)
 	if err := h.runner.StartRoutines(ctx, attempt(2, &dispatch.Wake{Wait: *f.Wait}), run2); err != nil {
 		t.Fatal(err)
 	}
-	task, _, _ := h.records.Task(ctx, first)
+	task, _, _ = h.records.Task(ctx, first)
 	if task.State != records.Failed || !strings.Contains(task.Result.First, "passed its time") {
 		t.Errorf("the routine's task = %s %+v; want failed, past its time", task.State, task.Result)
 	}
@@ -215,10 +259,13 @@ func TestR2_ATickPastItsTimeBeginsNoNextRoutine(t *testing.T) {
 	h.runner.StartRoutines(ctx, attempt(1, nil), run2)
 	first := RoutineTask(tick.ID, "tidy")
 	f := h.ended[RoutineEvent(attempt(1, nil).Name)]
+	task, _, _ := h.records.Task(ctx, first)
+	h.begin(t, task.Sessions[0])
+	task, _, _ = h.records.Task(ctx, first)
+	h.now = task.Deadline.Add(time.Second)
 	if _, err := h.records.FinishAs(ctx, "dispatcher", first, records.Done, records.Result{First: "tidied"}); err != nil {
 		t.Fatal(err)
 	}
-	h.now = f.Wait.Deadline.Add(time.Second)
 	wake := &dispatch.Wake{Wait: *f.Wait, Event: &dispatch.Event{Type: "lifecycle.task.finished", Subject: first}}
 	if err := h.runner.StartRoutines(ctx, attempt(2, wake), run2); err != nil {
 		t.Fatal(err)

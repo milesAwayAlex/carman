@@ -325,7 +325,11 @@ func TestR2AnAskCarriesWhatTheOwnersNoticeNeeds(t *testing.T) {
 		t.Fatalf("told with %+v", asks)
 	}
 	want := message.Ask{Task: root.ID, Title: "root", Session: rs.ID, What: "2 children on the strongest model", Flags: "--strongest 2", Words: "Done: the data. Left: which store to keep."}
-	if asks[0] == nil || *asks[0] != want {
+	if asks[0] != nil {
+		// Its message's id, chosen by the ask (ADR 0162).
+		want.Message = asks[0].Message
+	}
+	if asks[0] == nil || asks[0].Message == "" || *asks[0] != want {
 		t.Errorf("the owner's ask: %+v, want %+v", asks[0], want)
 	}
 	if a := asks[1]; a == nil || a.Task != k.ID || a.Flags != "--budget 2000" || a.Session != ks.ID {

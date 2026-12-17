@@ -132,6 +132,12 @@ dispatcher:
     # The kubectl context the commands in a notice name; scripts/deploy.sh
     # sets it to the one it deploys with.
     context: CONTEXT
+    # The owner has the owner's program (the one whose go takes him to a
+    # session) on his machine: a task's ask for more is answered from its
+    # notice with that program's give ID and no ID 'WHY'. false: the
+    # notice names scripts/deploy.sh CONTEXT dispatch task extend and
+    # dispatch send instead.
+    shortAnswers: true
     # Shapes no notice may carry, beside credentials (ADR 0048): regular
     # expressions, matched without regard to case, for the installation's
     # account ids, hostnames, e-mail addresses. A notice that matches one is
@@ -1518,7 +1524,9 @@ egress:
       # sandbox that names a trial, held to these limits and models (a
       # Codex model must be listed for a turn to pass).
       # The models a trial may ask for: the usage reading's own, the
-      # cheapest, unless others are listed.
+      # cheapest, unless others are listed. List each provider's cheapest
+      # first: a check takes the first of its harness's provider
+      # (scripts/trial.sh allowance; ADR 0157).
       models: []
       # How many requests to the model all trials together may make in 24
       # hours; the meter counts, and forgets when it restarts. A routine's

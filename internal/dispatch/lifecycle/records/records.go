@@ -71,18 +71,27 @@ const MaxDepth = 3
 
 // Event types. The prefix is reserved for the dispatcher.
 const (
-	Prefix          = "lifecycle."
-	TaskCreated     = "lifecycle.task.created"
-	TaskState       = "lifecycle.task.state"
-	TaskProgress    = "lifecycle.task.progress"
-	TaskFinished    = "lifecycle.task.finished"
-	TaskSettled     = "lifecycle.task.settled"
-	TaskSession     = "lifecycle.task.session" // a session was added to it
-	TaskHandover    = "lifecycle.task.handover"
-	TaskExtended    = "lifecycle.task.extended"
-	TaskWarned      = "lifecycle.task.warned" // its session told a limit is near
-	TaskAsked       = "lifecycle.task.asked"  // its session asked for more
-	TaskDecision    = "lifecycle.task.decision.escalated"
+	Prefix       = "lifecycle."
+	TaskCreated  = "lifecycle.task.created"
+	TaskState    = "lifecycle.task.state"
+	TaskProgress = "lifecycle.task.progress"
+	TaskFinished = "lifecycle.task.finished"
+	TaskSettled  = "lifecycle.task.settled"
+	TaskSession  = "lifecycle.task.session" // a session was added to it
+	TaskHandover = "lifecycle.task.handover"
+	TaskExtended = "lifecycle.task.extended"
+	TaskWarned   = "lifecycle.task.warned" // its session told a limit is near
+	TaskAsked    = "lifecycle.task.asked"  // its session asked for more
+	TaskDecision = "lifecycle.task.decision.escalated"
+	// TaskBegan: a task whose time runs from its start (RunFor) began
+	// it, its first session's pod being started; its deadline is set.
+	TaskBegan = "lifecycle.task.began"
+	// RoutineNotRun: a schedule's routine whose session the platform
+	// held from starting (the disk, a full pool, the admission rule, an
+	// account, room) until its time to start was over: it did not run,
+	// which is not a failure (ADR 0159). Its data is
+	// NotRun; its subject the routine's task.
+	RoutineNotRun   = "lifecycle.routine.not-run"
 	SessionStarted  = "lifecycle.session.started"
 	SessionPrefix   = "lifecycle.session."
 	SessionObserved = "lifecycle.session.observed" // what the meter saw, as projected
@@ -139,8 +148,15 @@ type Task struct {
 	// every other task.
 	Routine   string `json:"routine,omitempty"`
 	Scheduled string `json:"scheduled,omitempty"`
-	Parent    string `json:"parent,omitempty"`
-	Depth     int    `json:"depth"`
+	// RunFor is how long its run has from its first session's start: its
+	// deadline is set then, not at its making, so that a wait of the
+	// platform's before it starts (the disk, a full pool, the admission
+	// rule, an account) is not counted against it (a schedule's routine:
+	// ADR 0159). Zero for every other task; while it is not
+	// begun its Deadline is zero.
+	RunFor time.Duration `json:"run_for,omitempty"`
+	Parent string        `json:"parent,omitempty"`
+	Depth  int           `json:"depth"`
 	// Agent is the manager profile: the agent whose sessions do it.
 	Agent  string `json:"agent"`
 	Model  string `json:"model,omitempty"`
@@ -207,6 +223,10 @@ type Task struct {
 	// Asked is when its session last asked for more (Ask), cleared when
 	// it is given more: one ask an hour meanwhile.
 	Asked time.Time `json:"asked,omitzero"`
+	// Ask is its session's latest ask for more, by the message that
+	// carried it, and how it was answered (ADR 0162); zero
+	// where it asked none since asks were recorded.
+	Ask TaskAsk `json:"ask,omitzero"`
 	// Decision: a child on the strongest model made to decide what its
 	// parent's session could not after gathering data; it decides, or
 	// escalates to the owner, who is told.
@@ -240,6 +260,29 @@ type Task struct {
 	Created  time.Time `json:"created"`
 	Changed  time.Time `json:"changed"`
 	Finished time.Time `json:"finished,omitzero"`
+}
+
+// Begun says whether a task's run has begun: its first session's pod was
+// started. A task whose time is not RunFor's has nothing to begin, and is
+// taken as begun.
+func (t Task) Begun() bool { return t.RunFor <= 0 || !t.Deadline.IsZero() }
+
+// NotRun is what lifecycle.routine.not-run says: the tick and routine
+// that did not run, until when it waited to start and by what (its
+// schedule's start_by, the schedule's next run, or its own time where
+// neither is known), why its session did not start and since when, and
+// the routines of the tick that do not run after it.
+type NotRun struct {
+	Scheduled string    `json:"scheduled"`
+	Routine   string    `json:"routine"`
+	Agent     string    `json:"agent"`
+	Session   string    `json:"session,omitempty"`
+	Until     time.Time `json:"until"`
+	By        string    `json:"by"`
+	Why       string    `json:"why"`
+	Since     time.Time `json:"since,omitzero"`
+	Next      time.Time `json:"next,omitzero"`
+	Rest      []string  `json:"rest,omitempty"`
 }
 
 // Conversation says the task is one of the owner's conversations with an
@@ -691,6 +734,9 @@ type Copy struct {
 	// Forgotten is when it was forgotten from the store (an archive past
 	// sessions.archiveDays).
 	Forgotten time.Time `json:"forgotten,omitzero"`
+	// Empty says the volume held nothing a cold copy keeps: nothing is in
+	// the store (no Snapshot), and a wake makes a new, empty volume.
+	Empty bool `json:"empty,omitempty"`
 }
 
 // Command is a command registered to run past a turn's end.

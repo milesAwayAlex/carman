@@ -22,6 +22,21 @@
 #                                        line: none a pod that runs mounts, none an up trial may
 #                                        have made, none where an installation runs
 #   scripts/trial.sh CONTEXT name        this session's trial name
+#   scripts/trial.sh CONTEXT allowance [claude|codex]
+#                                        the models the installation's meter for trials
+#                                        (TRIAL_MODEL) lets trials use, one a line, in the
+#                                        order the installation lists them; with a harness,
+#                                        only its provider's (claude-*, or the others for
+#                                        codex), the first of which a check takes as the
+#                                        cheapest. Asked from a pod of the trial's name made
+#                                        from TRIAL_AGENT_BASE and gone after, by a model no
+#                                        installation lists: the meter's refusal names them,
+#                                        and nothing is counted or spent
+#
+# A check that calls the model through the meter for trials names no model
+# of its own: it takes `allowance` (TRIAL_CLASSIFIER_MODEL and the checks'
+# own variables say another), so that the installation's list, not a name
+# written here, says which model it is (ADR 0157).
 #
 # TRIAL_DEFINITION=DIR, a git repository standing for an installation's
 # definition: `up` puts its bundle in the trial as a deploy does, and runs a
@@ -60,9 +75,20 @@
 # TRIAL_FORWARD=1 with both: the meter sends to the stand-in, which scripts
 # every session, and the stand-in sends on to TRIAL_MODEL only requests
 # shaped as the harness's local auto-mode classifier's (its system prompt,
-# no tools, a model of TRIAL_FORWARD_MODELS, claude-sonnet-5 unless said,
-# its max_tokens at most), counted there as trial/NAME/classifier (ADR
-# 0117). What bounds them is the installation's meter for trials.
+# no tools, a model of TRIAL_FORWARD_MODELS, its max_tokens at most),
+# counted there as trial/NAME/classifier (ADR 0117). What bounds them is
+# the installation's meter for trials. The harness picks its classifier's
+# model itself (Sonnet 5 as of 2.1.323, whatever the session's model);
+# the trial names it instead, to every agent as CLAUDE_CODE_AUTO_MODE_MODEL:
+# TRIAL_CLASSIFIER_MODEL, or the first Claude model of `allowance` (which
+# needs TRIAL_AGENT_BASE). TRIAL_FORWARD_MODELS is every Claude model of
+# `allowance` unless said, and must name it. A harness that does not take
+# the model named for its classifier (it refuses some, and an account's
+# settings may name one above it) asks its own, which is answered where
+# the trials may use it, and counted and not sent on where not: the checks
+# say so. TRIAL_CLASSIFIER_MODEL without TRIAL_FORWARD names it all the
+# same, for a trial on the real model whose harness may fall back to its
+# local classifier.
 #
 # TRIAL_PROXY_CLOSED, with TRIAL_PROXY: the address ranges the trial's proxy
 # takes nobody to (egress.closedTo, a JSON list; none unless said), as the
@@ -144,7 +170,7 @@ cd "$(dirname "$0")/.."
 die() { echo "trial: $*" >&2; exit 1; }
 
 context="${1:-}" action="${2:-}"
-[ -n "$context" ] && [ -n "$action" ] || die "say: scripts/trial.sh CONTEXT up|check|deploy|down|list|name"
+[ -n "$context" ] && [ -n "$action" ] || die "say: scripts/trial.sh CONTEXT up|check|deploy|down|list|name|allowance"
 [ -z "${TRIAL_CODEX:-}" ] || die "TRIAL_CODEX is now TRIAL_HARNESS=codex (ADR 0148)"
 harness="${TRIAL_HARNESS:-claude}"
 case "$harness" in claude | codex) ;; *) die "TRIAL_HARNESS=$harness: say claude or codex" ;; esac
@@ -333,10 +359,12 @@ render() {
         [ -n "${TRIAL_CODEX_SIGNIN:-}" ] ||
             proxy+=(--set "egress.codex.upstream=$([ -n "${TRIAL_FORWARD:-}" ] && echo http://model:8080 || echo "${TRIAL_MODEL:-http://model:8080}")")
     fi
+    # The model the harness's classifier asks, named to every agent (`up`).
+    [ -z "${classifier:-}" ] || proxy+=(--set-string "agent.env.CLAUDE_CODE_AUTO_MODE_MODEL=$classifier")
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set trial=true --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - | python3 -I scripts/kube-list.py |
-        TRIAL_CLOSED="${TRIAL_CLOSED:-}" TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
+        TRIAL_CLOSED="${TRIAL_CLOSED:-}" TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${forward_models:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
 import json, os, re, sys
 refused = os.environ["TRIAL_REFUSED"].split()
 name, account, pre = os.environ["TRIAL_LABEL"], os.environ["TRIAL_ACCOUNT"], os.environ["TRIAL_PREFIX"]
@@ -372,7 +400,7 @@ if os.environ.get("TRIAL_PROXY") and (not os.environ.get("TRIAL_MODEL") or forwa
                     ([{"name": "STAND_IN_ACCOUNTS_DIR", "value": "/etc/stand-in"}] if os.environ.get("TRIAL_ACCOUNTS") else []) +
                     ([{"name": "STAND_IN_REFUSE_READINGS", "value": "on"}] if os.environ.get("TRIAL_REFUSE_READINGS") else []) +
                     ([{"name": "STAND_IN_FORWARD", "value": os.environ["TRIAL_MODEL"]},
-                      {"name": "STAND_IN_FORWARD_MODELS", "value": os.environ.get("TRIAL_FORWARD_MODELS") or "claude-sonnet-5"}] if forward else []),
+                      {"name": "STAND_IN_FORWARD_MODELS", "value": os.environ["TRIAL_FORWARD_MODELS"]}] if forward else []),
                 "volumeMounts": [{"name": "credential", "mountPath": "/etc/stand-in", "readOnly": True}]}],
             "volumes": [{"name": "credential", "secret": {"secretName": "model-credential"}}]}}}})
     out.append({"apiVersion": "v1", "kind": "Service", "metadata": {"name": "model"},
@@ -523,6 +551,84 @@ foreign() {  # MANIFEST-JSON
         done
 }
 
+# The models the installation's meter for trials lets trials use, one a
+# line in the installation's order; with claude or codex, that provider's
+# alone. A pod of the trial's (its labels, as an agent of it, are what the
+# meter knows a caller by) asks for a model no installation lists; the
+# meter refuses it before anything is counted, naming the models it allows
+# (internal/dispatch/meter, TrialLimits.Admit). The pod asks again while
+# the meter does not know it yet, and goes after.
+allowance_probe=no-model-of-any-installation
+allowance() {  # [claude|codex]
+    local which="${1:-}" pod="${pre}allowance" said phase=""
+    case "$which" in "" | claude | codex) ;; *) die "say: allowance [claude|codex]" ;; esac
+    [ -n "${TRIAL_MODEL:-}" ] || die "allowance asks the installation's meter for trials: set TRIAL_MODEL"
+    [ -n "${TRIAL_AGENT_BASE:-}" ] || die "allowance asks from a pod of TRIAL_AGENT_BASE, an image with python3: set it"
+    local ask
+    ask="$(base64 -w0 <<PY
+import json, sys, time, urllib.error, urllib.request
+body = json.dumps({"model": "$allowance_probe", "max_tokens": 1, "messages": [{"role": "user", "content": "x"}]}).encode()
+last = ""
+for _ in range(30):
+    req = urllib.request.Request("${TRIAL_MODEL%/}/v1/messages", data=body, headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            last = "%d %s" % (r.status, r.read(600).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        last = "%d %s" % (e.code, e.read(4000).decode("utf-8", "replace"))
+        if "a trial may use " in last:
+            break
+    except Exception as e:
+        last = repr(e)
+    time.sleep(2)
+print(last)
+PY
+)"
+    "${kube[@]}" delete pod "$pod" --ignore-not-found >/dev/null 2>&1 || true
+    "${kube[@]}" apply -f - >/dev/null <<YAML || die "the pod that asks the meter for trials was not made"
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $pod
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "$pod", agent: allowance, reaches-the-model: "true"}
+  annotations: {trial/owner: "$holder"}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: main
+      image: $TRIAL_AGENT_BASE
+      command: ["sh", "-c", "echo $ask | base64 -d | python3 -I -"]
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+YAML
+    # Its own asking ends within 210s once it runs; a pull of the image first.
+    for _ in $(seq 150); do
+        phase="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' 2>/dev/null || true)"
+        case "$phase" in Succeeded | Failed) break ;; esac
+        sleep 2
+    done
+    case "$phase" in
+    Succeeded | Failed) said="$("${kube[@]}" logs "$pod" 2>&1 || true)" ;;
+    *)
+        said="$("${kube[@]}" get events --field-selector "involvedObject.name=$pod" -o 'jsonpath={range .items[*]}{.reason}: {.message}{"\n"}{end}' 2>/dev/null | tail -3 || true)"
+        "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true
+        die "the pod that asks the meter for trials was still ${phase:-not made} after 5 minutes: $said"
+        ;;
+    esac
+    "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true
+    TRIAL_ALLOWANCE_PROBE="$allowance_probe" python3 -I -c '
+import os, re, sys
+which, said = sys.argv[1], sys.argv[2]
+m = re.search(r"a trial may use (.*?), not " + re.escape(os.environ["TRIAL_ALLOWANCE_PROBE"]) + r"\b", said)
+if not m:
+    sys.exit("trial: the meter for trials did not say which models it allows; it answered: " + said.strip()[-400:])
+models = [] if m.group(1) == "no model" else [x.strip() for x in m.group(1).split(",") if x.strip()]
+mine = [x for x in models if not which or x.startswith("claude-") == (which == "claude")]
+if not mine:
+    sys.exit("trial: the meter for trials lets trials use %s: no model for %s (the installation lists them, egress.model.trials.models)" %
+             (", ".join(models) or "no model", which or "any harness"))
+print("\n".join(mine))' "$which" "$said" || exit 1
+}
+
 # Quantities and the use of a namespace's quota, for `up` and `list`.
 quota_py='
 import json, re, sys
@@ -575,6 +681,9 @@ def defaults(text):
 case "$action" in
 name)
     echo "$name"
+    ;;
+allowance)
+    allowance "${3:-}"
     ;;
 list)
     # Every object of the kinds a trial leaves, not only those labelled; but
@@ -728,6 +837,21 @@ up)
             # taken by the next `up`, which labels it first.
             codex_seed="$codex_auth"
         fi
+    fi
+    # The model the harness's local classifier asks, where the stand-in
+    # sends its requests on: named, not the harness's own (ADR
+    # 0157). Asked before the builds, which take minutes.
+    classifier="${TRIAL_CLASSIFIER_MODEL:-}" forward_models="${TRIAL_FORWARD_MODELS:-}"
+    if [ -n "${TRIAL_PROXY:-}" ] && [ -n "${TRIAL_FORWARD:-}" ] && [ -n "${TRIAL_MODEL:-}" ]; then
+        # Sent on: every Claude model the trials may use, so that one the
+        # harness asks of its own choosing is answered too where allowed.
+        if [ -z "$classifier" ] || [ -z "$forward_models" ]; then
+            allowed="$(allowance claude)" || die "no model for the harness's classifier (above); name one with TRIAL_CLASSIFIER_MODEL and TRIAL_FORWARD_MODELS"
+            classifier="${classifier:-${allowed%%$'\n'*}}"
+            forward_models="${forward_models:-$(tr '\n' ',' <<<"$allowed" | sed 's/,$//')}"
+        fi
+        [[ ",$forward_models," == *",$classifier,"* ]] || die "TRIAL_FORWARD_MODELS ($forward_models) does not name $classifier, the model the classifier is named: none of its requests would be sent on"
+        echo "the harness's classifier on $classifier (CLAUDE_CODE_AUTO_MODE_MODEL); its requests of $forward_models sent on to $TRIAL_MODEL"
     fi
     mkdir -p "$work"
     started=$(date +%s)

@@ -123,8 +123,14 @@ before. A task's ask for more that goes to the owner (`dispatcher
 task ask`) is a notice of its own shape, from the parts the dispatcher's
 message carries (`asks`): what is asked, the asker's words cut short to
 fit notify-owner's 900 characters, the owner's command that gives it
-(`scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`), how to say
-no (`dispatch send session/ID 'WHY'`) and how to read all of it. A sender's new messages (not answers; not the owner's, nor
+and how to say no: `carman give ID` and `carman no ID 'WHY'` by the id
+of the ask's message (ADR 0162, proposed), or, where
+`dispatcher.notices.shortAnswers` is false (the owner has no carman),
+`scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`, `dispatch
+send session/ID 'WHY'` and how to read all of it. The task keeps its
+latest ask (`ask`: that message's id, when, the asking session, to whom
+it went, what it asked, and how it was answered); a grant after which
+the task has all it asked answers it, and `carman no` marks it refused. A sender's new messages (not answers; not the owner's, nor
 the dispatcher's own, such as a child's end told to its parent, revive
 and nudges) start at
 most `dispatcher.messages.runsPerSender` runs in `runsPeriod` (24 in three
@@ -237,7 +243,17 @@ until the session's step succeeds (forgotten: a later failure is told
 afresh) or has not failed for twelve hours (woken, or the copies paused).
 The kind is the line with its numbers and identifiers taken out, or the
 cluster's words for a Job that left none. What was told is kept in the
-mark `notices.storage`.
+mark `notices.storage`. A session's first failure of a step the tiers
+try again by themselves (copy, archive, forget) of a kind a retry can
+fix (session-tier's line, with what restic said, speaks of the store as
+unreachable, refusing, slow, or of a command ended at the Job's time or
+a lock not got) is held: recorded as `notice.withheld` with why, told as
+above only if the session's next try of the step fails too, and
+forgotten, never told, if it succeeds. A session told of whose step
+then succeeds is named in a line ("Since told failing, these
+succeeded: ...") in the next notice the dispatcher hands on, not in one
+of its own (mark `notices.storage-recovered`; ADR 0163,
+proposed).
 The notice of a failed Job that ran a lifecycle session's pod
 says why it ended (killed for memory at its limit, evicted) and that the
 session, if it was in a turn or had commands running, is woken again and
@@ -386,7 +402,18 @@ the owner's list through it, an item with no priority named going under
 the default one; `carman
 inbox` shows what is unread for him, with each message's first lines, and
 `carman inbox --read` or `carman read ID` marks it read. Going to a session
-marks read what that session sent him. What only the owner may ask (the
+marks read what that session sent him. A task's ask for more is
+answered there too (ADR 0162, proposed): `carman asks` lists
+the open asks that went to him, newest first, each with the command
+that gives it; `carman give ASK` (the ask's message id, or the task's
+for its latest) shows who asks, what as the ask recorded it, its words
+and where the task stands, asks y/N at a terminal (`--yes` to skip),
+and gives it as `task extend` does (`/v1/lifecycle/asks/ID`, the owner
+and his machine only); `carman no ASK ['WHY']` sends WHY to the asking
+session as his message answering the ask's, and marks the ask refused.
+Both refuse an ask answered already, one its task has asked again
+since, and one whose task is finished, saying which. A no does not let
+the session ask again before its hour. What only the owner may ask (the
 log's events and tasks, his inbox) is asked with the owner's token, read
 from the file `CARMAN_OWNER_TOKEN_FILE` names; the machine's token still
 reads neither.
@@ -406,6 +433,20 @@ the earlier sessions of its name that are not running. A message a wake
 handed a session whose harness the watcher then finds gone, with no word
 from the session in between, is recorded as not delivered and delivered
 once more, marked as a second time: at least once, never silently lost.
+What waits for a session whose pod ends is routed at that end (its pod's
+word, its harness found gone, or the sweep's look every thirty seconds),
+the end on record with that routing still to do (`reroute` on the
+session's record) until it is done: a routing that fails (the session
+runner not ready, the database or the cluster not answering) is tried
+again at each sweep, each message on its own, and after five minutes
+given up on record (`message.waiting`, key `routing`): its sender is told
+as of any message that waits (ADR 0075: once, ten minutes after it was
+sent, with the latest reason), the lifecycle's runner takes it as a lost
+wake, and for a session not under the lifecycle it waits for the
+session's next pod (a later message's wake takes it). A wake whose pod is the one that ended (a pod says its session
+has ended while its Job runs on) is not open for a message routed then:
+the message gets a wake of its own, whose pod waits for the ending one's
+volume.
 
 A standing pod opens again, at its start, the sessions that were open when
 its last pod went (ADR 0129, proposed). The dispatcher says
@@ -429,8 +470,25 @@ the next as one's `SessionStart` hook records it, or after ninety seconds;
 one whose window is there already holds no place. What is not opened (its
 directory gone, no conversation in the home) is listed with why in the
 pod's log. `agent.reopen.atStart: false` opens none at the start.
-A session opened again so, by the pod's start or by the watcher for a
-message, on a conversation last written before this container started, is
+A session at work when the pod went is taken up again by the dispatcher
+(ADR 0161, proposed): at the end of each turn a standing
+session's hook says what its harness left running (background shells, and
+subagents its conversation launched and was not told ended), kept on its
+record while it is idle (`waiting`); `/v1/attend/reopen` gives with each
+session what it waited on (that, if idle, and its open child tasks), those
+at work (busy, or idle with any) after the busy ones, and owes each at
+work the note (`session.reopen.owed`, once for its last word). The
+router's sweep sends it as a message from the dispatcher (`message.ReopenNote`:
+when the pod restarted, a turn cut or what it waited on, what is kept)
+once a session of that name has spoken in the pod again, or three minutes
+after to the one that went (`session.reopen.noted`); its listener, or the
+watcher's typed line, starts the turn. A note not delivered within
+`dispatcher.messages.waitNotice` (ten minutes) is told to the owner once,
+by the session's name (`session.reopen.stalled`). A session idle with
+nothing it waited on is opened and left idle: `--start-one` gives no first
+prompt. Where the dispatcher did not answer (`agent-open --all`), and for
+the watcher's opening for a message, a session opened again on a
+conversation last written before this container started is
 given a first prompt (ADR 0136, proposed): that the pod
 restarted at the container's start, that any background shell, monitor or
 watcher it started there is gone and its end will not wake it, that its
@@ -534,7 +592,17 @@ the API's), or on to the installation's meter for trials
 check gives it outside their conversations, and sends on only requests
 shaped as the harness's local auto-mode classifier's (its system prompt,
 no tools, its models, its max_tokens at most), the caller there being the
-stand-in and the meter for trials their bound (ADR 0117).
+stand-in and the meter for trials their bound (ADR 0117). The classifier's
+model is the trial's to name, not the harness's (`CLAUDE_CODE_AUTO_MODE_MODEL`
+to every agent).
+
+A check that calls the model through the meter for trials names no model
+of its own (ADR 0157): `scripts/trial.sh CONTEXT
+allowance [claude|codex]` asks that meter, from a pod of the trial's,
+for a model no installation lists, and its refusal, made before anything
+is counted, names the models trials may use in the installation's order;
+the check takes the first of its harness's provider as the cheapest, and
+the classifier the first Claude one.
 
 The stand-in speaks the second harness's API too (ADR 0148, slice A4):
 the plan's backend that Codex asks, at its own paths
@@ -1912,7 +1980,8 @@ sends no further try, nor escalates, while the woken session is in a turn
 or a wake of it is on its way, for up to an hour with nothing heard of it,
 then escalates (ADR 0140); a
 session whose wake's pod ended before its turn, the message never handed
-over, is woken again the same way. A session whose turn ended well with its
+over, or with a message whose routing was given up, is woken again the
+same way. A session whose turn ended well with its
 task still open, no child unfinished and nothing happening for 30 minutes
 is asked once to finish it or say what it waits on, and 30 minutes later
 the owner is told (not of a task a queue item runs, which the queue's own
@@ -1962,8 +2031,18 @@ unchanged), and its payload names the agent, its routines and a budget
 (`taskBudget`, else `sessions.messageBudget`). Its start
 (`runner.StartRoutines`) makes, for each routine in turn, a task the
 owner made, `tr-TICK-ROUTINE`, its brief the routine, and the tick's
-attempt waits on that task's end, holding no place, by the tick's
-deadline (which fails the routine's task). The task's session's first turn
+attempt waits on that task's end, holding no place. The run's time (the
+tick's timeout) runs from its first routine's session's start, not from
+the tick (ADR 0159, proposed): that task is made with
+`RunFor` and no deadline, which the records set as the dispatcher starts
+its session's pod (`lifecycle.task.began`), after whatever of the
+platform's held it (the disk, the pool, the admission rule, room); each
+routine after it has what is left of that time from its own start. Not
+begun, the tick waits until its `start_by` or the schedule's next run,
+whichever is first; never begun by then, the routine did not run: its
+task cancelled with `lifecycle.routine.not-run` in one transaction, told
+to the owner once with the hold and since when, not as a failure. Begun, the tick waits until its deadline (which, passed, fails
+the routine's task). The task's session's first turn
 is the routine, run by `run-routine` in the session's work directory as
 any scheduled run of it (the agent's image, limits and model ladder);
 `cmem routine` runs the ladder in the session's conversation and records
@@ -1972,7 +2051,17 @@ the routine stated with `cmem routine-result` (beside the report, kept
 while its conversation goes on), else its run's last words (ADR
 0114, proposed), and
 the pod finishes the task (`finish` on the idle report), done or failed;
-a failed routine's task is a notice. Its deadline is the tick's, and it
+a failed routine's task is a notice. A restart of the memory service or
+the dispatcher as the routine ends (a deploy) does not fail it: `cmem
+routine` asks memory what was refused after each attempt, and gives the
+dispatcher its `run.usage` and `routine.report` (events with their own
+ids, kept once), again while the service does not answer or fails of its
+own (5xx), 5 s doubling to a minute, as a session's pod does for its
+reports (ADR 0099), until fifteen minutes after the first call of the run
+that found one away, which bounds the whole run's wait; a refusal, or
+what would fail the same way again, is not asked again, and a service
+away longer is still the run's failure. The harness's own calls are not
+covered, and a message's run recording its use asks once. Once begun, it
 lands at its budget or deadline as any task (ADR 0102: warned, a wrap-up
 turn, a hand-over, held for the owner); the tick waits the wrap-up's
 length longer and leaves a held task to the owner, and a session that
@@ -2057,7 +2146,17 @@ seconds, from the records alone:
   (ADR 0139). Restored, those directories are removed,
   `cold-copy-left-out.txt` at the volume's root names them (in an
   archive made of the copy too), and the next turn the session runs is
-  told to run its install again, once.
+  told to run its install again, once. A volume with nothing a cold copy
+  keeps (empty, or holding at its root only directories
+  `sessions.coldExclude` names and an empty `lost+found`) is not copied, restic keeping no empty
+  snapshot: the copy says `"empty":true` with no snapshot, the record
+  keeps the session cold with an empty copy (`Copy.Empty`), and the volume
+  goes as after a copy that read back. With `SESSION_FIRST_COPY=1` (the
+  record names no copy of the session in the store, nor of a session it
+  holds the volume of) it runs no restic; otherwise it forgets the cold
+  copies the empty one replaces. An empty copy is not archived, and a wake
+  gives the session a new, empty volume with no Job (ADR
+  0163, proposed).
 - **Wake of a cold session.** The runner asks the tiers for the volume
   before every wake (`Ensure`): a cold or archived session is restored to a
   new volume first (a Job: restic checks every blob it fetches and every
@@ -2902,6 +3001,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   `deploy/README.md`). Today that is the local cluster, where the laptop
   reaches it at `http://127.0.0.1:8377` and pods at
   `http://cmem.carman.svc:8377`.
+- A deploy that fails says which step it was, with the command's exit code
+  and a hint when it was the network; the registry sign-in alone is tried
+  again, a bounded few times (ADR 0160, proposed).
 - On a shared, managed cluster (ADR 0033, built in the chart, not yet run
   there): published images, every pod under the restricted standard, the
   namespace closed to others, tokens made in the cluster, and workers
@@ -2970,6 +3072,13 @@ which are the weakest parts. Three things are meant to keep that manageable:
   tag it moves. Its start links that copy where the installer would have put
   it, and installs as before when the copy is missing or does not run. An
   interactive agent keeps its own copy.
+- A finished Job's pod keeps its image on the node for as long as the
+  Job is kept, so every Job the platform makes is kept no longer than
+  `agent.keepFinishedSeconds` after it ends: each template the chart
+  renders says it (a watch's an hour at most), and the dispatcher gives
+  it to a Job it makes, a session's and a volume job too, whose template
+  says none or more. It deletes no finished pod itself (ADR
+  0158).
 - Agents leave the cluster only through the egress proxy, which holds every
   credential and puts it on the request for its own host (ADR 0031, 0035),
   calling that host with the post-quantum key exchange offered first and

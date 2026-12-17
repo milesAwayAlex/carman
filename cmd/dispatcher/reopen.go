@@ -113,7 +113,7 @@ func planReopen(from *message.Reopen, list []remembered, look reopenLook, by str
 			done[x.Name] = true
 			r, isMine := mine[x.Name]
 			o := toOpen{Name: x.Name, ID: x.ID, Model: x.Model,
-				Why: fmt.Sprintf("%s: it was %s when the last pod went", by, x.Was)}
+				Why: fmt.Sprintf("%s: it was %s when the last pod went%s", by, x.Was, waitedOn(x.Waited))}
 			if r.Model != "" {
 				o.Model = r.Model // opened with a model of its own, which stays
 			}
@@ -189,6 +189,20 @@ func planReopen(from *message.Reopen, list []remembered, look reopenLook, by str
 		}
 	}
 	return open, not
+}
+
+// waitedOn says what a session was waiting on when its pod went, for the
+// reason it is opened: the dispatcher sends such a session the note (ADR
+// 0161).
+func waitedOn(w []string) string {
+	if len(w) == 0 {
+		return ""
+	}
+	said := strings.Join(w, "; ")
+	if len(said) > 300 {
+		said = said[:300] + "..."
+	}
+	return ", waiting on " + said
 }
 
 func orNoDir(s string) string {

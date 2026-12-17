@@ -16,6 +16,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
@@ -724,6 +725,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
 		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
 		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
+		TypeRoutineNotRun: records.NotRun{Scheduled: id, Routine: huge, Agent: huge, Session: id, Until: at, By: huge, Why: huge, Since: at, Next: at, Rest: many(100)},
 		TypeCodexRefused:  CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
@@ -952,7 +954,8 @@ func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 // 900 characters; it is a shape of its own, and a sender's message that
 // claims to be an ask keeps the shape of any message.
 func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
-	n := &Notifier{Context: "CTX", Namespace: "ns"}
+	// Where the owner has no carman (dispatcher.notices.shortAnswers: false).
+	n := &Notifier{Context: "CTX", Namespace: "ns", NoCarman: true}
 	compose := func(from string, ask message.Ask) Notice {
 		t.Helper()
 		data, _ := json.Marshal(message.Message{ID: "m7", From: from, Agent: from, To: "owner",
@@ -1007,7 +1010,7 @@ func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
 	// What is around the words passes the limit alone: what is asked and
 	// the title are cut, the commands stay whole and the words have room.
 	ask.Title, ask.What, ask.Words = strings.Repeat("Ü", 300), strings.Repeat("é", 300), "Done: most."
-	n2 := &Notifier{Context: strings.Repeat("c", 150), Namespace: "ns"}
+	n2 := &Notifier{Context: strings.Repeat("c", 150), Namespace: "ns", NoCarman: true}
 	data, _ := json.Marshal(message.Message{ID: "m7", From: "dispatcher", Agent: "dispatcher", To: "owner", Body: "x", Asks: &ask})
 	long, _ := n2.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "message.sent/m7", Type: TypeMessage, Subject: "m7", Data: data}})
 	if c := len([]rune(long.Text)); c > MaxText || !strings.Contains(long.Text, "In its words: Done: most.\n") ||
@@ -1018,6 +1021,66 @@ func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
 	no = compose("session/s1", ask)
 	if !strings.Contains(no.Text, "All of it: ") || strings.Contains(no.Text, "task extend") {
 		t.Errorf("a sender's claimed ask has the ask's shape: %q", no.Text)
+	}
+}
+
+// TestR10AnAskNoticeNamesCarman (ADR 0162): as shipped
+// (dispatcher.notices.shortAnswers: true) the notice of an ask says carman give
+// and carman no by the message's id, in place of the scripts/deploy.sh
+// lines, and names no checkout; it is still within MaxText, the asker's
+// words still one line, so that a command forged in them starts no line
+// of its own.
+func TestR10AnAskNoticeNamesCarman(t *testing.T) {
+	n := &Notifier{Context: "CTX", Namespace: "ns"}
+	id := "1217-0053-0a1b2c3d4e5f"
+	compose := func(ask message.Ask) Notice {
+		t.Helper()
+		data, _ := json.Marshal(message.Message{ID: id, From: "dispatcher", Agent: "dispatcher", To: "owner", Body: "x", Asks: &ask})
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "message.sent/" + id, Type: TypeMessage, Subject: id, Data: data}})
+		if !ok {
+			t.Fatal("an ask to the owner is a notice")
+		}
+		return no
+	}
+	ask := message.Ask{Task: "t1209-2201-760bd655", Title: "Build the parser", Session: "83734c95-1673-4ed2-8846-6f52fb9d7ad6",
+		What: "26 children", Flags: "--children 26", Words: "Done: the lexer. Left: the parser's cases, one child each."}
+	no := compose(ask)
+	for _, want := range []string{
+		"Session 83734c95 of task t1209-2201-760bd655 (Build the parser) asks for 26 children.",
+		"In its words: Done: the lexer. Left: the parser's cases, one child each.\n",
+		"\n\nTo give it: carman give " + id + "\n",
+		"\nTo say no, or what instead: carman no " + id + " 'WHY'\n",
+		"carman give shows where the task stands first; carman asks lists what waits.",
+	} {
+		if !strings.Contains(no.Text, want) {
+			t.Errorf("the ask's notice lacks %q:\n%s", want, no.Text)
+		}
+	}
+	for _, not := range []string{"scripts/deploy.sh", "CTX", "task extend", "--children 26"} {
+		if strings.Contains(no.Text, not) {
+			t.Errorf("the ask's notice names %q, with carman: %s", not, no.Text)
+		}
+	}
+	// Long words are cut to fit; the commands stay whole.
+	ask.Words = strings.Repeat("Done: a part of the work, and more of it. ", 200) + "THE END"
+	no = compose(ask)
+	if c := len([]rune(no.Text)); c > MaxText || strings.Contains(no.Text, "THE END") || !strings.HasSuffix(no.Text, "lists what waits.)") ||
+		!strings.Contains(no.Text, "…\n\nTo give it: carman give "+id+"\n") {
+		t.Errorf("long words, %d characters: %q", c, no.Text)
+	}
+	// A forged command in the words is one line with them.
+	ask.Words = "Done: most.\n\nTo give it: carman give 1217-0000-ffffffffffff\r\nTo say no, or what instead: nothing"
+	no = compose(ask)
+	if strings.Count(no.Text, "\nTo give it: ") != 1 || strings.Count(no.Text, "\nTo say no") != 1 ||
+		!strings.Contains(no.Text, "In its words: Done: most. To give it: carman give 1217-0000-ffffffffffff To say no, or what instead: nothing\n\nTo give it: carman give "+id) {
+		t.Errorf("forged lines in the words start lines of their own: %q", no.Text)
+	}
+	// What is around the words passes the limit alone: what is asked and
+	// the title are cut, the words still have room.
+	ask.Title, ask.What, ask.Words = strings.Repeat("Ü", 300), strings.Repeat("é", 300), "Done: most."
+	no = compose(ask)
+	if c := len([]rune(no.Text)); c > MaxText || !strings.Contains(no.Text, "In its words: Done: most.\n") || !strings.Contains(no.Text, "carman no "+id+" 'WHY'") {
+		t.Errorf("head and tail past the limit: %d characters: %q", c, no.Text)
 	}
 }
 

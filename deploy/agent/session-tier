@@ -72,7 +72,20 @@
 # took over at hand-overs, whose copies are forgotten with the ones it
 # replaces; SESSION_COLD_EXCLUDE, for copy, the names of directories whose
 # contents a cold copy leaves out (sessions.coldExclude: installed
-# dependencies, which an install puts back), separated by spaces.
+# dependencies, which an install puts back), separated by spaces;
+# SESSION_FIRST_COPY=1, for copy, the dispatcher's word that its record
+# names no copy of the session in the store, nor any session SESSION_FROM
+# names.
+#
+# A volume with nothing a cold copy keeps (empty, or holding at its root
+# only directories SESSION_COLD_EXCLUDE names and an empty lost+found) is
+# not copied: restic
+# keeps no empty snapshot, and there is nothing to read back. The copy says
+# so, with "empty":true and no snapshot, and the dispatcher records the
+# session cold with nothing in the store (a wake gives it a new, empty
+# volume). With SESSION_FIRST_COPY=1 and no SESSION_FROM it runs no restic
+# at all; otherwise it forgets the cold copies an empty one replaces, as a
+# copy that read back does.
 #
 # A cold copy keeps each such directory empty, and is tagged
 # excluded=NAME:NAME; the manifest it is compared with skips their
@@ -295,7 +308,30 @@ unlock_stale() {
         echo "session-tier: stale locks could not be removed; going on: $(tail -n 1 "$errs")" >&2
     fi
 }
-case "$cmd" in list | archive-reduce) ;; *) unlock_stale ;; esac
+# Whether DIR holds nothing a cold copy keeps: no entry at its root but
+# directories (not links) whose names SESSION_COLD_EXCLUDE gives, whose
+# contents a cold copy leaves out, and an empty lost+found (a filesystem
+# just made has one). What cannot be read is something.
+holds_nothing() {  # DIR
+    python3 -I - "$1" "$exclude" <<'PY'
+import os, sys
+root, names = sys.argv[1], set(sys.argv[2].split())
+for e in os.scandir(root):
+    if e.is_symlink() or not e.is_dir():
+        sys.exit(1)
+    if e.name == "lost+found" and not os.listdir(e.path):
+        continue
+    if e.name not in names:
+        sys.exit(1)
+PY
+}
+empty=""
+if [ "$cmd" = copy ] && [ -d "$4" ] && holds_nothing "$4"; then
+    empty=1
+fi
+case "$cmd" in list | archive-reduce) ;;
+copy) [ -n "$empty" ] && [ -z "$prior" ] && [ "${SESSION_FIRST_COPY:-}" = 1 ] || unlock_stale ;;
+*) unlock_stale ;; esac
 # Reads SNAPSHOT back whole from the store into the manifest OUT: restored
 # into a directory of the scratch's (SESSION_SCRATCH, or TMPDIR), every
 # byte of every file fetched from the store and checked by restic, the
@@ -920,6 +956,23 @@ print(s[0]["id"] if s else "")' "$want")" || fail "the archive to forget is not 
     ;;
 copy)
     copy="$3" dir="$4"
+    if [ -n "$empty" ]; then
+        # Nothing to keep: no snapshot (restic refuses an empty one), and
+        # nothing to read back. The cold copies an empty one replaces still
+        # go, unless the dispatcher said there are none.
+        forgot=""
+        if [ -n "$prior" ] || [ "${SESSION_FIRST_COPY:-}" != 1 ]; then
+            if restic cat config >/dev/null 2>&1; then
+                forgot="$(forget_others "" cold)" || fail "the cold copies this one replaces were not forgotten"
+                forgot="$(cut_forgot "$forgot")"
+            elif [ "$(cat "$errs.rc")" != 10 ]; then  # 10: no repository, so no copy to forget
+                fail "the repository cannot be read"
+            fi
+        fi
+        echo "session-tier: $dir holds nothing a cold copy keeps (it is empty${exclude:+, or holds only directories named $exclude}): recorded as empty, with no snapshot" >&2
+        said "{\"copy\":\"$copy\",\"snapshot\":\"\",\"empty\":true,\"files\":0,\"bytes\":0,\"forgot\":\"$forgot\"}"
+        exit 0
+    fi
     keep "$copy" cold "$dir"
     # The cold copies this one replaces (an earlier round's, one abandoned
     # for a wake) go once it reads back.

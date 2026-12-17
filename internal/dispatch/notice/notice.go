@@ -54,7 +54,13 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused}
+	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused, TypeRoutineNotRun}
+
+// TypeRoutineNotRun is a schedule's routine whose session the platform
+// held from starting until its time to start was over (ADR
+// 0159): told once, as a run that did not run and why, not
+// as one that failed.
+const TypeRoutineNotRun = records.RoutineNotRun
 
 // TypeCodexRefused is the plan's host refusing the Codex sign-in a renewal
 // gave at the meter's ask, the host having refused the one before (the
@@ -175,6 +181,10 @@ type Given struct {
 	// Carries are the tasks of earlier notices that did not go out, which
 	// it names in a line of its own (ADR 0152).
 	Carries []string `json:"carries_unsent,omitempty"`
+	// CarriesRecovered are the sessions told failing whose storage step
+	// succeeded since, which it names in a line of its own (ADR
+	// 0163).
+	CarriesRecovered []string `json:"carries_recovered,omitempty"`
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.
 	Damped string `json:"damped,omitempty"`
@@ -305,6 +315,10 @@ type Notifier struct {
 	Class string
 	// Context and Namespace are named in the commands a notice suggests.
 	Context, Namespace string
+	// NoCarman: the owner has no carman, so an ask's notice names
+	// scripts/deploy.sh rather than carman give|no (ADR
+	// 0162). False, as the chart's dispatcher.notices.shortAnswers: true gives.
+	NoCarman bool
 	// SessionDeadlines says that the session runner runs here, which puts
 	// a session's pod its Job's deadline ended on record and tells the
 	// owner of a turn it cut that nothing takes up (ADR
@@ -720,10 +734,31 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
-	// The notices that did not go out, not yet told, are named at its end.
-	var carrying *unsentState
-	if no, given.Carries, carrying, err = n.carry(ctx, sent, r, TaskID(id)); err != nil {
+	// The notices that did not go out, not yet told, are named at its end,
+	// then the sessions told failing whose step has succeeded since; the
+	// body alone is cut to leave room for both lines.
+	recovered, noted, err := n.recoveredLine(ctx)
+	if err != nil {
 		return err
+	}
+	room := 0
+	if recovered != "" {
+		room = utf8.RuneCountInString(recovered) + 1
+	}
+	var carrying *unsentState
+	if no, given.Carries, carrying, err = n.carry(ctx, sent, r, TaskID(id), room); err != nil {
+		return err
+	}
+	if recovered != "" {
+		if no.Text == "" {
+			no.Text = recovered
+		} else {
+			no = n.fitTo(no, r, Most-room)
+			no.Text += "\n" + recovered
+		}
+		for _, x := range noted.Recovered {
+			given.CarriesRecovered = append(given.CarriesRecovered, x.Session)
+		}
 	}
 	given.Notice = no
 	payload, _ := json.Marshal(kube.Payload{Env: map[string]string{
@@ -746,6 +781,11 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	data, _ := json.Marshal(given)
 	if err := n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data}); err != nil {
 		return err
+	}
+	if recovered != "" {
+		if err := n.carriedRecovered(ctx, noted); err != nil {
+			return err
+		}
 	}
 	return n.carried(ctx, carrying, r)
 }
@@ -972,6 +1012,26 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			"Its task, with the session that holds the run's conversation: %s. What ran lately: %s.",
 			line(f.Scheduled, 80), line(f.Routine, 60), line(f.Agent, 60), r.Subject, line(f.First, 300),
 			n.deploy("dispatch task show "+r.Subject), n.deploy("dispatch status"))
+	case TypeRoutineNotRun:
+		var nr records.NotRun
+		if json.Unmarshal(r.Data, &nr) != nil || nr.Routine == "" {
+			return no, false
+		}
+		since, rest, next := "", "", ""
+		if !nr.Since.IsZero() {
+			since = " (since " + at(nr.Since) + ")"
+		}
+		if len(nr.Rest) > 0 {
+			rest = fmt.Sprintf(" Nor do the routines after it in this run (%s).", line(strings.Join(nr.Rest, ", "), 120))
+		}
+		if !nr.Next.IsZero() {
+			next = " The schedule's next run is at " + at(nr.Next) + "."
+		}
+		no.Title = fmt.Sprintf("The routine %s of %s did not run", line(nr.Routine, 60), line(nr.Agent, 60))
+		no.Text = fmt.Sprintf("The scheduled run %s did not run the routine %s of agent %s: its session never started: %s%s. "+
+			"It waited to start until %s (%s), and was then let go: nothing of it ran, and it did not fail.%s%s Its task: %s.",
+			line(nr.Scheduled, 80), line(nr.Routine, 60), line(nr.Agent, 60), line(nr.Why, 300), since,
+			at(nr.Until), line(nr.By, 20), rest, next, n.deploy("dispatch task show "+r.Subject))
 	case kube.TypeRunMissed:
 		var m kube.RunMissed
 		if json.Unmarshal(r.Data, &m) != nil {
@@ -1008,8 +1068,17 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 				by = " by " + at(*tr.StartBy)
 			}
 			no.Title = fmt.Sprintf("%s has not started", r.Subject)
-			no.Text = fmt.Sprintf("The task %s%s was to start%s and has not; it is still waiting to.%s See: %s.",
-				r.Subject, class, by, why, n.deploy("dispatch status "+r.Subject))
+			// A schedule's task has waited since its tick, which its ID
+			// names; it starts late rather than not at all (ADR 0059),
+			// its time running from its start.
+			waiting := ""
+			if i := strings.LastIndex(r.Subject, "@"); i > 0 {
+				if tick, err := time.Parse(time.RFC3339, r.Subject[i+1:]); err == nil {
+					waiting = " It has waited since its tick at " + at(tick) + ", and its time to run counts from when it starts."
+				}
+			}
+			no.Text = fmt.Sprintf("The task %s%s was to start%s and has not; it is still waiting to.%s%s See: %s.",
+				r.Subject, class, by, why, waiting, n.deploy("dispatch status "+r.Subject))
 		} else {
 			job := kube.JobName(r.Subject, attemptNumber(tr.Attempt))
 			no.Title = fmt.Sprintf("%s ran too long", r.Subject)
@@ -1763,7 +1832,8 @@ func answerer(from, agent, name string) string {
 
 // askNotice is the notice of a task's ask for more (dispatcher task ask):
 // what it asks, in the asker's words, cut short to fit, the owner's
-// command that gives it, and how to say no. The message keeps all of it,
+// command that gives it, and how to say no: carman give|no by the
+// message's id, or, where the owner has no carman, scripts/deploy.sh. The message keeps all of it,
 // with where the task stands. The asker's words are made one line, so
 // that they cannot start a line of their own in the shape of the
 // owner's commands. When what is around the words passes MaxText alone,
@@ -1771,12 +1841,18 @@ func answerer(from, agent, name string) string {
 func (n *Notifier) askNotice(no Notice, id string, a message.Ask) Notice {
 	sess := message.SessionAddress(a.Session)
 	no.Title = fmt.Sprintf("Task %s asks for more: %s", a.Task, line(a.What, 100))
-	give := n.deploy("dispatch task extend " + a.Task + " " + a.Flags)
-	if strings.Contains(a.Flags, "--budget") {
-		give += "\n(A budget is its whole new budget.)"
+	// carman's: it reads the ask by its message's id, shows where the
+	// task stands and asks before it gives what was asked.
+	tail := fmt.Sprintf("\n\nTo give it: carman give %s\nTo say no, or what instead: carman no %s 'WHY'\n(carman give shows where the task stands first; carman asks lists what waits.)",
+		id, id)
+	if n.NoCarman {
+		give := n.deploy("dispatch task extend " + a.Task + " " + a.Flags)
+		if strings.Contains(a.Flags, "--budget") {
+			give += "\n(A budget is its whole new budget.)"
+		}
+		tail = fmt.Sprintf("\n\nTo give it: %s\nTo say no, or what instead: %s\nAll of it, with where the task stands: %s",
+			give, n.deploy("dispatch send "+sess+" 'WHY'"), n.deploy("dispatch message "+id))
 	}
-	tail := fmt.Sprintf("\n\nTo give it: %s\nTo say no, or what instead: %s\nAll of it, with where the task stands: %s",
-		give, n.deploy("dispatch send "+sess+" 'WHY'"), n.deploy("dispatch message "+id))
 	var head string
 	room := 0
 	for _, most := range [][2]int{{80, 200}, {80, 60}, {40, 30}, {20, 20}} {

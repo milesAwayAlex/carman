@@ -37,7 +37,7 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ .deadlineSeconds }}
-      ttlSecondsAfterFinished: {{ $.Values.agent.keepFinishedSeconds }}
+      ttlSecondsAfterFinished: {{ int64 $.Values.agent.keepFinishedSeconds }}
       template:
         metadata:
           labels:
@@ -71,7 +71,9 @@ spec:
       # Its look's timeout and three minutes to start and to tell the
       # dispatcher; ten minutes at least.
       activeDeadlineSeconds: {{ max 600 (add (int (include "watch.seconds" .)) 180) }}
-      ttlSecondsAfterFinished: 3600
+      # An hour, or less where the installation keeps its runs less: a
+      # watch runs often, and what it saw is in the dispatcher's log.
+      ttlSecondsAfterFinished: {{ min 3600 (int $.Values.agent.keepFinishedSeconds) }}
       template:
         metadata:
           labels:

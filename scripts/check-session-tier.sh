@@ -15,8 +15,10 @@
 # again, one restored in part
 # never taken as whole; two tries' snapshots of one copy taken as the
 # newest; dependency directories left out of a cold copy and named where
-# it is restored or archived; the Job's time counted from its start; and a failure's
-# reason said, with no credential. Needs restic, python3 and git.
+# it is restored or archived; a volume with nothing to keep recorded empty,
+# with no snapshot and, the first time, no restic; the Job's time counted
+# from its start; and a failure's reason said, with no credential. Needs
+# restic, python3 and git.
 #
 # The volume holds Codex's home beside the first harness's transcripts
 # (ADR 0148, decision 5; a task moved across harnesses keeps one volume):
@@ -370,6 +372,49 @@ diff -r --no-dereference -x node_modules -x .pnpm-store -x cold-copy-left-out.tx
 # A copy that left nothing out restores with no such file.
 tier restore "$s" "$s-c1" "$t/whole" >/dev/null && [ ! -e "$t/whole/cold-copy-left-out.txt" ] || fail "a whole copy's restore names something left out"
 rm -rf "$t/whole" "$t/xr"
+
+# A volume with nothing a cold copy keeps (a session that never started:
+# empty, or holding at its root only directories SESSION_COLD_EXCLUDE
+# names, whatever they hold) is not copied: restic keeps no empty
+# snapshot. The copy says so, with no snapshot; with SESSION_FIRST_COPY=1
+# it runs no restic at all (a restic that fails, first on the path, is
+# never called), and without it forgets the cold copies an empty one
+# replaces, as a copy that read back does. A file at the root, or a
+# directory of another name, is something to keep.
+e=14141414-2222-4333-8444-555555555555 ev="$t/volume-empty"
+mkdir -p "$ev" "$t/never"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$t/never.log" > "$t/never/restic" && chmod +x "$t/never/restic"
+for layout in none deps; do
+    [ "$layout" = none ] || { mkdir -p "$ev/node_modules/dep" "$ev/.pnpm-store/v10" "$ev/lost+found" && echo y > "$ev/node_modules/dep/index.js"; }
+    eout="$(PATH="$t/never:$PATH" SESSION_FIRST_COPY=1 SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$e" "$e-c0" "$ev" 2> "$t/e.err")" ||
+        fail "an empty volume ($layout) was not recorded empty: $(tail -n 2 "$t/e.err")"
+    [ "$eout" = "{\"copy\":\"$e-c0\",\"snapshot\":\"\",\"empty\":true,\"files\":0,\"bytes\":0,\"forgot\":\"\"}" ] ||
+        fail "an empty volume ($layout) said: $eout"
+    [ ! -s "$t/never.log" ] || fail "an empty volume's first copy ran restic: $(cat "$t/never.log")"
+    grep -q '^session-tier: .* holds nothing a cold copy keeps' "$t/e.err" || fail "an empty copy does not say why it kept nothing: $(cat "$t/e.err")"
+done
+! restic -r "$t/repo" snapshots --json --tag "session=$e" | grepq '"id"' || fail "an empty volume left a snapshot"
+# Something to keep: copied as any volume (a link named as a left-out
+# directory, or a lost+found that holds a file, too).
+for extra in file dir link lost; do
+    case "$extra" in file) echo k > "$ev/kept" ;; dir) mkdir "$ev/work" ;; link) rm -rf "$ev/.pnpm-store" && ln -s node_modules "$ev/.pnpm-store" ;; lost) echo k > "$ev/lost+found/kept" ;; esac
+    eout="$(SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$e" "$e-c1-$extra" "$ev" 2> "$t/e.err")" || fail "a volume with a $extra beside dependencies was not copied: $(tail -n 2 "$t/e.err")"
+    grepq '"snapshot":"[0-9a-f]\{64\}"' <<<"$eout" && ! grepq '"empty"' <<<"$eout" || fail "a volume with a $extra was taken as empty: $eout"
+    rm -rf "$ev/kept" "$ev/work" "$ev/lost+found/kept"
+    [ ! -L "$ev/.pnpm-store" ] || { rm "$ev/.pnpm-store" && mkdir -p "$ev/.pnpm-store/v10"; }
+done
+# Emptied after a copy: the copies before go, with the empty one, unless
+# the dispatcher said there are none.
+before="$(restic -r "$t/repo" snapshots --json --tag "session=$e" | python3 -c 'import json,sys; print(",".join(sorted(x["id"] for x in json.load(sys.stdin))))')"
+[ -n "$before" ] || fail "no copy before the empty one"
+eout="$(SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$e" "$e-c2" "$ev" 2> "$t/e.err")" || fail "an emptied volume was not recorded empty: $(tail -n 2 "$t/e.err")"
+gone="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["empty"], d["snapshot"] == "", ",".join(sorted(d["forgot"].split(","))))' "$eout")"
+[ "$gone" = "True True $before" ] || fail "an empty copy did not forget the copies before it ($before): $eout"
+! restic -r "$t/repo" snapshots --json --tag "session=$e" | grepq '"id"' || fail "the copies before an empty one were left"
+# With no repository yet, an empty volume has nothing to forget.
+BACKUP_REPOSITORY="$t/no-repo" SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$e" "$e-c3" "$ev" 2> "$t/e.err" | grepq '"empty":true' && [ ! -e "$t/no-repo" ] ||
+    fail "an empty volume with no repository yet was not recorded empty: $(tail -n 2 "$t/e.err")"
+rm -rf "$ev"
 # Archived, the copy's left-out directories are named in the archive, for
 # the session woken from it (an archive keeps no empty directory, and git
 # does not list an empty ignored one).
@@ -788,4 +833,4 @@ if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon qui
     env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
     fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection; Codex's home on the volume is kept whole by a cold copy, and of it the archive keeps its conversations and marks alone"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a volume with nothing to keep is recorded empty, with no snapshot; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection; Codex's home on the volume is kept whole by a cold copy, and of it the archive keeps its conversations and marks alone"

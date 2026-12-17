@@ -46,13 +46,21 @@ Built so far:
 
 - `charts/carman` and `deploy/`: the Helm chart for the memory service and
   the agents beside it, deployed with `scripts/deploy.sh CONTEXT`. It runs on
-  the local cluster. For a shared, managed cluster it has placement, labels,
-  isolation and secrets made by External Secrets Operator (ADR 0033, not
+  the local cluster. A failed deploy names its step, the command's exit
+  code and, for a network error, says so, and the registry sign-in
+  (`CARMAN_REGISTRY_AUTH`) is tried again a few times (ADR
+  0160, proposed). For a shared, managed cluster it has
+  placement, labels, isolation and secrets made by External Secrets Operator (ADR 0033, not
   yet run on one). A nightly job copies the installation's state to a store
   the platform gives, as a restic repository (ADR 0038): the library, the
   dispatcher's database, the installation's definition, the conversations
   jobs have kept and each interactive agent's sessions (not its checkouts;
-  `scripts/check-backup-copy.sh` checks the copy without a cluster). Nothing
+  `scripts/check-backup-copy.sh` checks the copy without a cluster). A
+  task session's volume with nothing to keep is recorded cold and empty,
+  with no copy, and woken on a new, empty volume; a copy's first failure
+  a retry can fix (the store unreachable or refusing a moment) is told
+  only if its next try fails too, and a success after a told failure is
+  a line in the next notice (ADR 0163, proposed). Nothing
   it puts on a cluster carries the project's name, and
   `scripts/chart-export.sh NAME DIR` writes it out under another (ADR 0032). `.github/workflows/images.yml` publishes
   the two images.
@@ -73,7 +81,10 @@ Built so far:
   (`deploy/agent`), through `cmem routine`, which retries what the memory
   refused up a ladder of models (ADRs 0027 to 0029). A routine states
   its result with `cmem routine-result`, which a later wake of its run
-  does not replace (ADR 0114, proposed).
+  does not replace (ADR 0114, proposed). Its end-of-attempt check of
+  memory and its records at the dispatcher outlast their restart (asked
+  again, fifteen minutes at most), so a deploy as a routine ends does not
+  fail it.
   `scripts/deploy.sh CONTEXT dreamer run|on|off|log`.
 - `flake.nix` and `nix/packages/`: the Nix packages. carman is meant to grow
   beyond memory, so each component is its own file under `nix/packages` and
@@ -366,8 +377,11 @@ Built so far:
 - The dispatcher (ADR 0039, 0042): `cmd/dispatcher`, a service
   on the cluster with its own Postgres. It starts a task as a Job made from
   the job template of the CronJob its class names, and records in its log
-  the end of every Job in the namespace, whoever started it. Its dump is in
-  the nightly backup. `scripts/deploy.sh CONTEXT dispatch
+  the end of every Job in the namespace, whoever started it. Every Job it
+  makes, as every template's, is kept no longer than
+  `agent.keepFinishedSeconds` after it ends (a watch's an hour at most):
+  a finished pod keeps its image on the node (ADR 0158,
+  proposed). Its dump is in the nightly backup. `scripts/deploy.sh CONTEXT dispatch
   status|log|submit|dump|restore`.
 - Schedules, notices and usage (ADR 0043): the dispatcher starts
   work on cron schedules from the values (`dispatcher.schedules`, or
@@ -391,6 +405,13 @@ Built so far:
   window is ahead of a line to its reset (ADR 0060, proposed), and
   `usage.room` says what a window will leave unused. A schedule, an agent or a
   submitted task may start `after` another (ADR 0062, proposed).
+  A scheduled run's time runs from its start (ADR 0159,
+  proposed): a lifecycle agent's routine has its deadline set as its
+  session's pod is started, waits for that until its `start_by` or the
+  schedule's next run, and one never started by then did not run
+  (`lifecycle.routine.not-run`, told once with the hold and since when,
+  not as a failure); a Job's tick is timed from its `task.started`, and
+  past its `start_by` is told not started and starts late (ADR 0059).
 
 - Messages (ADR 0045): sessions, agents by name and the owner
   write to each other with `dispatcher peers|send|reply|inbox|message`
@@ -432,12 +453,19 @@ Built so far:
   pod went and nobody closed, and those it remembers, each on its
   conversation, directory and model, said to be the pod's start; one whose
   directory is gone is listed in the pod's log with why (`dispatcher
-  reopen`, `agent-open --start`; ADR 0129, proposed). Each one opened
-  again on a conversation from before the container started (and one the
-  watcher opens again for a message) is given a first prompt: the pod
-  restarted at that time, its background shells, monitors and watchers
-  there are gone, its timed messages, watches and child tasks are kept,
-  and to check what it waited on; a lifecycle session whose pod went
+  reopen`, `agent-open --start`; ADR 0129, proposed). A session at work
+  when the pod went (in a turn, or idle with a command or subagent its
+  hook said it left running, or an open child task) is sent by the
+  dispatcher, once it is open again, a note as a message, which it takes
+  in a turn with nobody at it: the pod restarted at that time, what it was
+  doing, its background shells, monitors and watchers there are gone, its
+  timed messages, watches and child tasks are kept, and to check what it
+  waited on; one idle with nothing is left idle; a note not taken in
+  `waitNotice` is told to the owner once, by name (ADR 0161,
+  proposed; `scripts/check-unheard.sh` part 5). Opened without the
+  dispatcher's word (`agent-open --all`), or by the watcher for a
+  message, one on a conversation from before the container is given that
+  note as its first prompt (ADR 0136); a lifecycle session whose pod went
   without saying so is told by a message which of its registered
   commands ended with it (`dispatcher reopen --note`; ADR
   0136, proposed). A session stopped at the plan's usage
@@ -602,7 +630,15 @@ Built so far:
   `plan` and `priority list` (`carman queue add|drop|first|again` its
   `priority add|drop|first|again`), and `carman inbox [--read]` and `carman read
   ID` show and mark what is unread for the owner, as the owner (the token
-  in the file `CARMAN_OWNER_TOKEN_FILE` names); going to a session marks
+  in the file `CARMAN_OWNER_TOKEN_FILE` names). `carman asks`, `carman
+  give ASK [--yes]` and `carman no ASK ['WHY']` answer a task's ask for
+  more by its message's id (or the task's): the task keeps its latest
+  ask, give shows it and where the task stands and gives what it asked
+  after y/N, no sends WHY to the asking session as the owner's answer,
+  and an ask answered, asked again since or of a finished task is
+  refused; the ask's notice names them, or `scripts/deploy.sh` where
+  `dispatcher.notices.shortAnswers` is false (ADR 0162, proposed;
+  `/v1/lifecycle/asks`). Going to a session marks
   read what it sent him and records the visit, and the list says which
   sessions need him: those with unread messages, and those that finished
   a turn since he last went to them (`idle, finished 07:25, not seen`).
@@ -648,7 +684,11 @@ Built so far:
   give it a script) or, with `TRIAL_MODEL`, chained to the installation's meter for
   trials; with `TRIAL_FORWARD` as well, the stand-in answers the sessions
   and sends on only requests shaped as the harness's local auto-mode
-  classifier's, the meter for trials their bound (ADR 0117). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
+  classifier's, the meter for trials their bound (ADR 0117), on the
+  model the trial names it (`CLAUDE_CODE_AUTO_MODE_MODEL`). A check that
+  calls the model there names none of its own: `scripts/trial.sh CONTEXT
+  allowance [claude|codex]` says which the installation lets trials use,
+  the first of a provider its cheapest (ADR 0157). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
   standing read from headers, a limit at the proxy and a credential's
   reload there. `scripts/check-stand-in.sh CONTEXT` sets the stand-in's
   answers beside the API's, a real harness asking both, and fails where

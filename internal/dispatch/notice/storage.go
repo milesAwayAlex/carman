@@ -36,6 +36,18 @@ import (
 //     told again. So is one that has not failed for storageStale (woken,
 //     its copy abandoned, or the copies paused).
 //
+// And (ADR 0163):
+//
+//   - A session's first failure of a step the tiers try again by
+//     themselves (copy, archive, forget), of a kind a retry can fix (the
+//     store unreachable, refusing or slow for a moment: retryable), is
+//     held: recorded as notice.withheld, and told as above only if the
+//     session's next try of the step fails too. A next try that succeeds
+//     forgets it, never told.
+//   - A session told of whose step then succeeds is noted, in a line, in
+//     the next notice the dispatcher hands on (StorageRecoveredMark), not
+//     in a notice of its own.
+//
 // What is told and what is not is kept in the mark StorageMark.
 const (
 	StorageMark   = "notices.storage"
@@ -92,6 +104,12 @@ type storageSession struct {
 	// Told is when it was named in a notice; Again when in the second.
 	Told  *time.Time `json:"told,omitempty"`
 	Again *time.Time `json:"again,omitempty"`
+	// Held: its first failure, of a kind a retry can fix, waits for its
+	// next try: told (as a first failure) if that fails too.
+	Held bool `json:"held,omitempty"`
+	// Sent: its first notice went to the owner (notices on), not only
+	// recorded withheld; a success after it is said in the next notice.
+	Sent bool `json:"sent,omitempty"`
 }
 
 func (g *storageGroup) session(id string) *storageSession {
@@ -117,6 +135,60 @@ func storageStep(j kube.JobEnded) (step string, last bool, ok bool) {
 	step = j.Job[:k]
 	rest := j.Job[k+1+len(j.StepOf):]
 	return step, !strings.HasSuffix(rest, "-fetch") && !strings.HasSuffix(rest, "-reduce"), true
+}
+
+// retriedSteps are the steps the tiers try again by themselves, at a
+// backoff from 15 minutes: a restore is tried again only at the next wake.
+var retriedSteps = map[string]bool{"copy": true, "archive": true, "forget": true}
+
+// passing is what restic, or session-tier, says of a store that is
+// unreachable, refusing or slow for a moment: a connection refused, reset
+// or timed out, a name not resolved, the store's 5xx words or its slow-down, a
+// refusal (403: on a request with no body, as a Stat, restic's S3 client
+// says "Access Denied" whatever the store's reason, a clock off by more
+// than the store allows among them), or a command ended at the Job's time
+// or a lock not got.
+var passing = regexp.MustCompile(`(?i)access denied|forbidden|too many requests|service unavailable|bad gateway|gateway timeout|slow ?down|internal ?(server )?error|` +
+	`connection (refused|reset)|broken pipe|no such host|server misbehaving|temporary failure|network is unreachable|no route to host|` +
+	`i/o timeout|deadline exceeded|tls handshake timeout|unexpected eof|requesttimetooskewed|request ?timeout|` +
+	`was ended at nine tenths of the job's|no time was left for restic|and the repository is still locked`)
+
+// retryable says a step's Job failed of a kind its next try may well not:
+// session-tier's own line, with what restic said, speaks of the store as
+// passing. Not a Job the cluster ended: that is told by the cluster's
+// words, as before. Taking a lasting failure for one is a notice one try
+// late; the next try fails it too.
+func retryable(j kube.JobEnded) bool {
+	w := j.Why
+	if w == nil || w.Killed != "" || w.NeverRan || w.PodReason == "Evicted" || j.ExitCode == nil || *j.ExitCode != 1 {
+		return false
+	}
+	said := strings.TrimSpace(w.TerminationMessage)
+	if said == "" && len(w.LogTail) > 0 {
+		said = strings.TrimSpace(w.LogTail[len(w.LogTail)-1])
+	}
+	return strings.HasPrefix(said[strings.LastIndexByte(said, '\n')+1:], "session-tier: ") && passing.MatchString(said)
+}
+
+// held is the session's entry held for its next try of step, and its group.
+func (st *storageState) held(step, session string) (*storageGroup, *storageSession) {
+	for _, g := range st.Groups {
+		if s := g.session(session); g.Step == step && s != nil && s.Held {
+			return g, s
+		}
+	}
+	return nil, nil
+}
+
+// failing says the session's step failed before and is on record in a
+// group (held, waiting to be told, or told).
+func (st *storageState) failing(step, session string) bool {
+	for _, g := range st.Groups {
+		if g.Step == step && g.session(session) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // stepWords is a step as the owner reads it.
@@ -262,26 +334,49 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 	st.prune(now)
 	if j.Outcome != "failed" {
 		if last {
-			st.succeeded(step, j.StepOf)
+			if told := st.succeeded(step, j.StepOf); told != nil && n.Enabled {
+				// Told failing: the next notice says it is well again.
+				if err := n.recovered(ctx, storageRecovered{Step: step, Session: j.StepOf, Told: *told, At: j.Ended}); err != nil {
+					return true, err
+				}
+			}
 		}
 		return true, n.Log.SetMark(ctx, StorageMark, st)
 	}
 	reason, kind := stepReason(j)
-	var g *storageGroup
-	for _, x := range st.Groups {
-		if x.Step == step && x.Kind == kind {
-			g = x
+	// Its first failure held for this try: this one fails too, and the
+	// session is told as from its first failure.
+	var since time.Time
+	tries := 0
+	if hg, hs := st.held(step, j.StepOf); hs != nil {
+		if hs.Job == j.Job {
+			return true, nil // the held failure itself, taken in again: not a next try
 		}
+		since, tries = hs.Since, hs.Tries
+		// Its group is dropped only once the next is chosen: it may be the
+		// same, and keep when the kind was told.
+		hg.Sessions = slices.DeleteFunc(hg.Sessions, func(x *storageSession) bool { return x == hs })
+	} else if retriedSteps[step] && retryable(j) && !st.failing(step, j.StepOf) {
+		// Its first failure, of a kind a retry can fix: held for its next try.
+		g := st.group(step, kind, reason)
+		g.Sessions = append(g.Sessions, &storageSession{ID: j.StepOf, Job: j.Job, Since: j.Ended, Last: j.Ended, Tries: 1, Reason: reason, Held: true})
+		why := fmt.Sprintf("the %s of session %s failed once, of a kind a retry can fix (the store unreachable or refusing for a moment); "+
+			"it is told only if the session's next try fails too", stepWords(step), short(j.StepOf))
+		if err := n.give(ctx, r, no, giving{once: why, suffix: suffix}); err != nil {
+			return true, err
+		}
+		return true, n.Log.SetMark(ctx, StorageMark, st)
 	}
-	if g == nil {
-		g = &storageGroup{Step: step, Kind: kind, Reason: reason}
-		st.Groups = append(st.Groups, g)
-	}
+	g := st.group(step, kind, reason)
 	s := g.session(j.StepOf)
 	if s == nil {
-		s = &storageSession{ID: j.StepOf, Since: j.Ended}
+		s = &storageSession{ID: j.StepOf, Since: j.Ended, Tries: tries}
+		if !since.IsZero() {
+			s.Since = since
+		}
 		g.Sessions = append(g.Sessions, s)
 	}
+	st.drop()
 	s.Job, s.Last, s.Tries, s.Reason = j.Job, j.Ended, s.Tries+1, reason
 	var why string
 	switch {
@@ -317,20 +412,43 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 	return true, n.Log.SetMark(ctx, StorageMark, st)
 }
 
-// succeeded forgets a session's failures of a step.
-func (st *storageState) succeeded(step, session string) {
+// group is the group of a step's failures of a kind, made if there is none.
+func (st *storageState) group(step, kind, reason string) *storageGroup {
+	for _, g := range st.Groups {
+		if g.Step == step && g.Kind == kind {
+			return g
+		}
+	}
+	g := &storageGroup{Step: step, Kind: kind, Reason: reason}
+	st.Groups = append(st.Groups, g)
+	return g
+}
+
+// succeeded forgets a session's failures of a step; it says when the
+// owner was told of them, if a notice of them went to him.
+func (st *storageState) succeeded(step, session string) *time.Time {
+	var told *time.Time
 	for _, g := range st.Groups {
 		if g.Step == step {
-			g.Sessions = slices.DeleteFunc(g.Sessions, func(s *storageSession) bool { return s.ID == session })
+			g.Sessions = slices.DeleteFunc(g.Sessions, func(s *storageSession) bool {
+				if s.ID == session && s.Told != nil && s.Sent && (told == nil || s.Told.Before(*told)) {
+					told = s.Told
+				}
+				return s.ID == session
+			})
 		}
 	}
 	st.drop()
+	return told
 }
 
-// prune forgets a session told of that has not failed for storageStale.
+// prune forgets a session told of, or held, that has not failed for
+// storageStale.
 func (st *storageState) prune(now time.Time) {
 	for _, g := range st.Groups {
-		g.Sessions = slices.DeleteFunc(g.Sessions, func(s *storageSession) bool { return s.Told != nil && now.Sub(s.Last) > storageStale })
+		g.Sessions = slices.DeleteFunc(g.Sessions, func(s *storageSession) bool {
+			return (s.Told != nil || s.Held) && now.Sub(s.Last) > storageStale
+		})
 	}
 	st.drop()
 	if len(st.Groups) > storageMost {
@@ -372,7 +490,7 @@ func (n *Notifier) storageTell(ctx context.Context, g *storageGroup, e storageEv
 	var named []*storageSession
 	for _, s := range g.Sessions {
 		switch {
-		case !again && s.Told == nil:
+		case !again && s.Told == nil && !s.Held:
 		case again && s.Told != nil && s.Again == nil && now.Sub(s.Last) <= StorageAgain+dampSlack && !s.Last.Before(s.Since.Add(StorageAgain)):
 		default:
 			continue
@@ -402,7 +520,7 @@ func (n *Notifier) storageTell(ctx context.Context, g *storageGroup, e storageEv
 		if again {
 			s.Again = &t
 		} else {
-			s.Told = &t
+			s.Told, s.Sent = &t, n.Enabled
 		}
 	}
 	if g.Told == nil {
@@ -515,9 +633,12 @@ func (n *Notifier) storageCold(ctx context.Context, r dispatch.Record, no Notice
 		if g.Step != "copy" || s == nil {
 			continue
 		}
-		if s.Told == nil {
+		switch {
+		case s.Held:
+			why = fmt.Sprintf("the copy of session %s failed once, of a kind a retry can fix; told from its Job's end only if its next try fails too", short(r.Subject))
+		case s.Told == nil:
 			why = fmt.Sprintf("the copy of session %s failed, and is told from its Job's end at %s", short(r.Subject), at(g.Due))
-		} else {
+		default:
 			why = fmt.Sprintf("the copy of session %s failed, and was told from its Job's end at %s", short(r.Subject), at(*s.Told))
 		}
 		break
@@ -526,4 +647,80 @@ func (n *Notifier) storageCold(ctx context.Context, r dispatch.Record, no Notice
 		return true, err
 	}
 	return true, n.Log.SetMark(ctx, StorageMark, st)
+}
+
+// StorageRecoveredMark keeps the sessions told failing whose step then
+// succeeded, not yet noted in a notice that went (ADR 0163).
+const StorageRecoveredMark = "notices.storage-recovered"
+
+// storageRecoveredMost bounds what the mark keeps, the oldest dropped and
+// counted; a line names at most storageRecoveredNamed.
+const (
+	storageRecoveredMost  = 20
+	storageRecoveredNamed = 3
+)
+
+type storageRecovered struct {
+	Step    string    `json:"step"`
+	Session string    `json:"session"`
+	Told    time.Time `json:"told"` // when its failure was first told
+	At      time.Time `json:"at"`   // when its step succeeded
+}
+
+type storageRecoveredState struct {
+	Recovered []storageRecovered `json:"recovered,omitempty"`
+	Dropped   int                `json:"dropped,omitempty"`
+}
+
+// recovered keeps a session told failing whose step succeeded, for the
+// next notice to say; one taken in already (the log read again after a
+// restart) is kept once.
+func (n *Notifier) recovered(ctx context.Context, x storageRecovered) error {
+	var st storageRecoveredState
+	if _, err := n.Log.Mark(ctx, StorageRecoveredMark, &st); err != nil {
+		return err
+	}
+	if slices.Contains(st.Recovered, x) {
+		return nil
+	}
+	st.Recovered = append(st.Recovered, x)
+	if over := len(st.Recovered) - storageRecoveredMost; over > 0 {
+		st.Recovered, st.Dropped = st.Recovered[over:], st.Dropped+over
+	}
+	return n.Log.SetMark(ctx, StorageRecoveredMark, st)
+}
+
+// recoveredLine is the line that names, in the next notice handed on,
+// the sessions told failing whose step has succeeded since ("" for none),
+// and what it names, for carriedRecovered to forget.
+func (n *Notifier) recoveredLine(ctx context.Context) (string, storageRecoveredState, error) {
+	var st storageRecoveredState
+	if _, err := n.Log.Mark(ctx, StorageRecoveredMark, &st); err != nil {
+		return "", st, err
+	}
+	if len(st.Recovered) == 0 && st.Dropped == 0 {
+		return "", st, nil
+	}
+	var items []string
+	for _, x := range st.Recovered {
+		if len(items) < storageRecoveredNamed {
+			items = append(items, fmt.Sprintf("the %s of session %s at %s (told failing at %s)", stepWords(x.Step), short(x.Session), at(x.At), at(x.Told)))
+		}
+	}
+	if more := len(st.Recovered) - len(items) + st.Dropped; more > 0 {
+		items = append(items, fmt.Sprintf("%d more", more))
+	}
+	return fmt.Sprintf("Since told failing, these succeeded: %s.", strings.Join(items, ", ")), st, nil
+}
+
+// carriedRecovered forgets what a notice handed on named, and only that:
+// a success taken in meanwhile is kept for the next.
+func (n *Notifier) carriedRecovered(ctx context.Context, named storageRecoveredState) error {
+	var st storageRecoveredState
+	if _, err := n.Log.Mark(ctx, StorageRecoveredMark, &st); err != nil {
+		return err
+	}
+	st.Recovered = slices.DeleteFunc(st.Recovered, func(x storageRecovered) bool { return slices.Contains(named.Recovered, x) })
+	st.Dropped = max(st.Dropped-named.Dropped, 0)
+	return n.Log.SetMark(ctx, StorageRecoveredMark, st)
 }

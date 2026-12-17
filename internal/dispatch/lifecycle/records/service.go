@@ -438,6 +438,9 @@ type NewTask struct {
 	// that tick's task of the dispatcher (CreateAs only).
 	Routine   string `json:"-"`
 	Scheduled string `json:"-"`
+	// RunFor: its deadline is this long after its first session's start,
+	// set then (CreateAs only, with no Deadline; Task.RunFor).
+	RunFor time.Duration `json:"-"`
 	// Decide makes a decision child: on the strongest model, given in its
 	// brief the data its parent's session gathered, to decide what that
 	// session could not; it decides, or escalates to the owner.
@@ -864,6 +867,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
 		t.Routine, t.Scheduled = in.Routine, in.Scheduled
+		if in.RunFor > 0 && !in.Deadline.IsZero() {
+			return Task{}, fmt.Errorf("%w: a task's time runs from its start or ends at a deadline, not both", ErrInvalid)
+		}
+		t.RunFor = max(in.RunFor, 0)
 		t.AddedBy, t.AddedSession = in.AddedBy, in.AddedSession
 	}
 	t.Request = requestMade(a, in, now)
@@ -1080,6 +1087,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		}
 		if defaulted || a.budgetDefault {
 			data["budget_default"] = true
+		}
+		if t.RunFor > 0 {
+			data["run_for"] = t.RunFor.String()
 		}
 		if t.Routine != "" {
 			data["routine"], data["scheduled"] = t.Routine, t.Scheduled
@@ -1509,6 +1519,45 @@ func (s *Service) Cancel(ctx context.Context, c message.Caller, session, id, why
 	})
 }
 
+// NotRun ends, for the dispatcher, a task whose run never began (a
+// schedule's routine whose session the platform held from starting until
+// its time to start was over): cancelled, not failed, its result first
+// what it says (ADR 0159). A task whose run has begun
+// meanwhile is refused (ErrInvalid), so that a run that started is not
+// ended so. In the same transaction it records lifecycle.routine.not-run
+// with what nr says (its ID the task's, so once), which the owner is told:
+// so that no run that began is told as not run, and none ended so goes
+// untold.
+func (s *Service) NotRun(ctx context.Context, id, first string, nr NotRun) (Task, error) {
+	first = strings.TrimSpace(strings.ReplaceAll(first, "\n", " "))
+	if first == "" {
+		return Task{}, fmt.Errorf("%w: a run not run says why", ErrInvalid)
+	}
+	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if Finished(t.State) {
+			return "", nil, fmt.Errorf("%w: task %s is already %s", ErrInvalid, t.ID, t.State)
+		}
+		if t.Begun() {
+			return "", nil, fmt.Errorf("%w: task %s has begun its run", ErrInvalid, t.ID)
+		}
+		now := tx.Now()
+		cancel(t, now, actor{who: dispatch.Source, owns: true}, "")
+		t.Result.First = first
+		data := map[string]any{"first": first, "by": dispatch.Source, "parent": t.Parent, "not_run": true}
+		if t.Routine != "" {
+			data["routine"], data["scheduled"], data["agent"] = t.Routine, t.Scheduled, t.Agent
+		}
+		b, err := json.Marshal(nr)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := tx.Append(dispatch.Event{ID: RoutineNotRun + "/" + t.ID, Type: RoutineNotRun, Source: dispatch.Source, Subject: t.ID, Time: now, Data: b}); err != nil {
+			return "", nil, err
+		}
+		return TaskFinished, data, nil
+	})
+}
+
 func cancel(t *Task, now time.Time, a actor, why string) {
 	first := "cancelled by " + a.who
 	if why = strings.TrimSpace(why); why != "" {
@@ -1767,6 +1816,49 @@ func (s *Service) SessionEvent(ctx context.Context, id, kind string, detail any,
 		}
 		out = ss
 		return sessionEvent(tx, SessionPrefix+kind, ss, map[string]any{"detail": detail})
+	})
+	return out, err
+}
+
+// Starting appends lifecycle.session.starting and changes the session's
+// record as SessionEvent does, as the dispatcher starts a pod for it; in
+// the same transaction, a task whose time runs from its start (RunFor)
+// and has not begun it begins it: its deadline is now and RunFor
+// (lifecycle.task.began, with how long it waited since its making).
+func (s *Service) Starting(ctx context.Context, id string, detail any, change func(*Session) error) (Session, error) {
+	var out Session
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		ss, ok, err := tx.Session(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: no session %s", ErrNotFound, id)
+		}
+		if change != nil {
+			if err := change(&ss); err != nil {
+				return err
+			}
+		}
+		now := tx.Now()
+		ss.ID, ss.Changed = id, now
+		if err := tx.PutSession(ss); err != nil {
+			return err
+		}
+		out = ss
+		if err := sessionEvent(tx, SessionPrefix+"starting", ss, map[string]any{"detail": detail}); err != nil {
+			return err
+		}
+		t, ok, err := tx.Task(ss.Task)
+		if err != nil || !ok || t.Begun() || Finished(t.State) {
+			return err
+		}
+		t.Deadline, t.DeadlineFrom, t.Changed = now.Add(t.RunFor), now, now
+		if err := tx.PutTask(t); err != nil {
+			return err
+		}
+		return taskEvent(tx, TaskBegan, t, map[string]any{"session": id, "deadline": t.Deadline,
+			"run_for": t.RunFor.String(), "waited": max(now.Sub(t.Created), 0).Round(time.Second).String()})
 	})
 	return out, err
 }

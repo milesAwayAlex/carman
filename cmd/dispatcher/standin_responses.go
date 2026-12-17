@@ -39,7 +39,8 @@ import (
 )
 
 // standInCodexPlan is the plan's kind the stand-in's answers name, as the
-// backend's do (x-codex-plan-type); made up.
+// backend's do (x-codex-plan-type); made up. The meter in front of it takes
+// the header off (ADR 0148, A5), which check-trial-proxy.sh holds.
 const standInCodexPlan = "plus"
 
 // codexWindows are the windows of the first API's names as the backend
@@ -394,11 +395,16 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 		}
 		msgID := "msg_standin_" + stamp
 		text := jsonString(said)
-		part := `{"type":"output_text","annotations":[],"text":` + text + `}`
-		item = fmt.Sprintf(`{"type":"message","id":%q,"status":"completed","content":[%s],"role":"assistant"}`, msgID, part)
-		ev("response.output_item.added", fmt.Sprintf(`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":%q,"status":"in_progress","content":[],"role":"assistant"}}`, msgID))
-		ev("response.content_part.added", fmt.Sprintf(`{"type":"response.content_part.added","item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":""}}`, msgID))
+		// The fields in the backend's order (compared by check-stand-in.sh).
+		part := `{"type":"output_text","text":` + text + `,"annotations":[]}`
+		item = fmt.Sprintf(`{"type":"message","id":%q,"role":"assistant","status":"completed","content":[%s]}`, msgID, part)
+		ev("response.output_item.added", fmt.Sprintf(`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":%q,"role":"assistant","status":"in_progress","content":[]}}`, msgID))
+		ev("response.content_part.added", fmt.Sprintf(`{"type":"response.content_part.added","item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}`, msgID))
 		ev("response.output_text.delta", fmt.Sprintf(`{"type":"response.output_text.delta","item_id":%q,"output_index":0,"content_index":0,"delta":%s}`, msgID, text))
+		// The backend says its moderation's notes after a text (field names
+		// as the comparison saw them, 2026-12-16; their values are not
+		// compared, and Codex reads none of them).
+		ev("response.metadata", fmt.Sprintf(`{"type":"response.metadata","response_id":%q,"metadata":{"openai_chatgpt_moderation_metadata":{"prompt":null,"generation":null,"tool_call":null,"tool_response":null}}}`, id))
 		ev("response.output_text.done", fmt.Sprintf(`{"type":"response.output_text.done","item_id":%q,"output_index":0,"content_index":0,"text":%s}`, msgID, text))
 		ev("response.content_part.done", fmt.Sprintf(`{"type":"response.content_part.done","item_id":%q,"output_index":0,"content_index":0,"part":%s}`, msgID, part))
 	}
@@ -428,8 +434,15 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 	w.Header().Set("Cache-Control", "no-cache")
 	seq := 0
 	send := func(kind, data string) {
-		// Every event carries its place in the stream, after its type.
-		data = strings.Replace(data, `{"type":"`+kind+`",`, fmt.Sprintf(`{"type":%q,"sequence_number":%d,`, kind, seq), 1)
+		// Every event carries its place in the stream, after its type,
+		// but a text's delta, which the backend sends without it (as the
+		// comparison of check-stand-in.sh saw, 2026-12-16). The delta
+		// still takes a place: whether the backend's next number skips it
+		// is not known (the comparison reads names, not values), and Codex
+		// reads no number.
+		if kind != "response.output_text.delta" {
+			data = strings.Replace(data, `{"type":"`+kind+`",`, fmt.Sprintf(`{"type":%q,"sequence_number":%d,`, kind, seq), 1)
+		}
 		seq++
 		sse(w, kind, data)
 	}
@@ -596,7 +609,9 @@ func standInCodexCall(use *standInUse, tools []json.RawMessage) (codexCall, bool
 var standInToolName = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 // standInCodexModel is the model a Codex the stand-in answers is asked
-// for unless said: one of Codex's own catalogue, in code mode.
+// for unless said: one of Codex's own catalogue, in code mode. Only the
+// stand-in hears it; what asks a real model names the model it may use
+// (stand-in compare --model).
 const standInCodexModel = "gpt-5.6-luna"
 
 // codexModels is the model list as the backend gives it to Codex

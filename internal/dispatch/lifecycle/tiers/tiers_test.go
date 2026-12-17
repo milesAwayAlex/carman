@@ -1649,3 +1649,80 @@ func TestCopyTriedAgainUnderItsName(t *testing.T) {
 		t.Fatalf("a wake after a failed try kept its copy's name, or its tries: %+v", s.Tiering)
 	}
 }
+
+// TestR6_AnEmptyVolumeNeedsNoCopy: a volume with nothing a cold copy keeps
+// (a session that never started) is recorded cold and empty, with nothing
+// in the store, and its volume goes as after a copy that read back; it is
+// not archived, and a wake gives it a new, empty volume with no Job.
+func TestR6_AnEmptyVolumeNeedsNoCopy(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	// The record names no copy of it in the store: session-tier is told,
+	// and runs no restic for an empty volume.
+	if j := rn.job(t, name); j.Env["SESSION_FIRST_COPY"] != "1" {
+		t.Fatalf("the first copy's Job is not told it is the first: %+v", j.Env)
+	}
+	rn.finish(name, 0, fmt.Sprintf(`session-tier: /session holds nothing a cold copy keeps (it is empty): recorded as empty, with no snapshot
+{"copy":%q,"snapshot":"","empty":true,"files":0,"bytes":0,"forgot":""}`, name))
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierCold || s.Volume != "" || s.Tiering != nil || s.Cold == nil || !s.Cold.Empty || s.Cold.Snapshot != "" {
+		t.Fatalf("cold and empty: %+v cold %+v tiering %+v", s, s.Cold, s.Tiering)
+	}
+	if d := st.detail(KindCold); d["empty"] != true {
+		t.Fatalf("the cold event does not say it was empty: %v", d)
+	}
+	if !slices.Equal(rn.deleted, []string{"session-" + sid}) {
+		t.Fatalf("deleted %v", rn.deleted)
+	}
+	// Nothing in the store to reduce: never archived.
+	c.add(15 * 24 * time.Hour)
+	tick(t, r)
+	if j := rn.lastLocked("archive-"); j != "" {
+		t.Fatalf("an empty cold copy was archived: %s", j)
+	}
+	// Woken: a new, empty volume, no restore Job, no turn on the store.
+	vol, err := r.Ensure(context.Background(), sid)
+	if err != nil || vol != "session-"+sid+"-1" {
+		t.Fatalf("ensure: %q %v", vol, err)
+	}
+	if j := rn.lastLocked("restore-"); j != "" {
+		t.Fatalf("a restore Job for an empty copy: %s", j)
+	}
+	s = st.get(t, sid)
+	if s.Tier != TierHot || s.Volume != vol || s.Tiering != nil {
+		t.Fatalf("woken: %+v %+v", s, s.Tiering)
+	}
+	if d := st.detail(KindRestored); d["empty"] != true || d["volume"] != vol {
+		t.Fatalf("the restored event: %v", d)
+	}
+	// Its next copy: still none in the store.
+	if j := r.copyJob(s, "copy-x"); j.Env["SESSION_FIRST_COPY"] != "1" {
+		t.Fatalf("a copy after an empty one is not told none is in the store: %+v", j.Env)
+	}
+}
+
+// TestR6_AnEmptyCopyIsToldOfCopiesBefore: where the record names a
+// copy in the store (an earlier round's, or a session it holds the volume
+// of), the copy's Job is not told it is the first, so that an empty volume
+// still forgets the copies it replaces.
+func TestR6_AnEmptyCopyIsToldOfCopiesBefore(t *testing.T) {
+	r := &Reconciler{}
+	for _, s := range []Session{
+		hot(func(s *Session) { s.Cold = &Copy{Repository: "r", Snapshot: "5e5e"} }),
+		hot(func(s *Session) { s.From = []string{"22222222-2222-4333-8444-555555555555"} }),
+	} {
+		if j := r.copyJob(s, "copy-x"); j.Env["SESSION_FIRST_COPY"] != "" {
+			t.Errorf("told it is the first copy, with %+v from %v: %+v", s.Cold, s.From, j.Env)
+		}
+	}
+	// A line with no snapshot that does not say empty is no result; nor
+	// one that says empty and names a snapshot.
+	for _, l := range []string{`{"copy":"c","snapshot":"","files":0,"bytes":0}`, `{"copy":"c","snapshot":"5e5e","empty":true}`} {
+		if _, err := parseSaid(l); err == nil {
+			t.Errorf("taken as a result: %s", l)
+		}
+	}
+}
