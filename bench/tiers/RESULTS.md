@@ -70,7 +70,7 @@ to its case's budget. Stage 0's reserve is four cases (two scoped, two
 work; check and hard have too few eligible for a reserve), 30M weighted
 of budgets an arm: about 9-15M an arm expected, 30M at most.
 
-## 2026-12-16: stage 0, the shakedown on the reserve (E3), in progress
+## 2026-12-16: stage 0, the shakedown on the reserve (E3), in progress (two of the reserve's four cases run)
 
 Codex's default model, gpt-6.3-astra, on all four tiers (medium for check
 and scoped, high for work and hard, as the installation's Codex tiers
@@ -81,55 +81,89 @@ egress closed, and the sandbox's policy for closed pods was deployed (no
 weighted of original budgets); the library is E2's made-up one (two
 notes), not the installation's. Nothing in the reserve is scored.
 
-| Case | Kind | Original budget | Weighted tokens used | Plan's windows moved | Session's time | End to end | Turns | Protocol |
+| Case | Kind | Original budget, original use | Weighted tokens used | Plan's windows moved | Session's time | End to end | Turns | Protocol |
 |---|---|---|---|---|---|---|---|---|
-| t1215-1150 (a scoped review) | scoped | 3.00M | 354k (12%): 141k input, 9.6k output, 3.35M cache read | five-hour 0% to 16%, week 0% to 3% | 7.7 min | 17.7 min (the trial's 4.9 min up included) | 1 | kept |
+| t1215-1150 (a scoped review) | scoped | 3.00M, 0.58M | 354k (12% of the budget, 0.61 of the original use): 141k input, 9.6k output, 3.35M cache read | five-hour 0% to 16%, week 0% to 3% | 7.7 min | 17.7 min (the trial's 4.9 min up included) | 1 | kept |
+| t1210-0004 (a work review: the second review of a slice's fixes) | work | 6.00M, 1.36M | 944k (16%, 0.69): 217k input, 23k output, 8.58M cache read | five-hour 0% to 29%, week 3% to 7% | 13.0 min | 17.4 min | 1 | kept |
 
-The dollars the run's record gives ($2.18) are the dearest known model's
-prices: the installation's table holds none for the second provider, so
-the plan's points are the cost here.
+The dollars the runs' records give ($2.18, $4.37) are the dearest known
+model's prices: the installation's table holds none for the second
+provider, so the plan's points are the cost here. "Original use" is the
+weighted tokens the task's own tree used when it first ran, on the
+first provider, from the dispatcher's records.
 
-**What a point of the plan costs.** The account's readings (the meter
-reads them from every answer) moved only while the case ran: 0% at
-21:57, 11% of the five-hour window and 2% of the week at 22:02, 16% and
-3% at 22:07; nothing else of the installation used the plan then (1k
-tokens of another trial). That is about 22k weighted tokens a point of
-the five-hour window and 120k a point of the week (100k to 140k, the
-week being read in whole percents): a whole five-hour window about 2.2M
-weighted, the plan's whole week about 12M. The confidence is low, as
-ADR 0105 grades it (one case, under twenty points of the week), and the
-plan's owner's own use of it outside the installation cannot be told
-apart in the readings. A case's use of its budget was 12% here and
-15-29% for haiku in E2.
+**Protocol and wording.** Both runs said their progress (4 and 6 times),
+finished through the dispatcher with a result, and asked no one; no
+skill was missing, and no hook or instruction was misread. What is
+offered and was not used: Codex's own system skills (image generation,
+its docs, making and installing skills), and its tools for a person
+(`message_user`, goals) in a headless session. The case 2 run tried the
+original brief's database address, found it unreachable in the trial,
+and started a PostgreSQL of its own to run the strict suite: the trial,
+not the wording. No change to the generated instructions was needed.
 
-**What it says of the stages** (counted from the set's budgets: check 2
-cases 10.5M, scoped 12 cases 74.7M, work 8 cases 184M, hard 1 case
-4.5M; 274M for one run of every case, 633M for the sweep's repeats; at
-12% to 29% of a budget used, 120k weighted a weekly point; the
-reference's runs are on the first provider's accounts and not counted
-here):
+The runner had one fault, found by case 2's first attempt (no model
+used): a brief and the three earlier records it names came to about
+36 KiB, over the dispatcher's 32 KiB, and the task was refused. Records
+that would not fit are now served as a file beside the mirror's modules
+and the brief names it (the run fetched it at once); a scoped case of
+the set (t1210-0011) needed it too.
 
-| Stage | Codex runs, as ADR 0148 defines it | Weighted tokens on the plan | Weeks of the plan (100 points each) |
+**What a point of the plan costs.** The account's readings moved only
+while each case ran, and nothing else used the plan then.
+
+| Case | Weighted a five-hour point | Weighted a weekly point | Input and output (uncached) a five-hour point |
 |---|---|---|---|
-| 1, screen | the two Codex models the trials' meter admits (gpt-6.3-astra, gpt-6-luna), medium, one run a case | 65-159M | 5.5-13.5 |
-| 2, sweep | six arms a kind (two models, three efforts), three runs a case for check and scoped, two for work and hard | 448M-1.1G (half with one model left) | 38-93 (19-47) |
-| 3, confirm | the chosen arm a kind, as many runs as the sweep | 75-184M (twice that where an arm does not repeat) | 6-16 |
+| t1215-1150 (scoped, medium) | 22k | 120k (89k-177k: the week read in whole percents) | 9.4k |
+| t1210-0004 (work, high) | 33k | 236k (189k-315k) | 8.3k |
+| both | 29k | 185k | 8.7k |
 
-Of each week the plan keeps a share for its owner (75 points were left
-for the agents at the start), and the trials' meter passes 20M weighted
-a day, so stage 1 alone is also four to eight days of the meter.
+The plan's points follow input not read from the cache, and output,
+more closely than weighted tokens: the two cases differ by half in
+weighted tokens a point and by a seventh in uncached tokens, the second
+case having read more of its context from the cache. So the factor in
+weighted tokens holds only for work like that it was measured on. The
+dispatcher's own reading over these windows is that a whole five-hour
+window costs 14% of the week. Taken together: a five-hour window is
+about 2.9M weighted (2.2M-3.3M), 2.5M of it the agents' (the plan keeps
+the last 15 points of each window for its owner), and a week about 19M
+weighted (14M-26M), 14M of it the agents' (75 points). The confidence is
+low, as ADR 0105 grades it: two cases, 7 points of the week. The plan's
+owner's own use outside the installation is not seen in the readings.
 
-**A case larger than a five-hour window cannot finish.** At 22k
-weighted a point, a run that uses more than about 2.2M weighted reaches
-the plan's five-hour limit, and the runner then cancels it and makes it
-again from the start after the reset (ADR 0148: a stopped run counts
-neither way), which reaches the limit again. That is every case over
-about 18M of budget at 12% used, over about 8M at 29%: the four work
-cases of 25M to 60M in any case, and at the higher rate the three
-scoped cases of 15M, the one of 8.2M and the two work cases of 10M
-too. See ADR new-e3-stage0.
+**What it costs, counted from original use.** The set's budgets
+overstate it several times over (E2's eight work cases had 184M of
+budgets and used 11.2M), so a case's cost on Codex is counted as its
+original use times what the two runs used of theirs: 0.61 and 0.69 at
+medium and high, about 0.65. Efforts above high are not measured; the
+proposal (ADR new-e3-stage0) takes xhigh at 1.5 times high and says so.
 
-Stages 1-3 as written do not fit the plan; ADR new-e3-stage0 gives the
-ways it could. The two work cases and the 15M scoped case wait for the
-owner's word, since the four together were about 35-70% of the plan's
-week.
+The selector's fix (`kubectl only with --context NAME` read as a use of
+a cluster) changes what a draw gives. Drawn again with it (seed `e2`,
+322 records): 88 work cases are eligible, 28 more than before (most of
+them the parity slices); their original use, the task's whole tree, is
+1.5M at the median, 4.0M on average, 28M at most, and 58 are at or under
+2.5M. Hard has 4 eligible cases where it had 1 or 2: two reviews with a
+known fault (1.2M, 1.33M), the sandbox-in-pod build (3.04M) and the
+permit-deny build (33.5M with its children); the other 27 hard tasks
+are reviews with no known fault (8), reviews of no one branch (4),
+uses of a live system (10), of a credential (2), and three others.
+
+| Kind | The new draw's cases (set, then reserve) | Original use (whole tree) | On Codex at high (x0.65) | Five-hour windows a run (agents' 2.5M) | Weeks of the plan a run (agents' 14M) |
+|---|---|---|---|---|---|
+| work | t1215-0440, t1215-1129, t1210-2137, t1210-0251, t1210-0914, t1210-0720, t1216-0359, t1210-2130; t1216-1255, t1210-0243 | 1.11, 5.69, 0.40, 1.41, 1.61, 0.90, 1.36, 0.22; 1.62, 0.88 (15.2M) | 9.9M | 0.06-1.5 a case, 4.0 for the ten | 0.7 for the ten |
+| hard | t1215-2252, t1214-2336, t1215-0755; t1215-0555 (the permit-deny build) | 1.20, 3.04, 1.33 (5.6M); 33.5 | 3.6M; 21.7M | 0.3-0.8 a case, 1.5 for the three; 8.7 | 0.26; 1.6 |
+
+A run is one case once on one arm. The proposal and its cost are in ADR
+new-e3-stage0. The estimates in this section's first version (stages 1
+to 3 at 6 to 93 weeks of the plan) were counted from budgets and
+overstated by some six times; they are replaced by the table above and
+the ADR.
+
+**A case larger than a five-hour window cannot finish** under ADR 0148's
+rule: the runner cancels a run the plan's limit stopped and makes it
+again from the start after the reset, which reaches the limit again. At
+the agents' 2.5M a window, that is any case whose original use is over
+about 3.8M at high (2.6M at xhigh): of the draw, the bench-transfer
+slice (5.69M) and the permit-deny build. ADR new-e3-stage0 says what
+waiting out the limit instead would cost.
