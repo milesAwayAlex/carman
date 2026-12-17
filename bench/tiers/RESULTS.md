@@ -169,7 +169,7 @@ readings.
 overstate it: the three cases run had 2.2 to 5.2 times their original
 use in budget, and E2's eight work cases 16 times (184M of budgets,
 11.2M used). Efforts above high are not measured; the
-proposal (ADR new-e3-stage0) takes xhigh at 1.5 times high and says so.
+proposal (ADR 0164) takes xhigh at 1.5 times high and says so.
 
 The selector's fix (`kubectl only with --context NAME` read as a use of
 a cluster; a check or a trial run on one still excludes) changes what a
@@ -188,7 +188,7 @@ uses of a live system (10), of a credential (2), and three others.
 | work | t1210-0146, t1210-0530, t1210-2153, t1216-0109, t1215-0551, t1210-0251, t1216-1255-249a, t1216-0351 (plugins on Codex); t1214-2336-cdc6 (the parity runner), t1210-0426 | 1.03, 0.78, 1.39, 1.18, 3.33, 1.41, 2.08, 4.38; 7.04, 0.75 (23.4M) | 17 to 160 a case (0.2 to 1.9); 530 for the ten (6.2) | 2.6 to 24 a case; 80 for the ten |
 | hard | t1215-2252, t1214-2336, t1215-0755; t1215-0555 (the permit-deny build) | 1.20, 3.04, 1.33 (5.6M); 33.5 | 27 to 69 a case (0.3 to 0.8); 127 for the three (1.5); 760 (8.9) | 4 to 10 a case; 19 for the three; 114 |
 
-The proposal and its cost are in ADR new-e3-stage0. The estimates in
+The proposal and its cost are in ADR 0164. The estimates in
 this section's first version (stages 1 to 3 at 6 to 93 weeks of the
 plan) were counted from budgets and are withdrawn.
 
@@ -199,5 +199,5 @@ the agents' 85 points a window, that is any case whose original use is
 over about 3.7M at high (2.5M at xhigh): of the draw, the plugins
 slice (4.38M), the parity runner (7.04M) and the permit-deny build,
 which is more than the plan's whole week; at xhigh also the renewal
-notice (3.33M) and the sandbox-in-pod build (3.04M). ADR new-e3-stage0 says what waiting out the
+notice (3.33M) and the sandbox-in-pod build (3.04M). ADR 0164 says what waiting out the
 limit instead would cost.
