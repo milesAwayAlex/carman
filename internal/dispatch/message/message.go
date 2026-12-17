@@ -175,7 +175,7 @@ type Ask struct {
 	Words   string `json:"words,omitempty"`
 	// Message is the id the message that carries it is sent under,
 	// which the asker chose so that its task names the ask by it (ADR
-	// new-carman-give); the message's own ID, not kept twice.
+	// 0162); the message's own ID, not kept twice.
 	Message string `json:"-"`
 }
 

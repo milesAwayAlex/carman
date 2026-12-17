@@ -17,7 +17,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// TestR7AnAskIsAnsweredByItsMessageOnPostgres (ADR new-carman-give): the
+// TestR7AnAskIsAnsweredByItsMessageOnPostgres (ADR 0162): the
 // ask's message is sent under the id its task keeps; the owner lists the
 // open asks, reads one by that id or by its task's with the asker's
 // words, says no (his own message to the asking session, answering the

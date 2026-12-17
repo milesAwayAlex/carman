@@ -12,7 +12,7 @@ import (
 )
 
 // A task's ask for more, answered in one short command (ADR
-// new-carman-give): read by the id of the message that carried it, or by
+// 0162): read by the id of the message that carried it, or by
 // its task's id for its latest; given as it was asked, or refused with
 // the answerer's words sent to the asking session as his own message.
 

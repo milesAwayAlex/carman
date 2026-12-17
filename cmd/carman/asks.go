@@ -18,7 +18,7 @@ import (
 )
 
 // A task's ask for more, answered in one short command (ADR
-// new-carman-give): carman asks lists the open ones, carman give ASK
+// 0162): carman asks lists the open ones, carman give ASK
 // shows one and gives what it asked, carman no ASK ['WHY'] says no to its
 // session. ASK is the id of the message that carried it, which the
 // notice names, or the task's id for its latest. As the owner

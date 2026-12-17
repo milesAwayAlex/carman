@@ -326,7 +326,7 @@ func TestR2AnAskCarriesWhatTheOwnersNoticeNeeds(t *testing.T) {
 	}
 	want := message.Ask{Task: root.ID, Title: "root", Session: rs.ID, What: "2 children on the strongest model", Flags: "--strongest 2", Words: "Done: the data. Left: which store to keep."}
 	if asks[0] != nil {
-		// Its message's id, chosen by the ask (ADR new-carman-give).
+		// Its message's id, chosen by the ask (ADR 0162).
 		want.Message = asks[0].Message
 	}
 	if asks[0] == nil || asks[0].Message == "" || *asks[0] != want {

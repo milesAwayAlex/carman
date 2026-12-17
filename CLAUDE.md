@@ -632,7 +632,7 @@ Built so far:
   after y/N, no sends WHY to the asking session as the owner's answer,
   and an ask answered, asked again since or of a finished task is
   refused; the ask's notice names them, or `scripts/deploy.sh` where
-  `dispatcher.notices.shortAnswers` is false (ADR new-carman-give, proposed;
+  `dispatcher.notices.shortAnswers` is false (ADR 0162, proposed;
   `/v1/lifecycle/asks`). Going to a session marks
   read what it sent him and records the visit, and the list says which
   sessions need him: those with unread messages, and those that finished

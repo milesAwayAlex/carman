@@ -224,7 +224,7 @@ type Task struct {
 	// it is given more: one ask an hour meanwhile.
 	Asked time.Time `json:"asked,omitzero"`
 	// Ask is its session's latest ask for more, by the message that
-	// carried it, and how it was answered (ADR new-carman-give); zero
+	// carried it, and how it was answered (ADR 0162); zero
 	// where it asked none since asks were recorded.
 	Ask TaskAsk `json:"ask,omitzero"`
 	// Decision: a child on the strongest model made to decide what its

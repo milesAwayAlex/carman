@@ -10,7 +10,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// TestR7AnAskIsGivenOrRefusedByItsMessage (ADR new-carman-give): a task
+// TestR7AnAskIsGivenOrRefusedByItsMessage (ADR 0162): a task
 // keeps its latest ask by the id of the message that carried it; the
 // owner gives what it asked (not what he types), or refuses it, and an ask
 // answered either way, one its task has asked again since, and one whose
@@ -165,7 +165,7 @@ func TestR7AnAskIsGivenOrRefusedByItsMessage(t *testing.T) {
 	}
 }
 
-// TestR7AChildsAskIsGivenWithinItsParentsRules (ADR new-carman-give): a
+// TestR7AChildsAskIsGivenWithinItsParentsRules (ADR 0162): a
 // child's ask went to its parent's session; the owner may give it, and
 // the parent's session gives it by its message as task extend would,
 // within what the parent has left.

@@ -1024,7 +1024,7 @@ func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
 	}
 }
 
-// TestR10AnAskNoticeNamesCarman (ADR new-carman-give): as shipped
+// TestR10AnAskNoticeNamesCarman (ADR 0162): as shipped
 // (dispatcher.notices.shortAnswers: true) the notice of an ask says carman give
 // and carman no by the message's id, in place of the scripts/deploy.sh
 // lines, and names no checkout; it is still within MaxText, the asker's

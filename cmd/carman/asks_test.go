@@ -137,7 +137,7 @@ func (st *standInAsks) answered() string {
 	return strings.Join(st.answers, " | ")
 }
 
-// TestR2CarmanAsksListsTheOpenAsks (ADR new-carman-give): carman asks is
+// TestR2CarmanAsksListsTheOpenAsks (ADR 0162): carman asks is
 // the open asks for the owner, one line each, newest first, each with the
 // command that gives it; none, it says so.
 func TestR2CarmanAsksListsTheOpenAsks(t *testing.T) {
@@ -172,7 +172,7 @@ func TestR2CarmanAsksListsTheOpenAsks(t *testing.T) {
 	}
 }
 
-// TestR2CarmanGiveShowsTheAskAndGivesIt (ADR new-carman-give): carman
+// TestR2CarmanGiveShowsTheAskAndGivesIt (ADR 0162): carman
 // give shows who asks, what as the ask recorded it, its words in one
 // line and where the task stands, asks y/N at a terminal, and gives it
 // only on y; --yes skips the question, and away from a terminal it is
@@ -224,7 +224,7 @@ func TestR2CarmanGiveShowsTheAskAndGivesIt(t *testing.T) {
 	}
 }
 
-// TestR2CarmanGiveAndNoRefuse (ADR new-carman-give): an ask answered
+// TestR2CarmanGiveAndNoRefuse (ADR 0162): an ask answered
 // already, one its task has asked again since, and one whose task is
 // finished are refused, saying which and giving nothing; a refusal of
 // the dispatcher's own (a race) is said in its words, without the request.
@@ -258,7 +258,7 @@ func TestR2CarmanGiveAndNoRefuse(t *testing.T) {
 	}
 }
 
-// TestR2CarmanNoAnswersTheAskingSession (ADR new-carman-give): carman no
+// TestR2CarmanNoAnswersTheAskingSession (ADR 0162): carman no
 // sends WHY, as the owner's answer, and the ask is answered: a later give
 // of it is refused. WHY may be left out.
 func TestR2CarmanNoAnswersTheAskingSession(t *testing.T) {

@@ -124,7 +124,7 @@ task ask`) is a notice of its own shape, from the parts the dispatcher's
 message carries (`asks`): what is asked, the asker's words cut short to
 fit notify-owner's 900 characters, the owner's command that gives it
 and how to say no: `carman give ID` and `carman no ID 'WHY'` by the id
-of the ask's message (ADR new-carman-give, proposed), or, where
+of the ask's message (ADR 0162, proposed), or, where
 `dispatcher.notices.shortAnswers` is false (the owner has no carman),
 `scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`, `dispatch
 send session/ID 'WHY'` and how to read all of it. The task keeps its
@@ -393,7 +393,7 @@ the default one; `carman
 inbox` shows what is unread for him, with each message's first lines, and
 `carman inbox --read` or `carman read ID` marks it read. Going to a session
 marks read what that session sent him. A task's ask for more is
-answered there too (ADR new-carman-give, proposed): `carman asks` lists
+answered there too (ADR 0162, proposed): `carman asks` lists
 the open asks that went to him, newest first, each with the command
 that gives it; `carman give ASK` (the ask's message id, or the task's
 for its latest) shows who asks, what as the ask recorded it, its words

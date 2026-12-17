@@ -1,4 +1,4 @@
-# new-carman-give: The owner answers a task's ask for more with carman give and carman no
+# 0162: The owner answers a task's ask for more with carman give and carman no
 
 Status: Proposed (2026-12-17). Adds to ADR 0057 (`carman`), ADR 0102
 and 0115 (a task's limits and `task ask`), ADR 0120 (who a wake counts

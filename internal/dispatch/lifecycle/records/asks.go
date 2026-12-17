@@ -12,7 +12,7 @@ import (
 )
 
 // A task's ask for more, answered by the one it went to in one short
-// command (ADR new-carman-give): the task keeps its latest ask, by the
+// command (ADR 0162): the task keeps its latest ask, by the
 // id of the message that carried it, with what it asked; Give gives that,
 // Refuse marks it refused (the words go as the answerer's own message),
 // and whatever the task is given answers it.
