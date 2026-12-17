@@ -263,6 +263,7 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 	// Its message's id is chosen here, so that the task can name the ask
 	// it carries (TaskAsk), and the owner answer it by that id.
 	mid := message.NewID()
+	var before TaskAsk // the ask it replaces, back if this one is not sent
 	_, err = s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
@@ -301,7 +302,7 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 		}
 		body = b.String()
 		ask = &message.Ask{Task: t.ID, Title: t.Title, Session: a.session, What: m.words(), Flags: m.flags(), Words: why, Message: mid}
-		t.Ask = TaskAsk{Message: mid, At: tx.Now(), Session: a.session, To: to, More: m}
+		before, t.Ask = t.Ask, TaskAsk{Message: mid, At: tx.Now(), Session: a.session, To: to, More: m}
 		return TaskAsked, map[string]any{"to": to, "budget": m.Budget, "deadline": m.Deadline, "children": m.Children, "hard": m.Hard, "session": session, "message": mid}, nil
 	})
 	if err != nil {
@@ -324,7 +325,7 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 			if _, e := s.act(ctx, id, func(_ Tx, t *Task) (string, map[string]any, error) {
 				t.Asked = time.Time{}
 				if t.Ask.Message == mid {
-					t.Ask = TaskAsk{} // no message carries it: nothing to answer
+					t.Ask = before // no message carries it: the one before is the latest
 				}
 				return TaskAsked, map[string]any{"unsent": true}, nil
 			}); e != nil {
@@ -414,9 +415,10 @@ func (s *Service) grant(ctx context.Context, c message.Caller, session, id strin
 		}
 		t.Asked = time.Time{} // answered: it may ask again
 		data := map[string]any{"budget": t.Budget, "deadline": t.Deadline, "by": a.who}
-		// Whatever it is given answers its open ask, the one it asked
-		// for or not: a later give of that ask is refused as answered.
-		if !m.empty() && t.Ask.Message != "" && t.Ask.Answer == "" {
+		// A grant after which it has all its open ask asked answers it,
+		// given as asked or not: a later give of that ask is refused as
+		// answered. A grant of part of it leaves it open.
+		if !m.empty() && t.Ask.Message != "" && t.Ask.Answer == "" && s.covers(*t, t.Ask.More) {
 			t.Ask.Answer, t.Ask.AnsweredBy, t.Ask.AnsweredAt = AskGiven, a.who, now
 			data["ask"] = t.Ask.Message
 		}

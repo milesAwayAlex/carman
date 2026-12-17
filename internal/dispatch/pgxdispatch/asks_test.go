@@ -121,6 +121,23 @@ func TestR7AnAskIsAnsweredByItsMessageOnPostgres(t *testing.T) {
 		t.Errorf("open asks after both were answered: %+v %v", all, err)
 	}
 
+	// A no whose message is refused (a session messaging does not know)
+	// leaves the ask open, as it was.
+	three, err := l.Create(ctx, owner, records.NewTask{Title: "unheard", Done: "d", Agent: "platform", Budget: 1_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Ask(ctx, me, three.Sessions[0], three.ID, records.More{Children: 12}, "Left: much."); err != nil {
+		t.Fatal(err)
+	}
+	err = as.Do(ctx, http.MethodPost, "/v1/lifecycle/asks/"+three.ID, nil, api.AskAnswer{Action: "no", Words: "no"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "the no was not sent, and the ask is open as it was") {
+		t.Errorf("a no not sent: %v", err)
+	}
+	if err := as.Do(ctx, http.MethodGet, "/v1/lifecycle/asks/"+three.ID, nil, nil, &v); err != nil || v.State != records.AskOpen {
+		t.Errorf("an ask whose no was not sent: %+v %v", v, err)
+	}
+
 	// A message that carries no ask; an agent's token.
 	res, err := s.Send(ctx, owner, "", "session/"+s1, "hello", "")
 	if err != nil {

@@ -129,8 +129,8 @@ of the ask's message (ADR new-carman-give, proposed), or, where
 `scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`, `dispatch
 send session/ID 'WHY'` and how to read all of it. The task keeps its
 latest ask (`ask`: that message's id, when, the asking session, to whom
-it went, what it asked, and how it was answered); any grant of more
-answers it, and `carman no` marks it refused. A sender's new messages (not answers; not the owner's, nor
+it went, what it asked, and how it was answered); a grant after which
+the task has all it asked answers it, and `carman no` marks it refused. A sender's new messages (not answers; not the owner's, nor
 the dispatcher's own, such as a child's end told to its parent, revive
 and nudges) start at
 most `dispatcher.messages.runsPerSender` runs in `runsPeriod` (24 in three

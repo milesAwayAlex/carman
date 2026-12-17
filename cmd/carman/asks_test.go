@@ -280,7 +280,7 @@ func TestR2CarmanNoAnswersTheAskingSession(t *testing.T) {
 		!strings.HasSuffix(st.answered(), "no 1217-0110-bbbbbbbbbbbb: ") {
 		t.Errorf("carman no with no words, by its task: status %d, answered %q", got, st.answered())
 	}
-	for _, bad := range [][]string{{}, {"a", "b", "c"}, {"--yes", "a"}} {
+	for _, bad := range [][]string{{}, {"a", "b", "c"}, {"--yes", "a"}, {"a", "--yes"}} {
 		if got := asksCmd("no", bad, nil, &out, &errOut, true); got != exitNoMatch {
 			t.Errorf("carman no %v: status %d", bad, got)
 		}

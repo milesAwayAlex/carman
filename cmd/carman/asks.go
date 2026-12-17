@@ -43,7 +43,7 @@ func asksCmd(word string, args []string, in io.Reader, out, errOut io.Writer, te
 			return fail(exitNoMatch, fmt.Errorf("%q is not understood: %s", a, asksUsage))
 		case word != "asks" && id == "":
 			id = a
-		case word == "no" && why == "":
+		case word == "no" && why == "" && a != "--yes" && a != "-y":
 			why = a
 		default:
 			return fail(exitNoMatch, fmt.Errorf("%q is not understood: %s", a, asksUsage))

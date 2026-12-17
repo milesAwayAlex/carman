@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
 )
 
@@ -25,8 +26,8 @@ type TaskAsk struct {
 	Session string    `json:"session"`
 	To      string    `json:"to"`
 	More    More      `json:"more"`
-	// Answer: AskGiven (any grant of more after it, the one asked for
-	// or not) or AskRefused; AnsweredBy who (owner, place/NAME,
+	// Answer: AskGiven (a grant after which the task has all it asked,
+	// given as asked or not) or AskRefused; AnsweredBy who (owner, place/NAME,
 	// agent/NAME).
 	Answer     string    `json:"answer,omitempty"`
 	AnsweredBy string    `json:"answered_by,omitempty"`
@@ -80,20 +81,53 @@ type AskView struct {
 }
 
 // askOpen says why the ask by that message may not be given or refused
-// now, or nil: the task's latest, not answered, and the task not finished.
+// now, or nil: the task's latest, not answered, and the task not
+// finished. An answer, or a later ask, is said before the task's end.
 func askOpen(t Task, msg string) error {
 	switch {
+	case msg != "" && t.Ask.Message != "" && t.Ask.Message != msg:
+		return fmt.Errorf("%w: %s is not task %s's latest ask: it asked again since, by %s; answer that one", ErrInvalid, msg, t.ID, t.Ask.Message)
+	case t.Ask.Message != "" && t.Ask.Answer != "":
+		return fmt.Errorf("%w: ask %s of task %s was answered already: %s by %s at %s", ErrInvalid, t.Ask.Message, t.ID, t.Ask.Answer, t.Ask.AnsweredBy, t.Ask.AnsweredAt.UTC().Format(time.RFC3339))
 	case Finished(t.State):
 		return fmt.Errorf("%w: task %s is %s, so its ask is not given or refused: nothing waits on it", ErrInvalid, t.ID, t.State)
 	case t.Ask.Message == "":
 		return fmt.Errorf("%w: task %s has no ask on record (one asked before asks were kept is given with dispatcher task extend %s FLAGS)", ErrInvalid, t.ID, t.ID)
-	case msg != "" && t.Ask.Message != msg:
-		return fmt.Errorf("%w: %s is not task %s's latest ask: it asked again since, by %s; answer that one", ErrInvalid, msg, t.ID, t.Ask.Message)
-	case t.Ask.Answer != "":
-		return fmt.Errorf("%w: ask %s of task %s was answered already: %s by %s at %s", ErrInvalid, t.Ask.Message, t.ID, t.Ask.Answer, t.Ask.AnsweredBy, t.Ask.AnsweredAt.UTC().Format(time.RFC3339))
 	}
 	return nil
 }
+
+// covers says the task has, now, all its ask asked: a grant of part of it
+// (a parent's budget for a child that asked the owner for children on the
+// strongest model too) leaves the ask open.
+func (s *Service) covers(t Task, m More) bool {
+	return t.Budget >= m.Budget && !t.Deadline.Before(m.Deadline) &&
+		(m.Children == 0 || s.childLimit(t) >= m.Children) && (m.Hard == 0 || s.hardLimit(t) >= m.Hard)
+}
+
+// readTx reads the store outside a transaction, for a view that changes
+// nothing (where a task stands): an Update would hold the records it
+// read and wake the pool loop, for a GET.
+type readTx struct {
+	ctx context.Context
+	s   Store
+	now time.Time
+}
+
+var errReadOnly = fmt.Errorf("%w: a view writes nothing", ErrInvalid)
+
+func (r readTx) Task(id string) (Task, bool, error) { return r.s.Task(r.ctx, id) }
+func (r readTx) Children(id string) ([]Task, error) {
+	return r.s.Tasks(r.ctx, TaskFilter{Parent: id})
+}
+func (r readTx) Session(id string) (Session, bool, error)       { return r.s.Session(r.ctx, id) }
+func (r readTx) Now() time.Time                                 { return r.now }
+func (readTx) PutTask(Task) error                               { return errReadOnly }
+func (readTx) MadeBy(string, time.Time) ([]Task, error)         { return nil, errReadOnly }
+func (readTx) ChildrenMadeBy(string, time.Time) ([]Task, error) { return nil, errReadOnly }
+func (readTx) LiveSessions(string) ([]Session, error)           { return nil, errReadOnly }
+func (readTx) PutSession(Session) error                         { return errReadOnly }
+func (readTx) Append(dispatch.Event) error                      { return errReadOnly }
 
 // askView is an ask by a message (the task's latest where msg is ""), as of
 // the task t.
@@ -113,20 +147,17 @@ func (s *Service) askView(ctx context.Context, t Task, msg string) (AskView, err
 	switch err := askOpen(t, v.Message); {
 	case err == nil:
 		v.State = AskOpen
+	case t.Ask.Message != "" && v.Message != t.Ask.Message:
+		v.State, v.Why, v.Latest = AskReplaced, err.Error(), t.Ask.Message
+	case t.Ask.Message != "" && t.Ask.Answer != "":
+		v.State, v.Why = t.Ask.Answer, err.Error()
 	case Finished(t.State):
 		v.State, v.Why = AskSettled, err.Error()
-	case t.Ask.Message == "":
-		v.State, v.Why = AskUnknown, err.Error()
-	case v.Message != t.Ask.Message:
-		v.State, v.Why, v.Latest = AskReplaced, err.Error(), t.Ask.Message
 	default:
-		v.State, v.Why = t.Ask.Answer, err.Error()
+		v.State, v.Why = AskUnknown, err.Error()
 	}
-	err := s.Store.Update(ctx, func(tx Tx) error {
-		st, err := s.standing(tx, t, tx.Now())
-		v.Standing = st
-		return err
-	})
+	st, err := s.standing(readTx{ctx, s.Store, s.now()}, t, s.now())
+	v.Standing = st
 	return v, err
 }
 
@@ -210,7 +241,7 @@ func (s *Service) Refuse(ctx context.Context, c message.Caller, session, id, msg
 		}
 		byParent := a.task != "" && a.task == t.Parent
 		byMaker := s.maker(*t) != "" && s.maker(*t) == a.who
-		if !a.owns && !byParent && !byMaker && t.Ask.To != message.SessionAddress(a.session) {
+		if !a.owns && !byParent && !byMaker {
 			return "", nil, fmt.Errorf("%w: an ask is refused by whoever may give the task more: the owner, his machine, its parent task's session, or the agent that made it", ErrForbidden)
 		}
 		t.Ask.Answer, t.Ask.AnsweredBy, t.Ask.AnsweredAt = AskRefused, a.who, tx.Now()

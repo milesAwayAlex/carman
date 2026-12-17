@@ -136,7 +136,7 @@ dispatcher:
     # session) on his machine: a task's ask for more is answered from its
     # notice with that program's give ID and no ID 'WHY'. false: the
     # notice names scripts/deploy.sh CONTEXT dispatch task extend and
-    # dispatch send instead (ADR new-carman-give).
+    # dispatch send instead.
     shortAnswers: true
     # Shapes no notice may carry, beside credentials (ADR 0048): regular
     # expressions, matched without regard to case, for the installation's

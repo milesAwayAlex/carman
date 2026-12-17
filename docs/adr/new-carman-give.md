@@ -29,12 +29,17 @@ grant), for its one ask an hour.
    extend takes), and how it was answered: `given` or `refused`, by whom
    and when. The ask chooses its message's id before it is sent, so that
    the message and the task name it alike; an ask whose message could not
-   be sent leaves no record of itself. `lifecycle.task.asked` says the
+   be sent leaves the ask before it the latest, as it was. `lifecycle.task.asked` says the
    message.
-2. **Any grant of more answers the open ask**, the one it asked for or
-   not: today's grant already clears `asked` ("answered: it may ask
-   again"). Letting a held task go on with nothing given is not an
-   answer.
+2. **A grant after which the task has all its ask asked answers it**,
+   given as asked or not (a budget at least the one asked, a deadline no
+   earlier, as many children and children on the strongest model): an
+   extend by hand answers it as `carman give` does. A grant of part of
+   it leaves it open: a parent's budget for a child that asked the owner
+   for children on the strongest model as well does not take the ask off
+   his list. Today's grant still clears `asked` either way ("answered: it
+   may ask again"). Letting a held task go on with nothing given is not
+   an answer.
 3. **A no is recorded** (`lifecycle.task.ask.refused`) and does not clear
    `asked`: the session may ask again after its hour, as before. A no is
    not more; a session that could ask again at once after each no would
@@ -95,6 +100,14 @@ grant), for its one ask an hour.
   extend`, which is right for a parent's session and for any client.
 - `dispatch send` and `dispatch reply` to a session do not mark its ask
   refused; only `carman no` (the endpoint's `no`) does.
+- An ask to a parent's session that the run limit held (ADR 0120) stays
+  the task's open ask; an ask to the owner is never held, as a message to
+  him starts no run.
+- The ask's message is sent under its id only where the lifecycle tells
+  through messaging (`TellFor`, as the dispatcher always wires it); with
+  `Tell` alone, as some tests do, the id the task keeps names no message.
+- Where the task stands is read outside a transaction for a view (an
+  update would hold what it read and wake the pool loop for a GET).
 - Tests: `TestR7AnAskIsGivenOrRefusedByItsMessage`,
   `TestR7AChildsAskIsGivenWithinItsParentsRules`
   (`internal/dispatch/lifecycle/records`),
