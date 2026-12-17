@@ -143,6 +143,11 @@ the mirror (`GOPROXY`), since the trial reaches no module proxy: what
 that commit builds with, and no list of a module's versions. Other
 ecosystems' packages are not served.
 
+**The records a brief names** (other tasks, as they stood when the case's
+task was made) follow the brief in its words. Where they would take the
+brief over the dispatcher's 32 KiB, they are served instead as a file
+beside the modules, and the brief names its address.
+
 **A build's result** is its branch on the mirror, or, where the run
 committed it and did not push (a brief that says not to push), its
 branch as its sessions' own work left it: the runner keeps the branches

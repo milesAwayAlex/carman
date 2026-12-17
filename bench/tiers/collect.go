@@ -22,25 +22,41 @@ import (
 // records it names is given; the frame adds no hint of an answer.
 const frame = `This task is given again from an earlier day, in a place of its own. The repository {repo} is served at {mirror} (git fetches and pushes there; the code host itself, the web and the installation that first ran the task are not reachable), as it stood when the task was given. Checkouts and worktrees the brief names by a path outside /session/work are not here: make them by cloning from there, under /session/work. Branches you are asked to push go to that remote. Records of other tasks that the brief names are at its end, as they stood then.`
 
+// briefLimit is the most a task's brief may hold in the dispatcher.
+const briefLimit = 32 << 10
+
 // prompt is the run's brief: the frame, the brief as given, and the
-// records it names.
-func prompt(c RunCase, mirror string) string {
+// records it names. Records that would take the brief over the
+// dispatcher's limit are given as a file at recordsURL instead (the second
+// value, empty when they fit), and the brief names it.
+func prompt(c RunCase, mirror, recordsURL string) (string, string) {
 	var b strings.Builder
 	b.WriteString(strings.NewReplacer("{repo}", c.Repository, "{mirror}", mirror).Replace(frame))
 	b.WriteString("\n\n---\n\n")
 	b.WriteString(c.Brief)
-	if len(c.Records) > 0 {
-		b.WriteString("\n\n---\n\nRecords this brief names (the installation's dispatcher is not reachable here):\n")
-		for _, r := range c.Records {
-			b.WriteString("\n### " + r.ID + ": " + r.Title + "\n\nBrief:\n\n" + r.Brief + "\n")
-			if r.Result != "" {
-				b.WriteString("\nResult:\n\n" + r.Result + "\n")
-			} else {
-				b.WriteString("\n(not finished when this task was given)\n")
-			}
+	if len(c.Records) == 0 {
+		return b.String(), ""
+	}
+	var r strings.Builder
+	for _, x := range c.Records {
+		r.WriteString("\n### " + x.ID + ": " + x.Title + "\n\nBrief:\n\n" + x.Brief + "\n")
+		if x.Result != "" {
+			r.WriteString("\nResult:\n\n" + x.Result + "\n")
+		} else {
+			r.WriteString("\n(not finished when this task was given)\n")
 		}
 	}
-	return b.String()
+	const head = "\n\n---\n\nRecords this brief names (the installation's dispatcher is not reachable here):\n"
+	if b.Len()+len(head)+r.Len() <= briefLimit {
+		return b.String() + head + r.String(), ""
+	}
+	ids := make([]string, len(c.Records))
+	for i, x := range c.Records {
+		ids[i] = x.ID
+	}
+	b.WriteString("\n\n---\n\nRecords this brief names (the installation's dispatcher is not reachable here) are too long for a brief: " +
+		strings.Join(ids, ", ") + ", as they stood then, are at " + recordsURL + " (fetch it with curl).\n")
+	return b.String(), "# Records the brief names\n" + r.String()
 }
 
 // event is a line of `dispatcher log`: SEQ TIME TYPE SUBJECT SOURCE JSON.

@@ -27,7 +27,7 @@ func main() {
 const usage = `tiers select --records FILE --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S] [--branches RE] [--review RE] [--exclude RE]...
 tiers cut-mirror --case FILE --source CLONE --out DIR
 tiers cut-library --library DIR --at TIME --out DIR
-tiers prompt --case FILE --mirror URL
+tiers prompt --case FILE --mirror URL [--records-url URL --records-out FILE]
 tiers collect --case FILE --arm-json JSON --task FILE --log FILE [--transcripts DIR] [--waited SECONDS] [--limit-stops N] [--prices FILE] --out FILE
 tiers score --runs DIR --score DIR [--repo HOST/OWNER/NAME=CLONE]... [--judge FAMILY=COMMAND]... [--readings FILE] [--timeout 1h] [--run-checks-here] [--reserve] --out FILE
 tiers report --scores FILE --arms FILE --selection FILE [--margin KIND=POINTS]... [--factors FILE] [--seed S] --out DIR`
@@ -56,6 +56,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	var (
 		records, runDir, scoreDir, seed, casePath, source, out, library, at, mirror string
+		recordsURL, recordsOut                                                      string
 		armJSON, taskPath, logPath, transcripts, runsDir, readings, scoresPath      string
 		pricesPath                                                                  string
 		armsPath, factorsPath                                                       string
@@ -76,6 +77,8 @@ func run(args []string) error {
 	fs.StringVar(&library, "library", "", "")
 	fs.StringVar(&at, "at", "", "")
 	fs.StringVar(&mirror, "mirror", "", "")
+	fs.StringVar(&recordsURL, "records-url", "", "")
+	fs.StringVar(&recordsOut, "records-out", "", "")
 	fs.StringVar(&armJSON, "arm-json", "", "")
 	fs.StringVar(&taskPath, "task", "", "")
 	fs.StringVar(&logPath, "log", "", "")
@@ -171,7 +174,18 @@ func run(args []string) error {
 		if err := readJSON(casePath, &c); err != nil {
 			return err
 		}
-		fmt.Print(prompt(c, mirror))
+		text, recs := prompt(c, mirror, recordsURL)
+		if recs != "" && (recordsURL == "" || recordsOut == "") {
+			return fmt.Errorf("%s: its records do not fit in a brief: give --records-url and --records-out", c.ID)
+		}
+		if recordsOut != "" {
+			// Written always, empty when the records fit in the brief, so
+			// a case given before leaves nothing behind.
+			if err := os.WriteFile(recordsOut, []byte(recs), 0o644); err != nil {
+				return err
+			}
+		}
+		fmt.Print(text)
 		return nil
 	case "collect":
 		var c RunCase

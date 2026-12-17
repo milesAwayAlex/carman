@@ -86,3 +86,27 @@ func TestM8CollectRun(t *testing.T) {
 		t.Errorf("an unpriced model was not noted: %+v", r)
 	}
 }
+
+// M8: a case's words reach the run whatever the length of the records its
+// brief names; records that would take the brief over the dispatcher's
+// limit are given as a file the brief names, the same for every arm.
+func TestM8PromptRecordsBeyondTheBriefLimit(t *testing.T) {
+	c := RunCase{ID: "t2030-0101-00000001", Repository: "example.com/o/r", Brief: "Do the thing named in t2030-0101-00000002.",
+		Records: []Record{{ID: "t2030-0101-00000002", Title: "the thing", Brief: "short", Result: "done"}}}
+	text, recs := prompt(c, "http://m/repo", "http://m:8001/records/x.md")
+	if recs != "" || !strings.Contains(text, "Result:\n\ndone") || strings.Contains(text, "http://m:8001") {
+		t.Fatalf("records that fit are not in the brief:\n%s\n--\n%s", text, recs)
+	}
+
+	c.Records[0].Result = strings.Repeat("a long result. ", 3000)
+	text, recs = prompt(c, "http://m/repo", "http://m:8001/records/x.md")
+	if len(text) > briefLimit {
+		t.Fatalf("the brief is %d bytes, over the dispatcher's %d", len(text), briefLimit)
+	}
+	if !strings.Contains(text, "http://m:8001/records/x.md") || !strings.Contains(text, "t2030-0101-00000002") || strings.Contains(text, "a long result") {
+		t.Fatalf("the brief does not name the records' file:\n%s", text)
+	}
+	if !strings.Contains(recs, "### t2030-0101-00000002: the thing") || !strings.Contains(recs, "a long result") {
+		t.Fatalf("the records' file lacks the record:\n%.300s", recs)
+	}
+}

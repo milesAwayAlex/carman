@@ -25,7 +25,8 @@
 #   - the repository from a mirror in the trial, cut at the case's commit
 #     (`tiers cut-mirror`), which takes its pushes; git is told to fetch the
 #     repository's own address from it, and Go's modules of that commit
-#     are served beside it (GOPROXY), fetched here first;
+#     are served beside it (GOPROXY), fetched here first, as are the
+#     records the brief names where they would not fit in the brief;
 #   - the trial's proxy, closed to every address (TRIAL_PROXY_CLOSED): it
 #     passes the model and nothing else; the trial's own services are
 #     reached directly in the namespace;
@@ -273,7 +274,12 @@ seconds() { python3 -c 'import re, sys; s = sys.argv[1]; m = re.fullmatch(r"(\d+
 name="$(printf 'bt-%s' "$arm" | cut -c1-24)"
 pre="$name-"
 mirror_url="http://${pre}mirror:8000/repo"
-for id in "${idlist[@]}"; do "$tiers" prompt --case "$cases/cases/$id.json" --mirror "$mirror_url" > "$out/$arm/$id/given/prompt.md"; done
+# Records too long for the brief are served beside the modules, and the
+# brief names them there.
+for id in "${idlist[@]}"; do
+    "$tiers" prompt --case "$cases/cases/$id.json" --mirror "$mirror_url" \
+        --records-url "http://${pre}mirror:8001/records/$id.md" --records-out "$out/$arm/$id/given/records.md" > "$out/$arm/$id/given/prompt.md"
+done
 if [ -n "$dry" ]; then
     say "dry run: what each case is given is in $out/$arm/*/given; no trial"
     exit 0
@@ -307,7 +313,7 @@ agents:
     takesMessages: true
     tools: all
     env:
-      GOPROXY: http://${pre}mirror:8001/
+      GOPROXY: http://${pre}mirror:8001/gomod/
       GOSUMDB: "off"
       GOTOOLCHAIN: local
       GIT_CONFIG_COUNT: "$((n + 1))"$git_env
@@ -417,7 +423,7 @@ spec:
     - name: mirror
       image: $image
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-      command: [sh, -c, 'mkdir -p /srv/gomod; (cd /srv/gomod && python3 -m http.server 8001 >/dev/null 2>&1 &); exec python3 -I /etc/mirror/serve.py /srv 8000 --push']
+      command: [sh, -c, 'mkdir -p /srv/files/gomod /srv/files/records; (cd /srv/files && python3 -m http.server 8001 >/dev/null 2>&1 &); exec python3 -I /etc/mirror/serve.py /srv 8000 --push']
       env: [{name: HOME, value: /tmp}]
       resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 512Mi}}
       volumeMounts: [{name: serve, mountPath: /etc/mirror}, {name: srv, mountPath: /srv}]
@@ -543,10 +549,11 @@ fi
 # Lays out what a case is given: its mirror, its modules and its library.
 give() {  # ID
     local g="$out/$arm/$1/given"
-    "${kube[@]}" exec "${pre}mirror" -- sh -c 'rm -rf /srv/repo /srv/repo.git /srv/gomod && mkdir -p /srv/repo /srv/gomod'
+    "${kube[@]}" exec "${pre}mirror" -- sh -c 'rm -rf /srv/repo /srv/repo.git /srv/files && mkdir -p /srv/repo /srv/files/gomod /srv/files/records'
     tar -C "$g/repo" -cf - . | "${kube[@]}" exec -i "${pre}mirror" -- tar -C /srv/repo -xf -
     "${kube[@]}" exec "${pre}mirror" -- ln -s repo /srv/repo.git
-    [ ! -d "$g/gomod" ] || tar -C "$g/gomod" -cf - . | "${kube[@]}" exec -i "${pre}mirror" -- tar -C /srv/gomod -xf -
+    [ ! -d "$g/gomod" ] || tar -C "$g/gomod" -cf - . | "${kube[@]}" exec -i "${pre}mirror" -- tar -C /srv/files/gomod -xf -
+    [ ! -s "$g/records.md" ] || "${kube[@]}" exec -i "${pre}mirror" -- sh -c "cat > /srv/files/records/$1.md" < "$g/records.md"
     "${kube[@]}" exec "${pre}cmem-0" -- sh -c 'rm -rf /data/library && mkdir -p /data/library'
     tar -C "$g/library" -cf - . | "${kube[@]}" exec -i "${pre}cmem-0" -- tar -C /data/library -xf -
     # The memory service loads its library as it starts.
