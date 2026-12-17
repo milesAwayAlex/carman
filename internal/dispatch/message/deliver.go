@@ -329,6 +329,11 @@ type Presence struct {
 	// the owner's machine, what is typed there is his machine's only
 	// where it says so (ADR 0127).
 	Attended bool `json:"attended,omitempty"`
+	// Waiting, with idle: what its harness left running behind the turn
+	// that ended (a standing pod's session, its hook at the turn's end):
+	// its background shells and subagents, in words (ADR
+	// new-reopen-busy).
+	Waiting []string `json:"waiting,omitempty"`
 }
 
 // CompactStart is Presence.Compacted from the SessionStart hook that
@@ -411,6 +416,14 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		s.endedNow(&x)
 	}
 	did := p.Compacted != "" && s.compacted(&x)
+	// What it left running behind its turn, while it is idle: said at the
+	// turn's end, kept through a compaction's word (ADR new-reopen-busy).
+	if state == Idle {
+		x.Waiting = boundWaiting(p.Waiting)
+		if len(p.Waiting) == 0 && p.Compacted != "" && found {
+			x.Waiting = known.Waiting
+		}
+	}
 	// When it went idle: at this word, unless it was idle already.
 	if state == Idle {
 		x.IdleAt = s.now().UTC()

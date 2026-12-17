@@ -31,6 +31,11 @@ type ToReopen struct {
 	Cwd   string `json:"cwd,omitempty"`
 	Model string `json:"model,omitempty"` // the model it last started on
 	Was   string `json:"was"`             // busy or idle, when its pod went
+	// Waited is what it was waiting on when its pod went, in words: what
+	// its harness left running behind its last turn, if it was idle, and
+	// its open child tasks (ADR new-reopen-busy). Busy, or idle with any,
+	// it was at work, and is owed the note.
+	Waited []string `json:"waited,omitempty"`
 	// Active is when it was last at work: its last word, when it went
 	// idle, or when it started, whichever is latest.
 	Active time.Time `json:"active,omitzero"`
@@ -88,14 +93,40 @@ func (s *Service) Reopening(ctx context.Context, c Caller, started time.Time) (R
 		if was == "" {
 			continue // ended of itself
 		}
-		out.Sessions = append(out.Sessions, ToReopen{ID: x.ID, Name: x.Name, Cwd: x.Cwd, Model: x.ModelAtStart, Was: was, Active: active(x)})
+		var waited []string
+		if was == Idle {
+			waited = append(waited, x.Waiting...)
+		}
+		if s.OpenChildren != nil {
+			kids, err := s.OpenChildren(ctx, x.ID)
+			if err != nil {
+				return out, err
+			}
+			waited = append(waited, kids...)
+		}
+		out.Sessions = append(out.Sessions, ToReopen{ID: x.ID, Name: x.Name, Cwd: x.Cwd, Model: x.ModelAtStart, Was: was, Waited: waited, Active: active(x)})
+		if was == Busy || len(waited) > 0 {
+			// At work when its pod went: the note is owed to it, and the
+			// router's sweep gives it once the session is open again.
+			if err := s.oweNote(ctx, c, x, was, waited, started); err != nil {
+				return out, err
+			}
+		}
+	}
+	// Busy first (a turn was cut), then those at work on something they
+	// waited on, then the most recently at work.
+	rank := func(x ToReopen) int {
+		switch {
+		case x.Was == Busy:
+			return 0
+		case len(x.Waited) > 0:
+			return 1
+		}
+		return 2
 	}
 	slices.SortStableFunc(out.Sessions, func(a, b ToReopen) int {
-		if (a.Was == Busy) != (b.Was == Busy) {
-			if a.Was == Busy {
-				return -1
-			}
-			return 1
+		if ra, rb := rank(a), rank(b); ra != rb {
+			return ra - rb
 		}
 		return b.Active.Compare(a.Active)
 	})

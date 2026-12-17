@@ -298,7 +298,10 @@ func (s *Service) fromDispatcherOf(ctx context.Context, m Message, because Cause
 // routeFromDispatcher sends a message from the dispatcher and says what
 // routing it did.
 func (s *Service) routeFromDispatcher(ctx context.Context, m Message, because Cause) (string, error) {
-	m.ID, m.From, m.Agent, m.Sent = newID(), Dispatcher, Dispatcher, s.now().UTC()
+	if m.ID == "" {
+		m.ID = newID()
+	}
+	m.From, m.Agent, m.Sent = Dispatcher, Dispatcher, s.now().UTC()
 	if because != (Cause{}) {
 		m.Because = &because
 	}

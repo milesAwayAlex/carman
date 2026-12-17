@@ -523,6 +523,9 @@ func (r *Router) Run(ctx context.Context) {
 			if err := r.Service.TellWaiting(ctx); err != nil && ctx.Err() == nil {
 				r.Logger.Warn("telling senders of messages that have waited", "error", err)
 			}
+			if err := r.Service.TellReopened(ctx); err != nil && ctx.Err() == nil {
+				r.Logger.Warn("taking up again the sessions at work when their pod went", "error", err)
+			}
 			r.Service.QuietRefusals(ctx)
 			sweep = time.Now()
 		}
