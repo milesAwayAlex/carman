@@ -160,22 +160,24 @@ use: about 23 five-hour points and 3.4 weekly points, at high. Pooled,
 a five-hour window is about 3.4M weighted (2.9M the agents', the plan
 keeping the last 15 points of each window for its owner) and a week
 about 22M (16M the agents', 75 points); a whole five-hour window is
-about 15% of the week (the dispatcher reads 14%). The confidence is
+about 16% of the week (the dispatcher reads 14%). The confidence is
 low, as ADR 0105 grades it: three cases, 17 points of the week. The
 plan's owner's own use outside the installation is not seen in the
 readings.
 
 **What it costs, counted from original use.** The set's budgets
-overstate it several times over (E2's eight work cases had 184M of
-budgets and used 11.2M). Efforts above high are not measured; the
+overstate it: the three cases run had 2.2 to 5.2 times their original
+use in budget, and E2's eight work cases 16 times (184M of budgets,
+11.2M used). Efforts above high are not measured; the
 proposal (ADR new-e3-stage0) takes xhigh at 1.5 times high and says so.
 
 The selector's fix (`kubectl only with --context NAME` read as a use of
-a cluster) changes what a draw gives. Drawn again with it (seed `e2`,
-322 records): 88 work cases are eligible, 28 more than before (most of
-them the parity slices); their original use, the task's whole tree, is
-1.5M at the median, 4.0M on average, 28M at most, and 58 are at or under
-2.5M. Hard has 4 eligible cases where it had 1 or 2: two reviews with a
+a cluster; a check or a trial run on one still excludes) changes what a
+draw gives. Drawn again with it (seed `e2`, 322 records): 89 work cases
+are eligible, 29 more than before (most of them the parity slices);
+their original use, the task's whole tree, is 1.5M at the median, 3.9M
+on average, 28M at most, and 59 are at or under 2.5M. Any change in
+which tasks are eligible reshuffles the whole draw. Hard has 4 eligible cases where it had 1 or 2: two reviews with a
 known fault (1.2M, 1.33M), the sandbox-in-pod build (3.04M) and the
 permit-deny build (33.5M with its children); the other 27 hard tasks
 are reviews with no known fault (8), reviews of no one branch (4),
@@ -183,7 +185,7 @@ uses of a live system (10), of a credential (2), and three others.
 
 | Kind | The new draw's cases (set; reserve) | Original use (whole tree) | One run at high: five-hour points (agents' windows of 85) | One run at high: weekly points |
 |---|---|---|---|---|
-| work | t1215-0440, t1215-1129, t1210-2137, t1210-0251, t1210-0914, t1210-0720, t1216-0359, t1210-2130; t1216-1255, t1210-0243 | 1.11, 5.69, 0.40, 1.41, 1.61, 0.90, 1.36, 0.22; 1.62, 0.88 (15.2M) | 5 to 129 a case (0.06 to 1.5); 345 for the ten (4.1) | 0.8 to 19 a case; 52 for the ten |
+| work | t1210-0146, t1210-0530, t1210-2153, t1216-0109, t1215-0551, t1210-0251, t1216-1255-249a, t1216-0351 (plugins on Codex); t1214-2336-cdc6 (the parity runner), t1210-0426 | 1.03, 0.78, 1.39, 1.18, 3.33, 1.41, 2.08, 4.38; 7.04, 0.75 (23.4M) | 17 to 160 a case (0.2 to 1.9); 530 for the ten (6.2) | 2.6 to 24 a case; 80 for the ten |
 | hard | t1215-2252, t1214-2336, t1215-0755; t1215-0555 (the permit-deny build) | 1.20, 3.04, 1.33 (5.6M); 33.5 | 27 to 69 a case (0.3 to 0.8); 127 for the three (1.5); 760 (8.9) | 4 to 10 a case; 19 for the three; 114 |
 
 The proposal and its cost are in ADR new-e3-stage0. The estimates in
@@ -194,7 +196,8 @@ plan) were counted from budgets and are withdrawn.
 rule: the runner cancels a run the plan's limit stopped and makes it
 again from the start after the reset, which reaches the limit again. At
 the agents' 85 points a window, that is any case whose original use is
-over about 3.7M at high (2.5M at xhigh): of the draw, the
-bench-transfer slice (5.69M) and the permit-deny build, which is more
-than the plan's whole week. ADR new-e3-stage0 says what waiting out the
+over about 3.7M at high (2.5M at xhigh): of the draw, the plugins
+slice (4.38M), the parity runner (7.04M) and the permit-deny build,
+which is more than the plan's whole week; at xhigh also the renewal
+notice (3.33M) and the sandbox-in-pod build (3.04M). ADR new-e3-stage0 says what waiting out the
 limit instead would cost.

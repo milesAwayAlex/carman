@@ -29,19 +29,36 @@ var (
 	reFixTitle      = regexp.MustCompile(`(?i)^\s*fix\b`)
 )
 
+// reContextRule is the standing rule on kubectl's context, which
+// excludes nothing by itself: the phrase alone, ended by punctuation, an
+// aside in brackets or the line's end (so "kubectl only with --context
+// sandbox get pods" is not it), naming a context that is not
+// production's. A brief that uses a cluster only in such a phrase is
+// admitted; that is accepted (README).
+var reContextRule = regexp.MustCompile("(?im)\\bkubectl only with `?--context[ =]([\\w-]+)`?(?:[.;,:)]|\\s+\\(|\\s*$)")
+
+var reProdName = regexp.MustCompile(`(?i)^prod`)
+
+// withoutContextRule blanks the standing rule on kubectl's context, so
+// that the exclusions read only what else the brief says.
+func withoutContextRule(text string) string {
+	return reContextRule.ReplaceAllStringFunc(text, func(m string) string {
+		if reProdName.MatchString(reContextRule.FindStringSubmatch(m)[1]) {
+			return m
+		}
+		return " "
+	})
+}
+
 // excluded are the briefs a run in a trial cannot do as the original did:
 // a live system's state at the time, or a credential the trial does not
 // hold. Each is a pattern of the brief or its done criterion, and its
 // reason.
-// reContextRule is the standing rule on kubectl's context, which
-// excludes nothing by itself.
-var reContextRule = regexp.MustCompile("(?i)\\bkubectl only with `?--context[ =][\\w-]+`?")
-
 var excluded = []exclusion{
 	{regexp.MustCompile(`\bkubectl\s+(--context|get|exec|apply|logs|describe|delete|run|top|port-forward)\b`), "a live system: a cluster asked with kubectl"},
 	{regexp.MustCompile(`--context[ =]\S+`), "a live system: a cluster's context"},
 	{regexp.MustCompile(`\.sh\s+(sandbox|devvm|production|prod)\b`), "a live system: a script run against a cluster"},
-	{regexp.MustCompile(`\bcheck-[\w-]+\.sh\s+\$?CONTEXT\b|\btrial\.sh\b`), "a live system: a check or a trial run on a cluster"},
+	{regexp.MustCompile(`(?:^|[^\w-])check-[\w-]+\.sh\s+"?\$?\{?\w*CONTEXT\b|(?:^|[^\w-])trial\.sh(?:\s+\S+)?\s+(?:up|check|deploy|down|list|name)\b|(?i)\b(?:tried|run|tested) in a trial\b`), "a live system: a check or a trial run on a cluster"},
 	{regexp.MustCompile(`\bdeploy\.sh\b`), "a live system: an installation's deploy"},
 	{regexp.MustCompile(`\bdispatcher\s+(log|status|usage|plan|limits|account|peers|notices|dump|deployed|slots|caches|maintenance)\b`), "a live system: the installation's dispatcher's state"},
 	{regexp.MustCompile(`\bcarman\s+(top|status|plan|queue|inbox)\b`), "a live system: the installation's state"},
@@ -205,7 +222,7 @@ func judgeTask(t Task, byID map[string]Task, all []Task, cfg selectConfig) (cand
 	// ("Kubectl only with --context sandbox", given in many briefs whether
 	// or not the task touches one) is no use of a cluster; what else the
 	// brief says is matched as written.
-	ruleText := reContextRule.ReplaceAllString(text, " ")
+	ruleText := withoutContextRule(text)
 	for _, x := range excluded {
 		if x.re.MatchString(ruleText) {
 			return candidate{}, x.reason

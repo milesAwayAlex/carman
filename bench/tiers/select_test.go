@@ -103,6 +103,11 @@ func TestM8SelectorExcludesByRule(t *testing.T) {
 		{base("t2030-0101-00000020", "Kubectl only with --context sandbox. Run kubectl --context sandbox get pods."), "a cluster asked with kubectl"},
 		{base("t2030-0101-00000021", "Kubectl only with `--context sandbox`; run scripts/check-x.sh CONTEXT."), "a check or a trial run on a cluster"},
 		{base("t2030-0101-00000022", "Try it with TRIAL_NAME=x scripts/trial.sh up."), "a check or a trial run on a cluster"},
+		{base("t2030-0101-00000024", "Kubectl only with --context sandbox get pods."), "a cluster's context"},
+		{base("t2030-0101-00000025", "Kubectl only with --context production."), "a cluster's context"},
+		{base("t2030-0101-00000026", "Then run scripts/check-x.sh \"${CONTEXT}\"."), "a check or a trial run on a cluster"},
+		{base("t2030-0101-00000029", "Kubectl only with --context sandbox. Everything is tried in a trial (`scripts/trial.sh`)."), "a check or a trial run on a cluster"},
+		{base("t2030-0101-00000027", "Run scripts/trial.sh \"$CONTEXT\" down when done."), "a check or a trial run on a cluster"},
 		{base("t2030-0101-0000000a", "Run scripts/check-x.sh sandbox."), "a script run against a cluster"},
 		{base("t2030-0101-0000000b", "Then scripts/deploy.sh it."), "an installation's deploy"},
 		{base("t2030-0101-0000000c", "Read dispatcher log for it."), "the installation's dispatcher's state"},
@@ -130,6 +135,8 @@ func TestM8SelectorExcludesByRule(t *testing.T) {
 		}(), "a decision with no outcome on record"},
 		{withResult(task("t2030-0101-0000001d", "work", "Docs on slice/new", "Write docs on slice/new.", 2, 5), "on slice/new", ""), ""},
 		{withResult(task("t2030-0101-00000023", "work", "Docs on slice/new", "Write docs on slice/new. Kubectl only with `--context sandbox`; you need no trial.", 2, 5), "on slice/new", ""), ""},
+		{withResult(task("t2030-0101-0000002a", "work", "Docs on slice/new", "Write docs on slice/new. Kubectl only with `--context sandbox` (you should not need it).", 2, 5), "on slice/new", ""), ""},
+		{withResult(task("t2030-0101-00000028", "work", "Usage of trial.sh", "On slice/new, fix the usage text of scripts/trial.sh and of the my-trial.sh example.", 2, 5), "on slice/new", ""), ""},
 	}
 	var tasks []Task
 	for _, c := range cases {

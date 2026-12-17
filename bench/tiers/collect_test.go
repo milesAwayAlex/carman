@@ -109,4 +109,17 @@ func TestM8PromptRecordsBeyondTheBriefLimit(t *testing.T) {
 	if !strings.Contains(recs, "### t2030-0101-00000002: the thing") || !strings.Contains(recs, "a long result") {
 		t.Fatalf("the records' file lacks the record:\n%.300s", recs)
 	}
+
+	// A brief that is over the limit with the frame, records or not, is
+	// refused here, at the dry run, not by the trial's dispatcher.
+	c.Brief = strings.Repeat("b", briefLimit-100)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "case.json")
+	if err := writeJSON(path, c); err != nil {
+		t.Fatal(err)
+	}
+	err := run([]string{"prompt", "--case", path, "--mirror", "http://m/repo", "--records-url", "http://m:8001/records/x.md", "--records-out", filepath.Join(dir, "records.md")})
+	if err == nil || !strings.Contains(err.Error(), "over the dispatcher's") {
+		t.Fatalf("a brief over the limit was given: %v", err)
+	}
 }

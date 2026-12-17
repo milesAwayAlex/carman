@@ -175,6 +175,9 @@ func run(args []string) error {
 			return err
 		}
 		text, recs := prompt(c, mirror, recordsURL)
+		if len(text) > briefLimit {
+			return fmt.Errorf("%s: its brief is %d bytes with the frame, over the dispatcher's %d even with its records in a file", c.ID, len(text), briefLimit)
+		}
 		if recs != "" && (recordsURL == "" || recordsOut == "") {
 			return fmt.Errorf("%s: its records do not fit in a brief: give --records-url and --records-out", c.ID)
 		}

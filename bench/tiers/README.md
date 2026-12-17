@@ -33,7 +33,11 @@ names) whose clone is given, and none of:
   script, a check or a trial run against one, a deploy, the
   installation's dispatcher's or node's state, production); the standing
   rule "kubectl only with --context NAME", which many briefs carry
-  whether or not the task touches a cluster, is no use of one by itself;
+  whether or not the task touches a cluster, is no use of one by itself
+  where it stands alone (ended by punctuation, an aside or the line) and
+  names no production context; a brief whose only use of a cluster is
+  that phrase ("check the pods (kubectl only with --context sandbox)")
+  is admitted, which is accepted as rare;
 - a credential the trial does not hold (the code host's API and its pull
   requests: one opened, commented on or named by number, a merge bot, a
   merge; a message to a person; the model's from its own pod); an

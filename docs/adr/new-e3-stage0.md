@@ -51,16 +51,19 @@ selector's fix (below).
    held across the two work cases is the plan's cost a million of the
    task's original use (its tree's weighted tokens on the first
    provider, in the dispatcher's records): about 23 five-hour points
-   and 3.4 weekly points (2.9 to 3.9) at high. Codex used 0.61 to 0.89
-   of the original tokens. The set's budgets overstated cost about six
-   times; the earlier estimates from them (stages 1 to 3 at 6 to 93
+   and 3.4 weekly points (2.9 to 3.9) at high. Codex used 0.69 and 0.89
+   of the original tokens on them (0.61 on the scoped case). The
+   budgets overstated cost (2.2 to 5.2 times the original use for the
+   three cases run, 16 times for E2's eight work cases); the earlier estimates from them (stages 1 to 3 at 6 to 93
    weeks of the plan) are withdrawn.
 
 5. **A brief whose standing rule is `kubectl only with --context NAME`
    is not a use of a cluster.** The selector read that line, which many
    briefs carry, as a live system and left the case out; a check or a
-   trial run on a cluster still does. With the fix, a draw admits 88
-   work cases (28 more) and 4 hard ones (1 or 2 before).
+   trial run on a cluster still does, and so does the rule when it
+   names production's context or runs on into a command. With the fix,
+   a draw admits 89 work cases (29 more) and 4 hard ones (1 or 2
+   before).
 
 6. **Records a brief names that would take it over the dispatcher's
    32 KiB are served as a file beside the mirror's modules**, and the
@@ -75,9 +78,11 @@ selector's fix (below).
 
 **Cases.** The new draw (seed `e2`, 322 records, the selector's fix):
 
-- Work: its set of 8 and its reserve of 2, all 10 run (the wording is
-  frozen, so the reserve is not needed for a shakedown): 15.2M of
-  original use, 0.22M to 5.69M a case.
+- Work: its set of 8: t1210-0146, t1210-0530, t1210-2153, t1216-0109,
+  t1215-0551, t1210-0251, t1216-1255-249a and t1216-0351 (plugins on
+  Codex), 15.6M of original use, 0.78M to 4.38M a case. Its reserve of
+  2 (the parity runner at 7.04M, and 0.75M) replaces a case that
+  cannot run.
 - Hard: three of its four. Two reviews with a known fault (1.20M,
   1.33M) and the sandbox-in-pod build (3.04M), 5.6M in all. The
   permit-deny build (33.5M with its children) is left out: one run is
@@ -88,9 +93,9 @@ where ADR 0148 already found 6 too few for its rule. Of the 31 hard
 tasks, the rest are reviews no later commit settled (8), reviews of no
 one branch (4), uses of a live system or a credential (12) and three
 others. Hard is run beside work and reported case by case, as evidence
-for the owner's reading, not as a rate. Work's 10 cases are reported
+for the owner's reading, not as a rate. Work's 8 cases are reported
 the same way with a recommendation, as ADR 0148 says for work (one case
-is ten points).
+is twelve points).
 
 **Models and efforts.** The heavy ones of the plan's catalogue:
 gpt-6.3-astra (the default, "most capable") at high (the
@@ -109,24 +114,25 @@ stage is kept only for the full option.
 
 **Cost.** At high, a run costs about 23 five-hour points and 3.4
 weekly points a million of original use; xhigh is taken at 1.5 times
-high (an assumption, the first run measures it), gpt-6.2-astra at
-high as high. A run of a work case is 5 to 129 five-hour points (0.06
-to 1.5 of the agents' windows of 85 points), a hard case 27 to 69 (0.3
-to 0.8). Once over the ten work cases is 52 weekly points and 4.1
-windows; over the three hard ones 19 and 1.5.
+high (an assumption, the first run measures it), gpt-6.2-astra at high
+as high, and the confirmed arm at 1.25 (between high and xhigh, the arm
+not being known). A run of a work case is 18 to 99 five-hour points
+(0.2 to 1.2 of the agents' windows of 85 points), a hard case 27 to 69
+(0.3 to 0.8). Once over the eight work cases is 53 weekly points and
+4.2 windows; over the three hard ones 19 and 1.5.
 
 | Option | Runs on Codex | Weekly points | Agents' five-hour windows | Weeks of the agents' room (75 points) | Weeks of the whole plan |
 |---|---|---|---|---|---|
-| A: one arm, gpt-6.3-astra high | 13 cases x 2 | 142 (121-162) | 11 | 1.9 (1.6-2.2) | 1.4 |
-| B: A and xhigh | 13 x 2 x 2 arms | 355 | 28 | 4.7 | 3.6 |
-| C: B and gpt-6.2-astra high, and the chosen arm confirmed (2 runs more) | 13 x 2 x 3 + 13 x 2 | 675 | 53 | 9.0 | 6.8 |
+| A: one arm, gpt-6.3-astra high | 11 cases x 2 | 145 (123-165) | 11 | 1.9 (1.6-2.2) | 1.4 |
+| B: A and xhigh | 11 x 2 x 2 arms | 362 | 28 | 4.8 | 3.6 |
+| C: B and gpt-6.2-astra high, and the chosen arm confirmed (2 runs more) | 11 x 2 x 3 + 11 x 2 | 687 | 54 | 9.2 | 6.9 |
 
-The agents get about five of a week's five-hour windows, so the week
-binds, not the window: A fits two weeks of the present plan with nothing
-else on it, B and C do not. With about five times the present limits, B
-runs in one week and C in two. The reference's runs (41.6M of original
-use at two runs a case) are on the first provider's accounts, not on
-this plan.
+The agents get about five and a half of a week's five-hour windows, so
+the week binds, not the window: A fits two weeks of the present plan
+with nothing else on it, B and C do not. With about five times the
+present limits, B runs in one week and C in two. The reference's runs
+(42.3M of original use at two runs a case) are on the first provider's
+accounts, not on this plan.
 
 Recommended: A first. It says whether Codex at its default heavy
 setting does work and hard as well as the reference on the cases that
@@ -136,8 +142,9 @@ short and the plan's room is raised.
 **Large cases, and waiting out the limit.** Under ADR 0148's rule a run
 the plan stopped is made again from the start after the reset, so a
 case over one window (original use over about 3.7M at high, 2.5M at
-xhigh: of the draw, the bench-transfer slice at 5.69M, and the
-permit-deny build) never finishes. The other way, holding the session
+xhigh: of the set, the plugins slice at 4.38M and the permit-deny
+build; at xhigh also the renewal notice at 3.33M and the sandbox-in-pod
+build at 3.04M) never finishes. The other way, holding the session
 at the limit and going on after the reset (the dispatcher already holds
 a limited session for its wake), costs in clean measurement:
 
@@ -150,8 +157,8 @@ a limited session for its wake), costs in clean measurement:
   reads heavily. A run in one piece does not pay it, so the run's cost
   then includes a cost of the plan's limit. It can be measured on the
   first call after each reset and reported apart. For the
-  bench-transfer slice (about 1.5 windows, one crossing) it is 4% to
-  19% more. The permit-deny build would cross some nine times and,
+  plugins slice (about 1.2 windows, one crossing) it is 5% to 25%
+  more. The permit-deny build would cross some nine times and,
   at 114 weekly points, wait for a weekly reset too: about two weeks of
   calendar time a run, with the plan's other Codex work held all along.
 - A point reading in whole percents at each end of each piece: k pieces
@@ -166,9 +173,10 @@ a limited session for its wake), costs in clean measurement:
   comparable; ADR 0148's "a stopped run counts neither way" becomes "a
   stopped run waits and goes on" for these cases.
 
-Recommended: wait out the limit for the one work case over a window
-(that case only, its crossing cost reported apart), and leave the
-permit-deny build out unless the plan is raised.
+Recommended: wait out the limit for the cases over a window (the
+plugins slice at high, and the two others at xhigh; those only, each
+crossing's cost reported apart), and leave the permit-deny build out
+unless the plan is raised.
 
 ## Consequences
 
