@@ -88,7 +88,8 @@ agents:
     storage: 1Gi
     resources:
       requests: {cpu: 100m, memory: 256Mi}
-      limits: {memory: 768Mi}
+      # Part 5 runs four harnesses at once.
+      limits: {memory: 2Gi}
 dispatcher:
   messages:
     waitNotice: 1m
@@ -268,8 +269,7 @@ step "a line left half typed in its window is not sent off with the watcher's; c
 
 
 # 5. The pod goes with sessions at work (ADR new-reopen-busy): one in a
-#    turn (a long command, which the harness does not block as it does a
-#    plain sleep), one idle with a command in the background, one
+#    turn (an answer of the stand-in's that takes two minutes), one idle with a command in the background, one
 #    in a turn whose directory is gone before the pod comes back, and the
 #    session of the parts above, idle. The pod is killed (its container
 #    ends with no word from the harnesses). Its start opens them again;
@@ -288,11 +288,14 @@ restart_part() {
     for name in busy1 bg1 gone1; do
         for _ in $(seq 60); do owner peers 2>/dev/null | grep -qE "^desk/$name .*idle" && break; sleep 2; done
     done
-    # The stand-in asks for the tools: a command in the turn, or one left
-    # in the background as the turn ends.
-    owner send desk/busy1 'stand-in: when "go busy" use Bash {"command":"tail -f /dev/null","timeout":600000}
+    # In a turn: the stand-in's answer takes two minutes (the first message
+    # of the conversation says so; auto mode, with no model for its
+    # classifier here, refuses a long command, and the harness a plain
+    # sleep). Idle with a command in the background: the stand-in asks for
+    # it, and the turn ends.
+    owner send desk/busy1 'stand-in: slow 120
 go busy' >/dev/null
-    owner send desk/gone1 'stand-in: when "go busy" use Bash {"command":"tail -f /dev/null","timeout":600000}
+    owner send desk/gone1 'stand-in: slow 120
 go busy' >/dev/null
     owner send desk/bg1 'stand-in: when "go background" use Bash {"command":"sleep 1800","run_in_background":true}
 go background' >/dev/null
@@ -301,18 +304,18 @@ go background' >/dev/null
         owner peers 2>/dev/null | grep -qE "^desk/$name .*busy" || die "desk/$name did not go busy in its command: $(owner peers 2>&1 | grep desk/)"
     done
     for _ in $(seq 60); do
-        [ "$(in_pod 'pgrep -fx "tail -f /dev/null" | wc -l; pgrep -fx "sleep 1800" | wc -l' 2>/dev/null | tr '\n' ' ')" = "2 1 " ] &&
+        [ "$(in_pod 'pgrep -fx "sleep 1800" | wc -l' 2>/dev/null)" = 1 ] &&
             owner peers 2>/dev/null | grep -qE "^desk/bg1 .*idle" && break
         sleep 2
     done
-    [ "$(in_pod 'pgrep -fx "tail -f /dev/null" | wc -l; pgrep -fx "sleep 1800" | wc -l' | tr '\n' ' ')" = "2 1 " ] ||
-        die "the three commands are not running: $(in_pod 'ps -eo pid,args | grep -e [s]leep -e "[t]ail -f"')"
+    [ "$(in_pod 'pgrep -fx "sleep 1800" | wc -l')" = 1 ] ||
+        die "desk/bg1's command is not running in the background: $(in_pod 'ps -eo pid,args | grep [s]leep')"
     for name in busy1 gone1; do
         owner peers 2>/dev/null | grep -qE "^desk/$name .*busy" || die "desk/$name is not in its turn: $(owner peers 2>&1 | grep desk/)"
     done
     await_peer "idle" >/dev/null
     in_pod 'rm -rf "$HOME/work/gone1"'
-    step "desk/busy1 and desk/gone1 are in a turn, in a command; desk/bg1 is idle with a command in the background; desk/notes is idle"
+    step "desk/busy1 and desk/gone1 are in a turn, the model's answer under way; desk/bg1 is idle with a command in the background; desk/notes is idle"
 
     # The pod is killed: its harnesses end with no word.
     "${kube[@]}" delete pod "$pod" --grace-period=1 --wait=true >/dev/null

@@ -142,7 +142,8 @@ restarted, what it was doing, why the note waits, and how to take it up
   `cmd/dispatcher/reopen_test.go` (the reason said with what it waited
   on); `scripts/test.sh` (`--start-one` gives no note, `--all` does);
   `scripts/check-unheard.sh` part 5, in a trial with a real harness and
-  the stand-in: a pod killed with one session in a long command, one idle
+  the stand-in: a pod killed with one session in a turn (an answer under
+  way), one idle
   with a command in the background, one idle, and one in a turn whose
   directory is gone; the first two take the note in a turn, the idle one
   runs none, and the owner is told of the last by name.
