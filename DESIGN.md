@@ -243,7 +243,17 @@ until the session's step succeeds (forgotten: a later failure is told
 afresh) or has not failed for twelve hours (woken, or the copies paused).
 The kind is the line with its numbers and identifiers taken out, or the
 cluster's words for a Job that left none. What was told is kept in the
-mark `notices.storage`.
+mark `notices.storage`. A session's first failure of a step the tiers
+try again by themselves (copy, archive, forget) of a kind a retry can
+fix (session-tier's line, with what restic said, speaks of the store as
+unreachable, refusing, slow, or of a command ended at the Job's time or
+a lock not got) is held: recorded as `notice.withheld` with why, told as
+above only if the session's next try of the step fails too, and
+forgotten, never told, if it succeeds. A session told of whose step
+then succeeds is named in a line ("Since told failing, these
+succeeded: ...") in the next notice the dispatcher hands on, not in one
+of its own (mark `notices.storage-recovered`; ADR new-copy-notices,
+proposed).
 The notice of a failed Job that ran a lifecycle session's pod
 says why it ended (killed for memory at its limit, evicted) and that the
 session, if it was in a turn or had commands running, is woken again and
@@ -2136,7 +2146,17 @@ seconds, from the records alone:
   (ADR 0139). Restored, those directories are removed,
   `cold-copy-left-out.txt` at the volume's root names them (in an
   archive made of the copy too), and the next turn the session runs is
-  told to run its install again, once.
+  told to run its install again, once. A volume with nothing a cold copy
+  keeps (empty, or holding at its root only directories
+  `sessions.coldExclude` names) is not copied, restic keeping no empty
+  snapshot: the copy says `"empty":true` with no snapshot, the record
+  keeps the session cold with an empty copy (`Copy.Empty`), and the volume
+  goes as after a copy that read back. With `SESSION_FIRST_COPY=1` (the
+  record names no copy of the session in the store, nor of a session it
+  holds the volume of) it runs no restic; otherwise it forgets the cold
+  copies the empty one replaces. An empty copy is not archived, and a wake
+  gives the session a new, empty volume with no Job (ADR
+  new-copy-notices, proposed).
 - **Wake of a cold session.** The runner asks the tiers for the volume
   before every wake (`Ensure`): a cold or archived session is restored to a
   new volume first (a Job: restic checks every blob it fetches and every

@@ -124,7 +124,7 @@ func copyOf(c *records.Copy) *Copy {
 	if c == nil {
 		return nil
 	}
-	return &Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept, Session: c.Session, Forgotten: c.Forgotten}
+	return &Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept, Session: c.Session, Forgotten: c.Forgotten, Empty: c.Empty}
 }
 
 // apply writes back what the tiers own of a record.
@@ -154,7 +154,7 @@ func recordCopy(c *Copy) *records.Copy {
 	if c == nil {
 		return nil
 	}
-	return &records.Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept, Session: c.Session, Forgotten: c.Forgotten}
+	return &records.Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept, Session: c.Session, Forgotten: c.Forgotten, Empty: c.Empty}
 }
 
 // ErrRefused is a volume or Job the runner would not delete: it is not

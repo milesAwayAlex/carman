@@ -55,7 +55,12 @@ Built so far:
   the platform gives, as a restic repository (ADR 0038): the library, the
   dispatcher's database, the installation's definition, the conversations
   jobs have kept and each interactive agent's sessions (not its checkouts;
-  `scripts/check-backup-copy.sh` checks the copy without a cluster). Nothing
+  `scripts/check-backup-copy.sh` checks the copy without a cluster). A
+  task session's volume with nothing to keep is recorded cold and empty,
+  with no copy, and woken on a new, empty volume; a copy's first failure
+  a retry can fix (the store unreachable or refusing a moment) is told
+  only if its next try fails too, and a success after a told failure is
+  a line in the next notice (ADR new-copy-notices, proposed). Nothing
   it puts on a cluster carries the project's name, and
   `scripts/chart-export.sh NAME DIR` writes it out under another (ADR 0032). `.github/workflows/images.yml` publishes
   the two images.

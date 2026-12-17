@@ -734,6 +734,9 @@ type Copy struct {
 	// Forgotten is when it was forgotten from the store (an archive past
 	// sessions.archiveDays).
 	Forgotten time.Time `json:"forgotten,omitzero"`
+	// Empty says the volume held nothing a cold copy keeps: nothing is in
+	// the store (no Snapshot), and a wake makes a new, empty volume.
+	Empty bool `json:"empty,omitempty"`
 }
 
 // Command is a command registered to run past a turn's end.

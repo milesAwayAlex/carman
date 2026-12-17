@@ -391,3 +391,184 @@ func TestR10StorageHeldByAWindow(t *testing.T) {
 		t.Fatalf("after the window: %q", titles(got))
 	}
 }
+
+// deniedSaid is what a copy said on 2026-12-17 when the store answered a
+// Stat with a refusal, and the copy's next try 47 minutes later succeeded.
+const deniedSaid = "session-tier: stale locks could not be removed; going on: s3:http://192.0.2.10:7070/bucket/state\n" +
+	"Stat(<config/>) failed: Stat: Access Denied.\n" +
+	"session-tier: the repository can be neither read nor made; restic said: Stat(<config/>) failed: Stat: Access Denied. | " +
+	"Fatal: Fatal: create key in repository at s3:http://192.0.2.10:7070/***/state failed: Stat: Access Denied."
+
+// TestR10StorageARetryFixesItUntold: a copy's first failure of a kind a
+// retry can fix (the store refusing for a moment) is held, recorded as
+// withheld with why, and never told when the next try succeeds (R10: a
+// notice the owner can act on, not one a retry made moot).
+func TestR10StorageARetryFixesItUntold(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	now := time.Date(2026, 12, 17, 2, 31, 13, 0, time.UTC)
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	s := "720c5189-016c-4f4f-9d7d-1a4f4b3592a3"
+	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "failed", deniedSaid))
+	n.Pass(ctx)
+	now = now.Add(StorageWindow + StorageBatch)
+	n.Pass(ctx)
+	if len(f.submitted) != 0 {
+		t.Fatalf("a first failure a retry can fix was told before its next try: %v", f.submitted)
+	}
+	w := given(f, TypeWithheld)
+	if len(w) != 1 || !strings.Contains(w[0].Once, "told only if the session's next try fails too") {
+		t.Fatalf("withheld: %+v", w)
+	}
+	now = time.Date(2026, 12, 17, 3, 18, 56, 0, time.UTC)
+	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "succeeded", ""))
+	n.Pass(ctx)
+	now = now.Add(StorageBatch)
+	n.Pass(ctx)
+	// Never told, so nothing to say of its success either.
+	f.add(kube.TypeJobEnded, "agent-x", kube.JobEnded{Job: "agent-x-1", Template: "agent-x", By: "by-hand", Outcome: "failed", Reason: "BackoffLimitExceeded"})
+	n.Pass(ctx)
+	if len(f.submitted) != 1 || len(given(f, TypeSent)[0].CarriesRecovered) != 0 || strings.Contains(given(f, TypeSent)[0].Text, s[:8]) {
+		t.Fatalf("the copy a retry fixed was told: %+v", given(f, TypeSent))
+	}
+}
+
+// TestR10StorageTheNextTryFailsToo: a held first failure is told once the
+// next try fails too, as from the first failure, with the others of its
+// kind; a lasting failure's first is told as before.
+func TestR10StorageTheNextTryFailsToo(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	first := time.Date(2026, 12, 17, 2, 31, 13, 0, time.UTC)
+	now := first
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	a, b := "720c5189-016c-4f4f-9d7d-1a4f4b3592a3", "e0117ffc-a7a6-4c5a-bccf-a660527f9075"
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "failed", deniedSaid))
+	// Not of a kind a retry fixes: told from its first, as before.
+	f.add(kube.TypeJobEnded, "copy", copyEnded(b, now, "failed", `session-tier: restic did not keep the copy; restic said: {"message_type":"exit_error","code":1,"message":"Fatal: unable to save snapshot: snapshot is empty"}`))
+	n.Pass(ctx)
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	if sent := given(f, TypeSent); len(sent) != 1 || len(sent[0].Sessions) != 1 || sent[0].Sessions[0] != b {
+		t.Fatalf("the lasting failure is not told alone at its window's end: %+v", sent)
+	}
+	// The next try fails the same way: told, from its first failure.
+	now = first.Add(47 * time.Minute)
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "failed", deniedSaid))
+	n.Pass(ctx)
+	if len(f.submitted) != 1 {
+		t.Fatalf("told before its window's end: %d", len(f.submitted))
+	}
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	sent := given(f, TypeSent)
+	if len(sent) != 2 || len(sent[1].Sessions) != 1 || sent[1].Sessions[0] != a ||
+		!strings.Contains(sent[1].Text, "failed at 2026-12-17 02:31 UTC") || !strings.Contains(sent[1].Text, "the repository can be neither read nor made") {
+		t.Fatalf("the second failure in a row: %+v", sent)
+	}
+	// Once told, its further failures are withheld as before.
+	now = now.Add(time.Hour)
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "failed", deniedSaid))
+	n.Pass(ctx)
+	if len(f.submitted) != 2 {
+		t.Fatalf("a further failure told: %d", len(f.submitted))
+	}
+
+	// Held, and the next try fails another way: told, in that way's words.
+	c := "c0c0c0c0-016c-4f4f-9d7d-1a4f4b3592a3"
+	now = now.Add(time.Minute)
+	f.add(kube.TypeJobEnded, "archive", archiveEnded(c, now, "session-tier: restic restore was ended at nine tenths of the Job's 3600s"))
+	n.Pass(ctx)
+	now = now.Add(StorageBatch)
+	n.Pass(ctx)
+	if len(f.submitted) != 2 {
+		t.Fatalf("an archive's first failure a retry can fix was told: %d", len(f.submitted))
+	}
+	f.add(kube.TypeJobEnded, "archive", archiveEnded(c, now, roomSaid("5e5e5e5e5e5e", 11)))
+	n.Pass(ctx)
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	sent = given(f, TypeSent)
+	if len(sent) != 3 || sent[2].Sessions[0] != c || !strings.Contains(sent[2].Text, "more than the scratch may hold") {
+		t.Fatalf("the archive failing anew: %+v", sent[len(sent)-1])
+	}
+}
+
+func archiveEnded(session string, ended time.Time, said string) kube.JobEnded {
+	j := copyEnded(session, ended, "failed", said)
+	j.Job = fmt.Sprintf("archive-%s-%d-fetch", session, ended.Unix())
+	j.Template = j.Job
+	return j
+}
+
+// TestR10StorageSuccessToldInTheNext: a copy told failing that then
+// succeeds is not told on its own; the next notice that goes says so in a
+// line, and the one after does not.
+func TestR10StorageSuccessToldInTheNext(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	now := time.Date(2026, 12, 17, 2, 31, 13, 0, time.UTC)
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	s := "81e02a52-f653-4a1b-bf00-48bfd2176bfa"
+	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "failed", roomSaid("b77a274203ecf3620064a7b383ca3b76995073079bf0d48d060af5af361f4958", 17)))
+	n.Pass(ctx)
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	if len(f.submitted) != 1 {
+		t.Fatalf("the failure not told: %d", len(f.submitted))
+	}
+	now = now.Add(2 * time.Hour)
+	f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "succeeded", ""))
+	n.Pass(ctx)
+	if len(f.submitted) != 1 {
+		t.Fatalf("a success told on its own: %d", len(f.submitted))
+	}
+	// Read again after a restart: kept once.
+	n.Pass(ctx)
+	now = now.Add(time.Hour)
+	f.add(kube.TypeJobEnded, "agent-x", kube.JobEnded{Job: "agent-x-1", Template: "agent-x", By: "by-hand", Outcome: "failed", Reason: "BackoffLimitExceeded"})
+	n.Pass(ctx)
+	sent := given(f, TypeSent)
+	if len(sent) != 2 || len(sent[1].CarriesRecovered) != 1 || sent[1].CarriesRecovered[0] != s ||
+		!strings.Contains(sent[1].Text, "Since told failing, these succeeded: the copy to the store of session 81e02a52 at 2026-12-17 04:41 UTC (told failing at 2026-12-17 02:41 UTC).") ||
+		sent[1].Title != "agent-x failed" || utf8.RuneCountInString(sent[1].Text) > Most {
+		t.Fatalf("the next notice: %+v", sent)
+	}
+	f.add(kube.TypeJobEnded, "agent-y", kube.JobEnded{Job: "agent-y-1", Template: "agent-y", By: "by-hand", Outcome: "failed", Reason: "BackoffLimitExceeded"})
+	n.Pass(ctx)
+	if sent := given(f, TypeSent); len(sent) != 3 || len(sent[2].CarriesRecovered) != 0 || strings.Contains(sent[2].Text, "Since told") {
+		t.Fatalf("the success said twice: %+v", sent[len(sent)-1])
+	}
+}
+
+// TestR10StorageRetryableKinds: what a retry can fix is the store
+// unreachable, refusing or slow, in session-tier's line with what restic
+// said; not a lasting failure, nor a Job the cluster ended.
+func TestR10StorageRetryableKinds(t *testing.T) {
+	now := time.Date(2026, 12, 17, 2, 31, 13, 0, time.UTC)
+	for said, want := range map[string]bool{
+		deniedSaid: true,
+		"session-tier: the repository can be neither read nor made; restic said: Fatal: unable to open config file: Stat: Get \"https://s/c\": dial tcp 192.0.2.1:443: connect: connection refused": true,
+		"session-tier: restic did not keep the copy; restic said: Save(<data/1a2b>) returned error, retrying after 1s: 503 Service Unavailable":                                                     true,
+		"session-tier: restic backup waited 1170s for a lock, and the repository is still locked":                                                                                                   true,
+		"session-tier: the repository can be neither read nor made; restic said: Fatal: wrong password or no key found":                                                                             false,
+		`session-tier: restic did not keep the copy; restic said: {"message_type":"exit_error","code":1,"message":"Fatal: unable to save snapshot: snapshot is empty"}`:                             false,
+		roomSaid("5e5e5e5e5e5e", 500):             false,
+		"Access Denied (not session-tier's line)": false,
+	} {
+		if got := retryable(copyEnded("720c5189-016c-4f4f-9d7d-1a4f4b3592a3", now, "failed", said)); got != want {
+			t.Errorf("retryable = %v, want %v: %s", got, want, said)
+		}
+	}
+	killed := copyEnded("720c5189-016c-4f4f-9d7d-1a4f4b3592a3", now, "failed", deniedSaid)
+	killed.Why.Killed = "memory"
+	if retryable(killed) {
+		t.Errorf("a Job the cluster killed taken as one a retry can fix")
+	}
+}

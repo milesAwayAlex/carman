@@ -276,6 +276,10 @@ type Copy struct {
 	Session string
 	// Forgotten is when an archive was forgotten from the store.
 	Forgotten time.Time
+	// Empty: the volume held nothing a cold copy keeps (empty, or only
+	// what sessions.coldExclude leaves out), so nothing is in the store
+	// (no Snapshot); a wake gives the session a new, empty volume.
+	Empty bool
 }
 
 // of is the session whose copy c is, for a record of session id.
@@ -872,7 +876,8 @@ func Due(s Session, now time.Time, p Params) string {
 	case TierCold:
 		// A copy of the session before's (restored from when its pod
 		// starts) is that session's to archive.
-		if p.Repository != "" && s.TaskFinished && !s.TaskEnded.IsZero() && s.Cold != nil && s.Cold.of(s.ID) == s.ID &&
+		// An empty one has nothing in the store to reduce: it stays cold.
+		if p.Repository != "" && s.TaskFinished && !s.TaskEnded.IsZero() && s.Cold != nil && s.Cold.of(s.ID) == s.ID && !s.Cold.Empty &&
 			!now.Before(s.TaskEnded.Add(p.ArchiveAfter)) {
 			return OpArchive
 		}
@@ -1159,9 +1164,16 @@ func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time, q 
 	return r.Runner.RunOnVolume(ctx, r.copyJob(s, name))
 }
 
-// copyJob is the Job of the copy in flight named name.
+// copyJob is the Job of the copy in flight named name. Where the record
+// names no copy of the session in the store, nor sessions it holds the
+// volume of, session-tier is told so (SESSION_FIRST_COPY): an empty
+// volume is then recorded with no restic run at all.
 func (r *Reconciler) copyJob(s Session, name string) Job {
-	return Job{Name: name, Session: s.ID, Volume: s.Volume, ReadOnly: true, Env: fromEnv(s, nil),
+	var env map[string]string
+	if (s.Cold == nil || s.Cold.Empty) && len(s.From) == 0 {
+		env = map[string]string{"SESSION_FIRST_COPY": "1"}
+	}
+	return Job{Name: name, Session: s.ID, Volume: s.Volume, ReadOnly: true, Env: fromEnv(s, env),
 		Command: []string{"session-tier", "copy", s.ID, copyName(s, name), "/session"}}
 }
 
@@ -1224,10 +1236,12 @@ func (r *Reconciler) forgetFrom(ctx context.Context, s Session, forgot string) {
 	}
 }
 
-// said is session-tier's last line.
+// said is session-tier's last line. Empty, from a copy only: the volume
+// held nothing to keep, and no snapshot was made.
 type said struct {
 	Copy     string `json:"copy"`
 	Snapshot string `json:"snapshot"`
+	Empty    bool   `json:"empty"`
 	Files    int64  `json:"files"`
 	Bytes    int64  `json:"bytes"`
 	Forgot   string `json:"forgot"`
@@ -1240,7 +1254,7 @@ func parseSaid(last string) (said, error) {
 		last = last[i+1:]
 	}
 	var out said
-	if err := json.Unmarshal([]byte(last), &out); err != nil || out.Snapshot == "" {
+	if err := json.Unmarshal([]byte(last), &out); err != nil || out.Snapshot == "" && !out.Empty || out.Snapshot != "" && out.Empty {
 		return said{}, fmt.Errorf("session-tier's last line is not its result: %q", clip(last))
 	}
 	return out, nil
@@ -1311,8 +1325,14 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 			}))
 		return ignoreStale(cerr)
 	}
-	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now}
-	_, err = r.Store.Change(ctx, s.ID, KindCold, map[string]any{"copy": copyName(s, name), "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "volume": s.Volume, "forgot": got.Forgot},
+	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now, Empty: got.Empty}
+	detail := map[string]any{"copy": copyName(s, name), "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "volume": s.Volume, "forgot": got.Forgot}
+	if got.Empty {
+		// Nothing to keep: nothing in the store, and the volume goes as
+		// after a copy that read back.
+		detail["empty"] = true
+	}
+	_, err = r.Store.Change(ctx, s.ID, KindCold, detail,
 		expect(OpCopy, name, func(c *Session) error {
 			if c.Tier != TierHot || c.Volume != s.Volume {
 				return errStale
@@ -1639,8 +1659,12 @@ func restoreFrom(s Session) *Copy {
 // waits; the caller holds the session's lock.
 func (r *Reconciler) restoreAsked(ctx context.Context, s Session, now time.Time) error {
 	from := restoreFrom(s)
-	if from == nil || from.Snapshot == "" {
+	if from == nil || from.Snapshot == "" && !from.Empty {
 		return ErrNoCopy
+	}
+	if from.Empty {
+		// Nothing in the store: a new, empty volume, with no turn on it.
+		return r.restoreStart(ctx, s, now)
 	}
 	r.slots.Lock()
 	defer r.slots.Unlock()
@@ -1666,7 +1690,7 @@ func (r *Reconciler) restoreTurn(ctx context.Context, s Session, now time.Time, 
 
 func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time) error {
 	from := restoreFrom(s)
-	if from == nil || from.Snapshot == "" {
+	if from == nil || from.Snapshot == "" && !from.Empty {
 		return ErrNoCopy
 	}
 	vol, err := r.Runner.NewVolume(ctx, s.ID)
@@ -1687,6 +1711,9 @@ func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time)
 		}
 		return fmt.Errorf("a new volume: %w", err)
 	}
+	if from.Empty {
+		return r.restoredEmpty(ctx, s, vol)
+	}
 	_, err = r.Store.Change(ctx, s.ID, KindRestoring, map[string]any{"volume": vol, "snapshot": from.Snapshot, "tier": s.Tier},
 		func(c *Session) error {
 			if c.Tier != s.Tier || (c.Tiering != nil && c.Tiering.Op != OpNone) {
@@ -1702,6 +1729,26 @@ func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time)
 		return err
 	}
 	return r.Runner.RunOnVolume(ctx, r.restoreJob(s, vol, now))
+}
+
+// restoredEmpty puts a session whose cold copy is empty on the new volume
+// vol, as restored: nothing of it is in the store, and no Job runs.
+func (r *Reconciler) restoredEmpty(ctx context.Context, s Session, vol string) error {
+	_, err := r.Store.Change(ctx, s.ID, KindRestored, map[string]any{"volume": vol, "empty": true, "tier": s.Tier,
+		"from": "its cold copy was empty: a new, empty volume"},
+		func(c *Session) error {
+			if c.Tier != s.Tier || c.Tier != TierCold || c.Cold == nil || !c.Cold.Empty || (c.Tiering != nil && c.Tiering.Op != OpNone) {
+				return errStale
+			}
+			c.Tier, c.Volume, c.Tiering = TierHot, vol, keepCompacted(c.Tiering)
+			return nil
+		})
+	if err != nil {
+		if derr := r.Runner.DeleteVolume(ctx, vol); derr != nil {
+			r.noteRefused(ctx, s.ID, "volume", vol, derr)
+		}
+	}
+	return err
 }
 
 func (r *Reconciler) restoreJob(s Session, vol string, started time.Time) Job {

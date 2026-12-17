@@ -181,6 +181,10 @@ type Given struct {
 	// Carries are the tasks of earlier notices that did not go out, which
 	// it names in a line of its own (ADR 0152).
 	Carries []string `json:"carries_unsent,omitempty"`
+	// CarriesRecovered are the sessions told failing whose storage step
+	// succeeded since, which it names in a line of its own (ADR
+	// new-copy-notices).
+	CarriesRecovered []string `json:"carries_recovered,omitempty"`
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.
 	Damped string `json:"damped,omitempty"`
@@ -735,6 +739,11 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	if no, given.Carries, carrying, err = n.carry(ctx, sent, r, TaskID(id)); err != nil {
 		return err
 	}
+	// And the sessions told failing whose step has succeeded since.
+	var noted bool
+	if no, given.CarriesRecovered, noted, err = n.carryRecovered(ctx, no, r); err != nil {
+		return err
+	}
 	given.Notice = no
 	payload, _ := json.Marshal(kube.Payload{Env: map[string]string{
 		"TASK_TITLE": no.Title, "TASK_TEXT": no.Text, "TASK_URGENCY": no.Urgency, "TASK_IMPORTANCE": no.Importance,
@@ -756,6 +765,11 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	data, _ := json.Marshal(given)
 	if err := n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data}); err != nil {
 		return err
+	}
+	if noted {
+		if err := n.carriedRecovered(ctx); err != nil {
+			return err
+		}
 	}
 	return n.carried(ctx, carrying, r)
 }
