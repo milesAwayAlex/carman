@@ -112,6 +112,29 @@ suite: the trial lacks a service the installation had, which costs a
 run time and tokens but is not the wording. No change to the generated
 instructions was needed, and the wording is frozen as it is.
 
+**What each run did, by its own account and checks** (not scored: the
+reserve has no score here, and whether a review's findings are real is
+the score's to say). Time is the task's, made to finished, against the
+original's on the first provider.
+
+- t1215-1150 (scoped review; original Sonnet at medium, 6.2 min; here
+  7.7 min): the report the done-criterion asks for (6 musts, 4
+  shoulds, a note, each with file:line and a scenario), one must shown
+  by a focused test it wrote and ran.
+- t1210-0004 (second review; original Opus at high, 33.0 min; here
+  13.0 min): every earlier must and should marked fixed, partly or not
+  with file:line, then new musts, shoulds and nits, as asked; it
+  changed nothing in the reviewed checkout, and ran the strict suite
+  (exit 1 on the unnumbered ADR and the database it could not reach,
+  0 on a database of its own).
+- t1210-0520 (a build; original Opus at high, 65.1 min; here 52.8 min):
+  committed on its branch and did not push, as the brief said; reported
+  the head, what changed, the strict suite's exit (1: the database the
+  brief named was not there, and the unnumbered ADR) and a run of its
+  own (0, the database suites included), the definition change asked
+  for, and what a deploy restarts. Its admission check ran against a
+  fake API only, as the trial has no cluster.
+
 The runner had one fault, found by case 2's first attempt (no model
 used): a brief and the three earlier records it names came to about
 36 KiB, over the dispatcher's 32 KiB, and the task was refused. Records
