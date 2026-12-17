@@ -2911,9 +2911,18 @@ grep -q '^dispatcher closing plain --how forgotten (agent-open --forget).* \[ses
 export AGENT_ATTACH_DIR="$fake/attach"
 AGENT_OPEN_HOW="the pod's start: it was busy when the last pod went" open --start-one went "$fake/w" conv-1 claude-opus-5-5
 [ "$(grep -n -e "^dispatcher opening went --how the pod's start: it was busy when the last pod went\$" -e '^new-window ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] &&
-    grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5' 'start'\$" "$fake/calls" &&
+    grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5' '-'\$" "$fake/calls" &&
     who | grepq "^went  *opened by the pod's start, from the dispatcher's record" && [ "$(awk -F '\t' '$1 == "went" {print $2 "|" $3}' "$fake/list")" = "$fake/w|" ] ||
     { echo "agent-open --start-one does not open a session on its conversation and model, say so first, and remember it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
+# ADR 0161: --start-one gives no first prompt (the dispatcher
+# sends the note to a session that was at work, and one that was idle
+# stays idle); --all, the start without the dispatcher's word, opens each
+# as the pod's start, which gives the note where it is due (ADR 0136).
+: > "$fake/calls"
+FAKE_WINDOWS= open --all >/dev/null 2>&1
+grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went '-' '-' 'start'\$" "$fake/calls" ||
+    { echo "agent-open --all does not open a remembered session as the pod's start, which gives the note: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/calls"
 : > "$fake/calls"; code=0
 FAKE_WINDOWS=went open --start-one went "$fake/w" conv-1 - || code=$?
 [ "$code" = 6 ] && ! grep -q -e new-window -e '^dispatcher' "$fake/calls" ||

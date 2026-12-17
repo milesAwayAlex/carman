@@ -460,8 +460,25 @@ the next as one's `SessionStart` hook records it, or after ninety seconds;
 one whose window is there already holds no place. What is not opened (its
 directory gone, no conversation in the home) is listed with why in the
 pod's log. `agent.reopen.atStart: false` opens none at the start.
-A session opened again so, by the pod's start or by the watcher for a
-message, on a conversation last written before this container started, is
+A session at work when the pod went is taken up again by the dispatcher
+(ADR 0161, proposed): at the end of each turn a standing
+session's hook says what its harness left running (background shells, and
+subagents its conversation launched and was not told ended), kept on its
+record while it is idle (`waiting`); `/v1/attend/reopen` gives with each
+session what it waited on (that, if idle, and its open child tasks), those
+at work (busy, or idle with any) after the busy ones, and owes each at
+work the note (`session.reopen.owed`, once for its last word). The
+router's sweep sends it as a message from the dispatcher (`message.ReopenNote`:
+when the pod restarted, a turn cut or what it waited on, what is kept)
+once a session of that name has spoken in the pod again, or three minutes
+after to the one that went (`session.reopen.noted`); its listener, or the
+watcher's typed line, starts the turn. A note not delivered within
+`dispatcher.messages.waitNotice` (ten minutes) is told to the owner once,
+by the session's name (`session.reopen.stalled`). A session idle with
+nothing it waited on is opened and left idle: `--start-one` gives no first
+prompt. Where the dispatcher did not answer (`agent-open --all`), and for
+the watcher's opening for a message, a session opened again on a
+conversation last written before this container started is
 given a first prompt (ADR 0136, proposed): that the pod
 restarted at the container's start, that any background shell, monitor or
 watcher it started there is gone and its end will not wake it, that its

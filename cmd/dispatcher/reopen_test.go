@@ -68,7 +68,7 @@ func TestR2ReopenPlan(t *testing.T) {
 	from := &message.Reopen{
 		Sessions: []message.ToReopen{
 			{ID: "s-b", Name: "beta", Cwd: "/w/b", Model: "claude-opus-5-5", Was: message.Busy},
-			{ID: "s-a", Name: "alpha", Cwd: "/w/a", Model: "claude-opus-5-5", Was: message.Idle},
+			{ID: "s-a", Name: "alpha", Cwd: "/w/a", Model: "claude-opus-5-5", Was: message.Idle, Waited: []string{"a background shell of yours (pid 7): sleep 600"}},
 			{ID: "s-c", Name: "gamma", Cwd: "/w/c/sub", Was: message.Idle},          // its harness moved: the folder says where
 			{ID: "s-gone", Name: "gone", Cwd: "/w/gone", Was: message.Idle},         // directory removed
 			{ID: "s-none", Name: "nowhere", Cwd: "/w/x", Was: message.Idle},         // no conversation, not remembered
@@ -97,6 +97,13 @@ func TestR2ReopenPlan(t *testing.T) {
 	}
 	if o := by["beta"]; o.ID != "s-b" || o.Dir != "/w/b" || o.Model != "claude-opus-5-5" || !strings.Contains(o.Why, "busy when the last pod went") {
 		t.Errorf("a session the dispatcher names: %+v", o)
+	}
+	// What it waited on is said in why it is opened (ADR 0161).
+	if o := by["alpha"]; !strings.HasSuffix(o.Why, "it was idle when the last pod went, waiting on a background shell of yours (pid 7): sleep 600") {
+		t.Errorf("what a session waited on is not said: %q", o.Why)
+	}
+	if o := by["gamma"]; !strings.HasSuffix(o.Why, "it was idle when the last pod went") {
+		t.Errorf("a session that waited on nothing: %q", o.Why)
 	}
 	if o := by["gamma"]; o.Dir != "/w/c" || o.ID != "s-c" {
 		t.Errorf("opened in the directory its conversation is kept for: %+v", o)

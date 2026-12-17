@@ -153,6 +153,21 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		// What a session of a task another session made writes to the
 		// owner goes to that session (ADR 0138).
 		messages.Makers = s.Makers
+		// A session's open child tasks are work it waited on when its pod
+		// went (ADR 0161).
+		messages.OpenChildren = func(ctx context.Context, session string) ([]string, error) {
+			open, err := s.Tasks(ctx, records.TaskFilter{})
+			if err != nil {
+				return nil, err
+			}
+			var out []string
+			for _, t := range open {
+				if t.CreatorSession == session && !records.Finished(t.State) {
+					out = append(out, fmt.Sprintf("child task %s (%s): %s", t.ID, t.State, t.Title))
+				}
+			}
+			return out, nil
+		}
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
 		"max_children", s.MaxChildren, "max_live", s.MaxLive, "max_live_of", s.MaxLiveOf, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,

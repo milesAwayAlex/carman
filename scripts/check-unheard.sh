@@ -14,6 +14,12 @@
 #      has gone the line is typed;
 #   3. the same with a line left half typed in the window: nothing is typed
 #      until the line is cleared;
+#   5. the pod is killed with sessions at work (ADR 0161): one in
+#      a turn, one idle with a command in the background, and one in a turn
+#      whose directory is then gone; and the session above, idle. The two
+#      at work that open again each take the dispatcher's note in a turn,
+#      the idle one is given none, and the owner is told of the one that
+#      cannot open, by name (last, after part 4 where it is asked for);
 #   4. with CHECK_EXPIRY=1: a client of the pod goes on showing a token
 #      after it has expired; the dispatcher records it once, `dispatch
 #      status` and `peers` show it, a message to the session says it, and
@@ -82,7 +88,8 @@ agents:
     storage: 1Gi
     resources:
       requests: {cpu: 100m, memory: 256Mi}
-      limits: {memory: 768Mi}
+      # Part 5 runs four harnesses at once.
+      limits: {memory: 2Gi}
 dispatcher:
   messages:
     waitNotice: 1m
@@ -260,7 +267,115 @@ in_pod "$tmux_pod"'; t send-keys -t main:=notes C-u'
 await_message "$id" '"how":"prompt"' 60 >/dev/null
 step "a line left half typed in its window is not sent off with the watcher's; cleared, the line is typed ($id)"
 
+
+# 5. The pod goes with sessions at work (ADR 0161): one in a
+#    turn (an answer of the stand-in's that takes two minutes), one idle with a command in the background, one
+#    in a turn whose directory is gone before the pod comes back, and the
+#    session of the parts above, idle. The pod is killed (its container
+#    ends with no word from the harnesses). Its start opens them again;
+#    the dispatcher sends the two at work that open the note as a message,
+#    which each takes in a turn, with nobody at it; the idle one runs no
+#    turn; the owner is told of the one that cannot open, by name.
+restart_part() {
+    if [ "$HARNESS" = codex ]; then
+        step "part 5 (a pod's restart with sessions at work) is not tried on Codex: every open of a Codex session is a turn (ADR 0148, slice C2), and its hook does not say what it left running"
+        return 0
+    fi
+    local name sent busy_line
+    for name in busy1 bg1 gone1; do
+        in_pod "mkdir -p \"\$HOME/work/$name\" && agent-open $name \"\$HOME/work/$name\"" >/dev/null
+    done
+    for name in busy1 bg1 gone1; do
+        for _ in $(seq 60); do owner peers 2>/dev/null | grep -qE "^desk/$name .*idle" && break; sleep 2; done
+    done
+    # In a turn: the stand-in's answer takes two minutes (the first message
+    # of the conversation says so; auto mode, with no model for its
+    # classifier here, refuses a long command, and the harness a plain
+    # sleep). Idle with a command in the background: the stand-in asks for
+    # it, and the turn ends.
+    owner send desk/busy1 'stand-in: slow 120
+go busy' >/dev/null
+    owner send desk/gone1 'stand-in: slow 120
+go busy' >/dev/null
+    owner send desk/bg1 'stand-in: when "go background" use Bash {"command":"sleep 1800","run_in_background":true}
+go background' >/dev/null
+    for name in busy1 gone1; do
+        for _ in $(seq 60); do owner peers 2>/dev/null | grep -qE "^desk/$name .*busy" && break; sleep 2; done
+        owner peers 2>/dev/null | grep -qE "^desk/$name .*busy" || die "desk/$name did not go busy in its command: $(owner peers 2>&1 | grep desk/)"
+    done
+    for _ in $(seq 60); do
+        [ "$(in_pod 'pgrep -fx "sleep 1800" | wc -l' 2>/dev/null)" = 1 ] &&
+            owner peers 2>/dev/null | grep -qE "^desk/bg1 .*idle" && break
+        sleep 2
+    done
+    [ "$(in_pod 'pgrep -fx "sleep 1800" | wc -l')" = 1 ] ||
+        die "desk/bg1's command is not running in the background: $(in_pod 'ps -eo pid,args | grep [s]leep')"
+    for name in busy1 gone1; do
+        owner peers 2>/dev/null | grep -qE "^desk/$name .*busy" || die "desk/$name is not in its turn: $(owner peers 2>&1 | grep desk/)"
+    done
+    await_peer "idle" >/dev/null
+    in_pod 'rm -rf "$HOME/work/gone1"'
+    step "desk/busy1 and desk/gone1 are in a turn, the model's answer under way; desk/bg1 is idle with a command in the background; desk/notes is idle"
+
+    # The pod is killed: its harnesses end with no word.
+    "${kube[@]}" delete pod "$pod" --grace-period=1 --wait=true >/dev/null
+    for _ in $(seq 60); do "${kube[@]}" get pod "$pod" >/dev/null 2>&1 && break; sleep 2; done
+    "${kube[@]}" wait --for=condition=ready "pod/$pod" --timeout=300s >/dev/null
+    for _ in $(seq 90); do in_pod 'grep -q "reopen: opened" /tmp/agent-reopen.log' 2>/dev/null && break; sleep 2; done
+    local log; log="$(in_pod 'cat /tmp/agent-reopen.log')"
+    has "$log" "busy1: agent-open: busy1"
+    has "$log" "it was busy when the last pod went"
+    has "$log" "it was idle when the last pod went, waiting on a background shell of yours"
+    has "$log" "gone1: its directory"
+    grep -qE "notes: agent-open: notes .*it was idle when the last pod went\)" <<<"$log" || die "desk/notes is not opened as idle with nothing it waited on: $log"
+    step "the new pod's start opens them again, busy first, saying what desk/bg1 waited on; desk/gone1's directory is gone"
+
+    # The note, as the dispatcher's message, taken in a turn by the two at
+    # work that opened; none for the idle one.
+    local noted id ok=0
+    for _ in $(seq 120); do
+        noted="$(owner log --type session.reopen.noted --last 20 2>/dev/null || true)"
+        if grep -qF '"name":"busy1"' <<<"$noted" && grep -qF '"name":"bg1"' <<<"$noted"; then ok=1; break; fi
+        sleep 2
+    done
+    [ "$ok" = 1 ] || die "the dispatcher did not send the note to desk/busy1 and desk/bg1: $noted"
+    ! grep -qF '"name":"notes"' <<<"$noted" || die "the note was sent to desk/notes, which was idle: $noted"
+    for name in busy1 bg1; do
+        id="$(grep -F "\"name\":\"$name\"" <<<"$noted" | head -1 | sed -n 's/.*"message":"\([^"]*\)".*/\1/p')"
+        [ -n "$id" ] || die "no message id in the note's record for $name: $noted"
+        await_message "$id" 'message.delivered' 90 >/dev/null
+    done
+    # Each conversation, by its name; the note in those at work, not in the
+    # idle one's.
+    conv_of() { in_pod "grep -l '\"customTitle\":\"$1\"' \"\$HOME\"/.claude/projects/*/*.jsonl | head -1"; }
+    local file
+    for name in busy1 bg1; do
+        file="$(conv_of "$name")"
+        [ -n "$file" ] || die "no conversation of desk/$name in the pod's home"
+        for _ in $(seq 60); do in_pod "grep -q 'your pod restarted at' '$file'" && break; sleep 2; done
+        in_pod "grep -q 'your pod restarted at' '$file'" || die "the note did not reach the conversation of desk/$name ($file)"
+    done
+    step "desk/busy1 and desk/bg1 are each sent the note and take it in a turn, with nobody at them"
+    sleep 20
+    file="$(conv_of notes)"
+    [ -n "$file" ] || die "no conversation of desk/notes in the pod's home"
+    ! in_pod "grep -q -e 'your pod restarted at' -e 'this pod restarted at' '$file'" ||
+        die "desk/notes, idle with nothing it waited on, was given the note"
+    await_peer "idle" >/dev/null
+    step "desk/notes, idle with nothing it waited on, is opened and left idle, given no note"
+
+    # desk/gone1 cannot open: its note waits, and the owner is told by name.
+    for _ in $(seq 200); do
+        owner inbox 2>/dev/null | grep -qF "Session desk/gone1 was at work when its pod" && break
+        sleep 3
+    done
+    has "$(owner inbox)" "Session desk/gone1 was at work when its pod"
+    has "$(owner log --type session.reopen.stalled --last 10)" '"name":"gone1"'
+    step "desk/gone1, at work and not opened again, has its note wait; the owner is told once, by its name"
+}
+
 if [ -z "${CHECK_EXPIRY:-}" ]; then
+    restart_part
     echo "a session that does not hear is noticed and put right, on $HARNESS, in the trial $name (the part that lets a token expire was not asked for: CHECK_EXPIRY=1). Take it down with: scripts/trial.sh $context down"
     exit 0
 fi
@@ -299,4 +414,5 @@ done
 [ -n "$ended" ] || die "the end of the pod's refusals was not recorded"
 ! grep -qF "refused again and again" <<<"$(owner status)" || die "dispatch status still shows the pod as refused"
 step "when the client stops, that is recorded, and dispatch status no longer shows it"
+restart_part
 echo "a session that does not hear is noticed and put right, in the trial $name. Take it down with: scripts/trial.sh $context down"

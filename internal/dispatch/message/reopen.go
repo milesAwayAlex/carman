@@ -31,6 +31,11 @@ type ToReopen struct {
 	Cwd   string `json:"cwd,omitempty"`
 	Model string `json:"model,omitempty"` // the model it last started on
 	Was   string `json:"was"`             // busy or idle, when its pod went
+	// Waited is what it was waiting on when its pod went, in words: what
+	// its harness left running behind its last turn, if it was idle, and
+	// its open child tasks (ADR 0161). Busy, or idle with any,
+	// it was at work, and is owed the note.
+	Waited []string `json:"waited,omitempty"`
 	// Active is when it was last at work: its last word, when it went
 	// idle, or when it started, whichever is latest.
 	Active time.Time `json:"active,omitzero"`
@@ -65,6 +70,7 @@ func (s *Service) Reopening(ctx context.Context, c Caller, started time.Time) (R
 	// sweep's end, a wake) do not move, as they move Seen.
 	slices.SortStableFunc(all, func(a, b Session) int { return active(b).Compare(active(a)) })
 	seen := map[string]bool{}
+	atWork := map[string]Session{}
 	for _, x := range all {
 		if x.Name == "" || x.Kind != "interactive" || x.Pod != c.Pod || seen[x.Name] {
 			continue
@@ -88,17 +94,47 @@ func (s *Service) Reopening(ctx context.Context, c Caller, started time.Time) (R
 		if was == "" {
 			continue // ended of itself
 		}
-		out.Sessions = append(out.Sessions, ToReopen{ID: x.ID, Name: x.Name, Cwd: x.Cwd, Model: x.ModelAtStart, Was: was, Active: active(x)})
+		var waited []string
+		if was == Idle {
+			waited = append(waited, x.Waiting...)
+		}
+		if s.OpenChildren != nil {
+			kids, err := s.OpenChildren(ctx, x.ID)
+			if err != nil {
+				return out, err
+			}
+			waited = append(waited, kids...)
+		}
+		out.Sessions = append(out.Sessions, ToReopen{ID: x.ID, Name: x.Name, Cwd: x.Cwd, Model: x.ModelAtStart, Was: was, Waited: waited, Active: active(x)})
+		atWork[x.Name] = x
+	}
+	// Busy first (a turn was cut), then those at work on something they
+	// waited on, then the most recently at work.
+	rank := func(x ToReopen) int {
+		switch {
+		case x.Was == Busy:
+			return 0
+		case len(x.Waited) > 0:
+			return 1
+		}
+		return 2
 	}
 	slices.SortStableFunc(out.Sessions, func(a, b ToReopen) int {
-		if (a.Was == Busy) != (b.Was == Busy) {
-			if a.Was == Busy {
-				return -1
-			}
-			return 1
+		if ra, rb := rank(a), rank(b); ra != rb {
+			return ra - rb
 		}
 		return b.Active.Compare(a.Active)
 	})
+	// Each at work when its pod went is owed the note, which the router's
+	// sweep gives once the session is open again: given its place in the
+	// order, as the pod opens a few at a time.
+	for i, o := range out.Sessions {
+		if o.Was == Busy || len(o.Waited) > 0 {
+			if err := s.oweNote(ctx, c, atWork[o.Name], o.Was, o.Waited, started, i); err != nil {
+				return out, err
+			}
+		}
+	}
 	return out, nil
 }
 
