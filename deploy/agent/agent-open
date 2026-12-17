@@ -33,9 +33,13 @@
 #                                one of those: on conversation ID, in DIR, on MODEL for this
 #                                start (- for none); remembered here if it was not. Exit 5
 #                                if DIR is gone, 6 if its window is there already (left as it is).
-#                                On a conversation from before this container started, its
-#                                first prompt says the pod restarted and what of its ended
-#                                there (dispatcher reopen --note; ADR 0136)
+#                                Resumed with no first prompt: the dispatcher sends the note
+#                                (the pod restarted, what of its ended there) as a message to
+#                                one that was at work when the last pod went, and one that was
+#                                idle stays idle (ADR new-reopen-busy). Opened by --all, the
+#                                start without the dispatcher's word, a session on a
+#                                conversation from before this container is given the note as
+#                                its first prompt (dispatcher reopen --note; ADR 0136)
 #   agent-open --reopen NAME     open a remembered session again for a message (dispatcher
 #                                attend, ADR 0053): exit 3 if it is not remembered, 4 if its
 #                                window runs something other than the shell its harness left;
@@ -224,7 +228,10 @@ case "${1:-}" in
     fi
     forget "$name"
     printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$own" "$by" "$first" >> "$list"
-    open_window "$name" "$dir" "$id" "$model" start
+    # No first prompt here: the dispatcher sends the note, as a message, to
+    # a session that was at work when the last pod went, and one that was
+    # idle stays idle (ADR new-reopen-busy).
+    open_window "$name" "$dir" "$id" "$model"
     ;;
 --reopen)
     [ $# -eq 2 ] || { echo "usage: agent-open --reopen NAME" >&2; exit 1; }

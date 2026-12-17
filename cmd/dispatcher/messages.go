@@ -18,6 +18,7 @@ import (
 
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/lifecycle/supervisor"
 	"carman/internal/dispatch/message"
 )
 
@@ -694,7 +695,15 @@ func hook(ctx context.Context, flags map[string][]string) error {
 			fmt.Fprintln(os.Stderr, reason)
 		}
 		supervisorTurn(in.SessionID, kind, message.Idle)
-		_ = present(message.Idle)
+		if left := runsBehind(kind, in.TranscriptPath); len(left) > 0 {
+			// What it waits on, on its record: the pod's next start
+			// takes it up if the pod goes before it ends (ADR
+			// new-reopen-busy).
+			_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: message.Idle,
+				Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Waiting: left}, nil)
+		} else {
+			_ = present(message.Idle)
+		}
 		looked()
 	case "StopFailure":
 		supervisorTurn(in.SessionID, kind, message.Idle)
@@ -723,6 +732,21 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		_ = present(message.Ended)
 	}
 	return nil
+}
+
+// runsBehind is what a standing pod's session's harness left running
+// behind the turn that ends (its background shells and subagents), in
+// words; nothing elsewhere: a lifecycle session's pod has its stop gate,
+// and the owner's machine no pod to restart (ADR new-reopen-busy).
+func runsBehind(kind, transcript string) []string {
+	if kind != "interactive" || os.Getenv("AGENT_INTERACTIVE") == "" || os.Getenv("DISPATCHER_SUPERVISED") != "" || os.Getenv("DISPATCHER_PLACE") != "" {
+		return nil
+	}
+	h, ok := findHarnessProc(os.Getppid())
+	if !ok {
+		return nil
+	}
+	return supervisor.Behind(h.pid, transcript, h.kind)
 }
 
 // sessionName is what a session calls itself: DISPATCHER_SESSION_NAME, or

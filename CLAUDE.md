@@ -448,12 +448,19 @@ Built so far:
   pod went and nobody closed, and those it remembers, each on its
   conversation, directory and model, said to be the pod's start; one whose
   directory is gone is listed in the pod's log with why (`dispatcher
-  reopen`, `agent-open --start`; ADR 0129, proposed). Each one opened
-  again on a conversation from before the container started (and one the
-  watcher opens again for a message) is given a first prompt: the pod
-  restarted at that time, its background shells, monitors and watchers
-  there are gone, its timed messages, watches and child tasks are kept,
-  and to check what it waited on; a lifecycle session whose pod went
+  reopen`, `agent-open --start`; ADR 0129, proposed). A session at work
+  when the pod went (in a turn, or idle with a command or subagent its
+  hook said it left running, or an open child task) is sent by the
+  dispatcher, once it is open again, a note as a message, which it takes
+  in a turn with nobody at it: the pod restarted at that time, what it was
+  doing, its background shells, monitors and watchers there are gone, its
+  timed messages, watches and child tasks are kept, and to check what it
+  waited on; one idle with nothing is left idle; a note not taken in
+  `waitNotice` is told to the owner once, by name (ADR new-reopen-busy,
+  proposed; `scripts/check-unheard.sh` part 5). Opened without the
+  dispatcher's word (`agent-open --all`), or by the watcher for a
+  message, one on a conversation from before the container is given that
+  note as its first prompt (ADR 0136); a lifecycle session whose pod went
   without saying so is told by a message which of its registered
   commands ended with it (`dispatcher reopen --note`; ADR
   0136, proposed). A session stopped at the plan's usage
