@@ -39,18 +39,20 @@ selector's fix (below).
 3. **The cost of a case is said in the plan's points, read from the
    meter's readings around it, one case at a time and nothing else on
    the plan.** The second provider has no list price in the
-   installation's table. Two cases give about 29k weighted tokens a
-   five-hour point (22k and 33k) and 185k a weekly point (120k and
-   236k): a five-hour window about 2.9M weighted, 2.5M of it the
-   agents', and a week about 19M, 14M of it the agents'. The points
-   follow uncached input and output (9.4k and 8.3k a five-hour point)
-   more closely than weighted tokens, so a factor in weighted tokens
-   holds for work like that it was measured on. Low confidence: two
-   cases, 7 points of the week (`bench/tiers/RESULTS.md`).
+   installation's table. Three cases (17 points of the week) give 22k
+   to 41k weighted tokens a five-hour point and 118k to 269k a weekly
+   point, rising with the run's length: the plan counts a long
+   context's reads more than the meter's weighting does. Pooled, a
+   five-hour window is about 3.4M weighted (2.9M the agents') and a
+   week about 22M (16M the agents'). Low confidence, as ADR 0105 grades
+   it (`bench/tiers/RESULTS.md`).
 
-4. **A case's cost on Codex is counted as its original use times what
-   the stage 0 runs used of theirs**: 0.61 (scoped, medium) and 0.69
-   (work, high), 0.65 taken. The set's budgets overstated cost about six
+4. **A case's cost is counted from its original use, in points.** What
+   held across the two work cases is the plan's cost a million of the
+   task's original use (its tree's weighted tokens on the first
+   provider, in the dispatcher's records): about 23 five-hour points
+   and 3.4 weekly points (2.9 to 3.9) at high. Codex used 0.61 to 0.89
+   of the original tokens. The set's budgets overstated cost about six
    times; the earlier estimates from them (stages 1 to 3 at 6 to 93
    weeks of the plan) are withdrawn.
 
@@ -65,8 +67,8 @@ selector's fix (below).
    brief names it; a brief that fits is given as before. Case 2 of stage
    0 was refused at task create without it.
 
-7. **The generated instructions are frozen as they are.** Both stage 0
-   runs said progress, finished through the dispatcher and misread no
+7. **The generated instructions are frozen as they are.** The three
+   stage 0 runs said progress, finished through the dispatcher and misread no
    hook or instruction; no wording was changed.
 
 ## The proposal: work and hard on the heavy models (the owner's choice)
@@ -79,7 +81,7 @@ selector's fix (below).
 - Hard: three of its four. Two reviews with a known fault (1.20M,
   1.33M) and the sandbox-in-pod build (3.04M), 5.6M in all. The
   permit-deny build (33.5M with its children) is left out: one run is
-  about 21.7M on Codex, more than a week of the agents' room.
+  about 114 weekly points, more than the plan's whole week.
 
 Hard has not enough that can be scored to decide anything: 3 cases,
 where ADR 0148 already found 6 too few for its rule. Of the 31 hard
@@ -105,25 +107,26 @@ and the reference (the installation's Claude tiers) twice a case on its
 own accounts. A screen is not needed with this few arms. The confirm
 stage is kept only for the full option.
 
-**Cost.** Per case, a run at high is its original use times 0.65; xhigh
-is taken at 1.5 times high (an assumption, the first run measures it).
-A run of a work case is 0.06 to 1.5 of the agents' five-hour windows
-(0.14M to 3.7M), a hard case 0.3 to 0.8; once over the ten work cases
-is 4.0 windows (9.9M), over the three hard ones 1.5 (3.6M).
+**Cost.** At high, a run costs about 23 five-hour points and 3.4
+weekly points a million of original use; xhigh is taken at 1.5 times
+high (an assumption, the first run measures it), gpt-6.2-astra at
+high as high. A run of a work case is 5 to 129 five-hour points (0.06
+to 1.5 of the agents' windows of 85 points), a hard case 27 to 69 (0.3
+to 0.8). Once over the ten work cases is 52 weekly points and 4.1
+windows; over the three hard ones 19 and 1.5.
 
-| Option | Runs on Codex | Weighted | Agents' five-hour windows | Weeks of the agents' room (14M) | Weeks of the whole plan (19M) |
+| Option | Runs on Codex | Weekly points | Agents' five-hour windows | Weeks of the agents' room (75 points) | Weeks of the whole plan |
 |---|---|---|---|---|---|
-| A: one arm, gpt-6.3-astra high | 13 cases x 2 | 27M | 11 | 1.9 | 1.4 |
-| B: A and xhigh | 13 x 2 x 2 arms | 68M | 27 | 4.8 | 3.6 |
-| C: B and gpt-6.2-astra high, and the chosen arm confirmed (2 runs more) | 13 x 2 x 3 + 13 x 2 | 128M | 51 | 9.2 | 6.7 |
+| A: one arm, gpt-6.3-astra high | 13 cases x 2 | 142 (121-162) | 11 | 1.9 (1.6-2.2) | 1.4 |
+| B: A and xhigh | 13 x 2 x 2 arms | 355 | 28 | 4.7 | 3.6 |
+| C: B and gpt-6.2-astra high, and the chosen arm confirmed (2 runs more) | 13 x 2 x 3 + 13 x 2 | 675 | 53 | 9.0 | 6.8 |
 
-The ranges carry the factor's spread: a week of 14M to 26M weighted
-makes A 1.0 to 1.9 weeks of the plan, C 4.9 to 9.2. The agents get
-about 5.4 of a week's five-hour windows, so the week binds, not the
-window: A fits two weeks of the present plan with nothing else on it,
-B and C do not. With about five times the present limits, B runs in one
-week and C in two. The reference's runs (41.6M of original use at two
-runs a case) are on the first provider's accounts, not on this plan.
+The agents get about five of a week's five-hour windows, so the week
+binds, not the window: A fits two weeks of the present plan with nothing
+else on it, B and C do not. With about five times the present limits, B
+runs in one week and C in two. The reference's runs (41.6M of original
+use at two runs a case) are on the first provider's accounts, not on
+this plan.
 
 Recommended: A first. It says whether Codex at its default heavy
 setting does work and hard as well as the reference on the cases that
@@ -132,22 +135,25 @@ short and the plan's room is raised.
 
 **Large cases, and waiting out the limit.** Under ADR 0148's rule a run
 the plan stopped is made again from the start after the reset, so a
-case over one window (original use over about 3.8M at high, 2.6M at
+case over one window (original use over about 3.7M at high, 2.5M at
 xhigh: of the draw, the bench-transfer slice at 5.69M, and the
 permit-deny build) never finishes. The other way, holding the session
 at the limit and going on after the reset (the dispatcher already holds
 a limited session for its wake), costs in clean measurement:
 
-- About 15 to 25 five-hour points a crossing. After a wait of up to five
+- Some 5 to 25 five-hour points a crossing. After a wait of up to five
   hours the provider's cache of the session's context is gone, and the
-  next call reads the whole context fresh (case 2's ran to 216k tokens;
-  at about 8.7k uncached tokens a point). A run in one piece does not
-  pay it, so the run's cost includes a cost of the plan's limit. It can
-  be measured on the first call after each reset and reported apart.
-  For the bench-transfer slice (about 1.5 windows) that is some 15%
-  more. For the permit-deny build (about nine windows, and more than
-  the agents' week, so it also waits for the weekly reset) it is a
-  window or two more, and some two weeks of calendar time a run.
+  next call reads the whole context fresh (case 2's ran to 216k
+  tokens): about 5 points if the plan counts it as the meter weighs
+  tokens, up to 25 if it counts uncached tokens mostly; the three cases
+  lean to the lower end, since the plan counted long contexts' cache
+  reads heavily. A run in one piece does not pay it, so the run's cost
+  then includes a cost of the plan's limit. It can be measured on the
+  first call after each reset and reported apart. For the
+  bench-transfer slice (about 1.5 windows, one crossing) it is 4% to
+  19% more. The permit-deny build would cross some nine times and,
+  at 114 weekly points, wait for a weekly reset too: about two weeks of
+  calendar time a run, with the plan's other Codex work held all along.
 - A point reading in whole percents at each end of each piece: k pieces
   carry about k points of error against some 85 a piece, which is small.
 - Nothing else can use the plan's agents' room while a held run waits.
