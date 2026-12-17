@@ -55,9 +55,15 @@ rest as before.
 work, the same call puts on record that a note is owed
 (`session.reopen.owed`, once for the session's last word: a pod that asks
 again owes nothing more). The router's sweep sends it, a message from the
-dispatcher to the session, once a session of that agent and name has
-spoken in the pod since (its harness started: the note goes to that
-session), or three minutes after, to the session that went. The message
+dispatcher to the session, once an interactive session of that agent and
+name has spoken in the pod since (its harness started: the note goes to
+that session), or, if none has, to the session that went, three minutes
+after, and ninety seconds more for each three before it in the pod's
+order (the pod opens three at a time). The note is claimed
+(`session.reopen.noted`, with the message's id) before it is sent; one
+claimed whose message is not on record (the send failed, or the
+dispatcher went between the two) is sent again with the same id at each
+sweep. The message
 says when the pod restarted, whether the session was in a turn (cut
 there) or what it was waiting on, what is kept and to check what it
 waited on (`message.ReopenNote`). It reaches the session as any message
@@ -112,8 +118,21 @@ restarted, what it was doing, why the note waits, and how to take it up
 - The note comes as a message, so it is in the log (`message.sent` from
   the dispatcher, delivered or waiting with why), and the owner is told
   by name when it is not taken.
-- Codex's sessions are not changed: every open of one is a turn already
-  (ADR 0148, slice C2), and its hook does not say what it left running.
+- Codex's sessions: every open of one is a turn already (ADR 0148, slice
+  C2); one at work also gets the dispatcher's note, a second turn.
+- A standing pod's sessions cannot register commands (`dispatcher run`
+  refuses there: no supervisor, ADR 0136), so there are none to count
+  among what a session waited on; if they ever can, they join `waited`.
+- The reopen call, a `GET`, now writes: the notes owed, once each for a
+  session's last word, so a pod that asks again owes nothing more. A
+  second restart before the session has spoken owes nothing new: the
+  note it is sent says the first restart's time.
+- A Stop that fails (`StopFailure`) clears what was left running; such a
+  session is told to go on by the dispatcher anyway (ADR 0080).
+- The start's fallback to `agent-open --all` after `dispatcher reopen`
+  failed part way gives ADR 0136's first prompt to those not yet opened,
+  among them any the dispatcher owes the note: two notes, on that rare
+  path.
 - Checked: `internal/dispatch/pgxdispatch/reopen_busy_test.go` (what a
   session waited on, kept and cleared; busy, waiting and idle in the
   answer and its order; the note owed once, sent to the session that

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
 )
 
@@ -53,6 +54,7 @@ func waitedNames(xs []message.ToReopen) string {
 // went after a wait, and says what the session was doing. One that was
 // idle with nothing is sent nothing. A note taken in a turn is settled;
 // one not taken in time is told to the owner once, by the session's name.
+// A note whose send failed after it was claimed is sent again.
 func TestR2ReopenBusyNote(t *testing.T) {
 	s, cl, _ := messaging(t)
 	ctx := context.Background()
@@ -97,6 +99,7 @@ func TestR2ReopenBusyNote(t *testing.T) {
 	say(old, message.Presence{Session: "s-bg", Name: "bg", State: "started", Cwd: "/w/bg"})
 	say(old, message.Presence{Session: "s-bg", State: message.Idle, Waiting: []string{"a background shell of yours (pid 7): sleep 600"}})
 	say(old, message.Presence{Session: "s-kid", Name: "kid", State: "started", Cwd: "/w/kid"})
+	say(old, message.Presence{Session: "s-kid", State: message.Idle})
 	say(old, message.Presence{Session: "s-idle", Name: "idle", State: "started", Cwd: "/w/idle"})
 	say(old, message.Presence{Session: "s-idle", State: message.Busy})
 	say(old, message.Presence{Session: "s-idle", State: message.Idle, Waiting: []string{"a background shell of yours (pid 8): make"}})
@@ -162,10 +165,19 @@ func TestR2ReopenBusyNote(t *testing.T) {
 		t.Errorf("the note to a session that waited on a command: %+v", notes)
 	}
 	// kid is never opened: after the wait the note goes to the session
-	// that went, where it waits.
+	// that went, where it waits. Its send is claimed, and failed (nothing
+	// on record): it is sent again, with the same id, at the next sweep.
+	for _, r := range owed {
+		if r.Subject == "s-kid" {
+			data, _ := json.Marshal(map[string]string{"message": "1217-0000-lostlostlost", "to": "session/s-kid", "agent": "desk", "name": "kid"})
+			if _, err := s.Store.Claim(ctx, dispatch.Event{ID: message.TypeReopenNoted + "/" + r.ID, Type: message.TypeReopenNoted, Source: message.Source, Subject: r.ID, Data: data}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	later(message.ReopenSendAfter)
 	sweep()
-	if notes := sentTo(t, s, "session/s-kid"); len(notes) != 1 || !strings.Contains(notes[0].Body, "child task t1 (running): measure") {
+	if notes := sentTo(t, s, "session/s-kid"); len(notes) != 1 || notes[0].ID != "1217-0000-lostlostlost" || !strings.Contains(notes[0].Body, "child task t1 (running): measure") {
 		t.Errorf("the note to a session not opened again, after the wait: %+v", notes)
 	}
 	if len(sentTo(t, s, "session/s-idle")) != 0 {

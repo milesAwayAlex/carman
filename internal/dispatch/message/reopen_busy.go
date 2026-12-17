@@ -51,7 +51,16 @@ type ReopenOwed struct {
 	Waited    []string  `json:"waited,omitempty"`
 	Restarted time.Time `json:"restarted"`
 	At        time.Time `json:"at"`
+	// Queued is how long its opening may wait behind those before it in
+	// the pod's order (reopenQueued), added to ReopenSendAfter.
+	Queued time.Duration `json:"queued,omitempty"`
 }
+
+// reopenQueued is how long the opening of the session at place i of the
+// pod's order may wait behind those before it: the pod opens
+// agent.reopen.atOnce (three as shipped) at a time, the next as one's
+// harness has started or ninety seconds after (ADR 0129).
+func reopenQueued(i int) time.Duration { return time.Duration(i/3) * 90 * time.Second }
 
 type reopenNoted struct {
 	Message string `json:"message"`
@@ -90,13 +99,13 @@ func boundWaiting(w []string) []string {
 // oweNote puts on record that x, at work when its pod went, is owed the
 // note: once for its last word, so that a pod that asks again owes nothing
 // more.
-func (s *Service) oweNote(ctx context.Context, c Caller, x Session, was string, waited []string, started time.Time) error {
+func (s *Service) oweNote(ctx context.Context, c Caller, x Session, was string, waited []string, started time.Time, place int) error {
 	restarted := started
 	if restarted.IsZero() {
 		restarted = s.now()
 	}
 	o := ReopenOwed{Session: x.ID, Agent: x.Agent, Name: x.Name, Pod: c.Pod, PodUID: c.PodUID, Was: was, Waited: waited,
-		Restarted: restarted.UTC(), At: s.now().UTC()}
+		Restarted: restarted.UTC(), At: s.now().UTC(), Queued: reopenQueued(place)}
 	data, _ := json.Marshal(o)
 	_, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeReopenOwed + "/" + x.ID + "/" + heard(x).UTC().Format(time.RFC3339Nano),
 		Type: TypeReopenOwed, Source: Source, Subject: x.ID, Data: data})
@@ -194,7 +203,7 @@ func (s *Service) reopenStep(ctx context.Context, owed string, o ReopenOwed) (bo
 			return false, err
 		}
 		if !ok {
-			if now.Sub(o.At) < ReopenSendAfter {
+			if now.Sub(o.At) < ReopenSendAfter+o.Queued {
 				return false, nil
 			}
 			to = o.Session // not open again: to the session that went
@@ -213,6 +222,16 @@ func (s *Service) reopenStep(ctx context.Context, owed string, o ReopenOwed) (bo
 	var n reopenNoted
 	if err := json.Unmarshal(noted[len(noted)-1].Data, &n); err != nil || n.Message == "" {
 		return true, nil
+	}
+	if _, sent, err := s.message(ctx, n.Message); err != nil {
+		return false, err
+	} else if !sent {
+		// Claimed, and the send failed (or the dispatcher went between
+		// the two): sent again, with the same id, at each sweep until it
+		// is on record.
+		_, err := s.routeFromDispatcher(ctx, Message{ID: n.Message, To: n.To, Body: ReopenNote(o)},
+			Cause{Event: owed, Type: TypeReopenOwed, Source: Source, Subject: o.Session})
+		return false, err
 	}
 	waits, err := s.undelivered(ctx, n.Message)
 	if err != nil || !waits {
@@ -238,7 +257,7 @@ func (s *Service) reopenedAs(ctx context.Context, o ReopenOwed) (string, bool, e
 	}
 	best, at := "", time.Time{}
 	for _, x := range all {
-		if x.Name != o.Name || x.Pod != o.Pod || x.State == Ended || heard(x).Before(o.At) {
+		if x.Name != o.Name || x.Pod != o.Pod || x.Kind != "interactive" || x.State == Ended || heard(x).Before(o.At) {
 			continue
 		}
 		if h := heard(x); best == "" || h.After(at) {

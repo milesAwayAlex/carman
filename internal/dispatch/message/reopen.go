@@ -70,6 +70,7 @@ func (s *Service) Reopening(ctx context.Context, c Caller, started time.Time) (R
 	// sweep's end, a wake) do not move, as they move Seen.
 	slices.SortStableFunc(all, func(a, b Session) int { return active(b).Compare(active(a)) })
 	seen := map[string]bool{}
+	atWork := map[string]Session{}
 	for _, x := range all {
 		if x.Name == "" || x.Kind != "interactive" || x.Pod != c.Pod || seen[x.Name] {
 			continue
@@ -105,13 +106,7 @@ func (s *Service) Reopening(ctx context.Context, c Caller, started time.Time) (R
 			waited = append(waited, kids...)
 		}
 		out.Sessions = append(out.Sessions, ToReopen{ID: x.ID, Name: x.Name, Cwd: x.Cwd, Model: x.ModelAtStart, Was: was, Waited: waited, Active: active(x)})
-		if was == Busy || len(waited) > 0 {
-			// At work when its pod went: the note is owed to it, and the
-			// router's sweep gives it once the session is open again.
-			if err := s.oweNote(ctx, c, x, was, waited, started); err != nil {
-				return out, err
-			}
-		}
+		atWork[x.Name] = x
 	}
 	// Busy first (a turn was cut), then those at work on something they
 	// waited on, then the most recently at work.
@@ -130,6 +125,16 @@ func (s *Service) Reopening(ctx context.Context, c Caller, started time.Time) (R
 		}
 		return b.Active.Compare(a.Active)
 	})
+	// Each at work when its pod went is owed the note, which the router's
+	// sweep gives once the session is open again: given its place in the
+	// order, as the pod opens a few at a time.
+	for i, o := range out.Sessions {
+		if o.Was == Busy || len(o.Waited) > 0 {
+			if err := s.oweNote(ctx, c, atWork[o.Name], o.Was, o.Waited, started, i); err != nil {
+				return out, err
+			}
+		}
+	}
 	return out, nil
 }
 

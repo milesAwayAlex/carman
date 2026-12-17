@@ -268,7 +268,8 @@ step "a line left half typed in its window is not sent off with the watcher's; c
 
 
 # 5. The pod goes with sessions at work (ADR new-reopen-busy): one in a
-#    turn (a long command), one idle with a command in the background, one
+#    turn (a long command, which the harness does not block as it does a
+#    plain sleep), one idle with a command in the background, one
 #    in a turn whose directory is gone before the pod comes back, and the
 #    session of the parts above, idle. The pod is killed (its container
 #    ends with no word from the harnesses). Its start opens them again;
@@ -289,9 +290,9 @@ restart_part() {
     done
     # The stand-in asks for the tools: a command in the turn, or one left
     # in the background as the turn ends.
-    owner send desk/busy1 'stand-in: when "go busy" use Bash {"command":"sleep 1800"}
+    owner send desk/busy1 'stand-in: when "go busy" use Bash {"command":"tail -f /dev/null","timeout":600000}
 go busy' >/dev/null
-    owner send desk/gone1 'stand-in: when "go busy" use Bash {"command":"sleep 1800"}
+    owner send desk/gone1 'stand-in: when "go busy" use Bash {"command":"tail -f /dev/null","timeout":600000}
 go busy' >/dev/null
     owner send desk/bg1 'stand-in: when "go background" use Bash {"command":"sleep 1800","run_in_background":true}
 go background' >/dev/null
@@ -300,10 +301,15 @@ go background' >/dev/null
         owner peers 2>/dev/null | grep -qE "^desk/$name .*busy" || die "desk/$name did not go busy in its command: $(owner peers 2>&1 | grep desk/)"
     done
     for _ in $(seq 60); do
-        in_pod 'pgrep -f "sleep 1800" | wc -l' 2>/dev/null | grep -qx 3 && owner peers 2>/dev/null | grep -qE "^desk/bg1 .*idle" && break
+        [ "$(in_pod 'pgrep -fx "tail -f /dev/null" | wc -l; pgrep -fx "sleep 1800" | wc -l' 2>/dev/null | tr '\n' ' ')" = "2 1 " ] &&
+            owner peers 2>/dev/null | grep -qE "^desk/bg1 .*idle" && break
         sleep 2
     done
-    [ "$(in_pod 'pgrep -f "sleep 1800" | wc -l')" = 3 ] || die "the three commands are not running: $(in_pod 'ps -eo pid,args | grep [s]leep')"
+    [ "$(in_pod 'pgrep -fx "tail -f /dev/null" | wc -l; pgrep -fx "sleep 1800" | wc -l' | tr '\n' ' ')" = "2 1 " ] ||
+        die "the three commands are not running: $(in_pod 'ps -eo pid,args | grep -e [s]leep -e "[t]ail -f"')"
+    for name in busy1 gone1; do
+        owner peers 2>/dev/null | grep -qE "^desk/$name .*busy" || die "desk/$name is not in its turn: $(owner peers 2>&1 | grep desk/)"
+    done
     await_peer "idle" >/dev/null
     in_pod 'rm -rf "$HOME/work/gone1"'
     step "desk/busy1 and desk/gone1 are in a turn, in a command; desk/bg1 is idle with a command in the background; desk/notes is idle"
@@ -336,15 +342,21 @@ go background' >/dev/null
         [ -n "$id" ] || die "no message id in the note's record for $name: $noted"
         await_message "$id" 'message.delivered' 90 >/dev/null
     done
-    for _ in $(seq 60); do
-        [ "$(in_pod 'grep -l "your pod restarted at" "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | wc -l')" -ge 2 ] && break
-        sleep 2
+    # Each conversation, by its name; the note in those at work, not in the
+    # idle one's.
+    conv_of() { in_pod "grep -l '\"customTitle\":\"$1\"' \"\$HOME\"/.claude/projects/*/*.jsonl | head -1"; }
+    local file
+    for name in busy1 bg1; do
+        file="$(conv_of "$name")"
+        [ -n "$file" ] || die "no conversation of desk/$name in the pod's home"
+        for _ in $(seq 60); do in_pod "grep -q 'your pod restarted at' '$file'" && break; sleep 2; done
+        in_pod "grep -q 'your pod restarted at' '$file'" || die "the note did not reach the conversation of desk/$name ($file)"
     done
-    [ "$(in_pod 'grep -l "your pod restarted at" "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | wc -l')" -ge 2 ] ||
-        die "the note did not reach the conversations of desk/busy1 and desk/bg1"
     step "desk/busy1 and desk/bg1 are each sent the note and take it in a turn, with nobody at them"
     sleep 20
-    ! in_pod 'grep -l -e "your pod restarted at" -e "this pod restarted at" $(grep -l "\"customTitle\":\"notes\"" "$HOME"/.claude/projects/*/*.jsonl)' >/dev/null 2>&1 ||
+    file="$(conv_of notes)"
+    [ -n "$file" ] || die "no conversation of desk/notes in the pod's home"
+    ! in_pod "grep -q -e 'your pod restarted at' -e 'this pod restarted at' '$file'" ||
         die "desk/notes, idle with nothing it waited on, was given the note"
     await_peer "idle" >/dev/null
     step "desk/notes, idle with nothing it waited on, is opened and left idle, given no note"
