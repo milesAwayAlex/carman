@@ -198,9 +198,10 @@ scored in a pod of its own: `scripts/bench-tiers.sh score-checks CONTEXT
 --score DIR --repo NAME=CLONE --runs DIR --out FILE` makes one in the
 namespace (from `TRIAL_AGENT_BASE`, labelled `closed-to-world` and as a
 trial of its own, `bt-scorer`, so that a bench run waits for it as it
-waits for another; no service account's token, no service links; the
-rules for Codex an agent's pod has at `/etc/codex/permit.json`, with none,
-since the repository's tests read that file), gives
+waits for another, and a second scorer does not start while one is at
+its checks; no service account's token, no service links; at
+`/etc/codex/permit.json`, the rules for Codex an agent's pod is given,
+here none, since the repository's tests read that file), gives
 it the tiers binary, the score part's build cases, the build cases' runs (their bundles and records, not their
 conversations), the repository as a bundle and the Go modules of the
 cases' commits, nested modules too (fetched first into a cache of the

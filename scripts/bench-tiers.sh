@@ -170,7 +170,10 @@ score-checks)
     pod=bt-scorer
     stage="$(mktemp -d)"
     [ -n "$stage" ] && [ -d "$stage" ] || die "no staging directory"
-    trap 'rm -rf -- "${stage:?}"; "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true; "${kube[@]}" delete configmap "$pod-codex-permit" >/dev/null 2>&1 || true' EXIT
+    # The pod and its rules are this scorer's to delete only once it has
+    # made them: a scorer that finds another at work leaves it be.
+    mine=""
+    trap 'rm -rf -- "${stage:?}"; [ -z "$mine" ] || { "${kube[@]}" delete pod "$pod" --wait=true >/dev/null 2>&1 || true; "${kube[@]}" delete configmap "$pod-codex-permit" --ignore-not-found >/dev/null 2>&1 || true; }' EXIT
     # What the pod holds: the binary (built once the pod says its machine),
     # the score part, the build cases' runs (their bundles and records),
     # the repository, the modules.
@@ -232,6 +235,14 @@ print(" ".join(x for x in {c["commit"], r.get("commit", ""), r.get("base", ""), 
             ! awk -v me="$pod" 'NR > 1 && $1 ~ /^bt-/ && $1 != me' <<<"$l" | grep -q . && break
         say "a bench trial is up, or the namespace could not be listed; the scorer waits"; sleep 120
     done
+    # One scorer at a time: a pod of the name still at its checks (running,
+    # its end not written) is another's, which this one does not take
+    # down; one that ended, or failed, is a leftover and is.
+    if [ "$("${kube[@]}" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] &&
+        ! "${kube[@]}" exec "$pod" -- test -f /work/done 2>/dev/null; then
+        die "another scorer is at work in pod $pod (if it is stale: kubectl --context $context delete pod $pod)"
+    fi
+    mine=1
     "${kube[@]}" delete pod "$pod" --wait=true >/dev/null 2>&1 || true
     # The rules for Codex an agent's pod is given (/etc/codex/permit.json,
     # the chart's agent-codex-permit), here with none: the repository's
