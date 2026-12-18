@@ -54,7 +54,8 @@ const (
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
-	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused, TypeRoutineNotRun}
+	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused, TypeRoutineNotRun,
+	meter.TypeKeptEnded}
 
 // TypeRoutineNotRun is a schedule's routine whose session the platform
 // held from starting until its time to start was over (ADR
@@ -1430,6 +1431,12 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if d.Kind == "ended" || d.Kind == "denied" {
 			no.Importance = "high"
 		}
+	case meter.TypeKeptEnded:
+		var d meter.KeptEnded
+		if json.Unmarshal(r.Data, &d) != nil || !keptKey.MatchString(d.Key) || d.Until.IsZero() {
+			return no, false
+		}
+		no.Title, no.Text = n.keptEnded(d)
 	case TypeCodexRefused:
 		var d CodexRefused
 		if json.Unmarshal(r.Data, &d) != nil || d.Since.IsZero() || d.Asked.IsZero() || d.Status < 400 || d.Status > 499 {
@@ -1551,6 +1558,47 @@ func (n *Notifier) codexRefused(d CodexRefused) (string, string) {
 		"This is told once until a request passes. The renewal's standing: %s. The steps: %s.",
 		at(d.Since), said, where, at(d.Asked), n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"),
 		n.deploy("dispatch log --type model.codex.refresh"))
+	return title, text
+}
+
+// keptKey and keptHost are the shapes of a kept credential's key and of a
+// host a kept.ended may carry into a notice.
+var (
+	keptKey  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	keptHost = regexp.MustCompile(`^[A-Za-z0-9.-]{1,120}$`)
+)
+
+// keptEnded is the one notice of a credential kept for named agents whose
+// until has passed (ADR new-kept-limits): the meter puts it on nothing,
+// and its secret can be removed.
+func (n *Notifier) keptEnded(d meter.KeptEnded) (string, string) {
+	var hosts, agents []string
+	for _, h := range d.Hosts {
+		if keptHost.MatchString(h) {
+			hosts = append(hosts, h)
+		}
+	}
+	for _, a := range d.For {
+		if keptKey.MatchString(a) {
+			agents = append(agents, a)
+		}
+	}
+	where := ""
+	if len(hosts) > 0 {
+		where = " for " + strings.Join(hosts, ", ")
+	}
+	whom := ""
+	if len(agents) > 0 {
+		whom = ", kept for " + strings.Join(agents, ", ") + ","
+	}
+	title := fmt.Sprintf("The kept credential %s has ended", d.Key)
+	text := fmt.Sprintf("The credential %s%s%s ended at %s (its until): the egress proxy puts it on no request now, and refuses each that asks for it. "+
+		"Its secret can be removed: take its entry out of egress.credentials in the values (a deploy refuses an until in the past), deploy, "+
+		"and remove the key from the secret egress.credentialsSecret names (egress-credentials as shipped): %s; and revoke it where it was issued, if it is still valid there. "+
+		"Each request it was put on is on record: %s. This is told once.",
+		d.Key, whom, where, at(d.Until),
+		n.kubectl(`patch secret egress-credentials --type json -p '[{"op":"remove","path":"/data/`+d.Key+`"}]'`),
+		n.deploy("dispatch log --type "+meter.TypeKeptUsed))
 	return title, text
 }
 

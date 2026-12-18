@@ -727,6 +727,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		TypeRenewalFailed: RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
 		TypeRoutineNotRun: records.NotRun{Scheduled: id, Routine: huge, Agent: huge, Session: id, Until: at, By: huge, Why: huge, Since: at, Next: at, Rest: many(100)},
 		TypeCodexRefused:  CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
+		meter.TypeKeptEnded: meter.KeptEnded{Key: strings.Repeat("k", 63), Hosts: many(200), For: many(200), Until: at},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -1286,5 +1287,45 @@ func TestR10_ALeftoverOfAWorkloadGoneSaysSo(t *testing.T) {
 	if !ok || !strings.Contains(no.Text, "through its trial tx, now down, through pod tx-dispatcher-1-old of the sandbox, gone or ended by 2026-12-15 09:30 UTC") ||
 		strings.Contains(no.Text, "which ended at") {
 		t.Errorf("the notice: %q", no.Text)
+	}
+}
+
+// TestR10AKeptCredentialsEndIsToldOnce (ADR new-kept-limits): a
+// credential kept for named agents whose until has passed is told to the
+// owner: which, for whom and where, since when, that the proxy puts it on
+// nothing, how its secret is removed, and where its use is on record. The
+// meter's event is one per key and until (its ID), so the notice is one.
+// Words not in a key's or a host's shape are not said.
+func TestR10AKeptCredentialsEndIsToldOnce(t *testing.T) {
+	n := &Notifier{Context: "local", Namespace: "carman"}
+	until := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	compose := func(d any) (Notice, bool) {
+		t.Helper()
+		b, _ := json.Marshal(d)
+		return n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "meter/kept/ended/admin/2026-12-31T00:00:00Z", Type: meter.TypeKeptEnded, Time: until, Data: b}})
+	}
+	no, ok := compose(meter.KeptEnded{Key: "admin", Hosts: []string{"a.example.com", "b.example.com"}, For: []string{"desk", "lead"}, Until: until})
+	if !ok || no.Title != "The kept credential admin has ended" ||
+		!strings.Contains(no.Text, "The credential admin, kept for desk, lead, for a.example.com, b.example.com ended at 2026-12-31 00:00 UTC (its until): the egress proxy puts it on no request now") ||
+		!strings.Contains(no.Text, `kubectl --context local -n carman patch secret egress-credentials --type json -p '[{"op":"remove","path":"/data/admin"}]'`) ||
+		!strings.Contains(no.Text, "scripts/deploy.sh local dispatch log --type kept.used") || !strings.Contains(no.Text, "told once") {
+		t.Errorf("an end: %v %q / %q", ok, no.Title, no.Text)
+	}
+	if no, ok := compose(meter.KeptEnded{Key: "admin", Hosts: []string{"a.example.com/../x?token=1"}, For: []string{"Desk Agent"}, Until: until}); !ok ||
+		strings.Contains(no.Text, "token") || strings.Contains(no.Text, "Desk Agent") {
+		t.Errorf("odd words said: %v %q", ok, no.Text)
+	}
+	for _, bad := range []meter.KeptEnded{{Key: "Admin;rm", Until: until}, {Key: "admin"}} {
+		if _, ok := compose(bad); ok {
+			t.Errorf("%+v gave a notice", bad)
+		}
+	}
+	for _, typ := range []string{meter.TypeKeptUsed, meter.TypeKeptRefused} {
+		if slices.Contains(Watched, typ) {
+			t.Errorf("%s is told", typ)
+		}
+	}
+	if !slices.Contains(Watched, meter.TypeKeptEnded) {
+		t.Error("an end is not watched")
 	}
 }

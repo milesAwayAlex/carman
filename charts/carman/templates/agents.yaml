@@ -708,7 +708,7 @@ data:
       {{- $ask := "" }}
       {{- if kindIs "string" $url }}
       {{- $host := (urlParse $url).host }}
-      {{- range $.root.Values.egress.credentials }}
+      {{- range (include "egress.credentials" $.root | fromJsonArray) }}
       {{- if and (eq .host $host) (hasKey . "for") (has $.agent .for) (eq (.header | default "Authorization" | lower) "authorization") }}{{- $ask = printf ".%s" .key }}{{- end }}
       {{- end }}
       {{- end }}

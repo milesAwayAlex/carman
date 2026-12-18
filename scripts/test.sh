@@ -1173,7 +1173,7 @@ if command -v helm >/dev/null; then
         [ "$(grep -c 'name: envoy.filters.http.ext_authz' <<<"$k")" = 1 ] && grep -q 'pipe: {path: /run/meter/kept.sock}' <<<"$k" && ! grep -q 'kept-socket\|/run/egress' <<<"$k" &&
         [ "$(grep -c 'skip_xff_append: false' <<<"$k")" = 1 ] && grep -q 'keys: "bot own b"' <<<"$k" ||
         { echo "the chart does not have the proxy ask the meter for a kept credential, at its host alone" >&2; exit 1; }
-    grep -A1 'name: METER_KEPT$' <<<"$k" | grepq -F '[{\"for\":[\"desk\"],\"header\":\"Authorization\",\"host\":\"a.example.com\",\"key\":\"own\"}]' &&
+    grep -A1 'name: METER_KEPT$' <<<"$k" | grepq -F '[{\"for\":[\"desk\"],\"header\":\"Authorization\",\"hosts\":[\"a.example.com\"],\"key\":\"own\"}]' &&
         grep -A6 'name: kept-credentials$' <<<"$k" | grepq -- '- {key: own, path: own}' && ! grep -A6 'name: kept-credentials$' <<<"$k" | grepq 'key: bot' &&
         grep -A8 'name: credentials$' <<<"$k" | grepq -- '- {key: bot, path: bot}' && ! grep -A8 'name: credentials$' <<<"$k" | grepq 'key: own' ||
         { echo "the chart does not give the kept credential to the meter's container alone" >&2; exit 1; }
@@ -1203,6 +1203,57 @@ if command -v helm >/dev/null; then
     if helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r \
         --set-json 'agents=[{"name":"desk","interactive":true}]' --set-json 'egress.credentials=[{"host":"a.example.com","key":"own","for":["desk"]}]' >/dev/null 2>&1; then
         echo "the chart keeps a credential for named agents with no meter to ask" >&2; exit 1
+    fi
+    # A kept credential limited to named routes and a time, on several
+    # hosts (ADR new-kept-limits): hosts {HOST: KEY}, a key under two hosts
+    # shared by them and one under one host on that host's listener alone;
+    # the meter told the routes and the until; the proxy asks it with the
+    # method-override headers, keeps its grant as metadata (never sent on)
+    # and says the host's answer back; each key once in the secret's items.
+    soon="$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)" past="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+    lim="$("${kept[@]}" --set-json 'agents=[{"name":"desk","interactive":true},{"name":"lead","interactive":true},{"name":"job","routines":["x"]}]' \
+        --set-json "egress.credentials=[{\"host\":\"a.example.com\",\"key\":\"bot\"},{\"for\":[\"desk\",\"lead\"],\"until\":\"$soon\",\"allow\":[{\"method\":\"PUT\",\"path\":\"/v1/apiKeyRateLimits\"},{\"method\":\"GET\",\"path\":\"/v1/keys/*\"}],\"hosts\":{\"a.example.com\":\"a-admin\",\"b.example.com\":\"shared\",\"c.example.com\":\"shared\"}}]")" ||
+        { echo "the chart does not render a kept credential limited to routes and a time on several hosts" >&2; exit 1; }
+    grep -A1 'name: METER_KEPT$' <<<"$lim" | grepq -F '\"hosts\":[\"b.example.com\",\"c.example.com\"],\"key\":\"shared\",\"until\":\"'"$soon"'\"' &&
+        grep -A1 'name: METER_KEPT$' <<<"$lim" | grepq -F '\"allow\":[{\"method\":\"PUT\",\"path\":\"/v1/apiKeyRateLimits\"},{\"method\":\"GET\",\"path\":\"/v1/keys/*\"}],\"for\":[\"desk\",\"lead\"],\"header\":\"Authorization\",\"hosts\":[\"a.example.com\"],\"key\":\"a-admin\"' &&
+        [ "$(grep -c 'suffix: "held-by-the-egress-proxy.shared"' <<<"$lim")" = 2 ] && [ "$(grep -c 'suffix: "held-by-the-egress-proxy.a-admin"' <<<"$lim")" = 1 ] &&
+        [ "$(grep -c -- '- name: answer-shared$' <<<"$lim")" = 2 ] && [ "$(grep -c -- '- name: answer-shared.at.3$' <<<"$lim")" = 2 ] &&
+        [ "$(grep -A7 'name: kept-credentials$' <<<"$lim" | grep -c -- '- {key: shared, path: shared}')" = 1 ] && grep -q 'keys: "bot a-admin shared"' <<<"$lim" &&
+        [ "$(grep -c 'exact: x-http-method-override, ignore_case: true' <<<"$lim")" = 3 ] && [ "$(grep -c -- '- {exact: x-egress-kept-grant}' <<<"$lim")" = 3 ] &&
+        [ "$(grep -c 'name: envoy.filters.http.lua$' <<<"$lim")" = 3 ] && [ "$(grep -c '":path"\] = "/answered"' <<<"$lim")" = 3 ] &&
+        ! grep -B2 -A6 'allowed_upstream_headers' <<<"$lim" | grepq 'x-egress-kept-grant' ||
+        { echo "the chart does not keep a credential on its hosts with its routes and time, or the proxy does not say the host's answer to the meter" >&2; exit 1; }
+    # Each listener asks only for the keys of its own host.
+    awk '/name: answer-shared.at.3$/ {on = 1} on && /held-by-the-egress-proxy.a-admin/ {bad = 1} /name: answer-model$/ {on = 0} END {exit bad}' <<<"$lim" &&
+        awk '/^        - name: answer-bot$/ {on = 1} on && /held-by-the-egress-proxy.shared/ {bad = 1} /^        - name: answer-shared$/ {on = 0} END {exit bad}' <<<"$lim" ||
+        { echo "a host's listener asks for a key kept for another host" >&2; exit 1; }
+    # An agent's MCP server at one of the hosts asks for that host's key.
+    m="$(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r --set agent.modelCredential=proxy \
+        --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set-json 'egress.credentials=[{"for":["desk"],"hosts":{"mcp.example.com":"own","other.example.com":"other"}}]' \
+        --set-json 'agents=[{"name":"desk","interactive":true,"mcp":{"chat":"https://mcp.example.com/mcp"}}]' | grep '"type": "http"')"
+    grep -q '"Bearer held-by-the-egress-proxy.own"' <<<"$m" || { echo "an MCP server at a host of an entry's hosts does not ask for its key" >&2; exit 1; }
+    # What the chart refuses of routes, a time and hosts.
+    lead='{"name":"lead","interactive":true}'
+    for bad in "[{\"host\":\"a.example.com\",\"key\":\"own\",\"until\":\"$soon\"}]" '[{"host":"a.example.com","key":"own","allow":[{"method":"GET","path":"/v1"}]}]' \
+        '[{"hosts":{"a.example.com":"own"}}]' "[{\"host\":\"a.example.com\",\"key\":\"own\",\"for\":[\"desk\"],\"until\":\"$past\"}]" \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"until":"2027-01-01"}]' '[{"host":"a.example.com","key":"own","for":["desk"],"until":"soon"}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"Allow":[{"method":"GET","path":"/v1"}]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"Until":"x"}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"get","path":"/v1"}]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"v1"}]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/../x"}]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1//x"}]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/%2e"}]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/x*"}]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/*/x"}]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/x?y=1"}]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/x;y"}]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/a b"}]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1/a\\b"}]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1","regex":".*"}]}]' '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET"}]}]' \
+        '[{"for":["desk"],"hosts":{"a.example.com":"own"},"host":"b.example.com"}]' '[{"for":["desk"],"hosts":{"a.example.com":"own"},"key":"own"}]' '[{"for":["desk"],"hosts":{}}]' \
+        '[{"for":["desk"],"hosts":["a.example.com"]}]' '[{"for":["desk"],"hosts":{"a.example.com":"own"}},{"for":["desk"],"hosts":{"b.example.com":"own"}}]' \
+        '[{"for":["desk"],"hosts":{"a.example.com":"own"}},{"host":"b.example.com","key":"own","for":["desk"]}]' '[{"for":["desk"],"hosts":{"api.anthropic.com":"own"}}]' \
+        '[{"for":["desk"],"hosts":{"a.example.com":"Own"}}]'; do
+        if "${kept[@]}" --set-json "egress.credentials=$bad" >/dev/null 2>&1; then echo "the chart renders a limited kept credential it should refuse: $bad" >&2; exit 1; fi
+    done
+    # Each request a kept credential is put on is recorded in the dispatcher's log first: none without it.
+    if "${kept[@]}" --set dispatcher.enabled=false --set-json 'egress.credentials=[{"host":"a.example.com","key":"own","for":["desk"]}]' >/dev/null 2>&1; then
+        echo "the chart keeps a credential for named agents with no dispatcher to record its use" >&2; exit 1
     fi
     # Every connection the proxy opens to a real host offers TLS 1.2 to
     # 1.3: left unsaid, the proxy as a client stops at 1.2, and a host that

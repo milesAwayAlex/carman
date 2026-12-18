@@ -37,9 +37,10 @@ func TestR10KeptCredentialOnlyForItsAgents(t *testing.T) {
 	var logged strings.Builder
 	pods := map[string]message.Caller{"10.0.0.1": {Agent: "desk", Pod: "desk-0"}, "10.0.0.2": {Agent: "builder", Pod: "builder-0"}}
 	k := &Keeper{Kept: kept, Dir: dir, Log: slog.New(slog.NewTextHandler(&logged, nil)),
-		Identify: func(_ context.Context, ip string) (message.Caller, bool) { c, ok := pods[ip]; return c, ok }}
+		Identify: func(_ context.Context, ip string) (message.Caller, bool) { c, ok := pods[ip]; return c, ok },
+		Record:   func(context.Context, string, string, string, time.Time, any) error { return nil }}
 	ask := func(host, from string, headers map[string]string) (int, http.Header, string) {
-		r := httptest.NewRequest(http.MethodPost, "/credential/api/chat.postMessage", nil)
+		r := httptest.NewRequest(http.MethodPost, "/kept/api/chat.postMessage", nil)
 		r.Header.Set("x-egress-host", host)
 		for _, line := range strings.Split(from, "\n") { // each a line of its own
 			r.Header.Add("X-Forwarded-For", line)
@@ -117,7 +118,7 @@ func TestR10KeptCredentialOnlyForItsAgents(t *testing.T) {
 	if strings.Contains(logged.String(), "the-owners-own") || strings.Contains(logged.String(), "the-front") {
 		t.Errorf("the log holds a credential:\n%s", logged.String())
 	}
-	if !strings.Contains(logged.String(), `key=chat-personal host=chat.example.com agent=desk pod=desk-0`) {
+	if !strings.Contains(logged.String(), `key=chat-personal host=chat.example.com agent=desk pod=desk-0 method=POST path=/api/chat.postMessage`) {
 		t.Errorf("a credential given is not on record:\n%s", logged.String())
 	}
 	// The list: what it refuses.

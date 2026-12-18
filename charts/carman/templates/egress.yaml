@@ -9,8 +9,20 @@
 {{- /* Credentials kept for named agents (ADR 0085):
 the meter's, and not the proxy's own. */}}
 {{- $kept := list }}{{- $keptKeys := list }}{{- $own := list }}
-{{- range $creds }}{{- if hasKey . "for" }}{{- $kept = append $kept (dict "key" .key "host" .host "header" (.header | default "Authorization") "for" .for) }}{{- $keptKeys = append $keptKeys .key }}{{- else if not (has .key $renewed) }}{{- $own = append $own .key }}{{- end }}{{- end }}
-{{- range $creds }}{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- end }}{{- if not (has .key $renewed) }}{{- $keys = append $keys .key }}{{- end }}{{- end }}
+{{- /* One for each key, with the hosts it is for (several where an
+entry's hosts share it), and its limits (ADR new-kept-limits). */}}
+{{- $byKey := dict }}
+{{- range $creds }}{{- if hasKey . "for" }}
+{{- if hasKey $byKey .key }}{{- $one := get $byKey .key }}{{- $_ := set $one "hosts" (append $one.hosts .host) }}
+{{- else }}
+{{- $one := dict "key" .key "hosts" (list .host) "header" (.header | default "Authorization") "for" .for }}
+{{- with .allow }}{{- $_ := set $one "allow" . }}{{- end }}
+{{- with .until }}{{- $_ := set $one "until" (toString .) }}{{- end }}
+{{- $_ := set $byKey .key $one }}{{- $kept = append $kept $one }}{{- $keptKeys = append $keptKeys .key }}
+{{- end }}
+{{- else if not (has .key $renewed) }}{{- $own = append $own .key }}{{- end }}{{- end }}
+{{- if and $kept (not .Values.dispatcher.enabled) }}{{ fail "egress.credentials: a credential kept for named agents (for) needs the dispatcher (dispatcher.enabled): each request it is put on is recorded in its log first, and none is put on unrecorded (ADR new-kept-limits)" }}{{ end }}
+{{- range $creds }}{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- end }}{{- if and (not (has .key $renewed)) (not (has .key $keys)) }}{{- $keys = append $keys .key }}{{- end }}{{- end }}
 {{- $model := include "egress.model" . }}
 {{- /* egress.codex on: its renewal, key codex, is then the only one of that key. */}}
 {{- $codexOn := (.Values.egress.codex | default dict).enabled | default false }}
