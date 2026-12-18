@@ -1380,6 +1380,25 @@ egress:
   # request that asks is refused. It needs the meter (agent.modelCredential
   # proxy or both), and cannot be one that is renewed.
   #     - {host: app.example.com, key: app-own, for: [desk]}
+  # A kept credential may be limited (ADR new-kept-limits): to the requests
+  # it names (allow: a method, exactly, and a path, exactly or every path
+  # under a prefix written /x/*; matched after the path normalises, the
+  # query no part of it), and to a time (until: from then on it is put on
+  # nothing, and the owner is told once, so that its secret can be
+  # removed; the chart refuses one in the past). One entry may name
+  # several hosts, each with its key (hosts in place of host and key): a
+  # key under one host goes on that host's requests alone, one under two
+  # is shared by them. Each request it is put on is recorded in the
+  # dispatcher's log first, and with the host's answer (kept.used); it
+  # needs the dispatcher.
+  #     - for: [desk, lead]
+  #       until: 2026-12-31T00:00:00Z
+  #       allow:
+  #         - {method: PUT, path: /v1/rateLimits}
+  #         - {method: GET, path: /v1/keys/*}
+  #       hosts:
+  #         api.example.com: example-admin
+  #         admin.example.com: example-console
   credentials: []
   credentialsSecret: egress-credentials
   # The model's API, when the proxy holds its credential

@@ -99,7 +99,11 @@ Built so far:
   header its entry names; one with `for: [AGENT]` is kept for those
   agents, put on a request only when it asks by name with the placeholder
   `held-by-the-egress-proxy.KEY` and comes from a pod of theirs, the proxy
-  asking the meter: ADR 0085, proposed;
+  asking the meter: ADR 0085, proposed; limited to named requests
+  (`allow`) and a time (`until`, its end told to the owner once), on
+  several hosts (`hosts: {HOST: KEY}`), each use recorded before it is
+  put on and with the host's status (`kept.used`, `kept.refused`,
+  `kept.ended`; the meter's alone): ADR new-kept-limits, proposed;
   `scripts/check-kept-credential.sh CONTEXT`) and renews the ones that do not last (ADR 0035),
   and can be given plugins, MCP servers, a cloud
   identity (or, with `account: AGENT`, run as that agent's account and

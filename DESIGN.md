@@ -3243,6 +3243,22 @@ which are the weakest parts. Three things are meant to keep that manageable:
   meter, over a socket only the two share, whether the pod it came from
   is one of those agents', and puts on the request what the meter
   answers; every other request that asks is refused.
+  Such a credential may be limited (ADR new-kept-limits, proposed): to
+  named requests (`allow`: a method, exactly, and a path, exactly or under
+  a `/*` prefix, read after the path normalises, the query no part of it;
+  a path that does not normalise, or a method override, is refused), to a
+  time (`until`: from then on it is put on nothing, and the owner is told
+  once, `kept.ended`), and an entry may name several hosts, each with its
+  key (`hosts: {HOST: KEY}`; a key under two hosts is shared by them, and
+  goes on no other host's request). Its own agent's refused request is
+  told which key, method and path and why. Every use is on record in the
+  dispatcher's log: the meter writes it before its yes and gives none
+  without the record (`kept.used`, step `put`: agent, pod, key, host,
+  method, path), and the proxy says the host's answer back to the meter
+  (an Envoy Lua filter, by a grant kept as the request's metadata), which
+  records it with the status (step `answered`); refusals are
+  `kept.refused`, bounded in a minute. Only the meter and the owner write
+  `kept.*`.
   The harness's calls for who the account is (its profile, the bootstrap
   it asks at each start, its roles in the organization) the meter
   answers itself and sends none on (ADR 0156, proposed): a
