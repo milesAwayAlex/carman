@@ -182,7 +182,7 @@ type Service struct {
 	Readings []string
 	// Sessions reads the lifecycle's sessions, to tell a session idle at
 	// the stop, whose pod is made only when it is woken, from one
-	// expected back (ADR new-after-stop-noise); nil where there are
+	// expected back (ADR 0165); nil where there are
 	// none, and every session's pod is then expected back.
 	Sessions SessionReader
 	// Now is the clock; nil is time.Now.
@@ -621,7 +621,7 @@ func (s *Service) Came(ctx context.Context, r dispatch.Record) (Back, error) {
 
 // onDemand is a session's pod that failed in a window and has not come
 // back, judged by what the session waited on when it went (ADR
-// new-after-stop-noise): one idle then, its pod made only when something
+// 0165): one idle then, its pod made only when something
 // wakes it (its storage hot or cold), with nothing that would wake it by
 // itself, is not needed back, and counts as back, told nothing of; one in
 // a turn, or that held a registered command, an open child task, a

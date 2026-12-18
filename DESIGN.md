@@ -110,7 +110,7 @@ note, a wait, a limit) needs no answer: it says so as it is handed over
 (one it sends on for a session that handed its task over says to answer
 the message it brings), the owner's notice of one gives no answer
 command, and `dispatcher reply` to one is refused in those words and
-recorded (ADR new-after-stop-noise, proposed). A session of a task another session made asks that
+recorded (ADR 0165, proposed). A session of a task another session made asks that
 session, not the owner (ADR 0138, proposed): its message to
 the owner goes to its maker instead (the session that made a top-level
 task an agent's session made, or a child's parent task's latest
@@ -1646,7 +1646,7 @@ run since, a missed schedule's latest tick's task running; a task that
 overran only when done or a new attempt has started since); the
 first few not back; and the command for the detail. A lifecycle
 session's pod with no pod since is judged by what the session waited on
-when it went (ADR new-after-stop-noise, proposed): in a turn, held for
+when it went (ADR 0165, proposed): in a turn, held for
 its commands, a registered command that ended with it, a wake on its
 record, an open child task or a message asked for at a time keep it
 expected back; idle with none of these, its storage hot or cold, it is

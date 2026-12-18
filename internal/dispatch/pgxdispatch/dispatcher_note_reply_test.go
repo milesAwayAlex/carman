@@ -12,7 +12,7 @@ import (
 )
 
 // TestR2AReplyToTheDispatchersNoteIsRefusedInPlainWords (ADR
-// new-after-stop-noise): a session that answers a note the dispatcher
+// 0165): a session that answers a note the dispatcher
 // sent of its own (here, the note after its pod restarted) is refused in
 // words that say the note needs no answer, not as an unknown addressee
 // "dispatcher"; the refusal is on record. A message the dispatcher sent

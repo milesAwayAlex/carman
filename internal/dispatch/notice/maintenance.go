@@ -50,7 +50,7 @@ func (n *Notifier) summary(ctx context.Context, r dispatch.Record) (Notice, erro
 		}
 	}
 	// A session idle when its pod went, which is woken on demand, is not
-	// needed back (ADR new-after-stop-noise): counted with what is back,
+	// needed back (ADR 0165): counted with what is back,
 	// and said apart.
 	idleWords := ""
 	if idle > 0 {

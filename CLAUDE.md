@@ -431,7 +431,7 @@ Built so far:
   sent then as an ordinary message, which is how a session keeps a
   promise to do something at a time. A message the dispatcher sends of
   its own needs no answer, says so as it is handed over, and an answer
-  to it is refused in those words (ADR new-after-stop-noise, proposed).
+  to it is refused in those words (ADR 0165, proposed).
 - Sessions on the owner's own machine (ADR 0049): a place
   (`dispatcher.host.place`) with the dispatcher's `host` token, its
   sessions `PLACE/NAME` named for their directory. They write as the owner
@@ -519,7 +519,7 @@ Built so far:
   after is told as usual. A lifecycle session idle when its pod went,
   with nothing that wakes it (no turn, registered command, wake, open
   child or timed message), its pod made on demand, is not needed back
-  and never told (ADR new-after-stop-noise, proposed). `carman top`
+  and never told (ADR 0165, proposed). `carman top`
   shows an open window.
 - The node's build slots (ADR 0133, proposed): with
   `agent.buildSlots.count` (2; 0 none), a heavy command in any agent's

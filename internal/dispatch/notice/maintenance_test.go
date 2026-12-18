@@ -450,7 +450,7 @@ func (w windowSessions) Session(_ context.Context, id string) (records.Session, 
 func (windowSessions) Children(context.Context, string) ([]records.Task, error) { return nil, nil }
 func (windowSessions) Timed(context.Context, string) ([]message.Timed, error)   { return nil, nil }
 
-// TestR10AnIdleSessionIsNotToldNotBack (ADR new-after-stop-noise): the
+// TestR10AnIdleSessionIsNotToldNotBack (ADR 0165): the
 // planned stop of a VM where one session's pod was the owner's attended
 // conversation, idle, and another's was in a turn. The notice at the
 // window's end counts the idle one with what is back, saying it is not

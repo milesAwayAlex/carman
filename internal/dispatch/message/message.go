@@ -874,7 +874,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 			// The dispatcher's own note (a restart, a wait, a limit) has
 			// nobody to read an answer: refused, in words that say so,
 			// rather than as an unknown addressee (ADR
-			// new-after-stop-noise).
+			// 0165).
 			m.To = Dispatcher
 			return s.refuse(ctx, m, DispatcherNoAnswer(orig))
 		}

@@ -139,7 +139,7 @@ func maintenanceLines(v api.MaintenanceView, one bool) []string {
 }
 
 // windowSessions is what the maintenance windows read of the lifecycle's
-// sessions (ADR new-after-stop-noise): their records, once the runner has
+// sessions (ADR 0165): their records, once the runner has
 // them, and the messages asked for at a time.
 type windowSessions struct {
 	sessions *sessionRunning

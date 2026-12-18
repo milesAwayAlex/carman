@@ -1,4 +1,4 @@
-# new-after-stop-noise: After a planned stop, an idle session woken on demand is not "not back", and a reply to the dispatcher's own note is refused in plain words
+# 0165: After a planned stop, an idle session woken on demand is not "not back", and a reply to the dispatcher's own note is refused in plain words
 
 Status: Proposed (2026-12-18). Adds to ADR 0135 (what came back at a
 window's end), with ADR 0136 and 0161 (what a session waited on when its

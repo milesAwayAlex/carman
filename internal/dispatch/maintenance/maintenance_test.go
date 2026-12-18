@@ -563,7 +563,7 @@ func (failingSessions) Session(context.Context, string) (records.Session, bool, 
 }
 
 // TestR10AnIdleSessionWokenOnDemandIsNotNeededBack (ADR
-// new-after-stop-noise): a lifecycle session idle when its pod failed in a
+// 0165): a lifecycle session idle when its pod failed in a
 // window, whose pod is made only when it is woken (hot or cold, or still
 // on record with the pod that went), with nothing that wakes it by
 // itself, counts as back, said apart; one in a turn, or that held a

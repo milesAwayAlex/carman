@@ -36,7 +36,7 @@ func TestR2AnAgentsQueuedItemIsNotTheOwnersWord(t *testing.T) {
 	}
 }
 
-// R2 (ADR new-after-stop-noise): a note the dispatcher sends of its own
+// R2 (ADR 0165): a note the dispatcher sends of its own
 // says, as it is handed over, that it needs no answer; a message it sends
 // on says to answer the one it brings.
 func TestR2TheDispatchersNoteSaysItNeedsNoAnswer(t *testing.T) {

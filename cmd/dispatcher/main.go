@@ -1267,7 +1267,7 @@ func serve(ctx context.Context) error {
 	var windowMessages atomic.Pointer[message.Service]
 	if sessions != nil {
 		// A lifecycle session idle when its pod went is not needed back
-		// (ADR new-after-stop-noise).
+		// (ADR 0165).
 		windows.Sessions = windowSessions{sessions: sessions, messages: windowMessages.Load}
 	}
 	go notices.Run(work)
