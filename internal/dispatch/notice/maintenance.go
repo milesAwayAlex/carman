@@ -38,11 +38,25 @@ func (n *Notifier) summary(ctx context.Context, r dispatch.Record) (Notice, erro
 		return Notice{}, err
 	}
 	var back, not []maintenance.Held
+	idle := 0
 	for _, h := range held {
 		if h.Back.Back {
 			back = append(back, h)
+			if h.Back.OnDemand {
+				idle++
+			}
 		} else {
 			not = append(not, h)
+		}
+	}
+	// A session idle when its pod went, which is woken on demand, is not
+	// needed back (ADR new-after-stop-noise): counted with what is back,
+	// and said apart.
+	idleWords := ""
+	if idle > 0 {
+		idleWords = fmt.Sprintf(" (%s idle when its pod went, not needed back: woken when something calls for it)", many(idle, "session"))
+		if idle > 1 {
+			idleWords = fmt.Sprintf(" (%d sessions idle when their pods went, not needed back: woken when something calls for them)", idle)
 		}
 	}
 	ended := "closed by " + line(w.Closed.By, 60)
@@ -65,12 +79,12 @@ func (n *Notifier) summary(ctx context.Context, r dispatch.Record) (Notice, erro
 		}
 	case len(not) == 0:
 		no.Title = fmt.Sprintf("Maintenance ended: %d failed, all back", len(held))
-		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held; all have come back, as the dispatcher checked.", many(len(held), "thing"), kinds(held))
+		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held; all have come back, as the dispatcher checked%s.", many(len(held), "thing"), kinds(held), idleWords)
 	default:
 		no.Urgency, no.Importance = "today", "normal"
 		no.Title = fmt.Sprintf("Maintenance ended: %d failed, %d not back yet", len(held), len(not))
-		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held. Back, as the dispatcher checked: %d. Not back yet: %s. What is not back by %s is told then as usual.",
-			many(len(held), "thing"), kinds(held), len(back), names(not, 3), at(w.GraceEnds()))
+		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held. Back, as the dispatcher checked: %d%s. Not back yet: %s. What is not back by %s is told then as usual.",
+			many(len(held), "thing"), kinds(held), len(back), idleWords, names(not, 3), at(w.GraceEnds()))
 	}
 	no.Text = fit(no.Text, fmt.Sprintf(" The detail: %s.", n.deploy("dispatch maintenance show "+w.ID)))
 	return no, nil

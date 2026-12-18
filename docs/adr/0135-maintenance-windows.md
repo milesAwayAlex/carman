@@ -1,6 +1,7 @@
 # 0135: A planned stop tells the owner once, at its end
 
-Status: Proposed (2026-12-10). Asked for by the owner after a planned
+Status: Proposed (2026-12-10). Amended by ADR new-after-stop-noise: a
+lifecycle session idle at the stop, woken on demand, is not needed back. Asked for by the owner after a planned
 stop of the cluster's VM sent him five notices of expected failures.
 Adds to ADR 0043 (notices), ADR 0049 (the owner's machine as a place)
 and ADR 0096 (every notice recorded).

@@ -870,6 +870,14 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		}
 		given = orig.From
 		m.Given = given
+		if orig.From == Dispatcher {
+			// The dispatcher's own note (a restart, a wait, a limit) has
+			// nobody to read an answer: refused, in words that say so,
+			// rather than as an unknown addressee (ADR
+			// new-after-stop-noise).
+			m.To = Dispatcher
+			return s.refuse(ctx, m, DispatcherNoAnswer(orig))
+		}
 	}
 	if answers != "" {
 		orig, ok, err := s.message(ctx, answers)
@@ -989,6 +997,18 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		detail = takenDetail(m.Taken.Maker, detail)
 	}
 	return Result{ID: m.ID, To: to, State: "waiting", Detail: detail}, nil
+}
+
+// DispatcherNoAnswer is why an answer to a message the dispatcher sent of
+// its own is refused: nobody reads it, and the note needs none.
+func DispatcherNoAnswer(orig Message) string {
+	why := "message " + orig.ID + " is the dispatcher's own note, which needs no answer: nobody reads an answer to it, so none is sent. Do what it says, if anything"
+	if strings.HasPrefix(orig.ID, "fwd-") {
+		// A message sent on for a session that handed its task over:
+		// its sender is answered by the original's id.
+		return why + "; to answer the message it brings, answer that one: dispatcher reply " + strings.TrimPrefix(orig.ID, "fwd-") + " 'YOUR ANSWER'"
+	}
+	return why + "; to tell someone something, send it to them (dispatcher send TO 'TEXT')"
 }
 
 // tellSender tells a message's sender something of it where telling costs

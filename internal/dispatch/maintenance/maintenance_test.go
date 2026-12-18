@@ -13,6 +13,8 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/owners"
 	"carman/internal/testenv"
 )
@@ -525,5 +527,116 @@ func TestR10AHoldWhoseEventIsGoneIsNotDropped(t *testing.T) {
 	held, err := s.Held(ctx, w)
 	if err != nil || len(held) != 1 || held[0].Back.Back || !held[0].Missing || held[0].Event != "job.ended/agent-x/1" || held[0].Title != "agent-x failed" {
 		t.Fatalf("held: %+v %v", held, err)
+	}
+}
+
+// fakeSessions are the lifecycle's sessions as the windows read them.
+type fakeSessions struct {
+	sessions map[string]records.Session
+	children map[string][]records.Task
+	timed    []message.Timed
+}
+
+func (f fakeSessions) Session(_ context.Context, id string) (records.Session, bool, error) {
+	x, ok := f.sessions[id]
+	return x, ok, nil
+}
+
+func (f fakeSessions) Children(_ context.Context, task string) ([]records.Task, error) {
+	return f.children[task], nil
+}
+
+func (f fakeSessions) Timed(_ context.Context, session string) ([]message.Timed, error) {
+	var out []message.Timed
+	for _, t := range f.timed {
+		if t.To == message.SessionAddress(session) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// TestR10AnIdleSessionWokenOnDemandIsNotNeededBack (ADR
+// new-after-stop-noise): a lifecycle session idle when its pod failed in a
+// window, whose pod is made only when it is woken (hot or cold, or still
+// on record with the pod that went), with nothing that wakes it by
+// itself, counts as back, said apart; one in a turn, or that held a
+// registered command, an open child task, a message asked for at a time
+// or a wake on its record, is expected back and not back until it has a
+// pod again, saying what it waited on. Without the sessions' records, as
+// before.
+func TestR10AnIdleSessionWokenOnDemandIsNotNeededBack(t *testing.T) {
+	ctx := context.Background()
+	at := t0.Add(3 * time.Minute)
+	started := t0.Add(-2 * time.Hour)
+	code := 0
+	earlier := started.Add(-time.Hour)
+	l := &memLog{tasks: map[string]dispatch.TaskStatus{}, marks: map[string][]byte{}}
+	f := fakeSessions{sessions: map[string]records.Session{}, children: map[string][]records.Task{}}
+	s := service(l, &at)
+	s.Sessions = &f
+	pod := func(id string, x records.Session) dispatch.Record {
+		x.ID, x.Task = id, "t-"+id
+		if x.Activity == "" {
+			x.Activity = records.NoHarn
+		}
+		f.sessions[id] = x
+		task := "lifecycle-wake/" + id
+		l.tasks[task] = dispatch.TaskStatus{Spec: dispatch.TaskSpec{Payload: json.RawMessage(`{"env":{"TASK_SESSION":"` + id + `"}}`)}, State: dispatch.Failed}
+		return l.add(kube.TypeJobEnded, "agent-studio", at, kube.JobEnded{Job: "wake-" + id, Template: "agent-studio", Task: task, Outcome: "failed", Started: &started, Ended: at})
+	}
+	exited := at.Add(time.Minute)
+	idleHot := pod("idle-hot", records.Session{Tier: records.TierHot})
+	idleCold := pod("idle-cold", records.Session{Tier: records.TierCold})
+	idleUnreconciled := pod("idle-pod", records.Session{Tier: records.TierPod, Activity: records.Idle, Pod: "wake-idle-pod-x"})
+	doneCommand := pod("done-command", records.Session{Tier: records.TierHot, Commands: []records.Command{
+		{Cmd: "go test ./...", Started: earlier, Exited: &started, Code: &code}}})
+	inTurn := pod("in-turn", records.Session{Tier: records.TierHot, TurnFailed: at.Add(time.Minute), TurnError: "its pod ended during the turn"})
+	inTurnUnreconciled := pod("in-turn-pod", records.Session{Tier: records.TierPod, Activity: records.Turn})
+	command := pod("command", records.Session{Tier: records.TierHot, Commands: []records.Command{
+		{Cmd: "scripts/test.sh --strict", Started: started.Add(time.Minute), Exited: &exited}}})
+	held := pod("held", records.Session{Tier: records.TierHeld, Activity: records.NoHarn})
+	child := pod("child", records.Session{Tier: records.TierHot})
+	f.children["t-child"] = []records.Task{{ID: "t-kid", State: records.Open}, {ID: "t-kid-done", State: records.Done}}
+	timed := pod("timed", records.Session{Tier: records.TierHot})
+	f.timed = []message.Timed{{ID: "tm1", To: message.SessionAddress("timed"), At: at.Add(time.Hour)}}
+	waiting := pod("waiting", records.Session{Tier: records.TierHot, Wakes: []records.Wake{{Kind: "message", Ref: "m1", At: at}}})
+	archived := pod("archived", records.Session{Tier: records.TierArchive})
+	ended := pod("ended", records.Session{Tier: records.TierHot, Ended: at.Add(-time.Hour)})
+	woken := pod("woken", records.Session{Tier: records.TierPod, Activity: records.Turn})
+	l.tasks["lifecycle-wake/woken-2"] = dispatch.TaskStatus{Spec: dispatch.TaskSpec{Payload: json.RawMessage(`{"env":{"TASK_SESSION":"woken"}}`)}, State: dispatch.Running}
+	l.add(dispatch.TypeStarted, "lifecycle-wake/woken-2", at.Add(time.Minute), dispatch.Transition{})
+
+	for _, c := range []struct {
+		name           string
+		r              dispatch.Record
+		back, onDemand bool
+		how            string
+	}{
+		{"idle and hot", idleHot, true, true, "not needed back: idle when its pod went"},
+		{"idle and cold", idleCold, true, true, "(it is cold)"},
+		{"idle, its record not yet off the pod that went", idleUnreconciled, true, true, "(it is hot)"},
+		{"idle, a command that exited before", doneCommand, true, true, "not needed back"},
+		{"in a turn", inTurn, false, false, "expected back: it was in a turn"},
+		{"in a turn, its record not yet off the pod", inTurnUnreconciled, false, false, "it was in a turn"},
+		{"a registered command that ended with its pod", command, false, false, "a registered command (scripts/test.sh --strict)"},
+		{"a pod held for its commands", held, false, false, "its pod held its registered commands"},
+		{"an open child task", child, false, false, "an open child task (t-kid)"},
+		{"a message asked for at a time", timed, false, false, "a message asked for at"},
+		{"a message waits for it", waiting, false, false, "a wake on its record (message)"},
+		{"archived: as before", archived, false, false, "its session has no pod since"},
+		{"ended: as before", ended, false, false, "its session has no pod since"},
+		{"woken since", woken, true, false, "its session has a pod again"},
+	} {
+		b, err := s.Came(ctx, c.r)
+		if err != nil || b.Back != c.back || b.OnDemand != c.onDemand || !strings.Contains(b.How, c.how) {
+			t.Errorf("%s: %+v %v", c.name, b, err)
+		}
+	}
+	// Without the sessions' records every session's pod is expected back,
+	// as before.
+	s.Sessions = nil
+	if b, err := s.Came(ctx, idleHot); err != nil || b.Back || b.How != "its session has no pod since" {
+		t.Errorf("without the records: %+v %v", b, err)
 	}
 }

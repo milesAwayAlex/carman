@@ -1157,8 +1157,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		default:
 			to = " " + answerer(m.From, m.Agent, m.Name) + ", which acts on your answer"
 		}
-		no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer%s: %s.", about,
-			n.deploy("dispatch message "+m.ID), to, n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
+		if m.From == message.Dispatcher {
+			// An answer to it is refused (message.DispatcherNoAnswer).
+			no.Text = fmt.Sprintf("%s\n\nAll of it: %s. It is the dispatcher's own and needs no answer.", about, n.deploy("dispatch message "+m.ID))
+		} else {
+			no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer%s: %s.", about,
+				n.deploy("dispatch message "+m.ID), to, n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
+		}
 		if len(m.Passed) > 0 {
 			no.Text += fmt.Sprintf(" It came to you, not to the session that made its task, as that session is gone: %s.", line(strings.Join(m.Passed, "; "), 200))
 		}

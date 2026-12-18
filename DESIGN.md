@@ -105,7 +105,12 @@ for an agent by name starts a new conversation; one for the owner is a
 notice, which carries its first line, how to read and answer it (naming
 the session the answer goes to, which acts on it), and how
 to go to the session it came from: `carman go` and the start of the
-session's id. A session of a task another session made asks that
+session's id. A message the dispatcher sends of its own (a restart's
+note, a wait, a limit) needs no answer: it says so as it is handed over
+(one it sends on for a session that handed its task over says to answer
+the message it brings), the owner's notice of one gives no answer
+command, and `dispatcher reply` to one is refused in those words and
+recorded (ADR new-after-stop-noise, proposed). A session of a task another session made asks that
 session, not the owner (ADR 0138, proposed): its message to
 the owner goes to its maker instead (the session that made a top-level
 task an agent's session made, or a child's parent task's latest
@@ -1639,7 +1644,14 @@ that runs or is done, a session with a pod again, a template's Job that
 succeeded since, a reading the reading job took since, a missed run
 run since, a missed schedule's latest tick's task running; a task that
 overran only when done or a new attempt has started since); the
-first few not back; and the command for the detail. What the closer
+first few not back; and the command for the detail. A lifecycle
+session's pod with no pod since is judged by what the session waited on
+when it went (ADR new-after-stop-noise, proposed): in a turn, held for
+its commands, a registered command that ended with it, a wake on its
+record, an open child task or a message asked for at a time keep it
+expected back; idle with none of these, its storage hot or cold, it is
+not needed back (its pod is made when it is woken), counted with what is
+back, said apart, and never told. What the closer
 says of the resumption is recorded as its word, never told as the
 dispatcher's. Fifteen minutes after the end (the longest start of a pod
 here), what has still not come back is told as it would have been, with

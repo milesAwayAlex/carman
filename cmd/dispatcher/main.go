@@ -1261,6 +1261,13 @@ func serve(ctx context.Context) error {
 	// with the next reading.
 	windows := &maintenance.Service{Log: d, Namespace: namespace, Readings: []string{"agent-usage"}}
 	notices.Maintenance = windows
+	// messages is set below; the windows read it when a window ends.
+	var messages *message.Service
+	if sessions != nil {
+		// A lifecycle session idle when its pod went is not needed back
+		// (ADR new-after-stop-noise).
+		windows.Sessions = windowSessions{sessions: sessions, messages: func() *message.Service { return messages }}
+	}
 	go notices.Run(work)
 	// Where the dreamer's questions go before the owner (dreamer.questions,
 	// ADR 0121): none named, to the owner.
@@ -1300,7 +1307,6 @@ func serve(ctx context.Context) error {
 			logger.Info("recording each pod's memory and CPU and each node's pressure every minute", "sandbox", w.Sandbox)
 		}
 	}
-	var messages *message.Service
 	if cluster.Client != nil {
 		messages = &message.Service{Store: d, Cluster: cluster, Context: contextName, Namespace: namespace, JobName: kube.JobName,
 			Priority: 50, Timeout: 30 * time.Minute, Retention: messagesKept, Writers: writers, Place: os.Getenv("DISPATCHER_PLACE"), Log: logger,

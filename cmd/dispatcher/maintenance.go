@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/maintenance"
+	"carman/internal/dispatch/message"
 )
 
 const maintenanceUsage = `dispatcher maintenance [show [ID]] [--json]   the maintenance windows: the open one, the latest, and with an ID
@@ -125,11 +127,55 @@ func maintenanceLines(v api.MaintenanceView, one bool) []string {
 		}
 		for _, h := range v.Held {
 			state := "NOT BACK"
-			if h.Back.Back {
+			if h.Back.OnDemand {
+				state = "idle" // not needed back: woken on demand
+			} else if h.Back.Back {
 				state = "back"
 			}
 			out = append(out, fmt.Sprintf("  %-8s %s at %s: %s (%s); its notice: %s; event %s", state, h.Kind, h.Moment.UTC().Format("15:04:05"), h.What, h.Back.How, h.Title, h.Event))
 		}
 	}
 	return out
+}
+
+// windowSessions is what the maintenance windows read of the lifecycle's
+// sessions (ADR new-after-stop-noise): their records, once the runner has
+// them, and the messages asked for at a time.
+type windowSessions struct {
+	sessions *sessionRunning
+	messages func() *message.Service
+}
+
+func (w windowSessions) Session(ctx context.Context, id string) (records.Session, bool, error) {
+	rec := w.sessions.records.Load()
+	if rec == nil {
+		return records.Session{}, false, nil
+	}
+	return rec.Session(ctx, id)
+}
+
+func (w windowSessions) Children(ctx context.Context, task string) ([]records.Task, error) {
+	rec := w.sessions.records.Load()
+	if rec == nil || task == "" {
+		return nil, nil
+	}
+	return rec.Children(ctx, task)
+}
+
+func (w windowSessions) Timed(ctx context.Context, session string) ([]message.Timed, error) {
+	m := w.messages()
+	if m == nil {
+		return nil, nil
+	}
+	all, err := m.Timed(ctx, message.Caller{Owner: true}, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []message.Timed
+	for _, t := range all {
+		if t.To == message.SessionAddress(session) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }

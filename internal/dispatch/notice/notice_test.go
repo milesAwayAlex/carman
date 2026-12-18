@@ -1184,7 +1184,7 @@ func TestAskTheMakerNoAnswererForTheDispatchersOwn(t *testing.T) {
 		m    map[string]string
 		want string
 	}{
-		{map[string]string{"id": "m1", "from": "dispatcher", "agent": "dispatcher", "to": "owner", "body": "Session x was cut."}, ". To answer: "},
+		{map[string]string{"id": "m1", "from": "dispatcher", "agent": "dispatcher", "to": "owner", "body": "Session x was cut."}, ". It is the dispatcher's own and needs no answer."},
 		{map[string]string{"id": "m2", "from": "session/0123456789", "agent": "mac", "name": "proj", "to": "owner", "body": "Done."}, "To answer your session proj on your machine, which acts on your answer: "},
 	} {
 		data, _ := json.Marshal(c.m)

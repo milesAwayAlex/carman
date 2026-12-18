@@ -35,3 +35,23 @@ func TestR2AnAgentsQueuedItemIsNotTheOwnersWord(t *testing.T) {
 		t.Errorf("with no session: %s", noSession)
 	}
 }
+
+// R2 (ADR new-after-stop-noise): a note the dispatcher sends of its own
+// says, as it is handed over, that it needs no answer; a message it sends
+// on says to answer the one it brings.
+func TestR2TheDispatchersNoteSaysItNeedsNoAnswer(t *testing.T) {
+	sent := time.Date(2026, 12, 17, 23, 54, 0, 0, time.UTC)
+	note := Format([]Message{{ID: "1217-2354-079a510ff48c", From: Dispatcher, Agent: Dispatcher, Body: "The dispatcher: your pod restarted.", Sent: sent}})
+	for _, want := range []string{"it needs no answer", "dispatcher reply to it is refused"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("no %q in: %s", want, note)
+		}
+	}
+	if strings.Contains(note, "To answer it: dispatcher reply") || strings.Contains(note, "which you asked to tell you this") {
+		t.Errorf("the note invites an answer: %s", note)
+	}
+	fwd := Format([]Message{{ID: "fwd-1217-2350-aaaaaaaaaaaa", From: Dispatcher, Agent: Dispatcher, Body: "A message for session x ...", Sent: sent}})
+	if !strings.Contains(fwd, "answer the message it brings") || strings.Contains(fwd, "needs no answer") {
+		t.Errorf("a message sent on: %s", fwd)
+	}
+}

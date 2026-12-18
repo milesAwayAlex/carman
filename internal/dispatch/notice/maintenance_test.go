@@ -15,7 +15,9 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/maintenance"
+	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/owners"
 )
 
@@ -435,5 +437,82 @@ func TestR10AHoldWhoseEventIsGoneIsTold(t *testing.T) {
 	}
 	if w, _, _ := svc.Window(ctx, w.ID); w.Settled == nil || len(w.Settled.Told) != 1 {
 		t.Errorf("settled: %+v", w.Settled)
+	}
+}
+
+// windowSessions are the lifecycle's sessions as the windows read them.
+type windowSessions map[string]records.Session
+
+func (w windowSessions) Session(_ context.Context, id string) (records.Session, bool, error) {
+	x, ok := w[id]
+	return x, ok, nil
+}
+func (windowSessions) Children(context.Context, string) ([]records.Task, error) { return nil, nil }
+func (windowSessions) Timed(context.Context, string) ([]message.Timed, error)   { return nil, nil }
+
+// TestR10AnIdleSessionIsNotToldNotBack (ADR new-after-stop-noise): the
+// planned stop of a VM where one session's pod was the owner's attended
+// conversation, idle, and another's was in a turn. The notice at the
+// window's end counts the idle one with what is back, saying it is not
+// needed back, and names only the other as not back; after the grace only
+// the other is told.
+func TestR10AnIdleSessionIsNotToldNotBack(t *testing.T) {
+	ctx := context.Background()
+	l, n, svc, now := windowed(t)
+	svc.Sessions = windowSessions{
+		"417c2398-idle": {ID: "417c2398-idle", Task: "t-studio", Tier: records.TierHot, Activity: records.NoHarn},
+		"7fcf7cf0-busy": {ID: "7fcf7cf0-busy", Task: "t-lead", Tier: records.TierHot, Activity: records.NoHarn, TurnFailed: w0.Add(5 * time.Minute)},
+	}
+	for _, s := range []string{"417c2398-idle", "7fcf7cf0-busy"} {
+		l.tasks["lifecycle-wake/"+s] = dispatch.TaskStatus{Spec: dispatch.TaskSpec{Payload: json.RawMessage(`{"env":{"TASK_SESSION":"` + s + `"}}`)}, State: dispatch.Failed}
+	}
+	*now = w0
+	if _, err := svc.Open(ctx, "place/host", "", "the VM is stopped", 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	*now = w0.Add(3 * time.Minute)
+	failed(l, "agent-studio", "lifecycle-wake/417c2398-idle", w0.Add(2*time.Minute))
+	failed(l, "agent-lead", "lifecycle-wake/7fcf7cf0-busy", w0.Add(2*time.Minute))
+	if err := n.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Close(ctx, "place/host", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	end := l.sent(0)
+	if len(end) != 1 || end[0].Title != "Maintenance ended: 2 failed, 1 not back yet" {
+		t.Fatalf("at the end: %q", titles(end))
+	}
+	for _, want := range []string{"Back, as the dispatcher checked: 1 (1 session idle when its pod went, not needed back: woken when something calls for it).",
+		"Not back yet: session 7fcf7cf0's pod (agent-lead)."} {
+		if !strings.Contains(end[0].Text, want) {
+			t.Errorf("the notice at the end lacks %q: %s", want, end[0].Text)
+		}
+	}
+	if strings.Contains(end[0].Text, "417c2398") {
+		t.Errorf("the idle session is named: %s", end[0].Text)
+	}
+	*now = w0.Add(3*time.Minute + maintenance.Grace)
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := l.sent(1)
+	if len(after) != 1 || after[0].Title != "agent-lead failed" {
+		t.Fatalf("told after the grace: %q", titles(after))
+	}
+	w, _, _ := svc.Window(ctx, "1")
+	if w.Settled == nil || len(w.Settled.Back) != 1 || len(w.Settled.Told) != 1 {
+		t.Errorf("settled: %+v", w.Settled)
+	}
+	// Cold since: still not needed back, and said so.
+	svc.Sessions = windowSessions{"417c2398-idle": {ID: "417c2398-idle", Task: "t-studio", Tier: records.TierCold}}
+	held, err := svc.Held(ctx, w)
+	if err != nil || len(held) != 2 || !held[0].Back.OnDemand || !strings.Contains(held[0].Back.How, "(it is cold)") {
+		t.Errorf("held: %+v %v", held, err)
 	}
 }

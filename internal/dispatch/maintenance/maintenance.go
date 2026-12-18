@@ -36,6 +36,8 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/owners"
 )
 
@@ -178,8 +180,26 @@ type Service struct {
 	// Readings are the job templates whose Jobs take a reading (the usage
 	// reading's): one that failed comes back with the next reading.
 	Readings []string
+	// Sessions reads the lifecycle's sessions, to tell a session idle at
+	// the stop, whose pod is made only when it is woken, from one
+	// expected back (ADR new-after-stop-noise); nil where there are
+	// none, and every session's pod is then expected back.
+	Sessions SessionReader
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+}
+
+// SessionReader is what the windows read of the lifecycle's sessions.
+type SessionReader interface {
+	// Session is a session's record; not found where the session is not
+	// the lifecycle's (a job's kept conversation) or the records are not
+	// there.
+	Session(ctx context.Context, id string) (records.Session, bool, error)
+	// Children are a task's children.
+	Children(ctx context.Context, task string) ([]records.Task, error)
+	// Timed are the messages asked for at a time that wait to be sent to
+	// the session (message.SessionAddress).
+	Timed(ctx context.Context, session string) ([]message.Timed, error)
 }
 
 func (s *Service) now() time.Time {
@@ -509,6 +529,9 @@ func (s *Service) Holding(ws []Window, r dispatch.Record) (Window, bool) {
 type Back struct {
 	Back bool   `json:"back"`
 	How  string `json:"how"`
+	// OnDemand: not back, and not needed back: a session idle when its
+	// pod went, whose pod is made when it is woken (counted with Back).
+	OnDemand bool `json:"on_demand,omitempty"`
 }
 
 // Came checks whether what the event r says failed has come back: a task
@@ -535,7 +558,11 @@ func (s *Service) Came(ctx context.Context, r dispatch.Record) (Back, error) {
 			}
 		}
 		if j.Task != "" {
-			return s.taskBack(ctx, r.Seq, j.Task)
+			b, err := s.taskBack(ctx, r.Seq, j.Task)
+			if err != nil || b.Back {
+				return b, err
+			}
+			return s.onDemand(ctx, j, b)
 		}
 		// A Job made by name alone (a session's copy, archive or
 		// restore: OP-SESSION-SECONDS) is of the kind its name says
@@ -590,6 +617,108 @@ func (s *Service) Came(ctx context.Context, r dispatch.Record) (Back, error) {
 	}
 	// A session's task that ended failed does not come back by itself.
 	return Back{How: "a failed task does not run again by itself"}, nil
+}
+
+// onDemand is a session's pod that failed in a window and has not come
+// back, judged by what the session waited on when it went (ADR
+// new-after-stop-noise): one idle then, its pod made only when something
+// wakes it (its storage hot or cold), with nothing that would wake it by
+// itself, is not needed back, and counts as back, told nothing of; one in
+// a turn, or that held a registered command, an open child task, a
+// message asked for at a time or a wake on its record, is expected back,
+// and not is how it says what. b is what taskBack found.
+func (s *Service) onDemand(ctx context.Context, j kube.JobEnded, b Back) (Back, error) {
+	if s.Sessions == nil {
+		return b, nil
+	}
+	st, err := s.Log.Explain(ctx, j.Task)
+	if err != nil {
+		return b, nil // taskBack read it a moment ago; not known now is not back
+	}
+	id := sessionOf(st.Spec)
+	if id == "" {
+		return b, nil
+	}
+	x, found, err := s.Sessions.Session(ctx, id)
+	if err != nil || !found {
+		return b, err
+	}
+	waited, err := s.waited(ctx, x, j)
+	if err != nil {
+		return b, err
+	}
+	if len(waited) > 0 {
+		return Back{How: b.How + "; it is expected back: " + strings.Join(waited, ", ")}, nil
+	}
+	tier := x.Tier
+	switch x.Tier {
+	case records.TierHot, records.TierCold:
+	case records.TierPod:
+		// Its record not yet put off the pod that went (the runner finds
+		// it gone a minute or more after): it goes to hot.
+		if x.Activity == records.Turn {
+			return b, nil
+		}
+		tier = records.TierHot
+	default:
+		// Ended, handed over, archived or forgotten: as before.
+		return b, nil
+	}
+	if !x.Ended.IsZero() {
+		return b, nil
+	}
+	return Back{Back: true, OnDemand: true, How: "not needed back: idle when its pod went, with nothing that wakes it by itself; " +
+		"its pod is made when it is woken (it is " + tier + ")"}, nil
+}
+
+// waited is what a session whose pod failed waited on that would wake it,
+// or should have: a turn (cut, or failed and to be taken up), a
+// registered command that ran in that pod, an open child task, a message
+// asked for at a time, a wake on its record.
+func (s *Service) waited(ctx context.Context, x records.Session, j kube.JobEnded) ([]string, error) {
+	var out []string
+	if x.Activity == records.Turn && (x.Tier == records.TierPod || x.Tier == records.TierHeld) || !x.TurnFailed.IsZero() {
+		out = append(out, "it was in a turn")
+	}
+	if x.Tier == records.TierHeld {
+		out = append(out, "its pod held its registered commands")
+	}
+	for _, c := range x.Commands {
+		// One that ran in that pod and ended with it (no code: the pod's
+		// end, not the command's), or is still on record as running.
+		if c.Exited == nil || c.Code == nil && (j.Started == nil || !c.Exited.Before(*j.Started)) {
+			out = append(out, "a registered command ("+clip(c.Cmd, 60)+")")
+		}
+	}
+	for _, w := range x.Wakes {
+		if w.Kind != "compact" {
+			out = append(out, "a wake on its record ("+w.Kind+")")
+		}
+	}
+	kids, err := s.Sessions.Children(ctx, x.Task)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range kids {
+		if !records.Finished(k.State) {
+			out = append(out, "an open child task ("+k.ID+")")
+		}
+	}
+	timed, err := s.Sessions.Timed(ctx, x.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range timed {
+		out = append(out, "a message asked for at "+t.At.UTC().Format("15:04")+" UTC")
+	}
+	return out, nil
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // overranBack: an attempt that overran is back when its task is done, or
