@@ -212,8 +212,9 @@ var keptHeaders = []string{"accept", "accept-charset", "accept-encoding", "accep
 	"content-language", "content-length", "content-type", "date", "expect", "if-match", "if-modified-since", "if-none-match", "if-range",
 	"if-unmodified-since", "keep-alive", "pragma", "te", "traceparent", "tracestate", "transfer-encoding", "user-agent",
 	"x-forwarded-for", "x-forwarded-proto", "x-request-id", "x-egress-host",
-	// The proxy's own, on its question to the meter.
-	"x-envoy-expected-rq-timeout-ms"}
+	// The proxy's own, set by it from the connection (not the caller's
+	// word), and on its question to the meter.
+	"x-envoy-external-address", "x-envoy-internal", "x-envoy-expected-rq-timeout-ms"}
 
 // strayHeader is the first header of a request not on the list, if any.
 func strayHeader(h map[string][]string, more []string) string {
