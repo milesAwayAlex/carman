@@ -1569,7 +1569,7 @@ var (
 )
 
 // keptEnded is the one notice of a credential kept for named agents whose
-// until has passed (ADR new-kept-limits): the meter puts it on nothing,
+// until has passed (ADR 0168): the meter puts it on nothing,
 // and its secret can be removed.
 func (n *Notifier) keptEnded(d meter.KeptEnded) (string, string) {
 	var hosts, agents []string

@@ -86,7 +86,7 @@ what egress.codex adds, each as a JSON list. */}}
 each host and key. An entry of the values says host and key; or, kept for
 named agents, hosts: {HOST: KEY, ...}, several hosts with one for, allow
 and until, a key under two hosts shared by them and a key under one put
-on that host's requests alone (ADR new-kept-limits). Each entry here
+on that host's requests alone (ADR 0168). Each entry here
 says which of the values' it came from (group). */}}
 {{- define "egress.credentials" -}}
 {{- $out := list }}
@@ -99,7 +99,7 @@ kept, or limited, one that every agent has, or one with no limit. */}}
 {{- range $word, $_ := $e }}{{- if not (has $word (list "host" "key" "header" "for" "hosts" "allow" "until" "headers")) }}{{ fail (printf "egress.credentials: an entry says %q, which is not one of host, key, header, for, hosts, allow, until, headers (for: [AGENT] keeps a credential for the agents named; the letters' case counts)" $word) }}{{ end }}{{- end }}
 {{- $named := toString ($e.key | default "an entry") }}
 {{- if and (not $e.key) (kindIs "map" ($e.hosts | default dict)) $e.hosts }}{{- $named = keys $e.hosts | sortAlpha | join ", " }}{{- end }}
-{{- if and (or (hasKey $e "allow") (hasKey $e "until") (hasKey $e "hosts") (hasKey $e "headers")) (not (hasKey $e "for")) }}{{ fail (printf "egress.credentials: %s says allow, until, hosts or headers, which are for a credential kept for named agents alone: say for: [AGENT] too (ADR new-kept-limits)" $named) }}{{ end }}
+{{- if and (or (hasKey $e "allow") (hasKey $e "until") (hasKey $e "hosts") (hasKey $e "headers")) (not (hasKey $e "for")) }}{{ fail (printf "egress.credentials: %s says allow, until, hosts or headers, which are for a credential kept for named agents alone: say for: [AGENT] too (ADR 0168)" $named) }}{{ end }}
 {{- if and (hasKey $e "headers") (not (hasKey $e "allow")) }}{{ fail (printf "egress.credentials: %s says headers, the names a request may carry beside the usual where routes are named: say allow too" $named) }}{{ end }}
 {{- if hasKey $e "headers" }}
 {{- if or (not (kindIs "slice" $e.headers)) (not $e.headers) }}{{ fail (printf "egress.credentials: %s: headers is a list of header names, and not empty" $named) }}{{ end }}
@@ -119,7 +119,7 @@ kept, or limited, one that every agent has, or one with no limit. */}}
 {{- $u := toString $e.until }}
 {{- if not (regexMatch "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" $u) }}{{ fail (printf "egress.credentials: %s: until is a time, as 2026-12-31T00:00:00Z; got %q" $named $u) }}{{ end }}
 {{- if lt ((toDate "2006-01-02T15:04:05Z07:00" $u).Year) 2000 }}{{ fail (printf "egress.credentials: %s: until %s is not a time of the calendar" $named $u) }}{{ end }}
-{{- if le ((toDate "2006-01-02T15:04:05Z07:00" $u).Unix) (now.Unix) }}{{ fail (printf "egress.credentials: %s: until %s has passed: the credential has ended; take the entry out, and its key out of the secret (ADR new-kept-limits)" $named $u) }}{{ end }}
+{{- if le ((toDate "2006-01-02T15:04:05Z07:00" $u).Unix) (now.Unix) }}{{ fail (printf "egress.credentials: %s: until %s has passed: the credential has ended; take the entry out, and its key out of the secret (ADR 0168)" $named $u) }}{{ end }}
 {{- end }}
 {{- if hasKey $e "hosts" }}
 {{- if or (hasKey $e "host") (hasKey $e "key") }}{{ fail (printf "egress.credentials: %s says hosts and host or key: hosts, {HOST: KEY, ...}, says both" $named) }}{{ end }}
@@ -385,7 +385,7 @@ static_resources:
                 {{- if $kept }}
                 # HTTP/1 alone, as the TLS above offers: what the meter is
                 # asked of is the request line the host is sent, with no
-                # translation from HTTP/2 between (ADR new-kept-limits).
+                # translation from HTTP/2 between (ADR 0168).
                 codec_type: HTTP1
                 {{- $limited := false }}{{- range $kept }}{{- if or .allow .until }}{{- $limited = true }}{{- end }}{{- end }}
                 {{- if $limited }}
@@ -439,7 +439,7 @@ static_resources:
                               - name: {{ .header | default "Authorization" | lower }}
                                 string_match: {suffix: "held-by-the-egress-proxy.{{ .key }}"}
                           {{- if or .allow .until }}
-                          # Limited (ADR new-kept-limits): a request lasts
+                          # Limited (ADR 0168): a request lasts
                           # five minutes at most, so that its until bounds
                           # when its write is done, not only when it began;
                           # and a session the host hands back is not the
@@ -542,7 +542,7 @@ static_resources:
                           dynamic_metadata_from_headers:
                             patterns:
                               - {exact: x-egress-kept-grant}
-                  # Each use is on record (ADR new-kept-limits): the meter
+                  # Each use is on record (ADR 0168): the meter
                   # wrote it before its yes; with the host's answer, the
                   # status is said to the meter, which records it. A
                   # request the meter was not asked of, or refused, has no

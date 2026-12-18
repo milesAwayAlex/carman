@@ -103,7 +103,7 @@ Built so far:
   (`allow`) and a time (`until`, its end told to the owner once), on
   several hosts (`hosts: {HOST: KEY}`), each use recorded before it is
   put on and with the host's status (`kept.used`, `kept.refused`,
-  `kept.ended`; the meter's alone): ADR new-kept-limits, proposed;
+  `kept.ended`; the meter's alone): ADR 0168, proposed;
   `scripts/check-kept-credential.sh CONTEXT`) and renews the ones that do not last (ADR 0035);
   a fixed one whose source is on the owner's machine is listed with its
   command in the definition's `egress-sources` and brought up to date by

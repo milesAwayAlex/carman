@@ -13,7 +13,7 @@
 # is not kept is refused; a token of the caller's own does not pass; the
 # address is not sent on to the host; and the proxy's container has no
 # file of the kept credential. Then a kept credential limited to named
-# routes and a time (ADR new-kept-limits): put on its routes alone, refused
+# routes and a time (ADR 0168): put on its routes alone, refused
 # off them (another method or path, traversal and encoded forms, a method
 # override), each use and refusal on record in the trial's dispatcher log,
 # and after its until put on nothing, the end recorded.
@@ -158,7 +158,7 @@ out="$(ask named)"; has "$out" "status 200"; hasnot "$out" "made-up"; hasnot "$o
 step "a host whose only credential is kept: on a request of its agent that asks, refused to another's, and a request that asks for nothing carries none"
 
 # A kept credential limited to named routes and a time (ADR
-# new-kept-limits), beside the one every agent has: the same trial, its
+# 0168), beside the one every agent has: the same trial, its
 # values changed again. The echo's /anything answers any method and path
 # with what it was sent.
 limited_up() {  # UNTIL

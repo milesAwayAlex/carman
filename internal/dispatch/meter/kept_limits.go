@@ -1,6 +1,6 @@
 package meter
 
-// Limits on a kept credential (ADR new-kept-limits, hardening ADR 0085):
+// Limits on a kept credential (ADR 0168, hardening ADR 0085):
 // the requests it may be put on (a method and a path, exact or a prefix),
 // a time after which it is put on nothing, and a record of every request
 // it was put on, in the dispatcher's log.

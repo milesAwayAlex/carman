@@ -564,7 +564,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	// The meter writes what it saw, and readings of the account's standing
 	// from the answers' headers; an agent's limit is the owner's word.
 	// And the use of credentials kept for named agents, their refusals and
-	// ends (ADR new-kept-limits): its word alone, never an agent's.
+	// ends (ADR 0168): its word alone, never an agent's.
 	if role == RoleMeter && (!strings.HasPrefix(e.Type, MeterPrefix) || e.Type == meter.TypeModelLimit || e.Type == meter.TypeModelProof) && e.Type != meter.TypeUsageObserved && !strings.HasPrefix(e.Type, meter.KeptPrefix) {
 		return nil, fmt.Errorf("%w: the meter emits only events of type %s*, %s* and %s, and not %s or %s", errForbidden, MeterPrefix, meter.KeptPrefix, meter.TypeUsageObserved, meter.TypeModelLimit, meter.TypeModelProof)
 	}

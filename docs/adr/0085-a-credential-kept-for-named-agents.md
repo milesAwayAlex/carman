@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-02). Adds to ADR 0031, which gave every agent
 whatever credential the proxy holds for a host. Added to by ADR
-new-kept-limits (routes, a time, several hosts, and each use on record).
+0168 (routes, a time, several hosts, and each use on record).
 
 ## Context
 

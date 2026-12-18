@@ -1,4 +1,4 @@
-# new-kept-limits: A kept credential limited to named requests and a time, its use on record
+# 0168: A kept credential limited to named requests and a time, its use on record
 
 Status: Proposed (2026-12-18). Adds to ADR 0085 (a credential kept for
 named agents, asked for by name), which said "nothing limits which paths

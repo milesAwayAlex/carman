@@ -41,7 +41,7 @@ type Kept struct {
 	// Key names it: in the placeholder, and its file in Dir.
 	Key string `json:"key"`
 	// Hosts are the hosts it is for: put on a request to one of them, and
-	// never to another (ADR new-kept-limits: several hosts may share one
+	// never to another (ADR 0168: several hosts may share one
 	// key).
 	Hosts []string `json:"hosts"`
 	// Host is one host, as the list was written before Hosts: taken as
@@ -52,7 +52,7 @@ type Kept struct {
 	// For are the agents whose pods may have it on a request.
 	For []string `json:"for"`
 	// Allow, where it names any, are the only requests it is put on
-	// (ADR new-kept-limits).
+	// (ADR 0168).
 	Allow []Route `json:"allow,omitempty"`
 	// Until, where set, is when it ends: from then on it is put on
 	// nothing.
@@ -137,7 +137,7 @@ type Keeper struct {
 	PathPrefix string
 	// Record writes an event to the dispatcher's log. A use is written
 	// before the credential is put on, and with no Record, or a Record
-	// that fails, it is not put on (ADR new-kept-limits).
+	// that fails, it is not put on (ADR 0168).
 	Record func(ctx context.Context, typ, id, subject string, at time.Time, v any) error
 	Now    func() time.Time
 	Log    *slog.Logger
@@ -278,7 +278,7 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Its own agent asks: from here a refusal says which key, method and
-	// path, and why (ADR new-kept-limits).
+	// path, and why (ADR 0168).
 	now := k.now()
 	if !kept.Until.IsZero() && !now.Before(kept.Until) {
 		why := "it ended at " + kept.Until.UTC().Format(time.RFC3339) + " and is put on nothing since"

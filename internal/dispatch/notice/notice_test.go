@@ -1290,7 +1290,7 @@ func TestR10_ALeftoverOfAWorkloadGoneSaysSo(t *testing.T) {
 	}
 }
 
-// TestR10AKeptCredentialsEndIsToldOnce (ADR new-kept-limits): a
+// TestR10AKeptCredentialsEndIsToldOnce (ADR 0168): a
 // credential kept for named agents whose until has passed is told to the
 // owner: which, for whom and where, since when, that the proxy puts it on
 // nothing, how its secret is removed, and where its use is on record. The

@@ -116,7 +116,7 @@ func asking(key string) map[string]string {
 // part of it), and on none after its until; every other request that asks
 // for it is refused with 403 and a body that says which key, method and
 // path and why, recorded, and has no credential on it (ADR
-// new-kept-limits). A key is put on its own hosts' requests alone.
+// 0168). A key is put on its own hosts' requests alone.
 func TestR3KeptCredentialOnlyOnItsRoutesAndTime(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	k, rec, logged := limitedKeeper(t, &now)
@@ -266,7 +266,7 @@ func TestR3KeptCredentialOnlyOnItsRoutesAndTime(t *testing.T) {
 // recorded with its status; a use whose answer is never said is recorded
 // with none after AnswerWait, or as the meter ends. An until that passes
 // is told once (kept.ended). Refusals on record are bounded (ADR
-// new-kept-limits).
+// 0168).
 func TestR10KeptCredentialUseOnRecord(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	k, rec, _ := limitedKeeper(t, &now)
@@ -427,7 +427,7 @@ func TestR3KeptRoutesAsWritten(t *testing.T) {
 }
 
 // TestR10KeptRecordsUnderLoad: the bounds on what waits do not lose what
-// matters (ADR new-kept-limits): an end is taken past the line's bound,
+// matters (ADR 0168): an end is taken past the line's bound,
 // and told once it is; a record the dispatcher refuses for what it is is
 // dropped and the line goes on; past the bound on uses waiting for their
 // answers, a request is refused, neither put on nor on record.
@@ -488,7 +488,7 @@ func TestR10KeptRecordsUnderLoad(t *testing.T) {
 // shaped and what it accepts, the credentials' own and those its entry
 // names: a host may take a path, a host or a method from another
 // (X-Original-URL, X-Forwarded-Host, an override, spelled with _). And the
-// list of kept credentials is read strictly (ADR new-kept-limits).
+// list of kept credentials is read strictly (ADR 0168).
 func TestR3KeptCredentialHeldToItsHeaders(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	k, _, _ := limitedKeeper(t, &now)
@@ -545,7 +545,7 @@ func TestR3KeptCredentialHeldToItsHeaders(t *testing.T) {
 // TestR10KeptRefusalsNotCrowdedOut: one caller's refusals do not keep
 // another's out of the dispatcher's log, and the first of each kind is on
 // record past the bound; what is not is counted by whose (ADR
-// new-kept-limits).
+// 0168).
 func TestR10KeptRefusalsNotCrowdedOut(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	k, rec, _ := limitedKeeper(t, &now)

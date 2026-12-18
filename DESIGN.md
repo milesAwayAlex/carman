@@ -3249,7 +3249,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   meter, over a socket only the two share, whether the pod it came from
   is one of those agents', and puts on the request what the meter
   answers; every other request that asks is refused.
-  Such a credential may be limited (ADR new-kept-limits, proposed): to
+  Such a credential may be limited (ADR 0168, proposed): to
   named requests (`allow`: a method, exactly, and a path, exactly or under
   a `/*` prefix, read after the path normalises, the query no part of it;
   a path that does not normalise, a method override, or a header not on

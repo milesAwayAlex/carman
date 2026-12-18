@@ -1205,7 +1205,7 @@ if command -v helm >/dev/null; then
         echo "the chart keeps a credential for named agents with no meter to ask" >&2; exit 1
     fi
     # A kept credential limited to named routes and a time, on several
-    # hosts (ADR new-kept-limits): hosts {HOST: KEY}, a key under two hosts
+    # hosts (ADR 0168): hosts {HOST: KEY}, a key under two hosts
     # shared by them and one under one host on that host's listener alone;
     # the meter told the routes and the until; the proxy asks it with the
     # method-override headers, keeps its grant as metadata (never sent on)

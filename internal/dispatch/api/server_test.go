@@ -543,7 +543,7 @@ func TestR10_OnlyTheMeterRaisesACodexRefused(t *testing.T) {
 	}
 }
 
-// TestR10_OnlyTheMeterRecordsAKeptCredentialsUse (ADR new-kept-limits):
+// TestR10_OnlyTheMeterRecordsAKeptCredentialsUse (ADR 0168):
 // the use of a credential kept for named agents, its refusals and its end
 // (kept.*) are the meter's word and the owner's, never an agent's: an
 // agent's pod, by the shared token or its own, and the renewal are

@@ -519,7 +519,7 @@ func meterCmd(ctx context.Context) error {
 			keeper := &meter.Keeper{Kept: kept, Dir: envOr("METER_KEPT_DIR", "/etc/meter/kept"), Identify: addrs.Sure, Log: log}
 			// Every use on record in the dispatcher's log, written before
 			// the credential is put on; with no dispatcher, none is (ADR
-			// new-kept-limits).
+			// 0168).
 			if du != "" && tf != "" {
 				keeper.Record = func(ctx context.Context, typ, id, subject string, at time.Time, v any) error {
 					c, err := dispatcher()

@@ -1380,7 +1380,7 @@ egress:
   # request that asks is refused. It needs the meter (agent.modelCredential
   # proxy or both), and cannot be one that is renewed.
   #     - {host: app.example.com, key: app-own, for: [desk]}
-  # A kept credential may be limited (ADR new-kept-limits): to the requests
+  # A kept credential may be limited (ADR 0168): to the requests
   # it names (allow: a method, exactly, and a path, exactly or every path
   # under a prefix written /x/*; matched after the path normalises, the
   # query no part of it), and to a time (until: from then on it is put on
