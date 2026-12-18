@@ -3190,6 +3190,7 @@ case "$1 $2" in
     dir="$FAKE_CLUSTER/secret-$3"
     [ -d "$dir" ] || { echo "Error from server (NotFound): secrets \"$3\" not found" >&2; exit 1; }
     case "${5:-}" in
+    go-template=*) for f in "$dir"/*; do [ ! -f "$f" ] || echo "$(basename "$f")=$(base64 < "$f" | tr -d '\n')"; done ;;
     jsonpath=*) key="$(printf %s "$5" | sed 's/^jsonpath={\.data\.//; s/}$//; s/\\\././g')"; [ ! -f "$dir/$key" ] || base64 < "$dir/$key" | tr -d '\n' ;;
     esac ;;
 "create secret")
@@ -3200,7 +3201,10 @@ case "$1 $2" in
 "patch secret")
     sed -n 's/^{"data":{"\([^"]*\)":"\([^"]*\)"}}$/\1 \2/p' | { read -r key b64; printf %s "$b64" | base64 -d > "$FAKE_CLUSTER/secret-$3/$key"; } ;;
 "get deployment"*)
-    [ -f "$FAKE_CLUSTER/deployment" ] || { echo "Error from server (NotFound)" >&2; exit 1; } ;;
+    [ -f "$FAKE_CLUSTER/deployment" ] || { echo "Error from server (NotFound)" >&2; exit 1; }
+    case "$*" in *egress-credentials-read*) cat "$FAKE_CLUSTER/mark" 2>/dev/null || true ;; esac ;;
+"annotate deployment/egress")
+    printf %s "${3#egress-credentials-read=}" > "$FAKE_CLUSTER/mark" ;;
 "rollout restart")
     n="$(cat "$FAKE_CLUSTER/refuse" 2>/dev/null || echo 0)"
     if [ "$n" -gt 0 ]; then
@@ -3213,7 +3217,8 @@ esac
 FAKE
     chmod +x "$es/bin/kubectl"
     touch "$es/cluster/deployment" "$es/cluster/calls"
-    run() { PATH="$es/bin:$PATH" FAKE_CLUSTER="$es/cluster" CARMAN_INSTALLATION="$es/d" CARMAN_EGRESS_RESTART_WAIT=0 scripts/deploy.sh none "$@" >"$es/out" 2>"$es/err" && rc=0 || rc=$?; cat "$es/out" "$es/err" >> "$es/all"; }
+    # Names the script uses, exported by the caller as a profile could: none carries a value to a child.
+    run() { value=exported line=exported key=exported new=exported PATH="$es/bin:$PATH" FAKE_CLUSTER="$es/cluster" CARMAN_INSTALLATION="$es/d" CARMAN_EGRESS_RESTART_WAIT=0 scripts/deploy.sh none "$@" >"$es/out" 2>"$es/err" && rc=0 || rc=$?; cat "$es/out" "$es/err" >> "$es/all"; }
     fail() { echo "deploy.sh egress-refresh, $1 (exit $rc): $(cat "$es/out" "$es/err")" >&2; exit 1; }
     restarts() { if [ -f "$es/cluster/restarts" ]; then echo $(($(wc -l < "$es/cluster/restarts"))); else echo 0; fi; }
     held() { cat "$es/cluster/secret-egress-credentials/$1"; }
@@ -3229,19 +3234,23 @@ FAKE
 # KEY COMMAND
 a   cat $es/tok-a
 b cat $es/tok-b
-c sh -c 'cat $es/tok-c; cat $es/tok-c >&2; echo "the sign-in has ended; sign in again" >&2; exit 4'
+c sh -c 'echo "the sign-in has ended; sign in again" >&2; exit 4'
 d true
+f sh -c 'cat $es/tok-c; cat $es/tok-c >&2; exit 3'
+g printf 'Bearer %s' "\$(false)"
 EOF
     run egress-refresh
     [ "$rc" != 0 ] && grep -qxF 'egress-credentials a: unchanged (its source exited 0)' "$es/out" || fail "a source that prints what the secret holds is not said unchanged"
     grep -qxF 'egress-credentials b: changed (its source exited 0)' "$es/out" && [ "$(held b)" = 'Bearer standin-NEW-2222' ] || fail "a changed source's value is not put in the secret as one line"
     grep -qF 'egress-credentials c: failed: its source exited 4; left as it is' "$es/err" && grep -qF 'c: the sign-in has ended; sign in again' "$es/err" &&
-        grep -qF '(a line that holds what it printed, not shown)' "$es/err" && [ "$(held c)" = 'Basic standin-KEPT-4444' ] || fail "a failing source does not leave its key, or is not said with its exit code and why"
+        [ "$(held c)" = 'Basic standin-KEPT-4444' ] || fail "a failing source does not leave its key, or is not said with its exit code and why"
+    grep -qF 'egress-credentials f: failed: its source exited 3' "$es/err" && grep -qF 'f: (its standard error is not shown' "$es/err" || fail "a failing source that printed something has its standard error shown"
+    grep -qF 'egress-credentials g: failed: what its source printed ends in a space' "$es/err" && [ ! -e "$es/cluster/secret-egress-credentials/g" ] || fail "a scheme with no token after it is put in the secret"
     grep -qF 'egress-credentials d: failed: its source printed nothing (exit 0)' "$es/err" && [ ! -e "$es/cluster/secret-egress-credentials/d" ] || fail "a source that prints nothing is not said, or its key is set"
-    grep -qF 'left as they are, their sources having failed: c d' "$es/err" || fail "a failing source is not named at the end"
+    grep -qF 'left as they are, their sources having failed: c d f g' "$es/err" || fail "a failing source is not named at the end"
     [ "$(writes)" = 1 ] && [ "$(restarts)" = 1 ] && grep -qxF 'restarted the egress proxy once to read: b' "$es/out" || fail "not one write and one restart for the one change: $(writes) writes, $(restarts) restarts"
     # Nothing changed: nothing written, no restart.
-    grep -v '^[cd] ' "$es/d/egress-sources" > "$es/d/s" && mv "$es/d/s" "$es/d/egress-sources"
+    grep -v '^[cdfg] ' "$es/d/egress-sources" > "$es/d/s" && mv "$es/d/s" "$es/d/egress-sources"
     : > "$es/cluster/calls"
     run egress-refresh
     [ "$rc" = 0 ] && [ "$(grep -c ': unchanged (its source exited 0)$' "$es/out")" = 2 ] && grep -qxF 'nothing changed; the egress proxy was not restarted' "$es/out" &&
@@ -3262,7 +3271,18 @@ EOF
     # A restart refused every time is said, and fails the command.
     echo 9 > "$es/cluster/refuse"; printf 'Bearer standin-LAST-9999' > "$es/tok-a"
     run egress-refresh
-    [ "$rc" != 0 ] && grep -qF "refused 5 times" "$es/err" && grep -qF 'egress-refresh --restart' "$es/err" || fail "a restart refused every time is not said"
+    [ "$rc" != 0 ] && grep -qF "refused 5 times" "$es/err" && grep -qF 'egress-refresh restarts it' "$es/err" && [ "$(restarts)" = 5 ] || fail "a restart refused every time is not said"
+    # The restart that did not happen is made by the next run, though nothing changed then; and then no more.
+    echo 0 > "$es/cluster/refuse"
+    run egress-refresh
+    [ "$rc" = 0 ] && grep -qF 'restarted the egress proxy: what it read was not the secret' "$es/out" && [ "$(restarts)" = 6 ] || fail "a restart an earlier run did not make is not made by the next: $(restarts) restarts"
+    run egress-refresh
+    [ "$rc" = 0 ] && [ "$(restarts)" = 6 ] || fail "a restart is made again once the proxy has read the secret: $(restarts) restarts"
+    # --restart, also where no source is listed here.
+    mv "$es/d/egress-sources" "$es/d/kept"
+    run egress-refresh --restart
+    [ "$rc" = 0 ] && [ "$(restarts)" = 7 ] || fail "egress-refresh --restart with no egress-sources does not restart the proxy"
+    mv "$es/d/kept" "$es/d/egress-sources"
     # No value anywhere it could be read: the output, kubectl's arguments, its environment.
     ! grep -l 'standin-' "$es/all" "$es/cluster/calls" "$es/cluster/env" || { echo "a credential's value was printed, or given to kubectl on its command line or in its environment" >&2; exit 1; }
     # The deploy brings them up to date before it checks that the keys are there.

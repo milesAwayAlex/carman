@@ -511,21 +511,30 @@ installation's definition (`.local/egress-sources` unless
 its whole header value, one to a line:
 
     # KEY      COMMAND (run on this machine at each deploy; prints the header value)
-    code-host  printf 'Bearer %s' "$(EXAMPLE-CLI auth token)"
-    code-git   printf 'Basic %s' "$(printf 'x-access-token:%s' "$(EXAMPLE-CLI auth token)" | base64)"
+    code-host  t=$(EXAMPLE-CLI auth token) && [ -n "$t" ] && printf 'Bearer %s' "$t"
+    code-git   t=$(EXAMPLE-CLI auth token) && [ -n "$t" ] && printf 'Basic %s' "$(printf 'x-access-token:%s' "$t" | base64)"
+
+A command's exit code and its output are all the deploy knows of it:
+write it so that it fails when the tool inside it does, as above (a bare
+`printf 'Bearer %s' "$(TOOL)"` exits 0 with `Bearer ` when the tool
+fails; a value that ends in a space is refused for that reason, and a
+`Basic` one cannot be told).
 
 Every deploy runs them before it checks that the values' keys are there,
 and puts a value in the secret only where its digest differs from the
 secret's, then restarts the proxy once for all that changed (none where
-its own rollout already started new pods, or nothing changed). It says
+its own rollout already started new pods, or nothing changed). What the
+proxy read is marked on its Deployment (`egress-credentials-read`), so a
+restart that did not happen (a deploy that stopped, a restart refused)
+is made by the next deploy or refresh. It says
 for each key `unchanged`, `changed` or `failed` with the command's exit
 code and why, and never the value. A command that fails leaves its key as
 it is and does not stop the deploy. To do only that:
 
     scripts/deploy.sh CONTEXT egress-refresh [--restart]
 
-which exits 1 when a source failed; `--restart` restarts the proxy even
-where nothing changed.
+which exits 1 when a source failed or the restart did not happen;
+`--restart` restarts the proxy even where nothing changed.
 
 The credential goes in the `Authorization` header unless its entry names
 another (`header: NAME`). A host that wants two credentials, such as an

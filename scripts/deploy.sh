@@ -706,9 +706,12 @@ restart_egress() {
 # key what was done and the source's exit code, never anything of the
 # value. A source that fails leaves its key as it is, is said, and fails
 # nothing here: egress_failed lists those keys, egress_changed the keys
-# changed. It restarts nothing.
+# changed. It restarts nothing (egress_settle does).
 egress_refresh() {
     local key command value rc errf line said held new seen=" "
+    # A local keeps the export of a variable of its name that the caller's
+    # environment (or .local/bench.env) exported: none of these is.
+    export -n key command value rc errf line said held new seen
     egress_changed="" egress_failed=""
     [ -f "$egress_sources_file" ] || return 0
     errf="$(mktemp)"
@@ -720,7 +723,7 @@ egress_refresh() {
             egress_failed="$egress_failed $key"; continue ;;
         esac
         case "$seen" in *" $key "*)
-            echo "deploy: $said failed: listed twice in $egress_sources_file; the first line is the one used" >&2
+            echo "deploy: $said failed: listed again in $egress_sources_file; this line is left out, and the key's first line is the one used" >&2
             egress_failed="$egress_failed $key"; continue ;;
         esac
         seen="$seen$key "
@@ -737,13 +740,20 @@ egress_refresh() {
                 echo "deploy: $said failed: its source printed nothing (exit 0); left as it is" >&2
             fi
             # Why, in the source's own words: the last lines of its standard
-            # error, but for a line that holds what it printed.
-            tail -n 3 "$errf" | while IFS= read -r line || [ -n "$line" ]; do
-                [ -z "$value" ] || [[ "$line" != *"$value"* ]] || line="(a line that holds what it printed, not shown)"
-                echo "deploy:   $key: ${line:0:200}" >&2
-            done
+            # error; not where it printed something, which may be in them.
+            if [ -n "$value" ]; then
+                echo "deploy:   $key: (its standard error is not shown, as it printed something on its standard output)" >&2
+            else
+                tail -n 3 "$errf" | while IFS= read -r line || [ -n "$line" ]; do echo "deploy:   $key: ${line:0:200}" >&2; done
+            fi
             egress_failed="$egress_failed $key"; value=""; continue
         fi
+        # A scheme with nothing after it ("Bearer ") is what a source prints
+        # when the tool inside it failed and it did not say so.
+        case "$value" in *" " | *"	")
+            echo "deploy: $said failed: what its source printed ends in a space, as a header's scheme with no token after it does (its exit code was 0: a tool inside it failed?); left as it is" >&2
+            egress_failed="$egress_failed $key"; value=""; continue ;;
+        esac
         new="$(printf '%s' "$value" | sha256_hex)"
         held="$(egress_held_digest "$key")"
         if [ "$new" = "$held" ]; then
@@ -758,6 +768,45 @@ egress_refresh() {
         value=""
     done 3< "$egress_sources_file"
     rm -f "$errf"
+}
+# What the proxy read is marked on its Deployment (not its pods' template,
+# which would roll it): a digest of the whole egress secret, keys and
+# values, set once its pods have started on it. A restart that never came
+# (a deploy that stopped after it wrote the secret, a restart refused) is
+# then seen by the next refresh, whatever changed in it.
+egress_read_mark=egress-credentials-read
+egress_secret_digest() {
+    { "${kube[@]}" get secret "$egress_secret" -o 'go-template={{range $k, $v := .data}}{{$k}}={{$v}}{{"\n"}}{{end}}' 2>/dev/null || true; } | sha256_hex
+}
+egress_mark_read() {
+    "${kube[@]}" annotate "deployment/${pre}egress" "$egress_read_mark=$1" --overwrite >/dev/null ||
+        echo "deploy: could not mark on the egress proxy's Deployment what it read; the next refresh may restart it once more" >&2
+}
+# Restarts the egress proxy once where what it read is not the secret's:
+# keys this run changed (unless NEW-PODS: a rollout started its pods after
+# they were written), or a mark of an earlier read that differs. With no
+# mark yet and nothing changed it marks what is there, restarting nothing.
+# Says what it did; egress_restarted is 1 where it restarted.
+egress_settle() {  # [new-pods]
+    local held mark
+    egress_restarted=""
+    held="$(egress_secret_digest)"
+    mark="$("${kube[@]}" get "deployment/${pre}egress" -o "jsonpath={.metadata.annotations.$egress_read_mark}" 2>/dev/null || true)"
+    if [ "${1:-}" = new-pods ]; then
+        [ -z "$egress_changed" ] || echo "the egress proxy's new pods read:$egress_changed"
+    elif [ -n "$egress_changed" ] || { [ -n "$mark" ] && [ "$mark" != "$held" ]; }; then
+        # Pending until its pods are up: a restart that fails is made by the next.
+        [ "$mark" = pending ] || egress_mark_read pending
+        mark=pending
+        restart_egress || return
+        egress_restarted=1
+        if [ -n "$egress_changed" ]; then
+            echo "restarted the egress proxy once to read:$egress_changed"
+        else
+            echo "restarted the egress proxy: what it read was not the secret's (a restart before this one did not happen)"
+        fi
+    fi
+    [ "$mark" = "$held" ] || egress_mark_read "$held"
 }
 # Makes a new owner token and writes it to the file; prints its hash.
 new_owner_token() {
@@ -1236,12 +1285,18 @@ EOF
         # first (ADR new-egress-sources); a source that fails is said, and
         # a key it leaves missing is refused just below.
         egress_refresh
-        for key in $(awk '$1 !~ /^#/ && NF {print $1}' "$egress_sources_file" 2>/dev/null); do
-            case " $egress_keys " in *" $key "*) ;; *) echo "deploy: $egress_sources_file has a source for $key, which the values give no host" >&2 ;; esac
-        done
+        [ ! -f "$egress_sources_file" ] || while read -r key _ || [ -n "$key" ]; do
+            case "$key" in "" | \#*) continue ;; esac
+            case " $egress_keys " in *" $key "*) ;; *) echo "deploy: $egress_sources_file has a source for $key, which the values give no host (or renew beside the proxy)" >&2 ;; esac
+        done < "$egress_sources_file"
         # The proxy's pods as they are, to tell below whether this deploy's
-        # rollout reads what changed or the proxy needs a restart for it.
-        [ -z "$egress_changed" ] || egress_revision="$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || true)"
+        # rollout started new ones, which read the secret as it is now.
+        if "${kube[@]}" get deployment egress >/dev/null 2>&1; then
+            egress_revision="$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || true)"
+            [ -n "$egress_revision" ] || egress_revision=unread
+        else
+            egress_revision=none
+        fi
         for key in $egress_keys; do
             [ -n "$("${kube[@]}" get secret egress-credentials -o "jsonpath={.data.$key}" 2>/dev/null)" ] ||
                 die "the values name a credential '$key' for the egress proxy, and the cluster has none: ... | scripts/deploy.sh $context secret egress-credentials $key"
@@ -1336,14 +1391,16 @@ EOF
             "${kube[@]}" patch deployment egress --type merge -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"egress/leaf\":\"$leaf\"}}}}}" >/dev/null
         fi
         run_step "wait for rollout" "${kube[@]}" rollout status deployment/egress --timeout=120s
-        # Credentials changed above: a rollout of this deploy's started its
-        # pods after them, and read them; otherwise one restart for all.
-        if [ -n "$egress_changed" ]; then
-            if [ -n "$egress_revision" ] && [ "$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || true)" = "$egress_revision" ]; then
-                run_step "restart the egress proxy" restart_egress
-                echo "restarted the egress proxy once to read:$egress_changed"
+        # Credentials changed above, or a restart an earlier run did not
+        # make: where this deploy's rollout started new pods they read the
+        # secret as it is; otherwise one restart for all (a revision that
+        # could not be read counts as no new pods).
+        if [ -n "$egress_revision" ]; then
+            revision="$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || true)"
+            if [ "$egress_revision" = none ] || { [ "$egress_revision" != unread ] && [ -n "$revision" ] && [ "$revision" != "$egress_revision" ]; }; then
+                egress_settle new-pods
             else
-                echo "the egress proxy's new pods read:$egress_changed"
+                run_step "restart the egress proxy" egress_settle
             fi
         fi
     fi
@@ -1555,25 +1612,25 @@ secret)
     # The egress proxy reads its credentials when it starts: after the
     # rollout before it, tried again where kubectl refuses (restart_egress).
     if [ "$name" = "$egress_secret" ] && "${kube[@]}" get "deployment/${pre}egress" >/dev/null 2>&1; then
-        restart_egress || die "the secret holds the new value, and the egress proxy was not restarted to read it: scripts/deploy.sh $context egress-refresh --restart restarts it"
+        egress_changed=" $key"
+        egress_settle >/dev/null || die "the secret holds the new value, and the egress proxy was not restarted to read it; the next deploy or scripts/deploy.sh $context egress-refresh restarts it"
         echo "restarted the egress proxy to read it"
     fi
     ;;
 egress-refresh)
     # The egress proxy's credentials whose source is on this machine
     # (egress-sources in the installation's definition), as a deploy brings
-    # them up to date: each key said, one restart for all that changed.
-    [ -f "$egress_sources_file" ] || { echo "there is no $egress_sources_file: no credential of the egress proxy has its source here, and nothing was done"; exit 0; }
-    case "${3:-}" in "") ;; --restart) ;; *) die "egress-refresh takes --restart (restart the egress proxy even where nothing changed)" ;; esac
+    # them up to date: each key said, one restart for all that changed, or
+    # for a restart an earlier run did not make.
+    case "${3:-}" in "" | --restart) ;; *) die "egress-refresh takes --restart (restart the egress proxy even where nothing changed)" ;; esac
+    [ -f "$egress_sources_file" ] || echo "there is no $egress_sources_file: no credential of the egress proxy has its source here"
     egress_refresh
-    if [ -z "$egress_changed" ] && [ "${3:-}" != --restart ]; then
-        echo "nothing changed; the egress proxy was not restarted"
-    elif ! "${kube[@]}" get "deployment/${pre}egress" >/dev/null 2>&1; then
-        echo "there is no egress proxy here; the secret $egress_secret holds what changed"
-    elif restart_egress; then
-        echo "restarted the egress proxy once to read:${egress_changed:- (nothing changed; asked)}"
+    if ! "${kube[@]}" get "deployment/${pre}egress" >/dev/null 2>&1; then
+        echo "there is no egress proxy here${egress_changed:+; the secret $egress_secret holds what changed}"
     else
-        die "the secret holds what changed:$egress_changed; the egress proxy was not restarted to read it: scripts/deploy.sh $context egress-refresh --restart"
+        [ "${3:-}" != --restart ] || [ -n "$egress_changed" ] || egress_changed=" (none changed; asked to restart)"
+        egress_settle || die "the secret holds what changed${egress_changed:+:$egress_changed}; the egress proxy was not restarted to read it: the next deploy or scripts/deploy.sh $context egress-refresh restarts it"
+        [ -n "$egress_restarted" ] || echo "nothing changed; the egress proxy was not restarted"
     fi
     [ -z "$egress_failed" ] || die "left as they are, their sources having failed:$egress_failed"
     ;;
