@@ -78,7 +78,16 @@ for those. Several things the runs need no document says.
    points) or stage 1's 165 points in all cannot hold. One bench trial is
    up at a time (E2), so the reference's runs go between Codex's, while
    the first provider's seven-day windows are under the admission line;
-   a Codex run that has room goes first.
+   a Codex run that has room goes first. The expected points are ADR
+   0164's until runs are measured, then what the runs made moved of each
+   window a million of original use (never below ADR 0164's): the first
+   work run moved about 26 five-hour and 5 weekly points for 0.78M of
+   original use, nearly twice ADR 0164's weekly figure, at which the
+   draw's 22 Codex runs would not fit in 165 points. So every case's
+   first run is made before any case's second (work, then hard, then
+   the second runs), and the runs stage 1's points cannot hold are said
+   in the report, not made. Both are reversible: the order is a queue
+   file, the estimates are read again before each run.
 
 ## Consequences
 
