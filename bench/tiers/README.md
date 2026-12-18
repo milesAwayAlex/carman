@@ -132,9 +132,11 @@ on. The task is given its deadline and `WAIT_MOST` (24h) more, so that
 the trial's dispatcher does not end it in a wait, and the runner holds the
 run to the deadline by its working time, the waits not counted (`tiers
 waits` reads them from the trial's whole log since the task as it goes),
-and the whole to the deadline and `WAIT_MOST`: a run still held then, or
-whose task the trial's dispatcher escalated while it was held, is
-cancelled and said so. Such a run's deadline is the runner's: it has no
+and the whole to the deadline and `WAIT_MOST`: a run still held then is
+cancelled and said so. A run whose task is escalated ends then, held or
+not (its session woken and failing past its tries, or an agent that
+asked for access or a decision): no answer comes in a trial, and its
+deadline would only add idle time; its record's state is `escalated`. Such a run's deadline is the runner's: it has no
 warning and no wrap-up turn from the platform. Each wait is in the
 run's record (`limit_waits`: from the session's limited idle report to
 the next pod started for it, the reset said; the run's time held is the
