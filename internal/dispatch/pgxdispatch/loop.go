@@ -80,7 +80,7 @@ func (d *Dispatcher) round(due *time.Time) time.Duration {
 func (d *Dispatcher) nextDue(ctx context.Context) (time.Duration, error) {
 	var secs *float64
 	err := d.pool.QueryRow(ctx, `SELECT extract(epoch FROM least(
-			(SELECT min(`+limit+`) FROM tasks WHERE state = 'running'),
+			(SELECT min(`+limit(d.schema)+`) FROM tasks WHERE state = 'running'),
 			(SELECT min(wait_deadline) FROM tasks WHERE state = 'waiting'),
 			(SELECT min(start_by) FROM tasks t
 				WHERE state = 'pending' AND attempt <= 1 AND NOT not_started AND NOT `+live(d.schema)+`),
@@ -153,7 +153,7 @@ func scanWaiter(row pgx.CollectableRow) (waiter, error) {
 // is not overrun before then.
 func (w *wtx) overdue(r dispatch.Record) error {
 	var o dispatch.Overdue
-	if json.Unmarshal(r.Data, &o) != nil || o.Until.IsZero() {
+	if w.schema < schemaOverdue || json.Unmarshal(r.Data, &o) != nil || o.Until.IsZero() {
 		return nil
 	}
 	i := strings.LastIndex(o.Attempt, "#")
@@ -260,14 +260,33 @@ func (w *wtx) wake(t waiter, wk dispatch.Wake) error {
 	return w.transition(dispatch.TypeWoken, t.id, name, dispatch.Transition{Attempt: name, Wake: &wk})
 }
 
+// schemaOverdue is the schema that keeps a task.overdue's hold
+// (held_until, 0008); before it a hold is not kept.
+const schemaOverdue = 8
+
 // limit is when a running attempt is overrun: its own limit, or a
-// task.overdue's hold when later (GREATEST passes over a NULL).
-const limit = `greatest(started_at + timeout_us * interval '1 microsecond', held_until)`
+// task.overdue's hold when later (GREATEST passes over a NULL), where the
+// schema keeps it.
+func limit(schema int) string {
+	own := `started_at + timeout_us * interval '1 microsecond'`
+	if schema < schemaOverdue {
+		return own
+	}
+	return `greatest(` + own + `, held_until)`
+}
+
+// heldEnds clears a hold as an attempt starts, where the schema keeps it.
+func (w *wtx) heldEnds() string {
+	if w.schema < schemaOverdue {
+		return ""
+	}
+	return ", held_until = NULL"
+}
 
 // actOnTime handles overruns, wait deadlines, late starts and schedules.
 func (w *wtx) actOnTime() error {
 	rows, err := w.tx.Query(w.ctx, `SELECT id, attempt FROM tasks
-		WHERE state = 'running' AND $1 > `+limit, w.now)
+		WHERE state = 'running' AND $1 > `+limit(w.schema), w.now)
 	if err != nil {
 		return err
 	}
@@ -708,7 +727,7 @@ func (d *Dispatcher) recordStart(ctx context.Context, a dispatch.Attempt, serr e
 		if err != nil {
 			return err
 		}
-		n, err := w.exec(`UPDATE tasks SET state = 'running', starting_by = NULL, started_at = $4, held_until = NULL, wake = NULL,
+		n, err := w.exec(`UPDATE tasks SET state = 'running', starting_by = NULL, started_at = $4`+w.heldEnds()+`, wake = NULL,
 				reason = '', reason_detail = ''`+w.pendingEnds()+`
 			WHERE id = $1 AND attempt = $2 AND state = 'pending' AND starting_by = $3`,
 			a.Task.ID, a.Number, d.id, w.now)
