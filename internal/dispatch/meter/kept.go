@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"carman/internal/dispatch/message"
@@ -38,12 +40,23 @@ const AskPrefix = "held-by-the-egress-proxy."
 type Kept struct {
 	// Key names it: in the placeholder, and its file in Dir.
 	Key string `json:"key"`
-	// Host is the one host it is for.
-	Host string `json:"host"`
+	// Hosts are the hosts it is for: put on a request to one of them, and
+	// never to another (ADR new-kept-limits: several hosts may share one
+	// key).
+	Hosts []string `json:"hosts"`
+	// Host is one host, as the list was written before Hosts: taken as
+	// Hosts of one.
+	Host string `json:"host,omitempty"`
 	// Header is the header it is put in; Authorization unless said.
 	Header string `json:"header,omitempty"`
 	// For are the agents whose pods may have it on a request.
 	For []string `json:"for"`
+	// Allow, where it names any, are the only requests it is put on
+	// (ADR new-kept-limits).
+	Allow []Route `json:"allow,omitempty"`
+	// Until, where set, is when it ends: from then on it is put on
+	// nothing.
+	Until time.Time `json:"until,omitzero"`
 }
 
 var keptKey = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -59,20 +72,30 @@ func ParseKept(raw string) ([]Kept, error) {
 	}
 	seen := map[string]bool{}
 	for i, k := range list {
+		if k.Host != "" && !slices.Contains(k.Hosts, k.Host) {
+			k.Hosts = append(k.Hosts, k.Host)
+		}
+		k.Host = ""
 		switch {
 		case !keptKey.MatchString(k.Key):
 			return nil, fmt.Errorf("a kept credential's key is lowercase letters, digits and dashes; got %q", k.Key)
 		case seen[k.Key]:
 			return nil, fmt.Errorf("two kept credentials have the key %s", k.Key)
-		case k.Host == "":
+		case len(k.Hosts) == 0 || slices.Contains(k.Hosts, ""):
 			return nil, fmt.Errorf("the kept credential %s names no host", k.Key)
 		case len(k.For) == 0:
 			return nil, fmt.Errorf("the kept credential %s is kept for nobody", k.Key)
 		}
+		for _, r := range k.Allow {
+			if err := checkRoute(r); err != nil {
+				return nil, fmt.Errorf("the kept credential %s: %w", k.Key, err)
+			}
+		}
 		seen[k.Key] = true
 		if k.Header == "" {
-			list[i].Header = "Authorization"
+			k.Header = "Authorization"
 		}
+		list[i] = k
 	}
 	return list, nil
 }
@@ -94,7 +117,18 @@ type Keeper struct {
 	// HostHeader is where the proxy says which host the request is to
 	// (x-egress-host): the listener's own, not what the request claims.
 	HostHeader string
-	Log        *slog.Logger
+	// PathPrefix is what the proxy puts before the request's own path in
+	// its question (/kept unless said).
+	PathPrefix string
+	// Record writes an event to the dispatcher's log. A use is written
+	// before the credential is put on, and with no Record, or a Record
+	// that fails, it is not put on (ADR new-kept-limits).
+	Record func(ctx context.Context, typ, id, subject string, at time.Time, v any) error
+	Now    func() time.Time
+	Log    *slog.Logger
+
+	once sync.Once
+	rec  *keptRecords
 }
 
 const keptRefusal = "the egress proxy refuses to put a credential on this request: "
@@ -104,11 +138,27 @@ const keptRefusal = "the egress proxy refuses to put a credential on this reques
 // answer (the chart: ten seconds).
 const KeptWait = 8 * time.Second
 
+// RecordWait is how long the meter waits for the dispatcher to take a
+// use's record before it refuses the request (within the proxy's ten
+// seconds, after KeptWait at most).
+const RecordWait = 1500 * time.Millisecond
+
+// The proxy says a host's answer to a request a kept credential was put
+// on at AnsweredPath, with the grant the meter gave in GrantHeader and the
+// status in StatusHeader. GrantHeader is in the meter's yes, and the proxy
+// keeps it as the request's metadata, never on the request it sends.
+const (
+	AnsweredPath = "/answered"
+	GrantHeader  = "x-egress-kept-grant"
+	StatusHeader = "x-egress-status"
+)
+
 func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	log := k.Log
-	if log == nil {
-		log = slog.Default()
+	if r.RequestURI == AnsweredPath {
+		k.serveAnswered(w, r)
+		return
 	}
+	log := k.log()
 	hostHeader := k.HostHeader
 	if hostHeader == "" {
 		hostHeader = "x-egress-host"
@@ -125,18 +175,40 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		from = strings.TrimSpace(from)
 	}
+	// The request's own method and target, as the proxy passed them: the
+	// prefix taken off, never decoded or cleaned by this server.
+	prefix := k.PathPrefix
+	if prefix == "" {
+		prefix = "/kept"
+	}
+	method := r.Method
+	target, prefixed := strings.CutPrefix(r.RequestURI, prefix)
+	if !prefixed {
+		target = ""
+	}
+	said := func(p string) string { // a path as it is said back and recorded
+		if len(p) > 200 {
+			p = p[:200] + "..."
+		}
+		return strconvQuoteIfOdd(p)
+	}
+	rawPath, rawQuery, _ := strings.Cut(target, "?")
+	refusal := KeptRefusal{Host: host, From: from, Method: said(method), Path: said(rawPath)}
 	// A refusal tells the caller little: not which keys are kept, nor for
-	// whom. The meter's log has the whole of it.
-	deny := func(key, said, why string) {
-		log.Warn("a kept credential was refused", "key", key, "host", host, "from", from, "why", why)
-		refuse(w, http.StatusForbidden, "permission_error", keptRefusal+said)
+	// whom. The meter's log has the whole of it, and the dispatcher's
+	// log a record (bounded).
+	deny := func(key, says, why string) {
+		log.Warn("a kept credential was refused", "key", key, "host", host, "from", from, "agent", refusal.Agent, "method", refusal.Method, "path", refusal.Path, "why", why)
+		refusal.Key, refusal.Why = key, why
+		k.refused(refusal)
+		refuse(w, http.StatusForbidden, "permission_error", keptRefusal+says)
 	}
 	// Which one is asked for: the placeholder, in any header a kept
 	// credential of this host goes in.
 	var kept *Kept
 	asked := ""
 	for i := range k.Kept {
-		if k.Kept[i].Host != host {
+		if !slices.Contains(k.Kept[i].Hosts, host) {
 			continue
 		}
 		v := strings.TrimSpace(r.Header.Get(k.Kept[i].Header))
@@ -181,6 +253,7 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(name, "the pod at "+orUnknown(from)+" is not known to be an agent's pod", "not an agent's pod, or not surely")
 		return
 	}
+	refusal.Agent, refusal.Pod = who.Agent, who.Pod
 	if kept == nil {
 		deny(name, notYours(who.Agent), "no such key is kept for "+host)
 		return
@@ -188,6 +261,36 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(kept.For, who.Agent) {
 		deny(name, notYours(who.Agent), fmt.Sprintf("kept for %s; this is a pod of agent %s", strings.Join(kept.For, ", "), who.Agent))
 		return
+	}
+	// Its own agent asks: from here a refusal says which key, method and
+	// path, and why (ADR new-kept-limits).
+	now := k.now()
+	if !kept.Until.IsZero() && !now.Before(kept.Until) {
+		why := "it ended at " + kept.Until.UTC().Format(time.RFC3339) + " and is put on nothing since"
+		deny(kept.Key, fmt.Sprintf("%s %s %s: %s %s", kept.Key, refusal.Method, refusal.Path, kept.Key, why), "ended: "+why)
+		return
+	}
+	path := rawPath
+	if !prefixed {
+		deny(kept.Key, kept.Key+": the proxy's question has no path", "the question's path is not under "+prefix)
+		return
+	}
+	if len(kept.Allow) > 0 {
+		n, bad := normalPath(rawPath)
+		if bad != "" {
+			deny(kept.Key, fmt.Sprintf("%s %s %s: the path does not normalise: %s", kept.Key, refusal.Method, refusal.Path, bad), "the path does not normalise: "+bad)
+			return
+		}
+		path = n
+		refusal.Path = said(n)
+		if o := overridden(r.Header.Get, rawQuery); o != "" {
+			deny(kept.Key, fmt.Sprintf("%s %s %s: the request names another method by %s", kept.Key, refusal.Method, refusal.Path, o), "a method override: "+o)
+			return
+		}
+		if !slices.ContainsFunc(kept.Allow, func(a Route) bool { return a.allows(method, n) }) {
+			deny(kept.Key, fmt.Sprintf("%s %s %s: not among the requests %s may be put on", kept.Key, refusal.Method, refusal.Path, kept.Key), "not among its routes")
+			return
+		}
 	}
 	value, err := os.ReadFile(filepath.Join(k.Dir, kept.Key))
 	held := strings.TrimSpace(string(value))
@@ -199,7 +302,55 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "permission_error", keptRefusal+"the proxy has no value for "+kept.Key+" (the installation's secret lacks it)")
 		return
 	}
-	log.Info("a kept credential was put on a request", "key", kept.Key, "host", host, "agent", who.Agent, "pod", who.Pod)
+	// On record before it is put on: no record, no use.
+	use := KeptUse{Step: "put", Grant: grantID(), Key: kept.Key, Host: host, Agent: who.Agent, Pod: who.Pod, Method: refusal.Method, Path: said(path), Put: now}
+	if k.Record == nil {
+		log.Error("a kept credential was not put on a request: its use cannot be put on record (no dispatcher)", "key", kept.Key, "agent", who.Agent)
+		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"its use cannot be put on record here (the meter has no dispatcher)")
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), RecordWait)
+	err = k.Record(rctx, TypeKeptUsed, "kept/put/"+use.Grant, kept.Key, now, use)
+	cancel()
+	if err != nil {
+		log.Error("a kept credential was not put on a request: the dispatcher did not take the record of its use", "key", kept.Key, "agent", who.Agent, "error", err)
+		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"its use could not be put on record just now (the dispatcher did not answer); asked again, it may pass")
+		return
+	}
+	rec := k.records()
+	rec.mu.Lock()
+	rec.pending[use.Grant] = use
+	rec.mu.Unlock()
+	log.Info("a kept credential was put on a request", "key", kept.Key, "host", host, "agent", who.Agent, "pod", who.Pod, "method", use.Method, "path", use.Path, "grant", use.Grant)
 	w.Header().Set(kept.Header, held)
+	w.Header().Set(GrantHeader, use.Grant)
 	w.WriteHeader(http.StatusOK)
+}
+
+// serveAnswered takes the proxy's word of a host's answer to a request a
+// kept credential was put on: the grant the meter gave, and the status.
+func (k *Keeper) serveAnswered(w http.ResponseWriter, r *http.Request) {
+	grant := r.Header.Get(GrantHeader)
+	status, err := strconv.Atoi(r.Header.Get(StatusHeader))
+	if r.Method != http.MethodPost || err != nil || status < 100 || status > 599 {
+		http.Error(w, "a grant and a status", http.StatusBadRequest)
+		return
+	}
+	if !k.answered(grant, status, "") {
+		k.log().Warn("the proxy said an answer to a grant the meter does not hold (given before the meter started, or said twice)", "grant", strconvQuoteIfOdd(grant), "status", status)
+		http.Error(w, "no such grant", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// strconvQuoteIfOdd is a string as it is said and recorded: as it is
+// where it is printable ASCII, quoted where it is not.
+func strconvQuoteIfOdd(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] >= 0x7f || s[i] == '"' {
+			return strconv.QuoteToASCII(s)
+		}
+	}
+	return s
 }

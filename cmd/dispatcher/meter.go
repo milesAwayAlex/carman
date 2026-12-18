@@ -517,6 +517,23 @@ func meterCmd(ctx context.Context) error {
 			log.Error("no listener for credentials kept for named agents", "error", err)
 		} else {
 			keeper := &meter.Keeper{Kept: kept, Dir: envOr("METER_KEPT_DIR", "/etc/meter/kept"), Identify: addrs.Sure, Log: log}
+			// Every use on record in the dispatcher's log, written before
+			// the credential is put on; with no dispatcher, none is (ADR
+			// new-kept-limits).
+			if du != "" && tf != "" {
+				keeper.Record = func(ctx context.Context, typ, id, subject string, at time.Time, v any) error {
+					c, err := dispatcher()
+					if err != nil {
+						return err
+					}
+					data, _ := json.Marshal(v)
+					return c.Do(ctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
+						ID: id, Type: typ, Subject: subject, Source: "proxy", Time: at, Data: data}, nil)
+				}
+			} else {
+				log.Error("no dispatcher: a credential kept for named agents is put on no request, since its use cannot be put on record")
+			}
+			go keeper.Run(ctx)
 			servers = append(servers, meter.Listener{Server: &http.Server{Handler: keeper, ReadHeaderTimeout: 10 * time.Second}, Listener: kl})
 			log.Info("keeping credentials for named agents", "credentials", len(kept))
 		}

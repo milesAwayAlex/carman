@@ -44,8 +44,8 @@ proxy holds no Codex token: the meter reads the renewal's files. */}}
 {{- $_ := set $out "upstream" $upstream }}
 {{- if not (regexMatch "^([a-z0-9][a-z0-9-]{0,62})?$" (toString ($c.account | default ""))) }}{{ fail (printf "egress.codex.account: %q is a label: lowercase letters, digits and dashes" $c.account) }}{{ end }}
 {{- if and (hasKey $c "every") (lt (int $c.every) 1) }}{{ fail "egress.codex.every is a number of 1 or more" }}{{ end }}
-{{- range .Values.egress.credentials }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex gives the meter; take the entry out" .key) }}{{ end }}{{- end }}
-{{- range .Values.egress.credentials }}{{- if has (toString .key) (list "codex" "codex-account") }}{{ fail (printf "egress.credentials: the key %s is egress.codex's (its listener and its renewal's files are named by it); give the credential another" (toString .key)) }}{{ end }}{{- end }}
+{{- range (include "egress.credentials" . | fromJsonArray) }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex gives the meter; take the entry out" .key) }}{{ end }}{{- end }}
+{{- range (include "egress.credentials" . | fromJsonArray) }}{{- if has (toString .key) (list "codex" "codex-account") }}{{ fail (printf "egress.credentials: the key %s is egress.codex's (its listener and its renewal's files are named by it); give the credential another" (toString .key)) }}{{ end }}{{- end }}
 {{- range .Values.egress.renewals }}{{- if or (has .key (list "codex" "codex-account")) (has "codex" (.also | default list)) (has "codex-account" (.also | default list)) }}{{ fail (printf "egress.renewals: %s: the keys codex and codex-account are egress.codex's" .key) }}{{ end }}{{- end }}
 {{- if eq $upstream "https://chatgpt.com" }}
 {{- $secret := $c.secret | default "codex-sign-in" }}
@@ -82,8 +82,54 @@ meter's ask, at most once in so many minutes (ADR 0155);
 
 {{/* The proxy's credentials and renewals: the values' and, for renewals,
 what egress.codex adds, each as a JSON list. */}}
+{{- /* The credentials the proxy holds or the meter keeps, one entry for
+each host and key. An entry of the values says host and key; or, kept for
+named agents, hosts: {HOST: KEY, ...}, several hosts with one for, allow
+and until, a key under two hosts shared by them and a key under one put
+on that host's requests alone (ADR new-kept-limits). Each entry here
+says which of the values' it came from (group). */}}
 {{- define "egress.credentials" -}}
-{{- .Values.egress.credentials | default list | toJson }}
+{{- $out := list }}
+{{- range $i, $e := .Values.egress.credentials | default list }}
+{{- if not (kindIs "map" $e) }}{{ fail "egress.credentials: an entry is a map: host and key, and header, for, allow, until as it needs" }}{{ end }}
+{{- /* An entry says host, key, header and for, or hosts in place of host
+and key, and allow and until, and nothing else: a word mistyped ("For",
+"fors", "Allow") would otherwise make a credential that is meant to be
+kept, or limited, one that every agent has, or one with no limit. */}}
+{{- range $word, $_ := $e }}{{- if not (has $word (list "host" "key" "header" "for" "hosts" "allow" "until")) }}{{ fail (printf "egress.credentials: an entry says %q, which is not one of host, key, header, for, hosts, allow, until (for: [AGENT] keeps a credential for the agents named; the letters' case counts)" $word) }}{{ end }}{{- end }}
+{{- $named := toString ($e.key | default "an entry") }}
+{{- if and (not $e.key) (kindIs "map" ($e.hosts | default dict)) $e.hosts }}{{- $named = keys $e.hosts | sortAlpha | join ", " }}{{- end }}
+{{- if and (or (hasKey $e "allow") (hasKey $e "until") (hasKey $e "hosts")) (not (hasKey $e "for")) }}{{ fail (printf "egress.credentials: %s says allow, until or hosts, which are for a credential kept for named agents alone: say for: [AGENT] too (ADR new-kept-limits)" $named) }}{{ end }}
+{{- if hasKey $e "allow" }}
+{{- if or (not (kindIs "slice" $e.allow)) (not $e.allow) }}{{ fail (printf "egress.credentials: %s: allow is a list of the requests it may be put on, [{method: PUT, path: /v1/x}, {method: GET, path: /v1/y/*}], and not empty (leave it out for any)" $named) }}{{ end }}
+{{- range $e.allow }}
+{{- if not (kindIs "map" .) }}{{ fail (printf "egress.credentials: %s: allow: each is {method: M, path: /P}" $named) }}{{ end }}
+{{- range $w, $_ := . }}{{- if not (has $w (list "method" "path")) }}{{ fail (printf "egress.credentials: %s: allow: a route says %q; it says method and path alone" $named $w) }}{{ end }}{{- end }}
+{{- if not (regexMatch "^[A-Z]{1,20}$" (toString .method)) }}{{ fail (printf "egress.credentials: %s: allow: %q is not a method in capitals (GET, PUT)" $named (toString .method)) }}{{ end }}
+{{- $p := toString .path }}
+{{- if or (not (regexMatch "^/([^/%?#;*\\\\]+/)*([^/%?#;*\\\\]+|[*])?$" $p)) (not (regexMatch "^[!-~]+$" $p)) (regexMatch "(^|/)[.]+(/|$)" $p) (regexMatch "[^/][*]$" $p) }}{{ fail (printf "egress.credentials: %s: allow: the path %q is exact (/v1/x) or a prefix (/v1/x/*): from /, plain (no %%, ?, #, ;, \\, space, //, and no segment of dots), and * only as the last segment" $named $p) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if hasKey $e "until" }}
+{{- $u := toString $e.until }}
+{{- if not (regexMatch "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" $u) }}{{ fail (printf "egress.credentials: %s: until is a time, as 2026-12-31T00:00:00Z; got %q" $named $u) }}{{ end }}
+{{- if le ((toDate "2006-01-02T15:04:05Z07:00" $u).Unix) (now.Unix) }}{{ fail (printf "egress.credentials: %s: until %s has passed: the credential has ended; take the entry out, and its key out of the secret (ADR new-kept-limits)" $named $u) }}{{ end }}
+{{- end }}
+{{- if hasKey $e "hosts" }}
+{{- if or (hasKey $e "host") (hasKey $e "key") }}{{ fail (printf "egress.credentials: %s says hosts and host or key: hosts, {HOST: KEY, ...}, says both" $named) }}{{ end }}
+{{- if or (not (kindIs "map" $e.hosts)) (not $e.hosts) }}{{ fail "egress.credentials: hosts is a map, {HOST: KEY, ...}, and not empty" }}{{ end }}
+{{- range $host := keys $e.hosts | sortAlpha }}
+{{- $key := get $e.hosts $host }}
+{{- if not (kindIs "string" $key) }}{{ fail (printf "egress.credentials: hosts: %s: its key is a name" $host) }}{{ end }}
+{{- $one := omit $e "hosts" }}
+{{- $_ := set $one "host" $host }}{{- $_ := set $one "key" $key }}{{- $_ := set $one "group" $i }}
+{{- $out = append $out $one }}
+{{- end }}
+{{- else }}
+{{- $out = append $out (merge (dict "group" $i) $e) }}
+{{- end }}
+{{- end }}
+{{- $out | toJson }}
 {{- end -}}
 {{- define "egress.renewals" -}}
 {{- concat (.Values.egress.renewals | default list) (get (include "egress.codex" . | fromJson) "renewals") | toJson }}
@@ -103,17 +149,15 @@ under the key of its first entry, and every entry of it is added there.
 One with `for` is kept for the agents it names (ADR
 0085): the proxy never holds it, and
 asks the meter for it for a request that asks by name. */}}
-{{- $hosts := list }}{{- $firsts := list }}{{- $set := list }}{{- $keys := list }}{{- $agents := list "dreamer" }}
+{{- $hosts := list }}{{- $firsts := list }}{{- $set := list }}{{- $keys := list }}{{- $groups := dict }}{{- $names := list }}{{- $agents := list "dreamer" }}
 {{- range .Values.agents }}{{- $agents = append $agents .name }}{{- end }}
 {{- range $creds }}
-{{- /* An entry says host, key, header and for, and nothing else: a word
-mistyped ("For", "fors") would otherwise make a credential that is meant
-to be kept one that every agent has. */}}
-{{- range $word, $_ := . }}{{- if not (has $word (list "host" "key" "header" "for")) }}{{ fail (printf "egress.credentials: an entry says %q, which is not one of host, key, header, for (for: [AGENT] keeps a credential for the agents named; the letters' case counts)" $word) }}{{ end }}{{- end }}
 {{- if or (not .host) (not .key) (not (kindIs "string" .host)) (not (kindIs "string" .key)) }}{{ fail "egress.credentials: an entry names its host and its key" }}{{ end }}
 {{- if has (lower (.header | default "Authorization")) (list "host" "x-forwarded-for" "x-egress-host" "x-egress-caller" "content-length" "transfer-encoding" "connection" "te" "upgrade") }}{{ fail (printf "egress.credentials: %s: a credential is not put in the header %s, which the proxy and the connection use" .key .header) }}{{ end }}
-{{- if has .key $keys }}{{ fail (printf "egress.credentials: two entries have the key %s" .key) }}{{ end }}
-{{- $keys = append $keys .key }}
+{{- /* One key, one entry: a key under two hosts of one entry's hosts is
+shared by them; in two entries it would have two sets of limits. */}}
+{{- if and (has .key $keys) (ne (toString (get $groups .key)) (toString .group)) }}{{ fail (printf "egress.credentials: two entries have the key %s (hosts: {HOST: KEY, ...} in one entry shares a key between hosts)" .key) }}{{ end }}
+{{- $keys = append $keys .key }}{{- $_ := set $groups .key .group }}
 {{- if hasKey . "for" }}
 {{- if not $model }}{{ fail (printf "egress.credentials: %s is kept for named agents (for), which needs the meter beside the proxy: agent.modelCredential proxy or both" .key) }}{{ end }}
 {{- if eq .host $modelHost }}{{ fail (printf "egress.credentials: %s is kept for named agents at %s, the model's own host, whose requests are the meter's (ADR 0050)" .key .host) }}{{ end }}
@@ -127,7 +171,12 @@ to be kept one that every agent has. */}}
 {{- $set = append $set $on }}
 {{- end }}
 {{- if not (regexMatch "^[A-Za-z][A-Za-z0-9-]*$" (.header | default "Authorization")) }}{{ fail (printf "egress.credentials: %s: header %q is not a header's name" .key .header) }}{{ end }}
-{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- $firsts = append $firsts . }}{{- end }}
+{{- /* A host's listener and clusters are named for its first key, or,
+where that key is shared and named another host's already, for it and
+the host's place. */}}
+{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}
+{{- $name := .key }}{{- if has $name $names }}{{- $name = printf "%s.at.%d" .key (len $hosts) }}{{- end }}{{- $names = append $names $name }}
+{{- $firsts = append $firsts (merge (dict "name" $name) .) }}{{- end }}
 {{- end }}
 {{- $ownRenewed := false }}{{- range $creds }}{{- if has .key $renewed }}{{- $ownRenewed = true }}{{- end }}{{- end }}
 {{- if $ownRenewed }}
@@ -191,7 +240,7 @@ static_resources:
                               - name: ":authority"
                                 string_match: {exact: "{{ .host }}:443"}
                           route:
-                            cluster: answer-{{ .key }}
+                            cluster: answer-{{ .name }}
                             timeout: 0s
                             upgrade_configs:
                               - upgrade_type: CONNECT
@@ -297,7 +346,7 @@ static_resources:
     {{- $host := .host }}
     {{- /* The credentials of this host that are kept for named agents. */}}
     {{- $kept := list }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{- $kept = append $kept . }}{{- end }}{{- end }}
-    - name: answer-{{ .key }}
+    - name: answer-{{ .name }}
       internal_listener: {}
       {{- if $model }}
       # Where the tunnel came from, as the listener in front said.
@@ -324,7 +373,7 @@ static_resources:
             - name: envoy.filters.network.http_connection_manager
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-                stat_prefix: answer_{{ .key }}
+                stat_prefix: answer_{{ .name }}
                 {{- if $model }}
                 # The caller is where the tunnel came from, as the listener
                 # in front said; a header that claims otherwise is not
@@ -352,12 +401,12 @@ static_resources:
                         text_format_source:
                           inline_string: "%START_TIME% egress credential={{ .key }} {{ if $model }}from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% {{ end }}%REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%{{ if $kept }} asked=%ROUTE_NAME%{{ end }}\n"
                 route_config:
-                  name: real-{{ .key }}
+                  name: real-{{ .name }}
                   virtual_hosts:
                     - name: host
                       domains: ["{{ .host }}", "{{ .host }}:443"]
                       routes:
-                        {{- $key := .key }}
+                        {{- $key := .name }}
                         {{- range $kept }}
                         # A request that asks for {{ .key }} by name, which is
                         # kept for {{ join ", " .for }}: the meter is asked
@@ -406,11 +455,11 @@ static_resources:
                         {{- end }}
                         {{- if not $kept }}
                         - match: {prefix: "/"}
-                          route: {cluster: real-{{ .key }}, timeout: 0s}
+                          route: {cluster: real-{{ .name }}, timeout: 0s}
                         {{- else }}
                         - name: "-"
                           match: {prefix: "/"}
-                          route: {cluster: real-{{ .key }}, timeout: 0s}
+                          route: {cluster: real-{{ .name }}, timeout: 0s}
                           # A request that asks for nothing by name: the
                           # meter is not asked.
                           request_headers_to_remove: ["x-forwarded-for"]
@@ -437,6 +486,12 @@ static_resources:
                           {{- range $kept }}
                           - {exact: {{ .header | default "Authorization" | lower }}, ignore_case: true}
                           {{- end }}
+                          # The headers by which some hosts take a method
+                          # other than the request's own: the meter refuses
+                          # them where a credential names its routes.
+                          - {exact: x-http-method-override, ignore_case: true}
+                          - {exact: x-http-method, ignore_case: true}
+                          - {exact: x-method-override, ignore_case: true}
                       http_service:
                         # Longer than the meter waits to know a pod that has
                         # just started (eight seconds).
@@ -453,6 +508,35 @@ static_resources:
                               {{- range $kept }}
                               - {exact: {{ .header | default "Authorization" | lower }}, ignore_case: true}
                               {{- end }}
+                          # The meter's name for this use, kept as the
+                          # request's metadata (never sent on), for the
+                          # host's answer to be said to it below.
+                          dynamic_metadata_from_headers:
+                            patterns:
+                              - {exact: x-egress-kept-grant}
+                  # Each use is on record (ADR new-kept-limits): the meter
+                  # wrote it before its yes; with the host's answer, the
+                  # status is said to the meter, which records it. A
+                  # request the meter was not asked of, or refused, has no
+                  # grant and says nothing.
+                  - name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          function envoy_on_response(handle)
+                            local md = handle:streamInfo():dynamicMetadata():get("envoy.filters.http.ext_authz")
+                            if md == nil or md["x-egress-kept-grant"] == nil then
+                              return
+                            end
+                            handle:httpCall("meter-kept", {
+                              [":method"] = "POST",
+                              [":path"] = "/answered",
+                              [":authority"] = "kept",
+                              ["x-egress-kept-grant"] = md["x-egress-kept-grant"],
+                              ["x-egress-status"] = handle:headers():get(":status"),
+                            }, "", 5000, true)
+                          end
                   {{- end }}
                   {{- range $creds }}
                   {{- if and (eq .host $host) (not (hasKey . "for")) }}
@@ -635,25 +719,25 @@ static_resources:
     {{- end }}
   clusters:
     {{- range $firsts }}
-    - name: answer-{{ .key }}
+    - name: answer-{{ .name }}
       load_assignment:
-        cluster_name: answer-{{ .key }}
+        cluster_name: answer-{{ .name }}
         endpoints:
           - lb_endpoints:
               - endpoint:
                   address:
                     envoy_internal_address:
-                      server_listener_name: answer-{{ .key }}
+                      server_listener_name: answer-{{ .name }}
       {{- if $model }}
       {{- include "egress.internalUpstream" . | nindent 6 }}
       {{- end }}
-    - name: real-{{ .key }}
+    - name: real-{{ .name }}
       type: LOGICAL_DNS
       dns_lookup_family: V4_ONLY
       {{- include "egress.resolver" . | nindent 6 }}
       {{- include "egress.connectTimeout" . | nindent 6 }}
       load_assignment:
-        cluster_name: real-{{ .key }}
+        cluster_name: real-{{ .name }}
         endpoints:
           - lb_endpoints:
               - endpoint:

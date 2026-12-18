@@ -542,3 +542,64 @@ func TestR10_OnlyTheMeterRaisesACodexRefused(t *testing.T) {
 		t.Errorf("taken: %+v", store.emitted)
 	}
 }
+
+// TestR10_OnlyTheMeterRecordsAKeptCredentialsUse (ADR new-kept-limits):
+// the use of a credential kept for named agents, its refusals and its end
+// (kept.*) are the meter's word and the owner's, never an agent's: an
+// agent's pod, by the shared token or its own, and the renewal are
+// refused; and the meter may write them beside its model.* types.
+func TestR10_OnlyTheMeterRecordsAKeptCredentialsUse(t *testing.T) {
+	store := &fakeStore{}
+	s := &Server{
+		Store:    store,
+		Tokens:   map[string]Role{"o": RoleOwner, "a": RoleAgent},
+		Messages: &message.Service{Place: "laptop"},
+		Verify: func(_ context.Context, tok string) (message.Caller, error) {
+			switch tok {
+			case "meter.pod.token":
+				return message.Caller{Meter: true, Pod: "egress-1"}, nil
+			case "renewal.pod.token":
+				return message.Caller{Renewal: true, Pod: "egress-1"}, nil
+			case "agent.pod.token":
+				return message.Caller{Agent: "desk", Pod: "desk-0"}, nil
+			}
+			return message.Caller{}, errors.New("no")
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	for _, ev := range []string{
+		`{"id":"kept/put/g1","type":"kept.used","subject":"admin","data":{"step":"put","grant":"g1","key":"admin","agent":"desk","method":"PUT","path":"/v1/x"}}`,
+		`{"id":"kept/refused/g2","type":"kept.refused","subject":"admin","data":{"key":"admin","why":"not among its routes"}}`,
+		`{"id":"kept/ended/admin/2026-12-31T00:00:00Z","type":"kept.ended","subject":"admin","data":{"key":"admin","until":"2026-12-31T00:00:00Z"}}`,
+	} {
+		before := len(store.emitted)
+		for token, want := range map[string]int{"a": 403, "agent.pod.token": 403, "renewal.pod.token": 403, "meter.pod.token": 200, "o": 200} {
+			req, _ := http.NewRequest("POST", srv.URL+"/v1/events", strings.NewReader(ev))
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Errorf("%.40s as %s: %d, want %d", ev, token, resp.StatusCode, want)
+			}
+		}
+		if len(store.emitted)-before != 2 {
+			t.Errorf("%.40s taken %d times", ev, len(store.emitted)-before)
+		}
+	}
+	// The meter writes nothing else new.
+	req, _ := http.NewRequest("POST", srv.URL+"/v1/events", strings.NewReader(`{"id":"x","type":"keptx.used"}`))
+	req.Header.Set("Authorization", "Bearer meter.pod.token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Errorf("another type from the meter: %d", resp.StatusCode)
+	}
+}

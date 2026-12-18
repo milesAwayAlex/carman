@@ -218,7 +218,7 @@ type Server struct {
 // usage.observed is the meter's, the reading job's (readingJob) and the
 // owner's.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
-	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix, maintenance.Prefix}
+	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix, maintenance.Prefix, meter.KeptPrefix}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
@@ -563,8 +563,10 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	}
 	// The meter writes what it saw, and readings of the account's standing
 	// from the answers' headers; an agent's limit is the owner's word.
-	if role == RoleMeter && (!strings.HasPrefix(e.Type, MeterPrefix) || e.Type == meter.TypeModelLimit || e.Type == meter.TypeModelProof) && e.Type != meter.TypeUsageObserved {
-		return nil, fmt.Errorf("%w: the meter emits only events of type %s* and %s, and not %s or %s", errForbidden, MeterPrefix, meter.TypeUsageObserved, meter.TypeModelLimit, meter.TypeModelProof)
+	// And the use of credentials kept for named agents, their refusals and
+	// ends (ADR new-kept-limits): its word alone, never an agent's.
+	if role == RoleMeter && (!strings.HasPrefix(e.Type, MeterPrefix) || e.Type == meter.TypeModelLimit || e.Type == meter.TypeModelProof) && e.Type != meter.TypeUsageObserved && !strings.HasPrefix(e.Type, meter.KeptPrefix) {
+		return nil, fmt.Errorf("%w: the meter emits only events of type %s*, %s* and %s, and not %s or %s", errForbidden, MeterPrefix, meter.KeptPrefix, meter.TypeUsageObserved, meter.TypeModelLimit, meter.TypeModelProof)
 	}
 	// A maintenance window holds notices: it is opened and closed only
 	// by its rules (dispatcher maintenance), the owner's emit included.
