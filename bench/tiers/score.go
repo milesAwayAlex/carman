@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -37,12 +38,17 @@ type Run struct {
 	Cuts          int                         `json:"cuts"`
 	Compactions   int                         `json:"compactions"`
 	Handovers     int                         `json:"handovers"`
-	Progress      int                         `json:"progress"`             // progress lines said
-	FinishedBy    string                      `json:"finished_by"`          // who ended the task: session, or what else did
-	LimitStops    int                         `json:"limit_stops"`          // runs stopped by the plan's limit before this one, run again
-	Closed        string                      `json:"closed"`               // how the run was closed to the world
-	PriceNote     string                      `json:"price_note,omitempty"` // where a model was priced by a fallback
-	Note          string                      `json:"note,omitempty"`       // the runner's word on the arm (--note)
+	Progress      int                         `json:"progress"`    // progress lines said
+	FinishedBy    string                      `json:"finished_by"` // who ended the task: session, or what else did
+	LimitStops    int                         `json:"limit_stops"` // runs stopped by the plan's limit before this one, run again
+	// Waits at the plan's limit the run was held through and went on
+	// after (--wait-limit; ADR 0164), not in WallSeconds, each with the
+	// first call after it apart.
+	LimitWaits  []LimitWait `json:"limit_waits,omitempty"`
+	WaitSeconds float64     `json:"wait_seconds,omitempty"`
+	Closed      string      `json:"closed"`               // how the run was closed to the world
+	PriceNote   string      `json:"price_note,omitempty"` // where a model was priced by a fallback
+	Note        string      `json:"note,omitempty"`       // the runner's word on the arm (--note)
 	// Models the run's usage names that are not the arm's (a child on a
 	// tier the arm did not give runs on the trial's default), and the
 	// model provider's server tools (search, fetch) its answers used: a
@@ -229,8 +235,12 @@ type scoreConfig struct {
 	// RunChecksHere: a tests case runs the run's code as the scorer's user
 	// (--run-checks-here, said where that is a place of its own).
 	RunChecksHere bool
-	Reserve       bool                // score the reserve's cases too (stage 0's reading)
-	controls      map[string]*Control // by case: run once a score
+	Reserve       bool // score the reserve's cases too (stage 0's reading)
+	// Only: the scorers whose cases are scored (--only); none, all. The
+	// builds are scored where their code may run, the rest where the
+	// judges are (ADR 0164; E3 stage 1).
+	Only     []string
+	controls map[string]*Control // by case: run once a score
 }
 
 // Reading is the evaluating session's reading of a run the judges
@@ -798,6 +808,13 @@ func scoreAll(rs []Run, dirs []string, cfg scoreConfig) (scores []Score, skipped
 			skipped = append(skipped, fmt.Sprintf("%s by %s: a reserve case (stage 0's; --reserve scores it)", r.Case, r.Arm))
 			continue
 		}
+		if len(cfg.Only) > 0 {
+			var sc ScoreCase
+			if err := readJSON(filepath.Join(cfg.ScoreDir, "cases", r.Case+".json"), &sc); err == nil && !slices.Contains(cfg.Only, sc.Scorer) {
+				skipped = append(skipped, fmt.Sprintf("%s by %s: a %s case, not scored here (--only %s)", r.Case, r.Arm, sc.Scorer, strings.Join(cfg.Only, ",")))
+				continue
+			}
+		}
 		s, err := scoreRun(r, dirs[i], cfg)
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s by %s: %v", r.Case, r.Arm, err))
@@ -815,4 +832,34 @@ func shortTemp() string {
 		return "/tmp"
 	}
 	return os.TempDir()
+}
+
+// controlsOf runs the controls of the set's build cases (those named, or
+// all of the set's), each once.
+func controlsOf(cfg scoreConfig, ids []string) ([]*Control, error) {
+	if len(ids) == 0 {
+		var sel Selection
+		if err := readJSON(filepath.Join(cfg.ScoreDir, "selection.json"), &sel); err != nil {
+			return nil, fmt.Errorf("the score part's selection: %w", err)
+		}
+		for _, k := range kinds {
+			ids = append(ids, sel.Set[k]...)
+		}
+	}
+	var out []*Control
+	for _, id := range ids {
+		var sc ScoreCase
+		if err := readJSON(filepath.Join(cfg.ScoreDir, "cases", id+".json"), &sc); err != nil {
+			return nil, err
+		}
+		if sc.Scorer != "tests" {
+			continue
+		}
+		c, err := control(sc, cfg)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }

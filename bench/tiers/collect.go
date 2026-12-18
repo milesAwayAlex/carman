@@ -243,8 +243,15 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 			r.Weighted += meter.Weighted(toks)
 		}
 	}
+	// Its waits at the plan's limit, held through (ADR 0164): in no time,
+	// each with the first call after it.
+	if !end.IsZero() {
+		r.LimitWaits = limitWaits(evs, tasks, end)
+		firstCalls(r.LimitWaits, transcripts)
+		r.WaitSeconds = waitedSeconds(r.LimitWaits)
+	}
 	if !end.IsZero() && !t.Created.IsZero() {
-		r.WallSeconds = end.Sub(t.Created).Seconds() - waited.Seconds()
+		r.WallSeconds = end.Sub(t.Created).Seconds() - waited.Seconds() - r.WaitSeconds
 	}
 	if transcripts != "" {
 		r.Compactions = compactions(transcripts)

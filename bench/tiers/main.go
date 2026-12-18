@@ -29,7 +29,9 @@ tiers cut-mirror --case FILE --source CLONE --out DIR
 tiers cut-library --library DIR --at TIME --out DIR
 tiers prompt --case FILE --mirror URL [--records-url URL --records-out FILE]
 tiers collect --case FILE --arm-json JSON --task FILE --log FILE [--transcripts DIR] [--waited SECONDS] [--limit-stops N] [--prices FILE] --out FILE
-tiers score --runs DIR --score DIR [--repo HOST/OWNER/NAME=CLONE]... [--judge FAMILY=COMMAND]... [--readings FILE] [--timeout 1h] [--run-checks-here] [--reserve] --out FILE
+tiers waits --log FILE --tasks ID[,ID...]
+tiers score --runs DIR --score DIR [--repo HOST/OWNER/NAME=CLONE]... [--judge FAMILY=COMMAND]... [--readings FILE] [--timeout 1h] [--run-checks-here] [--reserve] [--only SCORER,...] --out FILE
+tiers score --controls --score DIR --repo HOST/OWNER/NAME=CLONE... --run-checks-here [--case ID,...] [--timeout 1h] --out FILE
 tiers report --scores FILE --arms FILE --selection FILE [--margin KIND=POINTS]... [--factors FILE] [--seed S] --out DIR`
 
 type multi []string
@@ -61,8 +63,8 @@ func run(args []string) error {
 		pricesPath                                                                  string
 		armsPath, factorsPath                                                       string
 		waited, limitStops                                                          int
-		reserve, checksHere                                                         bool
-		branches, review, selPath                                                   string
+		reserve, checksHere, controlsOnly                                           bool
+		branches, review, selPath, taskIDs, only                                    string
 		excludes                                                                    multi
 		timeout                                                                     time.Duration
 		repos, judges, margins                                                      multi
@@ -94,9 +96,12 @@ func run(args []string) error {
 	fs.DurationVar(&timeout, "timeout", time.Hour, "")
 	fs.BoolVar(&reserve, "reserve", false, "")
 	fs.BoolVar(&checksHere, "run-checks-here", false, "")
+	fs.BoolVar(&controlsOnly, "controls", false, "")
 	fs.StringVar(&branches, "branches", defaultBranches, "")
 	fs.StringVar(&review, "review", defaultReview, "")
 	fs.StringVar(&selPath, "selection", "", "")
+	fs.StringVar(&taskIDs, "tasks", "", "")
+	fs.StringVar(&only, "only", "", "")
 	fs.Var(&excludes, "exclude", "")
 	fs.Var(&repos, "repo", "")
 	fs.Var(&judges, "judge", "")
@@ -190,6 +195,41 @@ func run(args []string) error {
 		}
 		fmt.Print(text)
 		return nil
+	case "waits":
+		// The runner's reading, while a run is held at the plan's limit
+		// (--wait-limit): its waits so far, whether one is open, and the
+		// whole of them, which its deadline does not count.
+		if logPath == "" || taskIDs == "" {
+			return fmt.Errorf("waits: --log FILE --tasks ID[,ID...]")
+		}
+		evs, err := readEvents(logPath)
+		if err != nil {
+			return err
+		}
+		tasks := map[string]bool{}
+		for _, id := range strings.Split(taskIDs, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				tasks[id] = true
+			}
+		}
+		ws := limitWaits(evs, tasks, time.Now())
+		open, resets := false, time.Time{}
+		for _, w := range ws {
+			if w.To.IsZero() {
+				open = true
+				if w.Resets.After(resets) {
+					resets = w.Resets
+				}
+			}
+		}
+		b, _ := json.Marshal(struct {
+			Waits   []LimitWait `json:"waits"`
+			Seconds int64       `json:"seconds"`
+			Open    bool        `json:"open"`
+			Resets  time.Time   `json:"resets,omitzero"`
+		}{ws, int64(waitedSeconds(ws)), open, resets})
+		fmt.Println(string(b))
+		return nil
 	case "collect":
 		var c RunCase
 		if err := readJSON(casePath, &c); err != nil {
@@ -219,6 +259,30 @@ func run(args []string) error {
 		}
 		return writeJSON(out, r)
 	case "score":
+		if controlsOnly {
+			// The build cases' controls alone, before any run: a case whose
+			// check tells no result apart is known before a run is spent on
+			// it (E3 stage 1).
+			if scoreDir == "" || out == "" || !checksHere {
+				return fmt.Errorf("score --controls: --score DIR --repo ... --run-checks-here --out FILE")
+			}
+			cfg := scoreConfig{ScoreDir: scoreDir, Repos: map[string]string{}, Timeout: timeout, controls: map[string]*Control{}, RunChecksHere: true}
+			for k, v := range repoDirs {
+				cfg.Repos[strings.ToLower(k)] = v
+			}
+			var ids []string
+			if casePath != "" {
+				ids = strings.Split(casePath, ",")
+			}
+			cs, err := controlsOf(cfg, ids)
+			if err != nil {
+				return err
+			}
+			for _, c := range cs {
+				fmt.Printf("%s: %s\n", c.Case, or(c.Why, "the control holds"))
+			}
+			return writeJSON(out, cs)
+		}
 		if scoreDir == "" || runsDir == "" || out == "" {
 			return fmt.Errorf("score: --runs DIR --score DIR --out FILE")
 		}
@@ -243,6 +307,11 @@ func run(args []string) error {
 			}
 		}
 		cfg.Reserve, cfg.RunChecksHere = reserve, checksHere
+		for _, x := range strings.Split(only, ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				cfg.Only = append(cfg.Only, x)
+			}
+		}
 		rs, dirs, refused, err := loadRuns(runsDir)
 		if err != nil {
 			return err

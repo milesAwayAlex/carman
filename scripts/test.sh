@@ -2838,7 +2838,7 @@ JSON
         [ -f "$bt/run/cases/t2030-0101-0130aaaa.json" ] && grep -q SCORE-ONLY-FAULT "$bt/score/cases/t2030-0101-0130aaaa.json" ||
             { echo "bench-tiers select did not write the case's two parts" >&2; exit 1; }
         dry=(scripts/bench-tiers.sh run nowhere --case t2030-0101-0130aaaa --arm ref --tier scoped=claude-sonnet-5-5:medium
-            --library "$bt/lib" --repo "code.example/team/app=$bt/src" --dry-run)
+            --library "$bt/lib" --repo "code.example/team/app=$bt/src" --wait-limit --dry-run)
         # An arm names all four tiers, so no task of a run is on a model not the arm's.
         grep -qF "give all four" <<<"$("${dry[@]}" --cases "$bt/run" --out "$bt/no" 2>&1 || true)" || { echo "bench-tiers run took an arm without all four tiers" >&2; exit 1; }
         dry+=(--tier check=claude-haiku-5-5:low --tier work=claude-sonnet-5-5:high --tier hard=claude-opus-5-5:high)

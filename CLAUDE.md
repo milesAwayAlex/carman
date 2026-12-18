@@ -39,7 +39,10 @@ Built so far:
   on a mirror and a library cut at its time (`run`), scored by the case's
   own check and two blind judges (`score`), and the rule's report
   (`report`). Its four kinds tried end to end once on the first harness;
-  the stages are E3's.
+  the stages are E3's: stage 0 on the reserve, stage 1 on work and hard
+  (ADR 0164), with the judges wired (`bench/tiers/judge.sh`), a build's
+  check in a pod of its own (`score-checks`) and a case larger than a
+  five-hour window held at the plan's limit (`run --wait-limit`).
 - `bench/clbench`: arms for Continual Learning Bench. Its first pilot was
   inconclusive; `bench/transfer` is the benchmark to trust for now.
 - `adapters/claude-code` and `adapters/codex`: how to install the hook.

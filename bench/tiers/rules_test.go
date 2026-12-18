@@ -159,6 +159,16 @@ func TestM8ScoreLeavesOutRefusedAndReserve(t *testing.T) {
 	if got, _, _, _ = scoreAll(rs, dirs, cfg); len(got) != 2 {
 		t.Errorf("with --reserve: %d scored", len(got))
 	}
+	// --only: the cases of other scorers are left here, said (E3: the
+	// builds scored where their code may run, the rest where the judges are).
+	cfg.Only = []string{"tests"}
+	if got, skipped, _, _ = scoreAll(rs, dirs, cfg); len(got) != 0 || len(skipped) != 2 || !strings.Contains(skipped[0], "--only tests") {
+		t.Errorf("with --only tests: scored %d, skipped %v", len(got), skipped)
+	}
+	cfg.Only = []string{"answer", "faults"}
+	if got, _, _, _ = scoreAll(rs, dirs, cfg); len(got) != 2 {
+		t.Errorf("with --only answer,faults: %d scored", len(got))
+	}
 }
 
 // A kind is decided only where every arm and the reference have a known

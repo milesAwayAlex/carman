@@ -139,6 +139,7 @@ type KindReport struct {
 	Missing       []string `json:"missing,omitempty"`      // by arm, the set's cases it has no known score of
 	Unscorable    []string `json:"unscorable,omitempty"`   // cases whose check cannot tell a result apart, left out
 	OtherModels   []string `json:"other_models,omitempty"` // runs whose usage names a model not the arm's
+	Waits         []string `json:"waits,omitempty"`        // runs held at the plan's limit and gone on (ADR 0164)
 	RankedBy      string   `json:"ranked_by,omitempty"`
 }
 
@@ -209,6 +210,9 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 			}
 			if len(s.Run.OtherModels) > 0 {
 				kr.OtherModels = append(kr.OtherModels, fmt.Sprintf("%s by %s: %s", s.Case, s.Arm, strings.Join(s.Run.OtherModels, ", ")))
+			}
+			if len(s.Run.LimitWaits) > 0 {
+				kr.Waits = append(kr.Waits, waitWords(s))
 			}
 			if s.Success == nil {
 				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s (a reading of it: %q in --readings)", s.Case, s.Arm, strings.Join(s.Disagreements, "; "), readingKey(s.Run)))
@@ -545,7 +549,7 @@ func percentile(xs []float64, p float64) float64 {
 func markdown(krs []KindReport) string {
 	var b strings.Builder
 	b.WriteString("# Which model and effort a tier gets (ADR 0148, E2)\n\n")
-	b.WriteString("Success is the case's own check (and both judges where one is judged); the difference is the arm's minus the reference's, paired by case, with a 90% interval from resampling the cases. Dollars are list-price dollars for a successful task. A run stopped by the plan's limit is neither: it was run again after the reset.\n")
+	b.WriteString("Success is the case's own check (and both judges where one is judged); the difference is the arm's minus the reference's, paired by case, with a 90% interval from resampling the cases. Dollars are list-price dollars for a successful task. A run stopped by the plan's limit is neither: it was run again after the reset, or, held at the limit, went on after it (listed below).\n")
 	for _, kr := range krs {
 		how := "The rule decides."
 		switch {
@@ -588,6 +592,12 @@ func markdown(krs []KindReport) string {
 		if len(kr.Unscorable) > 0 {
 			fmt.Fprintf(&b, "\nCases left out, their check telling no result apart (the reference fails it, or the starting commit passes it): %s\n", strings.Join(kr.Unscorable, ", "))
 		}
+		if len(kr.Waits) > 0 {
+			b.WriteString("\nRuns held at the plan's limit and gone on after its reset (their waits are in no wall time; the first call after each wait, which reads the run's context with the provider's cache gone, is said apart):\n\n")
+			for _, w := range kr.Waits {
+				fmt.Fprintf(&b, "- %s\n", w)
+			}
+		}
 		if len(kr.OtherModels) > 0 {
 			b.WriteString("\nRuns whose usage names a model that is not the arm's (a child on another tier, or the harness's own):\n\n")
 			for _, o := range kr.OtherModels {
@@ -622,4 +632,29 @@ func or(a, b string) string {
 		return b
 	}
 	return a
+}
+
+// waitWords says a run's waits at the plan's limit and the first call
+// after each.
+func waitWords(s Score) string {
+	var parts []string
+	for _, w := range s.Run.LimitWaits {
+		p := fmt.Sprintf("%.0f minutes from %s", w.Seconds/60, w.From.UTC().Format("01-02 15:04"))
+		if f := w.First; f != nil {
+			p += fmt.Sprintf(", first call after it %d weighted (%d uncached input, %d cache read, %d cache write, %d output)",
+				f.Weighted, f.Tokens["input_tokens"], f.Tokens["cache_read_input_tokens"], f.Tokens["cache_creation_input_tokens"], f.Tokens["output_tokens"])
+			if f.FiveHour != nil {
+				p += fmt.Sprintf(", the five-hour window at %.0f%% with it", *f.FiveHour)
+				if f.FiveHourNext != nil {
+					p += fmt.Sprintf(" and %.0f%% with the next answer", *f.FiveHourNext)
+				}
+			}
+		} else if w.To.IsZero() {
+			p += ", not woken before the run ended"
+		} else {
+			p += ", no call after it in its conversation"
+		}
+		parts = append(parts, p)
+	}
+	return fmt.Sprintf("%s by %s (task %s): %d waits, %.0f minutes in all: %s", s.Case, s.Arm, s.Run.Task, len(s.Run.LimitWaits), s.Run.WaitSeconds/60, strings.Join(parts, "; "))
 }

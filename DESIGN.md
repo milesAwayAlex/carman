@@ -918,10 +918,17 @@ the pods so labelled, the names and the meter's port for trials, and the
 trial's proxy closed to every address), the scorers
 (the answer's parts, known faults fixed by a later commit of the branch
 reviewed, the repository's check and the reference's tests on the run's
-branch, decisions and other findings by two blind judges through a seam
-no model is wired to yet) and the report with the record's rule. It is
+branch, decisions and other findings by two blind judges through a seam)
+and the report with the record's rule. It is
 not one of the matrix's rows: it measures, it does not compare the
-harnesses' mechanics.
+harnesses' mechanics. E3 wires it to run (ADR 0164, new-e3-stage1): the
+judges are one model of each family given no tool (`bench/tiers/judge.sh`,
+the code a finding cites shown beside it); a build's check runs in a pod
+of its own that reaches nothing and holds no credential
+(`bench-tiers.sh score-checks`, the controls first, before any run); and
+a case larger than one of the plan's five-hour windows is held at the
+plan's limit and goes on after the reset (`run --wait-limit`), its trial
+and task kept, the wait in no time and the first call after it said apart.
 
 Built (slice A1): `tiers.NAME.harness` in the chart and
 `internal/modeltier`, a tier's name starting with no vendor's model

@@ -7,10 +7,12 @@
 #           [--branches RE] [--review RE] [--exclude RE]
 #       the set and its reserve: the run part to DIR of --run, the score part to DIR of --score, apart
 #   scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID[,ID...] --arm NAME --tier KIND=MODEL[:EFFORT][@HARNESS]...
-#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--prices FILE] [--note TEXT] [--open] [--keep] [--dry-run]
+#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--wait-limit] [--prices FILE] [--note TEXT] [--open] [--keep] [--dry-run]
 #       one arm through the cases named, one at a time, each in a trial of its own
 #   scripts/bench-tiers.sh score --runs DIR --score DIR [--repo ...] [--judge FAMILY=COMMAND --judge FAMILY=COMMAND]
 #           [--readings FILE] [--reserve] [--run-checks-here] --out FILE
+#   scripts/bench-tiers.sh score-checks CONTEXT --score DIR --repo HOST/OWNER/NAME=CLONE (--runs DIR | --controls [--case ID,...]) --out FILE [--timeout 1h]
+#       the build cases scored in a pod of their own (below)
 #   scripts/bench-tiers.sh report --scores FILE --arms FILE --selection FILE [--margin KIND=POINTS]... [--factors FILE] --out DIR
 #
 # `run` reads the run part only (--cases: the brief, the done criterion,
@@ -56,6 +58,15 @@
 # and `limited`) is cancelled, its trial taken down, waited out to the
 # reset and made again from the start in a new trial (so it reads nothing
 # of the first attempt): it counts neither way and its wait is in no time.
+# With --wait-limit (a case larger than one of the plan's five-hour
+# windows, which would reach the limit again from the start: ADR 0164)
+# it is held instead: its trial and its task are kept, the trial's
+# dispatcher wakes its session after the reset as it does any session the
+# plan's limit stopped, and the run goes on. The task is given the
+# deadline and WAIT_MOST (10h: two waits) more, so that the trial's
+# dispatcher never ends it in a wait, and the runner holds the deadline
+# to its working time, the waits not counted; each wait, and the first
+# call after it, is in the run's record (limit_waits).
 # So is a case the trials'
 # allowance at the installation's meter refused (egress.model.trials.tokens:
 # a day's tokens for all trials, spent), every 30 minutes for a day, each
@@ -80,6 +91,20 @@
 # TRIAL_AGENT_BASE (an image with the harness), as scripts/trial.sh does.
 # --dry-run cuts and frames what each case would be given, and stops
 # before the trial.
+#
+# `score-checks` is the place a build's check runs the run's code (tiers
+# score --run-checks-here): a pod of its own in CONTEXT's namespace, made
+# from TRIAL_AGENT_BASE, labelled closed-to-world (it reaches no address
+# outside, nor the installation), given no service account's token, and
+# holding only what scoring a build needs: the tiers binary, the score
+# part, the runs of the build cases (their bundles, not their
+# conversations), the reference repository as a bundle, and the Go
+# modules of the cases' commits (fetched here into a cache of its own,
+# then served in the pod from disk). It scores the build cases alone
+# (--only tests), or with --controls their controls before any run, copies
+# the scores out and deletes the pod. The reviews, answers and decisions
+# are scored where the judges are (`score --only faults,answer,decision`).
+# It waits while a bench trial is up: a closed pod reaches another's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "bench-tiers: $*" >&2; exit 1; }
@@ -113,15 +138,127 @@ score | report)
     shift
     exec "$tiers" "$action" "$@"
     ;;
+score-checks)
+    context="${2:-}"
+    [ -n "$context" ] || die "say: scripts/bench-tiers.sh score-checks CONTEXT ..."
+    shift 2
+    sdir="" runs="" repo="" out="" timeout=1h controls="" cases=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --score) sdir="$2"; shift 2 ;;
+        --runs) runs="$2"; shift 2 ;;
+        --repo) repo="$2"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        --timeout) timeout="$2"; shift 2 ;;
+        --controls) controls=1; shift ;;
+        --case) cases="$2"; shift 2 ;;
+        *) die "unknown option $1" ;;
+        esac
+    done
+    [ -n "$sdir" ] && [ -n "$repo" ] && [ -n "$out" ] && { [ -n "$runs" ] || [ -n "$controls" ]; } ||
+        die "say: score-checks CONTEXT --score DIR --repo NAME=CLONE (--runs DIR | --controls) --out FILE"
+    [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, the image the check runs in"
+    repo_name="${repo%%=*}" clone="${repo#*=}"
+    [ -d "$sdir/cases" ] && [ -d "$clone" ] || die "no score part at $sdir, or no clone at $clone"
+    kube=(kubectl --context "$context")
+    pod=bt-scorer
+    stage="$(mktemp -d)"
+    [ -n "$stage" ] && [ -d "$stage" ] || die "no staging directory"
+    trap 'rm -rf -- "${stage:?}"; "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true' EXIT
+    # What the pod holds: the binary (built once the pod says its machine),
+    # the score part, the build cases' runs (their bundles and records),
+    # the repository, the modules.
+    cp -R "$sdir" "$stage/score"
+    builds="$(python3 -c 'import glob, json, os, sys
+print(" ".join(os.path.basename(p)[:-5] for p in glob.glob(sys.argv[1] + "/cases/*.json") if json.load(open(p)).get("scorer") == "tests"))' "$sdir")"
+    mkdir -p "$stage/runs"
+    if [ -n "$runs" ]; then
+        for d in "$runs"/*/*/; do
+            id="$(basename "$d")" arm="$(basename "$(dirname "$d")")"
+            [ -f "$d/run.json" ] && grep -qw -- "$id" <<<"$builds" || continue
+            mkdir -p "$stage/runs/$arm/$id"
+            (cd "$d" && tar --exclude=./transcripts --exclude=./given --exclude=./log.txt -cf - .) | tar -C "$stage/runs/$arm/$id" -xf -
+        done
+    fi
+    git -C "$clone" bundle create -q "$stage/repo.bundle" --all || die "the clone could not be bundled"
+    # The modules of the build cases' commits (the starting one, the
+    # reference's and where it was branched from), fetched here into a
+    # cache of the scorer's own, served in the pod from disk.
+    mods="${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/tiers/.score-gomod"
+    mkdir -p "$mods"
+    for id in $builds; do
+        for commit in $(python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); r = c["result"]
+print(" ".join(x for x in {c["commit"], r.get("commit", ""), r.get("base", ""), r.get("from", "")} if x))' "$sdir/cases/$id.json"); do
+            git -C "$clone" cat-file -e "$commit:go.mod" 2>/dev/null || continue
+            tree="$stage/tree"
+            mkdir -p "$tree"
+            git -C "$clone" archive "$commit" | tar -C "$tree" -xf -
+            (cd "$tree" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download all >/dev/null 2>&1) ||
+                say "$id: the modules of ${commit:0:12} did not all come"
+            rm -rf -- "${stage:?}/tree"
+        done
+    done
+    mkdir -p "$stage/gomod/cache" && cp -R "$mods/cache/download" "$stage/gomod/cache/"
+    # One bench trial at a time, and the scorer with none: a closed pod
+    # reaches another's.
+    while scripts/trial.sh "$context" list 2>/dev/null | awk 'NR > 1 && $1 ~ /^bt-/' | grep -q .; do
+        say "a bench trial is up; the scorer waits"; sleep 120
+    done
+    "${kube[@]}" delete pod "$pod" --wait=true >/dev/null 2>&1 || true
+    "${kube[@]}" apply -f - >/dev/null <<EOF || die "the scorer's pod was not made"
+apiVersion: v1
+kind: Pod
+metadata: {name: $pod, labels: {closed-to-world: "true", made-by/place: "${DISPATCHER_PLACE:-host}", bench: scorer}}
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: scorer
+      image: $TRIAL_AGENT_BASE
+      command: [sh, -c, 'while [ ! -f /work/go ]; do sleep 2; done; sh /work/go > /work/score.log 2>&1; echo \$? > /work/done; sleep 86400']
+      env: [{name: HOME, value: /work/home}]
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 6Gi}}
+      volumeMounts: [{name: work, mountPath: /work}, {name: tmp, mountPath: /tmp}]
+  volumes: [{name: work, emptyDir: {sizeLimit: 30Gi}}, {name: tmp, emptyDir: {}}]
+EOF
+    "${kube[@]}" wait --for=condition=Ready "pod/$pod" --timeout=300s >/dev/null || die "the scorer's pod did not start"
+    case "$("${kube[@]}" exec "$pod" -- uname -m)" in
+    aarch64 | arm64) arch=arm64 ;;
+    x86_64 | amd64) arch=amd64 ;;
+    *) die "the scorer's pod runs on a machine not known here" ;;
+    esac
+    GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -o "$stage/tiers" ./bench/tiers || die "bench/tiers did not build for the pod"
+    # Its parts by name: the volume's own directory is not the copy's.
+    (cd "$stage" && tar -cf - tiers score runs repo.bundle gomod) | "${kube[@]}" exec -i "$pod" -- tar -C /work -xf - ||
+        die "what the scorer needs was not copied in"
+    what="--runs /work/runs --only tests"
+    [ -z "$controls" ] || what="--controls${cases:+ --case $cases}"
+    "${kube[@]}" exec -i "$pod" -- sh -c 'cat > /work/go.tmp && mv /work/go.tmp /work/go' <<EOF
+set -e
+mkdir -p /work/home /work/clone
+git -C /work/clone init -q && git -C /work/clone fetch -q /work/repo.bundle '+refs/*:refs/*'
+cd /work && GOMODCACHE=/work/gomod GOFLAGS= /work/tiers score --score /work/score --repo "$repo_name=/work/clone" --run-checks-here --timeout "$timeout" $what --out /work/scores.json
+EOF
+    say "scoring in pod $pod ($([ -n "$controls" ] && echo "the build cases' controls" || echo "the build cases' runs")); its log: kubectl --context $context exec $pod -- tail -f /work/score.log"
+    until "${kube[@]}" exec "$pod" -- test -f /work/done 2>/dev/null; do sleep 30; done
+    "${kube[@]}" exec "$pod" -- cat /work/score.log
+    rc="$("${kube[@]}" exec "$pod" -- cat /work/done)"
+    "${kube[@]}" exec "$pod" -- cat /work/scores.json > "$out" 2>/dev/null || die "the scorer wrote no scores (exit $rc)"
+    say "scores in $out (the scorer's exit $rc)"
+    exit "$rc"
+    ;;
 run) ;;
-*) die "say: select, run CONTEXT, score or report" ;;
+*) die "say: select, run CONTEXT, score, score-checks CONTEXT or report" ;;
 esac
 
 context="${2:-}"
 [ -n "$context" ] || die "say: scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID ..."
 shift 2
 all_args=("$@")
-cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry="" open="" prices="" note=""
+cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry="" open="" prices="" note="" wait_limit=""
 tiers_given=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -135,6 +272,7 @@ while [ $# -gt 0 ]; do
     --bound) bound="$2"; shift 2 ;;
     --deadline) deadline="$2"; shift 2 ;;
     --keep) keep=1; shift ;;
+    --wait-limit) wait_limit=1; shift ;;
     --open) open=1; shift ;;
     --note) note="$2"; shift 2 ;;
     --prices) prices="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
@@ -572,12 +710,17 @@ for id in "${idlist[@]}"; do
     while :; do
         give "$id"
         seq0="$(owner log --last 1 | awk '{print $1}' | tail -1)"
+        # Held at the plan's limit (--wait-limit), the task's own deadline
+        # is past any wait; the runner holds the run to its deadline by its
+        # working time.
+        task_deadline="$deadline"
+        [ -z "$wait_limit" ] || task_deadline="$(($(seconds "$deadline") + $(seconds "${WAIT_MOST:-10h}")))s"
         line="$(owner task create "$(field "$c" title)" --agent bench --tier "$(field "$c" kind)" --done "$(field "$c" done)" \
-            --budget "$(field "$c" budget)" --deadline "$deadline" --scope "repo:$repo_name" --brief-file "$d/given/prompt.md")"
+            --budget "$(field "$c" budget)" --deadline "$task_deadline" --scope "repo:$repo_name" --brief-file "$d/given/prompt.md")"
         task="$(awk '{print $1}' <<<"$line")"
         say "$id: task $task in the trial"
-        limited="" state="" refused="" ids="$task"
-        for _ in $(seq $(($(seconds "$deadline") / 15 + 40))); do
+        limited="" state="" refused="" ids="$task" began="$(date +%s)" waited=0 holding=""
+        while [ $(($(date +%s) - began - waited)) -lt $(($(seconds "$deadline") + 600)) ]; do
             # The run's tree: its task and every task made under it.
             read -r state ids < <(owner task show "$task" --json 2>/dev/null | python3 -c 'import json, sys
 t = json.load(sys.stdin)
@@ -590,8 +733,22 @@ print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
             [ -z "$b" ] || printf '%s\n' $b >> "$d/unclosed.txt"
             case "$state" in done | failed | cancelled) break ;; esac
             idle="$(events lifecycle.session.idle | grep -F -f <(printf '"task":"%s"\n' $ids) || true)"
-            limited="$(grep -F '"limited":true' <<<"$idle" | tail -1 || true)"
-            [ -z "$limited" ] || break
+            if [ -n "$wait_limit" ]; then
+                # Held at the limit: its waits so far, in no time.
+                { events lifecycle.session.idle; events lifecycle.session.revived; events lifecycle.session.starting; events lifecycle.session.wake; } > "$tw/waits.log"
+                w="$("$tiers" waits --log "$tw/waits.log" --tasks "$(tr ' ' , <<<"$ids")")" || w=""
+                waited="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1] or "{}").get("seconds", 0))' "$w")"
+                if python3 -c 'import json, sys; sys.exit(0 if json.loads(sys.argv[1] or "{}").get("open") else 1)' "$w"; then
+                    [ -n "$holding" ] || say "$id: held at the plan's limit until $(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("resets") or "its reset")' "$w"); the trial and its task are kept"
+                    holding=1
+                else
+                    [ -z "$holding" ] || say "$id: woken after the plan's limit (waited $((waited / 60)) minutes in all)"
+                    holding=""
+                fi
+            else
+                limited="$(grep -F '"limited":true' <<<"$idle" | tail -1 || true)"
+                [ -z "$limited" ] || break
+            fi
             # The trial's meter refuses the arm's model: nothing the run
             # does will change that.
             refused="$(grep -o 'the egress proxy refuses this call to the model: [^"]*' <<<"$idle" | tail -1 || true)"
