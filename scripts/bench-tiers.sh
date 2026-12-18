@@ -104,7 +104,8 @@
 # holding only what scoring a build needs: the tiers binary, the score
 # part, the runs of the build cases (their bundles, not their
 # conversations), the reference repository as a bundle, and the Go
-# modules of the cases' commits (fetched here into a cache of its own,
+# modules of the cases' commits and the runs' results, nested modules
+# too (fetched here into a cache of its own,
 # then served in the pod from disk). It scores the build cases alone
 # (--only tests), or with --controls their controls before any run, copies
 # the scores out and deletes the pod. The reviews, answers and decisions
@@ -193,22 +194,44 @@ print(" ".join(i for i in (os.path.basename(p)[:-5] for p in glob.glob(sys.argv[
     fi
     git -C "$clone" bundle create -q "$stage/repo.bundle" --all || die "the clone could not be bundled"
     # The modules of the build cases' commits (the starting one, the
-    # reference's and where it was branched from), fetched here into a
-    # cache of the scorer's own, served in the pod from disk.
+    # reference's and where it was branched from) and of the runs' results
+    # (every tip of each bundle a run left: a run may add a module),
+    # fetched here into a cache of the scorer's own, served in the pod from
+    # disk. Every module of a tree, the nested ones too (a chart's check
+    # with a go.mod of its own, which the check runs).
     mods="${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/tiers/.score-gomod"
     mkdir -p "$mods"
+    modules_of() {  # GIT-DIR COMMIT LABEL
+        git -C "$1" cat-file -e "$2:go.mod" 2>/dev/null || return 0
+        local tree="$stage/tree" m
+        mkdir -p "$tree"
+        git -C "$1" archive "$2" | tar -C "$tree" -xf -
+        while IFS= read -r m; do
+            (cd "$tree/$(dirname "$m")" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download all >/dev/null 2>&1) ||
+                say "$3: the modules of ${2:0:12} ($m) did not all come"
+        done < <(cd "$tree" && find . -name go.mod -not -path '*/vendor/*' -not -path '*/testdata/*')
+        rm -rf -- "${stage:?}/tree"
+    }
     for id in $builds; do
         for commit in $(python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); r = c["result"]
 print(" ".join(x for x in {c["commit"], r.get("commit", ""), r.get("base", ""), r.get("from", "")} if x))' "$sdir/cases/$id.json"); do
-            git -C "$clone" cat-file -e "$commit:go.mod" 2>/dev/null || continue
-            tree="$stage/tree"
-            mkdir -p "$tree"
-            git -C "$clone" archive "$commit" | tar -C "$tree" -xf -
-            (cd "$tree" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download all >/dev/null 2>&1) ||
-                say "$id: the modules of ${commit:0:12} did not all come"
-            rm -rf -- "${stage:?}/tree"
+            modules_of "$clone" "$commit" "$id"
         done
     done
+    # The runs' bundles are read in a repository of the stage's own, which
+    # borrows the clone's objects and writes nothing to it.
+    rg="$stage/runs-git"
+    git init -q --bare "$rg"
+    (cd "$clone" && realpath "$(git rev-parse --git-path objects)") > "$rg/objects/info/alternates"
+    n=0
+    while IFS= read -r b; do
+        n=$((n + 1))
+        git -C "$rg" fetch -q "$b" "+refs/*:refs/r$n/*" 2>/dev/null || { say "$b: not read for its modules"; continue; }
+    done < <(find "$stage/runs" -name '*.bundle' 2>/dev/null)
+    for commit in $(git -C "$rg" for-each-ref --format='%(objectname)' refs/ | sort -u); do
+        modules_of "$rg" "$commit" "a run's result"
+    done
+    rm -rf -- "${rg:?}"
     mkdir -p "$stage/gomod/cache" && cp -R "$mods/cache/download" "$stage/gomod/cache/"
     # One bench trial at a time, and the scorer with none: a closed pod
     # reaches another's. The scorer's pod carries a trial's label of its
@@ -433,9 +456,15 @@ for id in "${idlist[@]}"; do
         # versions (which would name later ones).
         mods="$out/.gomod-cache" mine="$(mktemp -d)"
         mkdir -p "$mods/cache/download"
-        dl() { (cd "$tree" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mine" GOTOOLCHAIN=local \
+        dl() { local d="$1"; shift; (cd "$tree/$d" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mine" GOTOOLCHAIN=local \
             GOPROXY="file://$mods/cache/download,$(go env GOPROXY)" go mod download "$@"); }
-        dl all >/dev/null 2>&1 || dl >/dev/null || die "$id: its Go modules did not come"
+        dl . all >/dev/null 2>&1 || dl . >/dev/null || die "$id: its Go modules did not come"
+        # A nested module's too (a chart's check with a go.mod of its own,
+        # which the repository's tests run).
+        while IFS= read -r m; do
+            [ "$m" = ./go.mod ] && continue
+            dl "$(dirname "$m")" all >/dev/null 2>&1 || say "$id: the modules of $m did not all come"
+        done < <(cd "$tree" && find . -name go.mod -not -path '*/vendor/*' -not -path '*/testdata/*')
         cp -Rn "$mine/cache/download/." "$mods/cache/download/" 2>/dev/null || true
         mkdir -p "$g/gomod" && cp -R "$mine/cache/download/." "$g/gomod/"
         find "$g/gomod" -path '*/@v/list' -delete

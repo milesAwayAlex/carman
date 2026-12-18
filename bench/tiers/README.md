@@ -162,7 +162,8 @@ is the library at its last commit before the task was made, with any
 note whose own time is later taken out.
 
 **The Go modules.** Where the repository has a `go.mod`, its modules at
-the case's commit are fetched here into a cache of the case's own (from
+the case's commit (a nested module's too, such as a chart's check with
+a `go.mod` of its own) are fetched here into a cache of the case's own (from
 the runner's, kept between cases, before the network) and served beside
 the mirror (`GOPROXY`), since the trial reaches no module proxy: what
 that commit builds with, and no list of a module's versions. Other
@@ -200,7 +201,8 @@ trial of its own, `bt-scorer`, so that a bench run waits for it as it
 waits for another; no service account's token, no service links), gives
 it the tiers binary, the score part's build cases, the build cases' runs (their bundles and records, not their
 conversations), the repository as a bundle and the Go modules of the
-cases' commits (fetched first into a cache of the scorer's), runs `tiers
+cases' commits and of every tip of the runs' bundles, nested modules too
+(fetched first into a cache of the scorer's), runs `tiers
 score --run-checks-here --only tests` there, copies the scores out and
 deletes it; it waits while a bench trial is up. Go runs offline there.
 The check runs as the scorer's user, so the score part and the binary,
