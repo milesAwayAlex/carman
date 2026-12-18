@@ -527,13 +527,32 @@ func meterCmd(ctx context.Context) error {
 						return err
 					}
 					data, _ := json.Marshal(v)
-					return c.Do(ctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
+					err = c.Do(ctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
 						ID: id, Type: typ, Subject: subject, Source: "proxy", Time: at, Data: data}, nil)
+					// Refused for what it is, it would be refused again: the
+					// keeper drops it rather than hold up the line.
+					var refused *api.Refused
+					if errors.As(err, &refused) && refused.Status/100 == 4 && refused.Status != http.StatusRequestTimeout && refused.Status != http.StatusTooManyRequests {
+						return fmt.Errorf("%w: %v", meter.ErrRecordRefused, err)
+					}
+					return err
 				}
 			} else {
 				log.Error("no dispatcher: a credential kept for named agents is put on no request, since its use cannot be put on record")
 			}
-			go keeper.Run(ctx)
+			// Its records go on after the listeners have drained, so that
+			// an answer the proxy says while they drain is taken, and the
+			// meter waits for its last records before it ends.
+			kctx, kend := context.WithCancel(context.WithoutCancel(ctx))
+			kdone := make(chan struct{})
+			go func() { keeper.Run(kctx); close(kdone) }()
+			defer func() {
+				kend()
+				select {
+				case <-kdone:
+				case <-time.After(10 * time.Second):
+				}
+			}()
 			servers = append(servers, meter.Listener{Server: &http.Server{Handler: keeper, ReadHeaderTimeout: 10 * time.Second}, Listener: kl})
 			log.Info("keeping credentials for named agents", "credentials", len(kept))
 		}

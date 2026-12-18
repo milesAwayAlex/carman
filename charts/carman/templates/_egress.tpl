@@ -113,12 +113,14 @@ kept, or limited, one that every agent has, or one with no limit. */}}
 {{- if hasKey $e "until" }}
 {{- $u := toString $e.until }}
 {{- if not (regexMatch "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" $u) }}{{ fail (printf "egress.credentials: %s: until is a time, as 2026-12-31T00:00:00Z; got %q" $named $u) }}{{ end }}
+{{- if lt ((toDate "2006-01-02T15:04:05Z07:00" $u).Year) 2000 }}{{ fail (printf "egress.credentials: %s: until %s is not a time of the calendar" $named $u) }}{{ end }}
 {{- if le ((toDate "2006-01-02T15:04:05Z07:00" $u).Unix) (now.Unix) }}{{ fail (printf "egress.credentials: %s: until %s has passed: the credential has ended; take the entry out, and its key out of the secret (ADR new-kept-limits)" $named $u) }}{{ end }}
 {{- end }}
 {{- if hasKey $e "hosts" }}
 {{- if or (hasKey $e "host") (hasKey $e "key") }}{{ fail (printf "egress.credentials: %s says hosts and host or key: hosts, {HOST: KEY, ...}, says both" $named) }}{{ end }}
 {{- if or (not (kindIs "map" $e.hosts)) (not $e.hosts) }}{{ fail "egress.credentials: hosts is a map, {HOST: KEY, ...}, and not empty" }}{{ end }}
 {{- range $host := keys $e.hosts | sortAlpha }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" $host) }}{{ fail (printf "egress.credentials: hosts: %q is not a host's name in lower case (no port, no scheme)" $host) }}{{ end }}
 {{- $key := get $e.hosts $host }}
 {{- if not (kindIs "string" $key) }}{{ fail (printf "egress.credentials: hosts: %s: its key is a name" $host) }}{{ end }}
 {{- $one := omit $e "hosts" }}
