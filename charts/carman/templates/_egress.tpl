@@ -96,10 +96,15 @@ says which of the values' it came from (group). */}}
 and key, and allow and until, and nothing else: a word mistyped ("For",
 "fors", "Allow") would otherwise make a credential that is meant to be
 kept, or limited, one that every agent has, or one with no limit. */}}
-{{- range $word, $_ := $e }}{{- if not (has $word (list "host" "key" "header" "for" "hosts" "allow" "until")) }}{{ fail (printf "egress.credentials: an entry says %q, which is not one of host, key, header, for, hosts, allow, until (for: [AGENT] keeps a credential for the agents named; the letters' case counts)" $word) }}{{ end }}{{- end }}
+{{- range $word, $_ := $e }}{{- if not (has $word (list "host" "key" "header" "for" "hosts" "allow" "until" "headers")) }}{{ fail (printf "egress.credentials: an entry says %q, which is not one of host, key, header, for, hosts, allow, until, headers (for: [AGENT] keeps a credential for the agents named; the letters' case counts)" $word) }}{{ end }}{{- end }}
 {{- $named := toString ($e.key | default "an entry") }}
 {{- if and (not $e.key) (kindIs "map" ($e.hosts | default dict)) $e.hosts }}{{- $named = keys $e.hosts | sortAlpha | join ", " }}{{- end }}
-{{- if and (or (hasKey $e "allow") (hasKey $e "until") (hasKey $e "hosts")) (not (hasKey $e "for")) }}{{ fail (printf "egress.credentials: %s says allow, until or hosts, which are for a credential kept for named agents alone: say for: [AGENT] too (ADR new-kept-limits)" $named) }}{{ end }}
+{{- if and (or (hasKey $e "allow") (hasKey $e "until") (hasKey $e "hosts") (hasKey $e "headers")) (not (hasKey $e "for")) }}{{ fail (printf "egress.credentials: %s says allow, until, hosts or headers, which are for a credential kept for named agents alone: say for: [AGENT] too (ADR new-kept-limits)" $named) }}{{ end }}
+{{- if and (hasKey $e "headers") (not (hasKey $e "allow")) }}{{ fail (printf "egress.credentials: %s says headers, the names a request may carry beside the usual where routes are named: say allow too" $named) }}{{ end }}
+{{- if hasKey $e "headers" }}
+{{- if or (not (kindIs "slice" $e.headers)) (not $e.headers) }}{{ fail (printf "egress.credentials: %s: headers is a list of header names, and not empty" $named) }}{{ end }}
+{{- range $e.headers }}{{- if not (regexMatch "^[a-z0-9][a-z0-9-]*$" (toString .)) }}{{ fail (printf "egress.credentials: %s: headers: %q is not a header's name in lower case" $named (toString .)) }}{{ end }}{{- end }}
+{{- end }}
 {{- if hasKey $e "allow" }}
 {{- if or (not (kindIs "slice" $e.allow)) (not $e.allow) }}{{ fail (printf "egress.credentials: %s: allow is a list of the requests it may be put on, [{method: PUT, path: /v1/x}, {method: GET, path: /v1/y/*}], and not empty (leave it out for any)" $named) }}{{ end }}
 {{- range $e.allow }}
@@ -155,9 +160,10 @@ asks the meter for it for a request that asks by name. */}}
 {{- range .Values.agents }}{{- $agents = append $agents .name }}{{- end }}
 {{- range $creds }}
 {{- if or (not .host) (not .key) (not (kindIs "string" .host)) (not (kindIs "string" .key)) }}{{ fail "egress.credentials: an entry names its host and its key" }}{{ end }}
-{{- if has (lower (.header | default "Authorization")) (list "host" "x-forwarded-for" "x-egress-host" "x-egress-caller" "content-length" "transfer-encoding" "connection" "te" "upgrade") }}{{ fail (printf "egress.credentials: %s: a credential is not put in the header %s, which the proxy and the connection use" .key .header) }}{{ end }}
+{{- if has (lower (.header | default "Authorization")) (list "host" "x-forwarded-for" "x-egress-host" "x-egress-caller" "x-egress-kept-grant" "x-egress-status" "x-http-method-override" "x-http-method" "x-method-override" "content-length" "transfer-encoding" "connection" "te" "upgrade") }}{{ fail (printf "egress.credentials: %s: a credential is not put in the header %s, which the proxy and the connection use" .key .header) }}{{ end }}
 {{- /* One key, one entry: a key under two hosts of one entry's hosts is
 shared by them; in two entries it would have two sets of limits. */}}
+{{- if contains ".at." (toString .key) }}{{ fail (printf "egress.credentials: the key %s has .at. in it, which names the listener of a shared key at its second host" .key) }}{{ end }}
 {{- if and (has .key $keys) (ne (toString (get $groups .key)) (toString .group)) }}{{ fail (printf "egress.credentials: two entries have the key %s (hosts: {HOST: KEY, ...} in one entry shares a key between hosts)" .key) }}{{ end }}
 {{- $keys = append $keys .key }}{{- $_ := set $groups .key .group }}
 {{- if hasKey . "for" }}
@@ -376,6 +382,18 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: answer_{{ .name }}
+                {{- if $kept }}
+                # HTTP/1 alone, as the TLS above offers: what the meter is
+                # asked of is the request line the host is sent, with no
+                # translation from HTTP/2 between (ADR new-kept-limits).
+                codec_type: HTTP1
+                {{- $limited := false }}{{- range $kept }}{{- if or .allow .until }}{{- $limited = true }}{{- end }}{{- end }}
+                {{- if $limited }}
+                # A header spelled with _ is one some hosts read as with -
+                # (an override the meter would not see by its name).
+                common_http_protocol_options: {headers_with_underscores_action: REJECT_REQUEST}
+                {{- end }}
+                {{- end }}
                 {{- if $model }}
                 # The caller is where the tunnel came from, as the listener
                 # in front said; a header that claims otherwise is not
@@ -420,7 +438,20 @@ static_resources:
                             headers:
                               - name: {{ .header | default "Authorization" | lower }}
                                 string_match: {suffix: "held-by-the-egress-proxy.{{ .key }}"}
+                          {{- if or .allow .until }}
+                          # Limited (ADR new-kept-limits): a request lasts
+                          # five minutes at most, so that its until bounds
+                          # when its write is done, not only when it began;
+                          # and a session the host hands back is not the
+                          # agent's to use past the routes and the until.
+                          route:
+                            cluster: real-{{ $key }}
+                            timeout: 0s
+                            max_stream_duration: {max_stream_duration: 300s}
+                          response_headers_to_remove: ["set-cookie", "set-cookie2"]
+                          {{- else }}
                           route: {cluster: real-{{ $key }}, timeout: 0s}
+                          {{- end }}
                           request_headers_to_remove: ["x-forwarded-for"]
                           typed_per_filter_config:
                             {{- range $creds }}
@@ -482,18 +513,13 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
                       transport_api_version: V3
                       failure_mode_allow: false
+                      # Every header: where a credential names its routes,
+                      # the meter refuses a request that carries one not
+                      # on its list (a host may take a path, a host or a
+                      # method from a header).
                       allowed_headers:
                         patterns:
-                          - {exact: x-forwarded-for, ignore_case: true}
-                          {{- range $kept }}
-                          - {exact: {{ .header | default "Authorization" | lower }}, ignore_case: true}
-                          {{- end }}
-                          # The headers by which some hosts take a method
-                          # other than the request's own: the meter refuses
-                          # them where a credential names its routes.
-                          - {exact: x-http-method-override, ignore_case: true}
-                          - {exact: x-http-method, ignore_case: true}
-                          - {exact: x-method-override, ignore_case: true}
+                          - {safe_regex: {regex: ".*"}}
                       http_service:
                         # Longer than the meter waits to know a pod that has
                         # just started (eight seconds).

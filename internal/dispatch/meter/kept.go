@@ -57,6 +57,9 @@ type Kept struct {
 	// Until, where set, is when it ends: from then on it is put on
 	// nothing.
 	Until time.Time `json:"until,omitzero"`
+	// Headers are header names, in lower case, a request may carry beside
+	// keptHeaders where Allow names routes.
+	Headers []string `json:"headers,omitempty"`
 }
 
 var keptKey = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -66,8 +69,12 @@ func ParseKept(raw string) ([]Kept, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
+	// Read strictly: a word it does not know (allow mistyped) would make a
+	// limited credential an unlimited one.
 	var list []Kept
-	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&list); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
@@ -85,6 +92,14 @@ func ParseKept(raw string) ([]Kept, error) {
 			return nil, fmt.Errorf("the kept credential %s names no host", k.Key)
 		case len(k.For) == 0:
 			return nil, fmt.Errorf("the kept credential %s is kept for nobody", k.Key)
+		}
+		if k.Allow != nil && len(k.Allow) == 0 {
+			return nil, fmt.Errorf("the kept credential %s names an empty list of routes (leave allow out for any)", k.Key)
+		}
+		for _, h := range k.Headers {
+			if h == "" || h != strings.ToLower(h) || strings.ContainsAny(h, " :\r\n") {
+				return nil, fmt.Errorf("the kept credential %s: headers are names in lower case; got %q", k.Key, h)
+			}
 		}
 		for _, r := range k.Allow {
 			if err := checkRoute(r); err != nil {
@@ -287,6 +302,17 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(kept.Key, fmt.Sprintf("%s %s %s: the request names another method by %s", kept.Key, refusal.Method, refusal.Path, o), "a method override: "+o)
 			return
 		}
+		// The credentials' own headers of this host, and the entry's own.
+		more := slices.Clone(kept.Headers)
+		for _, c := range k.Kept {
+			if slices.Contains(c.Hosts, host) {
+				more = append(more, strings.ToLower(c.Header))
+			}
+		}
+		if h := strayHeader(r.Header, more); h != "" {
+			deny(kept.Key, fmt.Sprintf("%s %s %s: the request carries the header %s, which is not among those it may (the entry's headers names more)", kept.Key, refusal.Method, refusal.Path, strconvQuoteIfOdd(h)), "a header not allowed: "+strconvQuoteIfOdd(h))
+			return
+		}
 		if !slices.ContainsFunc(kept.Allow, func(a Route) bool { return a.allows(method, n) }) {
 			deny(kept.Key, fmt.Sprintf("%s %s %s: not among the requests %s may be put on", kept.Key, refusal.Method, refusal.Path, kept.Key), "not among its routes")
 			return
@@ -303,10 +329,17 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// On record before it is put on: no record, no use.
-	use := KeptUse{Step: "put", Grant: grantID(), Key: kept.Key, Host: host, Agent: who.Agent, Pod: who.Pod, Method: refusal.Method, Path: said(path), Put: now}
+	use := KeptUse{Step: "put", Grant: grantID(), Key: kept.Key, Host: host, Agent: who.Agent, Pod: who.Pod, Method: refusal.Method, Path: said(path), Put: now,
+		Query: queryNames(rawQuery)}
+	if use.Path != path {
+		use.PathSHA, use.PathLen = digest(path), len(path)
+	}
+	if rawQuery != "" {
+		use.QuerySHA = digest(rawQuery)
+	}
 	if k.Record == nil {
 		log.Error("a kept credential was not put on a request: its use cannot be put on record (no dispatcher)", "key", kept.Key, "agent", who.Agent)
-		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"its use cannot be put on record here (the meter has no dispatcher)")
+		refuse(w, http.StatusTooManyRequests, "rate_limit_error", keptRefusal+"its use cannot be put on record here (the meter has no dispatcher)")
 		return
 	}
 	rec := k.records()
@@ -315,7 +348,7 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec.mu.Unlock()
 	if waiting >= PendingBound {
 		log.Error("a kept credential was not put on a request: too many uses wait for their answers", "key", kept.Key, "agent", who.Agent, "pending", waiting)
-		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"too many of its uses wait for their answers to be put on record; asked again later, it may pass")
+		refuse(w, http.StatusTooManyRequests, "rate_limit_error", keptRefusal+"too many of its uses wait for their answers to be put on record; asked again later, it may pass")
 		return
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), RecordWait)
@@ -323,7 +356,7 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cancel()
 	if err != nil {
 		log.Error("a kept credential was not put on a request: the dispatcher did not take the record of its use", "key", kept.Key, "agent", who.Agent, "error", err)
-		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"its use could not be put on record just now (the dispatcher did not answer); asked again, it may pass")
+		refuse(w, http.StatusTooManyRequests, "rate_limit_error", keptRefusal+"its use could not be put on record just now (the dispatcher did not answer); asked again, it may pass")
 		return
 	}
 	rec.mu.Lock()

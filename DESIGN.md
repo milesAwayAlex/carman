@@ -3252,7 +3252,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   Such a credential may be limited (ADR new-kept-limits, proposed): to
   named requests (`allow`: a method, exactly, and a path, exactly or under
   a `/*` prefix, read after the path normalises, the query no part of it;
-  a path that does not normalise, or a method override, is refused), to a
+  a path that does not normalise, a method override, or a header not on
+  a list of the ordinary ones and those the entry names, is refused; the
+  proxy speaks HTTP/1 alone there, refuses headers spelled with `_`,
+  bounds such a request to five minutes and takes the host's
+  `Set-Cookie` off its answer), to a
   time (`until`: from then on it is put on nothing, and the owner is told
   once, `kept.ended`), and an entry may name several hosts, each with its
   key (`hosts: {HOST: KEY}`; a key under two hosts is shared by them, and

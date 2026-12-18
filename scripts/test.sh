@@ -1219,10 +1219,16 @@ if command -v helm >/dev/null; then
         [ "$(grep -c 'suffix: "held-by-the-egress-proxy.shared"' <<<"$lim")" = 2 ] && [ "$(grep -c 'suffix: "held-by-the-egress-proxy.a-admin"' <<<"$lim")" = 1 ] &&
         [ "$(grep -c -- '- name: answer-shared$' <<<"$lim")" = 2 ] && [ "$(grep -c -- '- name: answer-shared.at.3$' <<<"$lim")" = 2 ] &&
         [ "$(grep -A7 'name: kept-credentials$' <<<"$lim" | grep -c -- '- {key: shared, path: shared}')" = 1 ] && grep -q 'keys: "bot a-admin shared"' <<<"$lim" &&
-        [ "$(grep -c 'exact: x-http-method-override, ignore_case: true' <<<"$lim")" = 3 ] && [ "$(grep -c -- '- {exact: x-egress-kept-grant}' <<<"$lim")" = 3 ] &&
+        [ "$(grep -c -- '- {safe_regex: {regex: ".\*"}}' <<<"$lim")" = 3 ] && [ "$(grep -c -- '- {exact: x-egress-kept-grant}' <<<"$lim")" = 3 ] &&
+        [ "$(grep -c 'codec_type: HTTP1$' <<<"$lim")" = 3 ] && [ "$(grep -c 'headers_with_underscores_action: REJECT_REQUEST' <<<"$lim")" = 3 ] &&
+        [ "$(grep -c 'max_stream_duration: {max_stream_duration: 300s}' <<<"$lim")" = 3 ] && [ "$(grep -c 'response_headers_to_remove: \["set-cookie", "set-cookie2"\]' <<<"$lim")" = 3 ] &&
         [ "$(grep -c 'name: envoy.filters.http.lua$' <<<"$lim")" = 3 ] && [ "$(grep -c '":path"\] = "/answered"' <<<"$lim")" = 3 ] &&
         ! grep -B2 -A6 'allowed_upstream_headers' <<<"$lim" | grepq 'x-egress-kept-grant' ||
         { echo "the chart does not keep a credential on its hosts with its routes and time, or the proxy does not say the host's answer to the meter" >&2; exit 1; }
+    # A kept credential with no limits is as before: no bound on a request's
+    # duration, its answers whole (an MCP server's stream, say).
+    ! grep -q 'max_stream_duration\|set-cookie\|headers_with_underscores_action' <<<"$k" && grep -q 'codec_type: HTTP1$' <<<"$k" ||
+        { echo "an unlimited kept credential's requests are bounded or its answers cut" >&2; exit 1; }
     # Each listener asks only for the keys of its own host.
     awk '/name: answer-shared.at.3$/ {on = 1} on && /held-by-the-egress-proxy.a-admin/ {bad = 1} /name: answer-model$/ {on = 0} END {exit bad}' <<<"$lim" &&
         awk '/^        - name: answer-bot$/ {on = 1} on && /held-by-the-egress-proxy.shared/ {bad = 1} /^        - name: answer-shared$/ {on = 0} END {exit bad}' <<<"$lim" ||
@@ -1249,7 +1255,10 @@ if command -v helm >/dev/null; then
         '[{"for":["desk"],"hosts":["a.example.com"]}]' '[{"for":["desk"],"hosts":{"a.example.com":"own"}},{"for":["desk"],"hosts":{"b.example.com":"own"}}]' \
         '[{"for":["desk"],"hosts":{"a.example.com":"own"}},{"host":"b.example.com","key":"own","for":["desk"]}]' '[{"for":["desk"],"hosts":{"api.anthropic.com":"own"}}]' \
         '[{"for":["desk"],"hosts":{"a.example.com":"Own"}}]' '[{"for":["desk"],"hosts":{"A.example.com":"own"}}]' '[{"for":["desk"],"hosts":{"a.example.com:443":"own"}}]' \
-        '[{"host":"a.example.com","key":"own","for":["desk"],"until":"2099-13-45T99:00:00Z"}]'; do
+        '[{"host":"a.example.com","key":"own","for":["desk"],"until":"2099-13-45T99:00:00Z"}]' '[{"host":"a.example.com","key":"own","for":["desk"],"headers":["x-org"]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"allow":[{"method":"GET","path":"/v1"}],"headers":["X-Org"]}]' '[{"host":"a.example.com","key":"own","headers":["x-org"]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"header":"x-egress-kept-grant"}]' '[{"host":"a.example.com","key":"own","for":["desk"],"header":"X-HTTP-Method-Override"}]' \
+        '[{"host":"h0.example.com","key":"k.at.3"},{"for":["desk"],"hosts":{"a.example.com":"k","b.example.com":"k"}}]'; do
         if "${kept[@]}" --set-json "egress.credentials=$bad" >/dev/null 2>&1; then echo "the chart renders a limited kept credential it should refuse: $bad" >&2; exit 1; fi
     done
     # Each request a kept credential is put on is recorded in the dispatcher's log first: none without it.
