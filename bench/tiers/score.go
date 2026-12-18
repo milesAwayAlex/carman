@@ -837,7 +837,8 @@ func shortTemp() string {
 // controlsOf runs the controls of the set's build cases (those named, or
 // all of the set's), each once.
 func controlsOf(cfg scoreConfig, ids []string) ([]*Control, error) {
-	if len(ids) == 0 {
+	fromSet := len(ids) == 0
+	if fromSet {
 		var sel Selection
 		if err := readJSON(filepath.Join(cfg.ScoreDir, "selection.json"), &sel); err != nil {
 			return nil, fmt.Errorf("the score part's selection: %w", err)
@@ -849,7 +850,11 @@ func controlsOf(cfg scoreConfig, ids []string) ([]*Control, error) {
 	var out []*Control
 	for _, id := range ids {
 		var sc ScoreCase
-		if err := readJSON(filepath.Join(cfg.ScoreDir, "cases", id+".json"), &sc); err != nil {
+		p := filepath.Join(cfg.ScoreDir, "cases", id+".json")
+		if _, err := os.Stat(p); err != nil && fromSet {
+			continue // a score part given only its builds (score-checks)
+		}
+		if err := readJSON(p, &sc); err != nil {
 			return nil, err
 		}
 		if sc.Scorer != "tests" {

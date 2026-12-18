@@ -259,15 +259,22 @@ EOF
 set -e
 mkdir -p /work/home /work/clone
 git -C /work/clone init -q && git -C /work/clone fetch -q /work/repo.bundle '+refs/*:refs/*'
-chmod -R a-w /work/score /work/tiers
+chmod -R a-w /work/score /work/tiers /work/runs
 cd /work && GOMODCACHE=/work/gomod GOFLAGS= GOTOOLCHAIN=local GOSUMDB=off GOPROXY=off /work/tiers score --score /work/score --repo $(printf %q "$repo_name=/work/clone") --run-checks-here --timeout $(printf %q "$timeout") $what --out /work/scores.json
 EOF
     say "scoring in pod $pod ($([ -n "$controls" ] && echo "the build cases' controls" || echo "the build cases' runs")); its log: kubectl --context $context exec $pod -- tail -f /work/score.log"
     # Its end, a pod that is gone, or a day at most.
     for _ in $(seq 2880); do
         "${kube[@]}" exec "$pod" -- test -f /work/done 2>/dev/null && break
-        phase="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' 2>/dev/null || echo gone)"
-        case "$phase" in Running | Pending) ;; *) die "the scorer's pod ended ($phase) before its scores" ;; esac
+        # A failed call is asked again; only a pod the API says is not
+        # there, or has ended, stops the wait.
+        phase=unknown
+        for _ in 1 2 3 4 5; do
+            if g="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' 2>&1)"; then phase="$g"; break; fi
+            grep -q NotFound <<<"$g" && { phase=gone; break; }
+            sleep 10
+        done
+        case "$phase" in Running | Pending | unknown) ;; *) die "the scorer's pod ended ($phase) before its scores" ;; esac
         sleep 30
     done
     "${kube[@]}" exec "$pod" -- test -f /work/done || die "the scorer did not end within a day"
