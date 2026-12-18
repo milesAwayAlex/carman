@@ -1619,7 +1619,7 @@ func (n *Notifier) codexUnanswered(d CodexUnanswered) (string, string) {
 	}
 	asked := "the meter asked its renewal to renew it"
 	why := "Most likely the renewal did not read the ask: it runs an image older than the ask (a deploy keeps the renewals' image unless a script they run changed), " +
-		"or is not running; or its refresh token was refused before, told then."
+		"or is not running; or it cannot reach the service, or its refresh token was refused before, told then."
 	if d.Unasked != "" {
 		asked = "the meter could not write its ask for a renewal (its log says why)"
 		why = "The ask did not reach the renewal."
