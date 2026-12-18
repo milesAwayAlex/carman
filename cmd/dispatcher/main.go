@@ -1261,12 +1261,14 @@ func serve(ctx context.Context) error {
 	// with the next reading.
 	windows := &maintenance.Service{Log: d, Namespace: namespace, Readings: []string{"agent-usage"}}
 	notices.Maintenance = windows
-	// messages is set below; the windows read it when a window ends.
+	// The messages are made below, after the notifier runs: it reads them
+	// through windowMessages when a window ends.
 	var messages *message.Service
+	var windowMessages atomic.Pointer[message.Service]
 	if sessions != nil {
 		// A lifecycle session idle when its pod went is not needed back
 		// (ADR new-after-stop-noise).
-		windows.Sessions = windowSessions{sessions: sessions, messages: func() *message.Service { return messages }}
+		windows.Sessions = windowSessions{sessions: sessions, messages: windowMessages.Load}
 	}
 	go notices.Run(work)
 	// Where the dreamer's questions go before the owner (dreamer.questions,
@@ -1316,6 +1318,7 @@ func serve(ctx context.Context) error {
 		if sessions != nil {
 			messages.Lifecycle = sessions
 		}
+		windowMessages.Store(messages)
 	}
 
 	// Triggers (ADR 0063): rules from the log to tasks, and the way in for

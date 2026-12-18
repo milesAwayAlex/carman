@@ -274,7 +274,7 @@ func Format(ms []Message) string {
 			if strings.HasPrefix(m.ID, "fwd-") {
 				b.WriteString("This is from the dispatcher itself, bringing a message for another session: answer the message it brings, by that message's id, not this one.\n\n")
 			} else {
-				b.WriteString("This is from the dispatcher itself, not from a person or a session: it needs no answer, and dispatcher reply to it is refused. Do what it says, if anything.\n\n")
+				b.WriteString("This is from the dispatcher itself (a note of its own, or one you asked it for), not from a person or a session: it needs no answer, and dispatcher reply to it is refused. Do what it says, if anything.\n\n")
 			}
 			continue
 		}

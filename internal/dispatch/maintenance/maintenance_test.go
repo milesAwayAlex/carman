@@ -556,6 +556,12 @@ func (f fakeSessions) Timed(_ context.Context, session string) ([]message.Timed,
 	return out, nil
 }
 
+type failingSessions struct{ fakeSessions }
+
+func (failingSessions) Session(context.Context, string) (records.Session, bool, error) {
+	return records.Session{}, false, errors.New("the records are down")
+}
+
 // TestR10AnIdleSessionWokenOnDemandIsNotNeededBack (ADR
 // new-after-stop-noise): a lifecycle session idle when its pod failed in a
 // window, whose pod is made only when it is woken (hot or cold, or still
@@ -603,6 +609,14 @@ func TestR10AnIdleSessionWokenOnDemandIsNotNeededBack(t *testing.T) {
 	waiting := pod("waiting", records.Session{Tier: records.TierHot, Wakes: []records.Wake{{Kind: "message", Ref: "m1", At: at}}})
 	archived := pod("archived", records.Session{Tier: records.TierArchive})
 	ended := pod("ended", records.Session{Tier: records.TierHot, Ended: at.Add(-time.Hour)})
+	// A turn already cut at a limit when the stop came: the runner puts it
+	// hot with no failed turn, its hot record saying it was in a turn.
+	cutInTurn := pod("cut-in-turn", records.Session{Tier: records.TierHot, Cut: "budget"})
+	l.add(TypeSessionHot, "cut-in-turn", at.Add(time.Minute), map[string]any{"detail": map[string]string{"activity": records.Turn}, "activity": records.NoHarn})
+	// Idle when the runner put it hot; in a turn only in a pod before.
+	idleHotRecord := pod("idle-hot-record", records.Session{Tier: records.TierHot})
+	l.add(TypeSessionHot, "idle-hot-record", at.Add(time.Minute), map[string]any{"detail": map[string]string{"activity": records.Idle}})
+	l.add(TypeSessionHot, "idle-hot-record", earlier, map[string]any{"detail": map[string]string{"activity": records.Turn}})
 	woken := pod("woken", records.Session{Tier: records.TierPod, Activity: records.Turn})
 	l.tasks["lifecycle-wake/woken-2"] = dispatch.TaskStatus{Spec: dispatch.TaskSpec{Payload: json.RawMessage(`{"env":{"TASK_SESSION":"woken"}}`)}, State: dispatch.Running}
 	l.add(dispatch.TypeStarted, "lifecycle-wake/woken-2", at.Add(time.Minute), dispatch.Transition{})
@@ -627,11 +641,19 @@ func TestR10AnIdleSessionWokenOnDemandIsNotNeededBack(t *testing.T) {
 		{"archived: as before", archived, false, false, "its session has no pod since"},
 		{"ended: as before", ended, false, false, "its session has no pod since"},
 		{"woken since", woken, true, false, "its session has a pod again"},
+		{"a turn cut at a limit, put hot by the runner", cutInTurn, false, false, "expected back: it was in a turn"},
+		{"idle as the runner put it hot", idleHotRecord, true, true, "not needed back"},
 	} {
 		b, err := s.Came(ctx, c.r)
 		if err != nil || b.Back != c.back || b.OnDemand != c.onDemand || !strings.Contains(b.How, c.how) {
 			t.Errorf("%s: %+v %v", c.name, b, err)
 		}
+	}
+	// A record that cannot be read: expected back, said, and no error,
+	// so that the other holds are told.
+	s.Sessions = failingSessions{}
+	if b, err := s.Came(ctx, idleHot); err != nil || b.Back || !strings.Contains(b.How, "its session's record could not be read") {
+		t.Errorf("a record not read: %+v %v", b, err)
 	}
 	// Without the sessions' records every session's pod is expected back,
 	// as before.

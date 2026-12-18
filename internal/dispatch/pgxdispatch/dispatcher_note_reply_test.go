@@ -59,6 +59,11 @@ func TestR2AReplyToTheDispatchersNoteIsRefusedInPlainWords(t *testing.T) {
 		!strings.Contains(res.Detail, "dispatcher reply 1217-2350-aaaaaaaaaaaa") {
 		t.Errorf("an answer to a message sent on: %+v, %v", res, err)
 	}
+	note("fwd-fwd-1217-2350-bbbbbbbbbbbb")
+	if res, err := s.Send(ctx, a, "sess-a", "", "done", "fwd-fwd-1217-2350-bbbbbbbbbbbb"); err != nil || res.State != "refused" ||
+		!strings.Contains(res.Detail, "dispatcher reply 1217-2350-bbbbbbbbbbbb ") {
+		t.Errorf("an answer to a message sent on twice: %+v, %v", res, err)
+	}
 	// Anybody else's is answered as before.
 	b := pod("trial", "pod-b")
 	start(t, s, cl, b, "sess-b", "beta", message.Busy)

@@ -1004,9 +1004,10 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 func DispatcherNoAnswer(orig Message) string {
 	why := "message " + orig.ID + " is the dispatcher's own note, which needs no answer: nobody reads an answer to it, so none is sent. Do what it says, if anything"
 	if strings.HasPrefix(orig.ID, "fwd-") {
-		// A message sent on for a session that handed its task over:
-		// its sender is answered by the original's id.
-		return why + "; to answer the message it brings, answer that one: dispatcher reply " + strings.TrimPrefix(orig.ID, "fwd-") + " 'YOUR ANSWER'"
+		// A message sent on for a session that handed its task over
+		// (once or more): its sender is answered by the original's id,
+		// as forward says.
+		return why + "; to answer the message it brings, answer that one: dispatcher reply " + strings.ReplaceAll(orig.ID, "fwd-", "") + " 'YOUR ANSWER'"
 	}
 	return why + "; to tell someone something, send it to them (dispatcher send TO 'TEXT')"
 }

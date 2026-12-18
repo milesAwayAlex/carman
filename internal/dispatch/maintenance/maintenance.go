@@ -639,13 +639,18 @@ func (s *Service) onDemand(ctx context.Context, j kube.JobEnded, b Back) (Back, 
 	if id == "" {
 		return b, nil
 	}
+	// A record that cannot be read leaves it expected back, said, and
+	// the other holds go on: never a hold counted back on a guess.
 	x, found, err := s.Sessions.Session(ctx, id)
-	if err != nil || !found {
-		return b, err
+	if err != nil {
+		return Back{How: b.How + "; its session's record could not be read (" + clip(err.Error(), 120) + ")"}, nil
+	}
+	if !found {
+		return b, nil
 	}
 	waited, err := s.waited(ctx, x, j)
 	if err != nil {
-		return b, err
+		return Back{How: b.How + "; what its session waited on could not be read (" + clip(err.Error(), 120) + ")"}, nil
 	}
 	if len(waited) > 0 {
 		return Back{How: b.How + "; it is expected back: " + strings.Join(waited, ", ")}, nil
@@ -677,7 +682,18 @@ func (s *Service) onDemand(ctx context.Context, j kube.JobEnded, b Back) (Back, 
 // asked for at a time, a wake on its record.
 func (s *Service) waited(ctx context.Context, x records.Session, j kube.JobEnded) ([]string, error) {
 	var out []string
-	if x.Activity == records.Turn && (x.Tier == records.TierPod || x.Tier == records.TierHeld) || !x.TurnFailed.IsZero() {
+	turn := x.Activity == records.Turn && (x.Tier == records.TierPod || x.Tier == records.TierHeld) || !x.TurnFailed.IsZero()
+	if !turn {
+		// The runner, putting a gone pod's session hot, records what it
+		// was doing (lifecycle.session.hot's detail) and sets a failed
+		// turn only where Revive takes it up: not for a turn already cut
+		// at a limit, nor a follow-up's.
+		var err error
+		if turn, err = s.wentInTurn(ctx, x.ID, j); err != nil {
+			return nil, err
+		}
+	}
+	if turn {
 		out = append(out, "it was in a turn")
 	}
 	if x.Tier == records.TierHeld {
@@ -712,6 +728,34 @@ func (s *Service) waited(ctx context.Context, x records.Session, j kube.JobEnded
 		out = append(out, "a message asked for at "+t.At.UTC().Format("15:04")+" UTC")
 	}
 	return out, nil
+}
+
+// TypeSessionHot is the runner's record of a session put off a pod that
+// went (lifecycle.session.hot), whose detail says what it was doing.
+const TypeSessionHot = records.SessionPrefix + "hot"
+
+// wentInTurn says whether the runner found the session in a turn when it
+// put it off that pod: its latest records of that kind (a window's span
+// holds far fewer), of this session since the pod started.
+func (s *Service) wentInTurn(ctx context.Context, session string, j kube.JobEnded) (bool, error) {
+	recs, err := s.Log.Last(ctx, TypeSessionHot, 200)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range recs {
+		if r.Subject != session || j.Started != nil && r.Time.Before(*j.Started) {
+			continue
+		}
+		var d struct {
+			Detail struct {
+				Activity string `json:"activity"`
+			} `json:"detail"`
+		}
+		if json.Unmarshal(r.Data, &d) == nil && d.Detail.Activity == records.Turn {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func clip(s string, n int) string {

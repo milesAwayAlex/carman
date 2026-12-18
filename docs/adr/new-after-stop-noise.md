@@ -36,7 +36,10 @@ it waited on when its pod went, ADR 0161's measure:
 
 - **Expected back**, and not back until it has a pod again, if any of
   these holds: it was in a turn (a failed turn on its record, which
-  Revive takes up, or a record still in a turn on the pod that went);
+  Revive takes up; a record still in a turn on the pod that went; or the
+  runner's `lifecycle.session.hot` for it since that pod started saying
+  it was in a turn, as for a turn already cut at a limit, which gets no
+  failed turn);
   its pod was held for its registered commands (`held`); a registered
   command ran in that pod and ended with it (no code; ADR 0136's note
   wakes it) or is still on record as running; a wake is on its record
@@ -54,7 +57,8 @@ it waited on when its pod went, ADR 0161's measure:
 
 A session that ended, was handed over, archived or forgotten, and any
 session where the dispatcher has no lifecycle records, is judged as
-before.
+before. A record that cannot be read leaves the session expected back,
+said in how, and the window's other holds go on.
 
 ### 2. A reply to the dispatcher's own note is refused in plain words
 
@@ -76,7 +80,8 @@ same way.
 The note's own text says so as it is handed over: the dispatcher's
 messages are no longer followed by "which you asked to tell you this",
 but by "it needs no answer, and dispatcher reply to it is refused. Do
-what it says, if anything" (one sent on: answer the message it brings).
+what it says, if anything" (one sent on, once or more: answer the message it brings, by the
+original's id).
 The owner's notice of a message from the dispatcher no longer gives a
 `dispatch reply` command; it says the message needs no answer.
 
