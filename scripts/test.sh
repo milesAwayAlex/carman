@@ -1058,6 +1058,32 @@ if command -v helm >/dev/null; then
     ownrenew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$own")"
     grep -q 'name: renew-codex$' <<<"$own" && ! grep -q 'DISPATCHER_' <<<"$ownrenew" && ! grep -q 'name: DISPATCHER_TOKEN$\|renewal-identity' <<<"$own" ||
         { echo "a renewal named codex with egress.codex off is given a token for the dispatcher" >&2; exit 1; }
+    # What the renewals run of deploy/agent, which the deploy hashes to tell
+    # whether their image (and so the proxy) must change: read from the
+    # chart as rendered, each script a renewal's container names and each
+    # one that names, so that none it runs is left out (Codex's
+    # codex-credential was, and kept a renewal from before ADR 0155).
+    rimg=(--set egress.renewalImage=registry.invalid/r:0 --show-only templates/egress.yaml)
+    [ "$("${codex[@]}" --set egress.codex.enabled=true "${rimg[@]}" | scripts/renewal-files.sh registry.invalid/r:0 | tr '\n' ' ')" = "deploy/agent/codex-credential deploy/agent/renew-credential " ] &&
+        [ -z "$("${codex[@]}" "${rimg[@]}" | scripts/renewal-files.sh registry.invalid/r:0)" ] &&
+        [ "$("${codex[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"a"}]' --set-json 'egress.renewals=[{"key":"a","command":["sh","-c","/usr/local/bin/oauth-credential token a"]}]' "${rimg[@]}" |
+            scripts/renewal-files.sh registry.invalid/r:0 | tr '\n' ' ')" = "deploy/agent/oauth-credential deploy/agent/renew-credential " ] &&
+        [ "$("${codex[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"a"}]' --set-json 'egress.renewals=[{"key":"a","command":["printf","Bearer x"]}]' "${rimg[@]}" |
+            scripts/renewal-files.sh registry.invalid/r:0 | tr '\n' ' ')" = "deploy/agent/renew-credential " ] ||
+        { echo "scripts/renewal-files.sh does not list every script of deploy/agent the renewals run, and no other" >&2; exit 1; }
+    # Every script a renewal's container of the chart runs is one it lists,
+    # and the deploy hashes what it lists from the render that names
+    # their image so.
+    all="$("${codex[@]}" --set egress.codex.enabled=true --set-json 'egress.credentials=[{"host":"a.example.com","key":"a"}]' --set-json 'egress.renewals=[{"key":"a","command":["oauth-credential","token","a"]}]' "${rimg[@]}")"
+    listed="$(scripts/renewal-files.sh registry.invalid/r:0 <<<"$all")"
+    for word in $(grep -E '^ *(command|args): ' <<<"$all" | tr -c 'A-Za-z0-9._/-' '\n' | sed 's|.*/||' | sort -u); do
+        [ ! -x "deploy/agent/$word" ] || [ ! -f "deploy/agent/$word" ] || grep -qx "deploy/agent/$word" <<<"$listed" ||
+            { echo "a container of the egress proxy runs deploy/agent/$word, which scripts/renewal-files.sh does not list: the deploy would keep a renewal's old image when it changes" >&2; exit 1; }
+    done
+    grep -qF -- '--set egress.renewalImage=registry.invalid/r:0 --show-only templates/egress.yaml)"' scripts/deploy.sh &&
+        grep -qF 'renewal_files="$(printf '"'"'%s\n'"'"' "$egress" | scripts/renewal-files.sh registry.invalid/r:0)"' scripts/deploy.sh &&
+        grep -qF 'renewal_source="$(for f in $renewal_files; do echo "$f"; cat "$f"; done | shasum' scripts/deploy.sh ||
+        { echo "scripts/deploy.sh does not hash what scripts/renewal-files.sh lists of the renewals" >&2; exit 1; }
     # The route: a tunnel to chatgpt.com:443 ends at answer-codex.
     grep -B1 -A6 'string_match: {exact: "chatgpt.com:443"}' <<<"$cx" | grepq 'cluster: answer-codex' &&
         grep -A8 -- '- name: answer-codex$' <<<"$cx" | grepq 'server_listener_name: answer-codex' ||

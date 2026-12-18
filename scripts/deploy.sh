@@ -1281,7 +1281,7 @@ EOF
     esac
     # What the egress proxy is to hold a credential for, from the values.
     # Images with a registry: a warm image (agent.warm) refuses one without.
-    egress="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" --set memory.image=registry.invalid/m:0 --set agent.image=registry.invalid/a:0 --set dispatcher.image=registry.invalid/d:0 --show-only templates/egress.yaml)" ||
+    egress="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" --set memory.image=registry.invalid/m:0 --set agent.image=registry.invalid/a:0 --set dispatcher.image=registry.invalid/d:0 --set egress.renewalImage=registry.invalid/r:0 --show-only templates/egress.yaml)" ||
         die "the egress proxy's settings do not render; see above"
     egress_hosts="$(printf '%s\n' "$egress" | sed -n 's/^  hosts: "\(.*\)"$/\1/p')"
     egress_keys="$(printf '%s\n' "$egress" | sed -n 's/^  keys: "\(.*\)"$/\1/p')"
@@ -1315,8 +1315,13 @@ EOF
     # `helm install`) uses the same chart its own way.
     # The renewals beside the proxy run in the agent image, and the proxy's
     # pod restarts when their image changes, which every agent then feels.
-    # They keep the image they have unless what they run has changed.
-    renewal_source="$(cat deploy/agent/renew-credential deploy/agent/oauth-credential | shasum -a 256 | cut -c1-12)-${CARMAN_AGENT_BASE:-plain}${registry:+-$registry}"
+    # They keep the image they have unless what they run has changed: each
+    # script of deploy/agent their containers name, and each one those name,
+    # as the chart renders them (scripts/renewal-files.sh). A renewal the
+    # chart or the values add is counted with no list to keep.
+    renewal_files="$(printf '%s\n' "$egress" | scripts/renewal-files.sh registry.invalid/r:0)" ||
+        die "could not tell what the egress proxy's renewals run"
+    renewal_source="$(for f in $renewal_files; do echo "$f"; cat "$f"; done | shasum -a 256 | cut -c1-12)-${CARMAN_AGENT_BASE:-plain}${registry:+-$registry}"
     renewal_image="$CARMAN_AGENT_IMAGE"
     if [ "$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.renewal-source}' 2>/dev/null || true)" = "$renewal_source" ]; then
         running="$("${kube[@]}" get deployment egress -o 'jsonpath={.spec.template.spec.containers[?(@.name!="envoy")].image}' 2>/dev/null | cut -d' ' -f1)"
