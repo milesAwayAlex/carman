@@ -73,7 +73,8 @@ still under way is not refused. Nothing of the deploy script refused it.
    secret restarts the proxy though nothing changed in its own run: a
    deploy that stopped after it wrote the secret, or a restart refused,
    is mended by the next. With no mark yet and nothing changed, what is
-   there is marked and nothing restarted.
+   there is marked and nothing restarted. A mark or a secret that cannot
+   be read is a reason to restart, never to mark.
 6. **The restart waits and tries again.** Each try first waits for the
    rollout before it (`rollout status`, 180s), then restarts; a refused
    restart is tried again 2s later, five tries at most

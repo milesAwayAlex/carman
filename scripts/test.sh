@@ -3189,8 +3189,8 @@ case "$1 $2" in
 "get secret")
     dir="$FAKE_CLUSTER/secret-$3"
     [ -d "$dir" ] || { echo "Error from server (NotFound): secrets \"$3\" not found" >&2; exit 1; }
+    case "$*" in *go-template=*) for f in "$dir"/*; do [ ! -f "$f" ] || echo "$(basename "$f")=$(base64 < "$f" | tr -d '\n')"; done; exit 0 ;; esac
     case "${5:-}" in
-    go-template=*) for f in "$dir"/*; do [ ! -f "$f" ] || echo "$(basename "$f")=$(base64 < "$f" | tr -d '\n')"; done ;;
     jsonpath=*) key="$(printf %s "$5" | sed 's/^jsonpath={\.data\.//; s/}$//; s/\\\././g')"; [ ! -f "$dir/$key" ] || base64 < "$dir/$key" | tr -d '\n' ;;
     esac ;;
 "create secret")
@@ -3202,7 +3202,10 @@ case "$1 $2" in
     sed -n 's/^{"data":{"\([^"]*\)":"\([^"]*\)"}}$/\1 \2/p' | { read -r key b64; printf %s "$b64" | base64 -d > "$FAKE_CLUSTER/secret-$3/$key"; } ;;
 "get deployment"*)
     [ -f "$FAKE_CLUSTER/deployment" ] || { echo "Error from server (NotFound)" >&2; exit 1; }
-    case "$*" in *egress-credentials-read*) cat "$FAKE_CLUSTER/mark" 2>/dev/null || true ;; esac ;;
+    case "$*" in *egress-credentials-read*)
+        [ ! -e "$FAKE_CLUSTER/unreadable" ] || { rm "$FAKE_CLUSTER/unreadable"; echo "Unable to connect to the server" >&2; exit 1; }
+        cat "$FAKE_CLUSTER/mark" 2>/dev/null || true ;;
+    esac ;;
 "annotate deployment/egress")
     printf %s "${3#egress-credentials-read=}" > "$FAKE_CLUSTER/mark" ;;
 "rollout restart")
@@ -3255,6 +3258,8 @@ EOF
     run egress-refresh
     [ "$rc" = 0 ] && [ "$(grep -c ': unchanged (its source exited 0)$' "$es/out")" = 2 ] && grep -qxF 'nothing changed; the egress proxy was not restarted' "$es/out" &&
         [ "$(writes)" = 0 ] && [ "$(restarts)" = 1 ] || fail "with nothing changed something was written or restarted"
+    # The mark is what the secret holds: a change to it by hand, its restart never made, is restarted for.
+    [ "$(cat "$es/cluster/mark")" != "$(printf '' | shasum -a 256 | cut -d' ' -f1)" ] || fail "the mark of what the proxy read is not of the secret"
     # Two changed, one new to the secret, and kubectl refusing the first
     # restart as it does one within the second of the one before: one restart.
     printf 'Bearer standin-NEWER-6666\n' > "$es/tok-b"; printf 'Bearer standin-ADDED-7777' > "$es/tok-e"; echo "e cat $es/tok-e" >> "$es/d/egress-sources"
@@ -3274,14 +3279,24 @@ EOF
     [ "$rc" != 0 ] && grep -qF "refused 5 times" "$es/err" && grep -qF 'egress-refresh restarts it' "$es/err" && [ "$(restarts)" = 5 ] || fail "a restart refused every time is not said"
     # The restart that did not happen is made by the next run, though nothing changed then; and then no more.
     echo 0 > "$es/cluster/refuse"
+    # (Its first read of the mark fails, which is no reason to drop it.)
+    : > "$es/cluster/unreadable"
     run egress-refresh
-    [ "$rc" = 0 ] && grep -qF 'restarted the egress proxy: what it read was not the secret' "$es/out" && [ "$(restarts)" = 6 ] || fail "a restart an earlier run did not make is not made by the next: $(restarts) restarts"
+    [ "$rc" = 0 ] && grep -qF 'restarted the egress proxy: whether it read the secret as it is could not be told' "$es/out" && [ "$(restarts)" = 6 ] && [ "$(cat "$es/cluster/mark")" != pending ] ||
+        fail "a mark that could not be read is taken as no mark: $(restarts) restarts"
+    echo pending > "$es/cluster/mark"
     run egress-refresh
-    [ "$rc" = 0 ] && [ "$(restarts)" = 6 ] || fail "a restart is made again once the proxy has read the secret: $(restarts) restarts"
+    [ "$rc" = 0 ] && grep -qF 'restarted the egress proxy: what it read was not the secret' "$es/out" && [ "$(restarts)" = 7 ] || fail "a restart an earlier run did not make is not made by the next: $(restarts) restarts"
+    run egress-refresh
+    [ "$rc" = 0 ] && [ "$(restarts)" = 7 ] || fail "a restart is made again once the proxy has read the secret: $(restarts) restarts"
+    # The secret changed by other means, its restart never made: restarted for.
+    printf 'Bearer standin-ASIDE-1212' > "$es/cluster/secret-egress-credentials/x"
+    run egress-refresh
+    [ "$rc" = 0 ] && grep -qF 'what it read was not the secret' "$es/out" && [ "$(restarts)" = 8 ] || fail "a secret changed without a restart is not restarted for: $(restarts) restarts"
     # --restart, also where no source is listed here.
     mv "$es/d/egress-sources" "$es/d/kept"
     run egress-refresh --restart
-    [ "$rc" = 0 ] && [ "$(restarts)" = 7 ] || fail "egress-refresh --restart with no egress-sources does not restart the proxy"
+    [ "$rc" = 0 ] && [ "$(restarts)" = 9 ] || fail "egress-refresh --restart with no egress-sources does not restart the proxy"
     mv "$es/d/kept" "$es/d/egress-sources"
     # No value anywhere it could be read: the output, kubectl's arguments, its environment.
     ! grep -l 'standin-' "$es/all" "$es/cluster/calls" "$es/cluster/env" || { echo "a credential's value was printed, or given to kubectl on its command line or in its environment" >&2; exit 1; }

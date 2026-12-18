@@ -775,8 +775,9 @@ egress_refresh() {
 # (a deploy that stopped after it wrote the secret, a restart refused) is
 # then seen by the next refresh, whatever changed in it.
 egress_read_mark=egress-credentials-read
+# (Fails where the secret could not be read; one not there is of nothing.)
 egress_secret_digest() {
-    { "${kube[@]}" get secret "$egress_secret" -o 'go-template={{range $k, $v := .data}}{{$k}}={{$v}}{{"\n"}}{{end}}' 2>/dev/null || true; } | sha256_hex
+    "${kube[@]}" get secret "$egress_secret" --ignore-not-found -o 'go-template={{range $k, $v := .data}}{{$k}}={{$v}}{{"\n"}}{{end}}' 2>/dev/null | sha256_hex
 }
 egress_mark_read() {
     "${kube[@]}" annotate "deployment/${pre}egress" "$egress_read_mark=$1" --overwrite >/dev/null ||
@@ -784,29 +785,34 @@ egress_mark_read() {
 }
 # Restarts the egress proxy once where what it read is not the secret's:
 # keys this run changed (unless NEW-PODS: a rollout started its pods after
-# they were written), or a mark of an earlier read that differs. With no
-# mark yet and nothing changed it marks what is there, restarting nothing.
-# Says what it did; egress_restarted is 1 where it restarted.
+# they were written), or a mark of an earlier read that differs, or where
+# the mark or the secret could not be read. With no mark yet and nothing
+# changed it marks what is there, restarting nothing. Says what it did;
+# egress_restarted is 1 where it restarted.
 egress_settle() {  # [new-pods]
-    local held mark
+    local held mark why=""
     egress_restarted=""
-    held="$(egress_secret_digest)"
-    mark="$("${kube[@]}" get "deployment/${pre}egress" -o "jsonpath={.metadata.annotations.$egress_read_mark}" 2>/dev/null || true)"
+    held="$(egress_secret_digest)" || held=""
+    mark="$("${kube[@]}" get "deployment/${pre}egress" -o "jsonpath={.metadata.annotations.$egress_read_mark}" 2>/dev/null)" || mark=unread
     if [ "${1:-}" = new-pods ]; then
         [ -z "$egress_changed" ] || echo "the egress proxy's new pods read:$egress_changed"
-    elif [ -n "$egress_changed" ] || { [ -n "$mark" ] && [ "$mark" != "$held" ]; }; then
+    elif [ -n "$egress_changed" ]; then
+        why="once to read:$egress_changed"
+    elif [ -z "$held" ] || [ "$mark" = unread ]; then
+        why=": whether it read the secret as it is could not be told (a read of the secret or of its Deployment failed)"
+    elif [ -n "$mark" ] && [ "$mark" != "$held" ]; then
+        why=": what it read was not the secret's (a restart before this one did not happen)"
+    fi
+    if [ -n "$why" ]; then
         # Pending until its pods are up: a restart that fails is made by the next.
         [ "$mark" = pending ] || egress_mark_read pending
         mark=pending
         restart_egress || return
         egress_restarted=1
-        if [ -n "$egress_changed" ]; then
-            echo "restarted the egress proxy once to read:$egress_changed"
-        else
-            echo "restarted the egress proxy: what it read was not the secret's (a restart before this one did not happen)"
-        fi
+        case "$why" in :*) echo "restarted the egress proxy$why" ;; *) echo "restarted the egress proxy $why" ;; esac
     fi
-    [ "$mark" = "$held" ] || egress_mark_read "$held"
+    # What could not be read is not marked: the next run restarts again.
+    [ -z "$held" ] || [ "$mark" = "$held" ] || egress_mark_read "$held"
 }
 # Makes a new owner token and writes it to the file; prints its hash.
 new_owner_token() {
