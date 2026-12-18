@@ -201,8 +201,11 @@ trial of its own, `bt-scorer`, so that a bench run waits for it as it
 waits for another; no service account's token, no service links), gives
 it the tiers binary, the score part's build cases, the build cases' runs (their bundles and records, not their
 conversations), the repository as a bundle and the Go modules of the
-cases' commits and of every tip of the runs' bundles, nested modules too
-(fetched first into a cache of the scorer's), runs `tiers
+cases' commits, nested modules too (fetched first into a cache of the
+scorer's; not what a run's result names, which its trial did not serve
+either and which would be a way out of the closed trial through the
+scorer's host; a commit that cannot be read for its modules is said and
+passed over), runs `tiers
 score --run-checks-here --only tests` there, copies the scores out and
 deletes it; it waits while a bench trial is up. Go runs offline there.
 The check runs as the scorer's user, so the score part and the binary,
