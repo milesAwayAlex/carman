@@ -128,12 +128,17 @@ of the plan's five-hour windows, which made again from the start would
 reach the limit again; ADR 0164) such a run is held instead: its trial
 and its task are kept, the trial's dispatcher wakes its session after the
 reset as it does any session the plan's limit stopped, and the run goes
-on. The task is given its deadline and `WAIT_MOST` (10h) more, so that
-the trial's dispatcher never ends it in a wait, and the runner holds the
+on. The task is given its deadline and `WAIT_MOST` (24h) more, so that
+the trial's dispatcher does not end it in a wait, and the runner holds the
 run to the deadline by its working time, the waits not counted (`tiers
-waits` reads them from the trial's log as it goes). Each wait is in the
+waits` reads them from the trial's whole log since the task as it goes),
+and the whole to the deadline and `WAIT_MOST`: a run still held then, or
+whose task the trial's dispatcher escalated while it was held, is
+cancelled and said so. Such a run's deadline is the runner's: it has no
+warning and no wrap-up turn from the platform. Each wait is in the
 run's record (`limit_waits`: from the session's limited idle report to
-its next wake, the reset said), not in its wall time, with the first call
+the next pod started for it, the reset said; the run's time held is the
+union of its sessions' waits), not in its wall time, with the first call
 after it apart (its tokens and weighted tokens from the conversation; on
 Codex the five-hour standing that answer and the next said, in whole
 percents), since that call reads the run's context with the provider's
@@ -190,13 +195,18 @@ given.
 **Where each is scored.** A build's check runs the run's code, so it is
 scored in a pod of its own: `scripts/bench-tiers.sh score-checks CONTEXT
 --score DIR --repo NAME=CLONE --runs DIR --out FILE` makes one in the
-namespace (from `TRIAL_AGENT_BASE`, labelled `closed-to-world`, no service
-account's token, no service links), gives it the tiers binary, the score
-part, the build cases' runs (their bundles and records, not their
+namespace (from `TRIAL_AGENT_BASE`, labelled `closed-to-world` and as a
+trial of its own, `bt-scorer`, so that a bench run waits for it as it
+waits for another; no service account's token, no service links), gives
+it the tiers binary, the score part's build cases, the build cases' runs (their bundles and records, not their
 conversations), the repository as a bundle and the Go modules of the
 cases' commits (fetched first into a cache of the scorer's), runs `tiers
 score --run-checks-here --only tests` there, copies the scores out and
-deletes it; it waits while a bench trial is up. `--controls [--case
+deletes it; it waits while a bench trial is up. Go runs offline there.
+The check runs as the scorer's user, so the score part and the binary,
+made read-only, could be made writable again by the run's code: the pod
+holds only what scoring the builds needs, and DNS is the one way out of
+a closed pod. `--controls [--case
 ID,...]` runs only the build cases' controls (`tiers score --controls`),
 before any run, so that a case whose check tells no result apart is known
 before a run is spent on it. The reviews, answers and decisions are
@@ -204,9 +214,11 @@ scored where the judges are, with `tiers score --only
 faults,answer,decision`; the two files of scores are one list, joined.
 
 **The judges.** `bench/tiers/judge.sh FAMILY MODEL-OR-TIER [CLONE]` is
-the seam's command, for an agent's pod: one model, by the pod's
-`child-harness`, given no tool (the first harness `--tools ""`; Codex
-with its shell and the rest switched off, in an empty directory), the
+the seam's command, for an agent's pod: one model given nothing to act
+with (the first harness by the pod's `child-harness`, `--tools ""`, no
+MCP server, no slash command; Codex by `codex exec` in a home of the
+judge's own with no MCP server, a read-only sandbox, and its shell, code
+mode, agents and web search off, in an empty directory), the
 question, the reference, and, where a clone is given, the lines the
 candidate cites (`PATH:LINE`, forty either side) at the commit reviewed;
 it prints the verdict as the seam reads it. One of each family:

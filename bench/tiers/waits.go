@@ -46,9 +46,11 @@ type Call struct {
 	FiveHourNext *float64 `json:"five_hour_percent_next,omitempty"`
 }
 
-// woken are the session events that end its wait: the dispatcher woke it
-// (revived), or started a pod for it again.
-var woken = map[string]bool{"lifecycle.session.revived": true, "lifecycle.session.starting": true, "lifecycle.session.wake": true}
+// woken is the session event that ends its wait: a pod started for it
+// again. Not a wake asked (a message's is queued while the limit still
+// holds it), nor a revival (a crashed pod's retry is one too): only a pod
+// made says the session goes on (review 7).
+var woken = map[string]bool{"lifecycle.session.starting": true}
 
 // limitWaits reads the run's waits at the plan's limit from the trial's
 // log: from each idle report of a session of the run's tasks that says
@@ -93,13 +95,35 @@ func limitWaits(evs []event, tasks map[string]bool, now time.Time) []LimitWait {
 	return out
 }
 
-// waitedSeconds is the whole of the waits.
+// waitedSeconds is the time the run was held: the union of its sessions'
+// waits, since the plan's limit stops them all at once and a parent and
+// its child wait the same hours (review 1).
 func waitedSeconds(ws []LimitWait) float64 {
-	var s float64
+	type span struct{ from, to time.Time }
+	var ss []span
 	for _, w := range ws {
-		s += w.Seconds
+		ss = append(ss, span{w.From, w.From.Add(time.Duration(w.Seconds * float64(time.Second)))})
 	}
-	return s
+	sort.Slice(ss, func(i, j int) bool { return ss[i].from.Before(ss[j].from) })
+	var total time.Duration
+	var cur *span
+	for i := range ss {
+		switch {
+		case cur == nil:
+			cur = &ss[i]
+		case !ss[i].from.After(cur.to):
+			if ss[i].to.After(cur.to) {
+				cur.to = ss[i].to
+			}
+		default:
+			total += cur.to.Sub(cur.from)
+			cur = &ss[i]
+		}
+	}
+	if cur != nil {
+		total += cur.to.Sub(cur.from)
+	}
+	return total.Seconds()
 }
 
 // calls are the model's answers a session's conversations kept, in time
@@ -109,7 +133,6 @@ func waitedSeconds(ws []LimitWait) float64 {
 // its message's id).
 func calls(dir string) []Call {
 	var out []Call
-	seen := map[string]bool{}
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
 			return nil
@@ -119,6 +142,11 @@ func calls(dir string) []Call {
 			return nil
 		}
 		defer f.Close()
+		// The first harness writes an answer as one entry a content block,
+		// each with the usage so far: the last of a message's id is its
+		// call, within its own file (review 9).
+		byID := map[string]int{}
+		var mine []Call
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 1<<20), 64<<20)
 		for sc.Scan() {
@@ -143,6 +171,7 @@ func calls(dir string) []Call {
 				} `json:"payload"`
 				Message *struct {
 					ID    string         `json:"id"`
+					Model string         `json:"model"`
 					Usage map[string]any `json:"usage"`
 				} `json:"message"`
 			}
@@ -171,19 +200,29 @@ func calls(dir string) []Call {
 					}
 				}
 				c.Weighted = meter.Weighted(c.Tokens)
-				out = append(out, c)
-			case l.Type == "assistant" && l.Message != nil && l.Message.Usage != nil:
-				if l.Message.ID != "" {
-					if seen[l.Message.ID] {
-						continue
-					}
-					seen[l.Message.ID] = true
-				}
+				mine = append(mine, c)
+			case l.Type == "assistant" && l.Message != nil && l.Message.Usage != nil && l.Message.Model != "<synthetic>":
+				// A synthetic entry (the harness's own words, such as its
+				// limit's) is no call.
 				c := Call{At: l.Timestamp, Tokens: map[string]int64{}}
 				for _, k := range []string{"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"} {
 					c.Tokens[k] = num(l.Message.Usage[k])
 				}
 				c.Weighted = meter.Weighted(c.Tokens)
+				if i, ok := byID[l.Message.ID]; ok && l.Message.ID != "" {
+					c.At = mine[i].At // the call's time is its first entry's
+					mine[i] = c
+					continue
+				}
+				if l.Message.ID != "" {
+					byID[l.Message.ID] = len(mine)
+				}
+				mine = append(mine, c)
+			}
+		}
+		// A call that used nothing (a refusal written as an answer) is none.
+		for _, c := range mine {
+			if c.Weighted > 0 {
 				out = append(out, c)
 			}
 		}

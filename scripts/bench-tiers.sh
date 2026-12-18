@@ -63,10 +63,15 @@
 # it is held instead: its trial and its task are kept, the trial's
 # dispatcher wakes its session after the reset as it does any session the
 # plan's limit stopped, and the run goes on. The task is given the
-# deadline and WAIT_MOST (10h: two waits) more, so that the trial's
-# dispatcher never ends it in a wait, and the runner holds the deadline
-# to its working time, the waits not counted; each wait, and the first
-# call after it, is in the run's record (limit_waits).
+# deadline and WAIT_MOST (24h: a few five-hour waits) more, so that the
+# trial's dispatcher does not end it in a wait, and the runner holds the
+# deadline to its working time, the waits (their union over the run's
+# sessions) not counted, and the whole to the deadline and WAIT_MOST: a
+# run still held then (a weekly limit, or a session the dispatcher
+# escalated instead of waking) is cancelled and said so. Its deadline is
+# thus the runner's, without the platform's warning and wrap-up turn.
+# Each wait, and the first call after it, is in the run's record
+# (limit_waits).
 # So is a case the trials'
 # allowance at the installation's meter refused (egress.model.trials.tokens:
 # a day's tokens for all trials, spent), every 30 minutes for a day, each
@@ -168,9 +173,15 @@ score-checks)
     # What the pod holds: the binary (built once the pod says its machine),
     # the score part, the build cases' runs (their bundles and records),
     # the repository, the modules.
-    cp -R "$sdir" "$stage/score"
+    # Of the score part, the build cases alone (and those named, where
+    # some are): the run's code that a check runs reads what the pod holds.
     builds="$(python3 -c 'import glob, json, os, sys
-print(" ".join(os.path.basename(p)[:-5] for p in glob.glob(sys.argv[1] + "/cases/*.json") if json.load(open(p)).get("scorer") == "tests"))' "$sdir")"
+named = set(filter(None, sys.argv[2].split(",")))
+print(" ".join(i for i in (os.path.basename(p)[:-5] for p in glob.glob(sys.argv[1] + "/cases/*.json") if json.load(open(p)).get("scorer") == "tests")
+               if not named or i in named))' "$sdir" "$cases")"
+    mkdir -p "$stage/score/cases"
+    cp "$sdir/selection.json" "$stage/score/"
+    for id in $builds; do cp "$sdir/cases/$id.json" "$stage/score/cases/"; done
     mkdir -p "$stage/runs"
     if [ -n "$runs" ]; then
         for d in "$runs"/*/*/; do
@@ -200,15 +211,19 @@ print(" ".join(x for x in {c["commit"], r.get("commit", ""), r.get("base", ""), 
     done
     mkdir -p "$stage/gomod/cache" && cp -R "$mods/cache/download" "$stage/gomod/cache/"
     # One bench trial at a time, and the scorer with none: a closed pod
-    # reaches another's.
-    while scripts/trial.sh "$context" list 2>/dev/null | awk 'NR > 1 && $1 ~ /^bt-/' | grep -q .; do
-        say "a bench trial is up; the scorer waits"; sleep 120
+    # reaches another's. The scorer's pod carries a trial's label of its
+    # own (bt-scorer), so that a bench run waits for it in turn; a list
+    # that cannot be had is waited out too, never taken for an empty one.
+    while :; do
+        l="$(scripts/trial.sh "$context" list 2>/dev/null)" &&
+            ! awk -v me="$pod" 'NR > 1 && $1 ~ /^bt-/ && $1 != me' <<<"$l" | grep -q . && break
+        say "a bench trial is up, or the namespace could not be listed; the scorer waits"; sleep 120
     done
     "${kube[@]}" delete pod "$pod" --wait=true >/dev/null 2>&1 || true
     "${kube[@]}" apply -f - >/dev/null <<EOF || die "the scorer's pod was not made"
 apiVersion: v1
 kind: Pod
-metadata: {name: $pod, labels: {closed-to-world: "true", made-by/place: "${DISPATCHER_PLACE:-host}", bench: scorer}}
+metadata: {name: $pod, labels: {closed-to-world: "true", trial: $pod, made-by/place: "${DISPATCHER_PLACE:-host}", bench: scorer}}
 spec:
   automountServiceAccountToken: false
   enableServiceLinks: false
@@ -236,15 +251,29 @@ EOF
         die "what the scorer needs was not copied in"
     what="--runs /work/runs --only tests"
     [ -z "$controls" ] || what="--controls${cases:+ --case $cases}"
+    # Go offline: what the cache lacks fails at once, not at a connect's
+    # timeout. The score part and the binary read-only (the check runs as
+    # the same user, which could make them writable again: what the pod
+    # holds is kept to what scoring needs, and only DNS leaves it).
     "${kube[@]}" exec -i "$pod" -- sh -c 'cat > /work/go.tmp && mv /work/go.tmp /work/go' <<EOF
 set -e
 mkdir -p /work/home /work/clone
 git -C /work/clone init -q && git -C /work/clone fetch -q /work/repo.bundle '+refs/*:refs/*'
-cd /work && GOMODCACHE=/work/gomod GOFLAGS= /work/tiers score --score /work/score --repo "$repo_name=/work/clone" --run-checks-here --timeout "$timeout" $what --out /work/scores.json
+chmod -R a-w /work/score /work/tiers
+cd /work && GOMODCACHE=/work/gomod GOFLAGS= GOTOOLCHAIN=local GOSUMDB=off GOPROXY=off /work/tiers score --score /work/score --repo $(printf %q "$repo_name=/work/clone") --run-checks-here --timeout $(printf %q "$timeout") $what --out /work/scores.json
 EOF
     say "scoring in pod $pod ($([ -n "$controls" ] && echo "the build cases' controls" || echo "the build cases' runs")); its log: kubectl --context $context exec $pod -- tail -f /work/score.log"
-    until "${kube[@]}" exec "$pod" -- test -f /work/done 2>/dev/null; do sleep 30; done
-    "${kube[@]}" exec "$pod" -- cat /work/score.log
+    # Its end, a pod that is gone, or a day at most.
+    for _ in $(seq 2880); do
+        "${kube[@]}" exec "$pod" -- test -f /work/done 2>/dev/null && break
+        phase="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' 2>/dev/null || echo gone)"
+        case "$phase" in Running | Pending) ;; *) die "the scorer's pod ended ($phase) before its scores" ;; esac
+        sleep 30
+    done
+    "${kube[@]}" exec "$pod" -- test -f /work/done || die "the scorer did not end within a day"
+    # The scorer's own lines; what a check printed is in the scores, and
+    # nothing of it is shown as it came (its control characters taken out).
+    "${kube[@]}" exec "$pod" -- cat /work/score.log | tr -cd '\11\12\40-\176' | tail -100
     rc="$("${kube[@]}" exec "$pod" -- cat /work/done)"
     "${kube[@]}" exec "$pod" -- cat /work/scores.json > "$out" 2>/dev/null || die "the scorer wrote no scores (exit $rc)"
     say "scores in $out (the scorer's exit $rc)"
@@ -714,13 +743,18 @@ for id in "${idlist[@]}"; do
         # is past any wait; the runner holds the run to its deadline by its
         # working time.
         task_deadline="$deadline"
-        [ -z "$wait_limit" ] || task_deadline="$(($(seconds "$deadline") + $(seconds "${WAIT_MOST:-10h}")))s"
+        wait_most="$(seconds "${WAIT_MOST:-24h}")"
+        [ -z "$wait_limit" ] || task_deadline="$(($(seconds "$deadline") + wait_most + 3600))s"
         line="$(owner task create "$(field "$c" title)" --agent bench --tier "$(field "$c" kind)" --done "$(field "$c" done)" \
             --budget "$(field "$c" budget)" --deadline "$task_deadline" --scope "repo:$repo_name" --brief-file "$d/given/prompt.md")"
         task="$(awk '{print $1}' <<<"$line")"
         say "$id: task $task in the trial"
-        limited="" state="" refused="" ids="$task" began="$(date +%s)" waited=0 holding=""
+        limited="" state="" refused="" ids="$task" began="$(date +%s)" waited=0 holding="" held_past=""
         while [ $(($(date +%s) - began - waited)) -lt $(($(seconds "$deadline") + 600)) ]; do
+            # Held, the whole is still bounded: the deadline and WAIT_MOST.
+            if [ -n "$wait_limit" ] && [ $(($(date +%s) - began)) -ge $(($(seconds "$deadline") + wait_most)) ]; then
+                held_past=1; break
+            fi
             # The run's tree: its task and every task made under it.
             read -r state ids < <(owner task show "$task" --json 2>/dev/null | python3 -c 'import json, sys
 t = json.load(sys.stdin)
@@ -732,13 +766,28 @@ print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
             b="$(unclosed 2>/dev/null || true)"
             [ -z "$b" ] || printf '%s\n' $b >> "$d/unclosed.txt"
             case "$state" in done | failed | cancelled) break ;; esac
+            # Held, a task the trial's dispatcher escalated (its session
+            # woken and failing, past its tries) goes on no more.
+            [ -z "$wait_limit" ] || [ "$state" != escalated ] || break
             idle="$(events lifecycle.session.idle | grep -F -f <(printf '"task":"%s"\n' $ids) || true)"
             if [ -n "$wait_limit" ]; then
-                # Held at the limit: its waits so far, in no time.
-                { events lifecycle.session.idle; events lifecycle.session.revived; events lifecycle.session.starting; events lifecycle.session.wake; } > "$tw/waits.log"
+                # Held at the limit: its waits so far, in no time, from the
+                # whole log since the task (not the last of each type).
+                : > "$tw/waits.log"
+                for ty in lifecycle.session.idle lifecycle.session.starting; do
+                    after="$seq0"
+                    while :; do
+                        page="$(owner log --type "$ty" --after "$after" --limit 1000 2>/dev/null)" || { page=""; break; }
+                        [ -n "$page" ] || break
+                        printf '%s\n' "$page" >> "$tw/waits.log"
+                        after="$(tail -1 <<<"$page" | awk '{print $1}')"
+                        [ "$(wc -l <<<"$page")" -ge 1000 ] || break
+                    done
+                done
+                # A reading that failed keeps the last one's.
                 w="$("$tiers" waits --log "$tw/waits.log" --tasks "$(tr ' ' , <<<"$ids")")" || w=""
-                waited="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1] or "{}").get("seconds", 0))' "$w")"
-                if python3 -c 'import json, sys; sys.exit(0 if json.loads(sys.argv[1] or "{}").get("open") else 1)' "$w"; then
+                [ -z "$w" ] || waited="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("seconds", 0))' "$w")"
+                if [ -n "$w" ] && python3 -c 'import json, sys; sys.exit(0 if json.loads(sys.argv[1]).get("open") else 1)' "$w"; then
                     [ -n "$holding" ] || say "$id: held at the plan's limit until $(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("resets") or "its reset")' "$w"); the trial and its task are kept"
                     holding=1
                 else
@@ -765,6 +814,10 @@ print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
                 "$d/refused.json" "$id" "$task" "$state"
             say "$id: $state"
             exit "$([ -n "${capped:-}" ] && echo 75 || echo 1)"
+        elif [ -n "$held_past" ]; then
+            owner task cancel "$task" "held at the plan's limit past WAIT_MOST" >/dev/null || true
+            state="cancelled: held at the plan's limit past the deadline and WAIT_MOST ($state)"
+            break
         elif [ -z "$limited" ]; then
             case "$state" in done | failed | cancelled) ;; *)
                 owner task cancel "$task" "the bench's wait ran out" >/dev/null || true

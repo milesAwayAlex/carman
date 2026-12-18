@@ -25,10 +25,12 @@ func TestM8ARunWaitsOutThePlansLimit(t *testing.T) {
 		`3 2030-01-01T11:30:00Z lifecycle.session.idle s-1 dispatcher {"task":"t-run","detail":{"failed":true,"limited":true,"resets":"2030-01-01T15:00:00Z"}}`,
 		`4 2030-01-01T11:31:00Z lifecycle.session.pod.end s-1 dispatcher {"task":"t-run"}`,
 		`5 2030-01-01T12:00:00Z lifecycle.session.idle s-1 dispatcher {"task":"t-run","detail":{"failed":true,"limited":true}}`,
-		// Woken a minute after the reset.
-		`6 2030-01-01T15:01:00Z lifecycle.session.revived s-1 dispatcher {"task":"t-run","detail":{"try":1}}`,
-		`7 2030-01-01T15:01:05Z lifecycle.session.starting s-1 dispatcher {"task":"t-run"}`,
-		`8 2030-01-01T16:59:00Z lifecycle.task.finished t-run dispatcher {"by":"agent/bench"}`,
+		// A wake asked while the limit holds is not the end of the wait;
+		// the dispatcher's revival a minute after the reset, and its pod.
+		`6 2030-01-01T13:00:00Z lifecycle.session.wake s-1 dispatcher {"task":"t-run"}`,
+		`7 2030-01-01T15:00:05Z lifecycle.session.revived s-1 dispatcher {"task":"t-run","detail":{"try":1}}`,
+		`8 2030-01-01T15:01:00Z lifecycle.session.starting s-1 dispatcher {"task":"t-run"}`,
+		`9 2030-01-01T16:59:00Z lifecycle.task.finished t-run dispatcher {"by":"agent/bench"}`,
 	}
 	os.WriteFile(filepath.Join(dir, "task.json"), []byte(task), 0o644)
 	os.WriteFile(filepath.Join(dir, "log.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
@@ -84,7 +86,7 @@ func TestM8AWaitNotYetEnded(t *testing.T) {
 			Data: map[string]any{"task": "t-run", "detail": map[string]any{"failed": true, "limited": true}}},
 		{Time: at("2030-01-01T08:00:00Z"), Type: "lifecycle.session.idle", Subject: "s-1",
 			Data: map[string]any{"task": "t-run", "detail": map[string]any{"failed": true, "limited": true}}},
-		{Time: at("2030-01-01T09:00:00Z"), Type: "lifecycle.session.revived", Subject: "s-1", Data: map[string]any{"task": "t-run"}},
+		{Time: at("2030-01-01T09:00:00Z"), Type: "lifecycle.session.starting", Subject: "s-1", Data: map[string]any{"task": "t-run"}},
 	}
 	ws := limitWaits(evs, map[string]bool{"t-run": true}, at("2030-01-01T12:30:00Z"))
 	if len(ws) != 2 || ws[0].Seconds != 3600 || !ws[1].To.IsZero() || ws[1].Seconds != 3600 || waitedSeconds(ws) != 7200 {
@@ -93,11 +95,14 @@ func TestM8AWaitNotYetEnded(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "c.jsonl"), []byte(strings.Join([]string{
 		`{"timestamp":"2030-01-01T15:02:00Z","type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"cache_creation_input_tokens":100000,"cache_read_input_tokens":0,"output_tokens":50}}}`,
-		`{"timestamp":"2030-01-01T15:02:01Z","type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"cache_creation_input_tokens":100000,"cache_read_input_tokens":0,"output_tokens":50}}}`,
+		`{"timestamp":"2030-01-01T15:02:01Z","type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"cache_creation_input_tokens":100000,"cache_read_input_tokens":0,"output_tokens":400}}}`,
+		// The harness's own words at the limit: no call.
+		`{"timestamp":"2030-01-01T15:02:30Z","type":"assistant","message":{"id":"m9","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}`,
 		`{"timestamp":"2030-01-01T15:03:00Z","type":"assistant","message":{"id":"m2","usage":{"input_tokens":5,"cache_read_input_tokens":100000,"output_tokens":20}}}`,
 	}, "\n")), 0o644)
 	cs := calls(dir)
-	if len(cs) != 2 || cs[0].Tokens["cache_creation_input_tokens"] != 100000 || cs[0].FiveHour != nil {
+	if len(cs) != 2 || cs[0].Tokens["cache_creation_input_tokens"] != 100000 || cs[0].Tokens["output_tokens"] != 400 ||
+		!cs[0].At.Equal(at("2030-01-01T15:02:00Z")) || cs[0].FiveHour != nil {
 		t.Fatalf("the first harness's calls: %+v", cs)
 	}
 }
@@ -117,5 +122,28 @@ func TestM8ReportListsWaitsAtTheLimit(t *testing.T) {
 	if len(kr.Waits) != 1 || !strings.Contains(md, "held at the plan's limit") ||
 		!strings.Contains(kr.Waits[0], "60 minutes") || !strings.Contains(kr.Waits[0], "220000 weighted") || !strings.Contains(kr.Waits[0], "3% with it and 4%") {
 		t.Errorf("the waits: %v\n%s", kr.Waits, md)
+	}
+}
+
+// M8 (ADR 0164; review 1): the plan's limit stops every session of a run
+// at once: a parent's and its child's waits are one hold, not two.
+func TestM8OverlappingWaitsAreOneHold(t *testing.T) {
+	at := func(s string) time.Time { x, _ := time.Parse(time.RFC3339, s); return x }
+	limited := func(t, s string) event {
+		return event{Time: at(t), Type: "lifecycle.session.idle", Subject: s, Data: map[string]any{"task": "t-" + s, "detail": map[string]any{"limited": true}}}
+	}
+	start := func(t, s string) event {
+		return event{Time: at(t), Type: "lifecycle.session.starting", Subject: s, Data: map[string]any{"task": "t-" + s}}
+	}
+	evs := []event{limited("2030-01-01T00:00:00Z", "a"), limited("2030-01-01T00:01:00Z", "b"),
+		start("2030-01-01T05:00:00Z", "a"), start("2030-01-01T05:01:00Z", "b"),
+		// A later stop of one alone.
+		limited("2030-01-01T08:00:00Z", "a"), start("2030-01-01T09:00:00Z", "a")}
+	ws := limitWaits(evs, map[string]bool{"t-a": true, "t-b": true}, at("2030-01-01T10:00:00Z"))
+	if len(ws) != 3 {
+		t.Fatalf("waits: %+v", ws)
+	}
+	if got := waitedSeconds(ws); got != (5*60+1)*60+3600 {
+		t.Errorf("held %v seconds, want the union (5h01m and 1h)", got)
 	}
 }
