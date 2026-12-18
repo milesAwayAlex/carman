@@ -260,3 +260,17 @@ func TestM8SelectorPatternsAndExclusions(t *testing.T) {
 		}
 	}
 }
+
+// M8 (E3 stage 1; review 5): a run the runner ended on its escalation is
+// recorded escalated, though its task was then cancelled; it is no claim
+// of success, and it is scored, not set aside as refused.
+func TestM8AnEscalatedRunIsRecordedSo(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "escalated"), nil, 0o644)
+	if got := stateOf("cancelled", dir); got != "escalated" {
+		t.Errorf("state %q, want escalated", got)
+	}
+	if got := stateOf("done", t.TempDir()); got != "done" {
+		t.Errorf("without the mark: %q", got)
+	}
+}
