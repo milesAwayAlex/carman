@@ -170,7 +170,7 @@ score-checks)
     pod=bt-scorer
     stage="$(mktemp -d)"
     [ -n "$stage" ] && [ -d "$stage" ] || die "no staging directory"
-    trap 'rm -rf -- "${stage:?}"; "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true' EXIT
+    trap 'rm -rf -- "${stage:?}"; "${kube[@]}" delete pod "$pod" --wait=false >/dev/null 2>&1 || true; "${kube[@]}" delete configmap "$pod-codex-permit" >/dev/null 2>&1 || true' EXIT
     # What the pod holds: the binary (built once the pod says its machine),
     # the score part, the build cases' runs (their bundles and records),
     # the repository, the modules.
@@ -233,6 +233,16 @@ print(" ".join(x for x in {c["commit"], r.get("commit", ""), r.get("base", ""), 
         say "a bench trial is up, or the namespace could not be listed; the scorer waits"; sleep 120
     done
     "${kube[@]}" delete pod "$pod" --wait=true >/dev/null 2>&1 || true
+    # The rules for Codex an agent's pod is given (/etc/codex/permit.json,
+    # the chart's agent-codex-permit), here with none: the repository's
+    # tests read the file as an agent's pod has it, so a check runs as it
+    # would in a trial's agent pod.
+    "${kube[@]}" apply -f - >/dev/null <<EOF || die "the scorer's rules for Codex were not made"
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: $pod-codex-permit, labels: {trial: $pod, made-by/place: "${DISPATCHER_PLACE:-host}", bench: scorer}}
+data: {permit.json: '{"deniedTools":[],"deny":[]}'}
+EOF
     "${kube[@]}" apply -f - >/dev/null <<EOF || die "the scorer's pod was not made"
 apiVersion: v1
 kind: Pod
@@ -249,8 +259,10 @@ spec:
       env: [{name: HOME, value: /work/home}]
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 6Gi}}
-      volumeMounts: [{name: work, mountPath: /work}, {name: tmp, mountPath: /tmp}]
-  volumes: [{name: work, emptyDir: {sizeLimit: 30Gi}}, {name: tmp, emptyDir: {}}]
+      volumeMounts: [{name: work, mountPath: /work}, {name: tmp, mountPath: /tmp},
+        {name: codex-permit, mountPath: /etc/codex/permit.json, subPath: permit.json, readOnly: true}]
+  volumes: [{name: work, emptyDir: {sizeLimit: 30Gi}}, {name: tmp, emptyDir: {}},
+    {name: codex-permit, configMap: {name: $pod-codex-permit}}]
 EOF
     "${kube[@]}" wait --for=condition=Ready "pod/$pod" --timeout=300s >/dev/null || die "the scorer's pod did not start"
     case "$("${kube[@]}" exec "$pod" -- uname -m)" in
