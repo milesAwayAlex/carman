@@ -384,7 +384,7 @@ Built so far:
   proposed). A session's pod whose Job the cluster still runs past its
   deadline (the cluster can apply it hours late) has its attempt
   held by the runner (`task.overdue`), so that the Job's own end is the
-  one told, not "ran too long" before it (ADR new-session-overran,
+  one told, not "ran too long" before it (ADR 0166,
   proposed). Its dump is in the nightly backup. `scripts/deploy.sh CONTEXT dispatch
   status|log|submit|dump|restore`.
 - Schedules, notices and usage (ADR 0043): the dispatcher starts

@@ -1,4 +1,4 @@
-# new-session-overran: A session's pod whose Job runs past its deadline is held, not overrun
+# 0166: A session's pod whose Job runs past its deadline is held, not overrun
 
 Status: Proposed (2026-12-18). Amends ADR 0146 (a session's pod at its
 deadline is an ordinary end, told once) and ADR 0099 (a wake's attempt

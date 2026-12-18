@@ -224,7 +224,7 @@ func testOverrun(t *testing.T, f Factory) {
 
 // testOverdue: an attempt whose work is known to run past its limit (a
 // session's pod whose Job the cluster has not ended at its own deadline,
-// ADR new-session-overran) is not overrun while a task.overdue holds it:
+// ADR 0166) is not overrun while a task.overdue holds it:
 // at the hold's end it is, told as before. A hold of another attempt, or
 // of a task not running, holds nothing; a finished attempt ends its task
 // whatever holds it.

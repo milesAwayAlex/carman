@@ -25,7 +25,7 @@ import (
 // Job ran on and its end, when it came, was an ordinary end (ADR 0146).
 //
 // So the runner holds the attempt while the cluster says its Job still
-// runs at and past the deadline (ADR new-session-overran): a task.overdue
+// runs at and past the deadline (ADR 0166): a task.overdue
 // each overdueHold, which the dispatcher takes as the attempt's limit. The
 // Job's end, when the cluster gets to it, is then the one end told, as
 // ADR 0146 says. A Job the cluster no longer has, or has ended without

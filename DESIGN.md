@@ -235,7 +235,7 @@ from five minutes before its deadline, the runner holds the attempt's limit
 until it has run twice its deadline), so that the Job's own end is the
 one told and the attempt is not told "ran too long" before it; a Job the
 cluster no longer runs, or one ended unheard, is overrun at the
-attempt's limit and told (ADR new-session-overran, proposed). Any other
+attempt's limit and told (ADR 0166, proposed). Any other
 Job that fails of itself, its own deadline included, is told as before; a
 Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.

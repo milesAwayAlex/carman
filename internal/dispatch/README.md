@@ -129,7 +129,7 @@ once; work submitted through one is visible and finished through the other.
   overrun before its `until`, the later of its holds; a hold of another
   attempt, or of a task not running, does nothing, and a new attempt starts
   with none. No transition is recorded for it: the event is the record
-  (ADR new-session-overran).
+  (ADR 0166).
 - **A task held by admission does not block the tasks after it.** The next
   in order is asked. A budget rule holds backlog work and lets urgent work
   through; head-of-line blocking would stall both.

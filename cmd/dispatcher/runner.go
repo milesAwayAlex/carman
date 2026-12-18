@@ -179,7 +179,7 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 			}
 			// A pod whose Job the cluster runs on at its deadline is held,
 			// not overrun: its Job's end, when the cluster gets to it, is
-			// the one told (ADR new-session-overran). First, so that a slow
+			// the one told (ADR 0166). First, so that a slow
 			// pass of the rest does not put it off.
 			if n, err := r.HoldOverdue(work); err != nil && work.Err() == nil {
 				logger.Error("sessions' pods past their Job's deadline were not all held", "error", err, "held", n)

@@ -34,7 +34,7 @@ func (h *harness) sessionJob(name, task, attempt, lifecycle string, start time.T
 	}
 }
 
-// R10 (ADR new-session-overran): a lead session's pod whose Job the
+// R10 (ADR 0166): a lead session's pod whose Job the
 // cluster had not ended at its deadline (2026-12-16 21:47:51 for 12h; it
 // ended it 2h05m late) has its attempt held, by a task.overdue renewed
 // while the Job runs, so that the dispatcher does not tell it "ran too
@@ -124,7 +124,7 @@ type noStart struct{}
 
 func (noStart) Start(context.Context, dispatch.Attempt) error { return nil }
 
-// R10 (ADR new-session-overran): what the runner emits is what the
+// R10 (ADR 0166): what the runner emits is what the
 // dispatcher takes. A session's pod's attempt with a limit of two seconds,
 // whose Job the cluster still runs at its deadline, is held by the
 // runner's task.overdue through the dispatcher's own Emit, and is not
