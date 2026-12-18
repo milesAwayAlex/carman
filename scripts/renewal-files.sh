@@ -38,7 +38,7 @@ named="$(awk -v want="$1" '
     image == want && ($1 == "command:" || $1 == "args:") { sub(/^ *(command|args): */, ""); print }
 ' | tr -c 'A-Za-z0-9._/-' '\n' | sed 's|.*/||' | sort -u)"
 
-is_script() { local s; for s in "${scripts[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
+is_script() { local s; for s in ${scripts[@]+"${scripts[@]}"}; do [ "$s" = "$1" ] && return 0; done; return 1; }
 
 found=() queue=()
 while IFS= read -r word; do
@@ -49,7 +49,7 @@ while [ ${#queue[@]} -gt 0 ]; do
     name="${queue[0]}" queue=("${queue[@]:1}")
     case " ${found[*]:-} " in *" $name "*) continue ;; esac
     found+=("$name")
-    for s in "${scripts[@]}"; do
+    for s in ${scripts[@]+"${scripts[@]}"}; do
         [ "$s" = "$name" ] || ! grep -qw -- "$s" "deploy/agent/$name" || queue+=("$s")
     done
 done
