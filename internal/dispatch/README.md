@@ -122,6 +122,14 @@ once; work submitted through one is visible and finished through the other.
   a `task.retrying`.
 - **`StartBy` applies to the first attempt only**; the attempt timeout to
   every attempt, counted from its `task.started`.
+- **A `task.overdue` holds a running attempt's limit.** Emitted from
+  outside, as `task.finished` is, by what knows the attempt's work still
+  runs past the time its end was due (the session runner, for a pod whose
+  Job the cluster has not yet ended at its deadline): the attempt is not
+  overrun before its `until`, the later of its holds; a hold of another
+  attempt, or of a task not running, does nothing, and a new attempt starts
+  with none. No transition is recorded for it: the event is the record
+  (ADR new-session-overran).
 - **A task held by admission does not block the tasks after it.** The next
   in order is asked. A budget rule holds backlog work and lets urgent work
   through; head-of-line blocking would stall both.

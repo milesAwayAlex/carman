@@ -225,7 +225,16 @@ cause. A lifecycle session's pod that its Job's deadline ended
 (`sessions.podDeadline`, 12h; 24h for the owner's conversations) is an
 ordinary end of the pod, not a failure: its notice is withheld with
 `pod_deadline`, and the runner tells the owner only of a turn it cut that
-nothing takes up (below; ADR 0146, proposed). Any other
+nothing takes up (below; ADR 0146, proposed). The cluster applies a
+Job's deadline when its Job controller next looks at the Job, which can
+be long after the deadline by the clock (its timer does not count time
+the node was suspended); while the cluster still runs a session's pod's
+Job two minutes past its deadline, the runner holds the attempt's limit
+(`task.overdue`, twenty minutes ahead, renewed while the Job runs and
+until it has run twice its deadline), so that the Job's own end is the
+one told and the attempt is not told "ran too long" before it; a Job the
+cluster no longer runs, or one ended unheard, is overrun at the
+attempt's limit and told (ADR new-session-overran, proposed). Any other
 Job that fails of itself, its own deadline included, is told as before; a
 Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.

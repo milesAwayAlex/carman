@@ -289,6 +289,10 @@ type Runner struct {
 	// deadlineTold are Jobs whose deadline's cut the owner was told of at
 	// a pass whose record did not take it (PodDeadlines).
 	deadlineTold map[string]bool
+	// overdue are the attempts HoldOverdue held, each until when, while
+	// their Jobs are listed.
+	overdueMu sync.Mutex
+	overdue   map[string]time.Time
 }
 
 func (r *Runner) now() time.Time {

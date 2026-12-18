@@ -195,6 +195,14 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 			if err != nil && work.Err() == nil {
 				logger.Error("the sessions' pods were not reconciled", "error", err)
 			}
+			// A pod whose Job the cluster runs on past its deadline is held,
+			// not overrun: its Job's end, when the cluster gets to it, is
+			// the one told (ADR new-session-overran).
+			if n, err := r.HoldOverdue(work); err != nil && work.Err() == nil {
+				logger.Error("sessions' pods past their Job's deadline were not all held", "error", err, "held", n)
+			} else if n > 0 {
+				logger.Info("sessions' pods whose Jobs run past their deadline, held: the cluster has not ended them yet", "pods", n)
+			}
 			// A pod its Job's deadline ended is an ordinary end: on record,
 			// told to the owner only where cut work is not taken up.
 			if n, err := r.PodDeadlines(work); err != nil && work.Err() == nil {

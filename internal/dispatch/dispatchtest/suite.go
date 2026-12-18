@@ -25,6 +25,7 @@ var tests = []test{
 	{"R7_ReasonIsTheLastConsideration", false, testReasonAtLimit},
 	{"R7_PoolsCountedApart", false, testPools},
 	{"Overrun", false, testOverrun},
+	{"R10_AnAttemptKnownRunningIsHeldNotOverrun", false, testOverdue},
 	{"R6_FailedTaskTriedAgain", false, testRetry},
 	{"NotStartedInTime", false, testNotStarted},
 	{"R2_AHeldScheduledJobsTimeRunsFromItsStart", false, testHeldTimeNotCounted},
@@ -218,6 +219,66 @@ func testOverrun(t *testing.T, f Factory) {
 	}
 	e.wantTransitions(d, "slow", dispatch.TypeSubmitted, dispatch.TypeStarted+" slow#1",
 		dispatch.TypeOverran+" slow#1", dispatch.TypeFailed+" slow#1")
+	e.check(d)
+}
+
+// testOverdue: an attempt whose work is known to run past its limit (a
+// session's pod whose Job the cluster has not ended at its own deadline,
+// ADR new-session-overran) is not overrun while a task.overdue holds it:
+// at the hold's end it is, told as before. A hold of another attempt, or
+// of a task not running, holds nothing; a finished attempt ends its task
+// whatever holds it.
+func testOverdue(t *testing.T, f Factory) {
+	e := newEnv(t, f, 4)
+	d := e.open("b1")
+	overdue := func(task, attempt string, until time.Time) {
+		data, _ := json.Marshal(dispatch.Overdue{Attempt: attempt, Until: until, Why: "its Job runs past its deadline"})
+		e.emit(d, dispatch.Event{ID: "overdue/" + attempt + "/" + until.Format(time.RFC3339Nano), Type: dispatch.TypeOverdue,
+			Source: "watcher", Subject: task, Data: data})
+	}
+	s := spec("slow", 0)
+	s.AttemptTimeout = time.Second
+	e.submit(d, s)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "slow", attempt("slow", 1)), react)
+	// Another attempt's hold, however long, is not this one's.
+	overdue("slow", attempt("slow", 2), time.Now().Add(time.Minute))
+	until := time.Now().Add(3 * time.Second)
+	overdue("slow", attempt("slow", 1), until)
+	// An earlier hold after it does not shorten it.
+	overdue("slow", attempt("slow", 1), time.Now().Add(1500*time.Millisecond))
+	over := e.waitEvent(d, tid(dispatch.TypeOverran, "slow", attempt("slow", 1)), react+3*time.Second)
+	if over.Time.Before(until.Add(-clockSkew)) {
+		t.Errorf("overran at %s, before its hold to %s", over.Time.Format(time.StampMilli), until.Format(time.StampMilli))
+	}
+	e.waitState(d, "slow", dispatch.Failed)
+	e.wantTransitions(d, "slow", dispatch.TypeSubmitted, dispatch.TypeStarted+" slow#1",
+		dispatch.TypeOverran+" slow#1", dispatch.TypeFailed+" slow#1")
+
+	// Held, then finished: done, as any attempt that ends.
+	s = spec("ends", 0)
+	s.AttemptTimeout = time.Second
+	e.submit(d, s)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "ends", attempt("ends", 1)), react)
+	overdue("ends", attempt("ends", 1), time.Now().Add(time.Minute))
+	time.Sleep(1500 * time.Millisecond)
+	if st := e.explain(d, "ends"); st.State != dispatch.Running {
+		t.Fatalf("held past its limit: %s, want running", st.State)
+	}
+	e.finish(d, attempt("ends", 1), dispatch.OutcomeDone, nil)
+	e.waitState(d, "ends", dispatch.Done)
+
+	// A hold of a task not yet running holds nothing once it starts.
+	e.setHold("later", "not now")
+	s = spec("later", 0)
+	s.AttemptTimeout = time.Second
+	e.submit(d, s)
+	overdue("later", attempt("later", 1), time.Now().Add(time.Minute))
+	e.setHold("later", "")
+	start := e.waitEvent(d, tid(dispatch.TypeStarted, "later", attempt("later", 1)), react)
+	over = e.waitEvent(d, tid(dispatch.TypeOverran, "later", attempt("later", 1)), react)
+	if since := over.Time.Sub(start.Time); since > 3*time.Second {
+		t.Errorf("overran %s after its start: held by an event from before it ran", since)
+	}
 	e.check(d)
 }
 

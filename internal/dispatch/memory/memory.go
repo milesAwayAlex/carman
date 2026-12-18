@@ -32,6 +32,7 @@ type task struct {
 	attempt    int
 	startingBy *Dispatcher // the instance whose start call is in progress
 	startedAt  time.Time
+	heldUntil  time.Time // a task.overdue's Until for the running attempt
 	wait       *dispatch.Wait
 	waitAfter  int64 // seq of the task.finished that asked for the wait
 	wake       *dispatch.Wake
@@ -297,6 +298,9 @@ func (d *Dispatcher) actOnEvents() {
 		if r.Type == dispatch.TypeFinished {
 			d.finished(r)
 		}
+		if r.Type == dispatch.TypeOverdue {
+			d.overdue(r)
+		}
 		for _, t := range d.tasks {
 			if t.state == dispatch.Waiting && r.Seq > t.waitAfter &&
 				r.Type == t.wait.Type && r.Subject == t.wait.Subject {
@@ -356,6 +360,21 @@ func (d *Dispatcher) finished(r dispatch.Record) {
 	}
 }
 
+// overdue holds a running attempt's limit to a task.overdue's Until.
+func (d *Dispatcher) overdue(r dispatch.Record) {
+	t, ok := d.tasks[r.Subject]
+	if !ok || t.state != dispatch.Running {
+		return
+	}
+	var o dispatch.Overdue
+	if json.Unmarshal(r.Data, &o) != nil || o.Attempt != dispatch.AttemptName(t.spec.ID, t.attempt) {
+		return
+	}
+	if o.Until.After(t.heldUntil) {
+		t.heldUntil = o.Until
+	}
+}
+
 func (d *Dispatcher) wakeUp(t *task, w *dispatch.Wake) {
 	name := dispatch.AttemptName(t.spec.ID, t.attempt)
 	t.state = dispatch.Pending
@@ -394,7 +413,7 @@ func (d *Store) blocker(t *task, now time.Time) string {
 func (d *Dispatcher) actOnTime(now time.Time) {
 	for _, t := range d.tasks {
 		switch {
-		case t.state == dispatch.Running && now.Sub(t.startedAt) > t.spec.AttemptTimeout:
+		case t.state == dispatch.Running && now.Sub(t.startedAt) > t.spec.AttemptTimeout && now.After(t.heldUntil):
 			name := dispatch.AttemptName(t.spec.ID, t.attempt)
 			t.state = dispatch.Failed
 			d.transition(dispatch.TypeOverran, t.spec.ID, name, dispatch.Transition{Attempt: name})
@@ -535,6 +554,7 @@ func (d *Dispatcher) startWhatCan() {
 			t.state = dispatch.Running
 			t.wake = nil
 			t.startedAt = time.Now()
+			t.heldUntil = time.Time{}
 			t.reason = dispatch.Reason{}
 			d.transition(dispatch.TypeStarted, t.spec.ID, a.Name, dispatch.Transition{Attempt: a.Name})
 		}

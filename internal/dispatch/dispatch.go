@@ -448,6 +448,24 @@ const (
 	TypeRetrying    = "task.retrying"     // key attempt name; data has Event and Wait: a failed attempt to be tried again
 )
 
+// TypeOverdue is emitted from outside, by whatever watches the work, as
+// TypeFinished is: the attempt's work is known to be still running past
+// the time its end was due (a session's pod whose Job the cluster has not
+// yet ended at its own deadline). Subject is the task ID; data is an
+// Overdue. It is acted on only while its attempt is the task's current one
+// and running: the attempt is not overrun before Until (its limit is the
+// later of its own and Until), and nothing else changes. The event is the
+// record; the dispatcher emits no transition for it.
+const TypeOverdue = "task.overdue"
+
+// Overdue is the data of a task.overdue event.
+type Overdue struct {
+	Attempt string    `json:"attempt"`
+	Until   time.Time `json:"until"`
+	// Why says what is known to run, for whoever reads the log.
+	Why string `json:"why,omitempty"`
+}
+
 // TypeRetry is what a task to be tried again waits for (TaskSpec.Retries),
 // with its ID as the subject. The dispatcher emits none: the deadline wakes
 // it, or such an event sooner.

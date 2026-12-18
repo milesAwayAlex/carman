@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -78,7 +80,7 @@ func (d *Dispatcher) round(due *time.Time) time.Duration {
 func (d *Dispatcher) nextDue(ctx context.Context) (time.Duration, error) {
 	var secs *float64
 	err := d.pool.QueryRow(ctx, `SELECT extract(epoch FROM least(
-			(SELECT min(started_at + timeout_us * interval '1 microsecond') FROM tasks WHERE state = 'running'),
+			(SELECT min(`+limit+`) FROM tasks WHERE state = 'running'),
 			(SELECT min(wait_deadline) FROM tasks WHERE state = 'waiting'),
 			(SELECT min(start_by) FROM tasks t
 				WHERE state = 'pending' AND attempt <= 1 AND NOT not_started AND NOT `+live(d.schema)+`),
@@ -105,6 +107,11 @@ func (d *Dispatcher) nextDue(ctx context.Context) (time.Duration, error) {
 func (w *wtx) actOn(r dispatch.Record) error {
 	if r.Type == dispatch.TypeFinished {
 		if err := w.finished(r); err != nil {
+			return err
+		}
+	}
+	if r.Type == dispatch.TypeOverdue {
+		if err := w.overdue(r); err != nil {
 			return err
 		}
 	}
@@ -144,6 +151,26 @@ func scanWaiter(row pgx.CollectableRow) (waiter, error) {
 
 // finished acts on a task.finished event for the task's current attempt,
 // recording its start first when the task was still pending.
+// overdue holds a running attempt's limit to a task.overdue's Until: it
+// is not overrun before then.
+func (w *wtx) overdue(r dispatch.Record) error {
+	var o dispatch.Overdue
+	if json.Unmarshal(r.Data, &o) != nil || o.Until.IsZero() {
+		return nil
+	}
+	i := strings.LastIndex(o.Attempt, "#")
+	if i < 0 || o.Attempt[:i] != r.Subject {
+		return nil
+	}
+	n, err := strconv.Atoi(o.Attempt[i+1:])
+	if err != nil {
+		return nil
+	}
+	_, err = w.exec(`UPDATE tasks SET held_until = $3
+		WHERE id = $1 AND attempt = $2 AND state = 'running' AND (held_until IS NULL OR held_until < $3)`, r.Subject, n, o.Until)
+	return err
+}
+
 func (w *wtx) finished(r dispatch.Record) error {
 	var f dispatch.Finished
 	if json.Unmarshal(r.Data, &f) != nil {
@@ -233,10 +260,14 @@ func (w *wtx) wake(t waiter, wk dispatch.Wake) error {
 	return w.transition(dispatch.TypeWoken, t.id, name, dispatch.Transition{Attempt: name, Wake: &wk})
 }
 
+// limit is when a running attempt is overrun: its own limit, or a
+// task.overdue's hold when later (GREATEST passes over a NULL).
+const limit = `greatest(started_at + timeout_us * interval '1 microsecond', held_until)`
+
 // actOnTime handles overruns, wait deadlines, late starts and schedules.
 func (w *wtx) actOnTime() error {
 	rows, err := w.tx.Query(w.ctx, `SELECT id, attempt FROM tasks
-		WHERE state = 'running' AND $1 > started_at + timeout_us * interval '1 microsecond'`, w.now)
+		WHERE state = 'running' AND $1 > `+limit, w.now)
 	if err != nil {
 		return err
 	}
@@ -677,7 +708,7 @@ func (d *Dispatcher) recordStart(ctx context.Context, a dispatch.Attempt, serr e
 		if err != nil {
 			return err
 		}
-		n, err := w.exec(`UPDATE tasks SET state = 'running', starting_by = NULL, started_at = $4, wake = NULL,
+		n, err := w.exec(`UPDATE tasks SET state = 'running', starting_by = NULL, started_at = $4, held_until = NULL, wake = NULL,
 				reason = '', reason_detail = ''`+w.pendingEnds()+`
 			WHERE id = $1 AND attempt = $2 AND state = 'pending' AND starting_by = $3`,
 			a.Task.ID, a.Number, d.id, w.now)
