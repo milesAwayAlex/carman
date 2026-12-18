@@ -1,7 +1,8 @@
 # 0085: A credential at the proxy may be kept for named agents, who ask for it by name
 
 Status: Proposed (2026-12-02). Adds to ADR 0031, which gave every agent
-whatever credential the proxy holds for a host.
+whatever credential the proxy holds for a host. Added to by ADR
+new-kept-limits (routes, a time, several hosts, and each use on record).
 
 ## Context
 
