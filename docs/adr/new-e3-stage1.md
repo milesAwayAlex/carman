@@ -20,9 +20,13 @@ for those. Several things the runs need no document says.
 1. **The judges are each family's scoped tier, given no tool.** A judge
    is asked whether one finding is a real fault: one surface against a
    stated promise, the scoped kind of ADR 0106. `bench/tiers/judge.sh`
-   asks the model by the pod's `child-harness` with no tool (the first
-   harness `--tools ""`; Codex with its shell, unified exec, image view
-   and sleep switched off, in an empty directory), and gives it, beside
+   asks the model with nothing to act with (the first harness by the
+   pod's `child-harness`, no built-in tool, no MCP server, no slash
+   command; Codex by `codex exec` in a home of its own with no MCP
+   server, a read-only sandbox, its shell, code mode, agents and web
+   search off: its patch tool is still offered, and the sandbox refuses
+   what it would write; tried, a candidate's request to write a file was
+   not carried out by either), and gives it, beside
    the question and the known faults, the lines the finding cites at the
    commit reviewed, forty either side, so that it reads the code and not
    the claim alone. A judge with no tool cannot act on what a run's words
@@ -37,7 +41,11 @@ for those. Several things the runs need no document says.
    session's. The judges need the model's credential, which that pod
    must not hold, so the reviews are scored in the evaluating session's
    pod (`tiers score --only faults,answer,decision`), which never runs a
-   run's code.
+   run's code. The scorer's pod is a trial of its own to the runner, so
+   one never starts beside the other. Its check runs as the scorer's
+   user: the run's code could read what the pod holds (kept to the build
+   cases' score part and the repository) and leave by DNS, the one way out
+   of a closed pod, as from a trial.
 
 3. **Controls first.** A build case's control (the reference passes its
    check; the starting commit with the reference's tests fails it) is run
@@ -48,13 +56,17 @@ for those. Several things the runs need no document says.
 
 4. **Waiting out the limit (ADR 0164).** `run --wait-limit` is given to
    both arms' runs of a case over one window (the plugins slice), so that
-   their tasks are the same: the task's deadline is the run's and ten
-   hours more (two waits), which the trial's dispatcher then never
-   reaches in a wait, and the runner holds the run to its own deadline by
-   working time. A wait is from the session's limited idle report to its
-   next wake; the first call after it is read from the conversation (its
-   tokens, and on Codex the five-hour standing that answer and the next
-   said) and reported apart.
+   their tasks are the same: the task's deadline is the run's and a day
+   more (`WAIT_MOST`), which the trial's dispatcher does not reach in a
+   few five-hour waits, and the runner holds the run to its own deadline
+   by working time (no platform warning or wrap-up turn, for either arm)
+   and the whole to the deadline and the day: a run held at a weekly
+   limit, or escalated while held, is cancelled and said so. A wait is
+   from the session's limited idle report to the next pod started for it;
+   a run's time held is the union of its sessions' waits; the first call
+   after a wait is read from the conversation (its tokens, and on Codex
+   the five-hour standing that answer and the next said) and reported
+   apart.
 
 5. **Pace.** A Codex run is started when the plan's five-hour window has
    room for it: its expected five-hour points (ADR 0164: 23 a million of
