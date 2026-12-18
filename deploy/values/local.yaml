@@ -43,3 +43,5 @@ egress:
 # .local/values.yaml, which scripts/deploy.sh adds to these values. Each
 # credential is put in the cluster by a pipe, as the whole header value:
 #   printf 'Bearer %s' "$(PROGRAM-THAT-PRINTS-THE-TOKEN)" | scripts/deploy.sh CONTEXT secret egress-credentials KEY
+# or, where a tool on this machine keeps it, listed in .local/egress-sources
+# (KEY COMMAND) for every deploy to bring up to date (deploy/README.md).

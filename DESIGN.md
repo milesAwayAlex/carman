@@ -3108,6 +3108,12 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the same. The agent image is on Debian 13, so that the TLS clients in it
   offer that exchange first where the connection is the agent's own, end
   to end (ADR 0110).
+  A fixed credential whose source is a tool on the owner's machine is
+  listed in the definition's `egress-sources` (a key and the command that
+  prints its header value): each deploy, or `scripts/deploy.sh CONTEXT
+  egress-refresh`, puts in the secret the values whose digests differ and
+  restarts the proxy once for them, a failing source said and left as it
+  is (ADR new-egress-sources, proposed).
   An installation may have several accounts for the model, their
   credentials on the owner's machine; one is at the proxy, changed with
   `scripts/deploy.sh CONTEXT model-account NAME`, and usage readings count

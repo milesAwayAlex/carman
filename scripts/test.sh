@@ -3166,6 +3166,110 @@ rc=0; deploy CARMAN_REGISTRY_AUTH="[ -e $steps/once ] || { touch $steps/once; ec
 [ "$rc" != 0 ] && grep -q 'try 1 of 3 failed' "$steps/err" && ! grep -q 'gave up' "$steps/err" && ! grep -q 'try 2 of 3 failed' "$steps/err" ||
     { echo "the registry-auth step is not tried again after a failure, or is after a pass: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
 rm -rf "$steps"
+# The egress proxy's credentials whose source is on the owner's machine
+# (ADR new-egress-sources; no requirement of REQUIREMENTS.md is about the
+# deploy script): `deploy.sh CONTEXT egress-refresh` against a stand-in for
+# kubectl that keeps a secret as a directory and a key as a file. With no
+# file nothing is done; a key whose source prints what the secret holds is
+# unchanged and not written; a changed one is written and the proxy
+# restarted once for all; a failing source leaves its key as it is and is
+# said with its exit code and why; a refused restart is tried again; and no
+# value is ever in the output, on kubectl's command line or in its
+# environment. The deploy brings them up to date before it checks the keys.
+es="$(mktemp -d)"
+(
+    set -e
+    mkdir -p "$es/bin" "$es/cluster/secret-egress-credentials" "$es/d"
+    cat > "$es/bin/kubectl" <<'FAKE'
+#!/bin/sh
+shift 4   # --context C --namespace N
+echo "$*" >> "$FAKE_CLUSTER/calls"
+env >> "$FAKE_CLUSTER/env"
+case "$1 $2" in
+"get secret")
+    dir="$FAKE_CLUSTER/secret-$3"
+    [ -d "$dir" ] || { echo "Error from server (NotFound): secrets \"$3\" not found" >&2; exit 1; }
+    case "${5:-}" in
+    jsonpath=*) key="$(printf %s "$5" | sed 's/^jsonpath={\.data\.//; s/}$//; s/\\\././g')"; [ ! -f "$dir/$key" ] || base64 < "$dir/$key" | tr -d '\n' ;;
+    esac ;;
+"create secret")
+    case "${5:-}" in
+    --from-file=*) key="${5#--from-file=}"; printf '{"%s":"%s"}' "${key%%=*}" "$(base64 | tr -d '\n')" ;;
+    *) mkdir -p "$FAKE_CLUSTER/secret-$4" ;;
+    esac ;;
+"patch secret")
+    sed -n 's/^{"data":{"\([^"]*\)":"\([^"]*\)"}}$/\1 \2/p' | { read -r key b64; printf %s "$b64" | base64 -d > "$FAKE_CLUSTER/secret-$3/$key"; } ;;
+"get deployment"*)
+    [ -f "$FAKE_CLUSTER/deployment" ] || { echo "Error from server (NotFound)" >&2; exit 1; } ;;
+"rollout restart")
+    n="$(cat "$FAKE_CLUSTER/refuse" 2>/dev/null || echo 0)"
+    if [ "$n" -gt 0 ]; then
+        echo $((n - 1)) > "$FAKE_CLUSTER/refuse"
+        echo "error: failed to create patch for egress: if restart has already been triggered within the past second, please wait before attempting to trigger another" >&2
+        exit 1
+    fi
+    echo restarted >> "$FAKE_CLUSTER/restarts" ;;
+esac
+FAKE
+    chmod +x "$es/bin/kubectl"
+    touch "$es/cluster/deployment" "$es/cluster/calls"
+    run() { PATH="$es/bin:$PATH" FAKE_CLUSTER="$es/cluster" CARMAN_INSTALLATION="$es/d" CARMAN_EGRESS_RESTART_WAIT=0 scripts/deploy.sh none "$@" >"$es/out" 2>"$es/err" && rc=0 || rc=$?; cat "$es/out" "$es/err" >> "$es/all"; }
+    fail() { echo "deploy.sh egress-refresh, $1 (exit $rc): $(cat "$es/out" "$es/err")" >&2; exit 1; }
+    restarts() { if [ -f "$es/cluster/restarts" ]; then echo $(($(wc -l < "$es/cluster/restarts"))); else echo 0; fi; }
+    held() { cat "$es/cluster/secret-egress-credentials/$1"; }
+    writes() { grep -c '^patch secret' "$es/cluster/calls" || true; }
+    # No file: nothing is done, and that is said.
+    run egress-refresh
+    [ "$rc" = 0 ] && grep -q 'there is no .*egress-sources' "$es/out" && [ "$(writes)" = 0 ] && [ "$(restarts)" = 0 ] || fail "with no egress-sources"
+    # Stand-in values: a header value as a source prints it, with its newline.
+    printf 'Bearer standin-SAME-1111\n' > "$es/tok-a"; printf 'Bearer standin-SAME-1111' > "$es/cluster/secret-egress-credentials/a"
+    printf 'Bearer standin-NEW-2222\n' > "$es/tok-b"; printf 'Bearer standin-OLD-3333' > "$es/cluster/secret-egress-credentials/b"
+    printf 'Basic standin-KEPT-4444' > "$es/cluster/secret-egress-credentials/c"; printf 'Basic standin-LEAK-5555\n' > "$es/tok-c"
+    cat > "$es/d/egress-sources" <<EOF
+# KEY COMMAND
+a   cat $es/tok-a
+b cat $es/tok-b
+c sh -c 'cat $es/tok-c; cat $es/tok-c >&2; echo "the sign-in has ended; sign in again" >&2; exit 4'
+d true
+EOF
+    run egress-refresh
+    [ "$rc" != 0 ] && grep -qxF 'egress-credentials a: unchanged (its source exited 0)' "$es/out" || fail "a source that prints what the secret holds is not said unchanged"
+    grep -qxF 'egress-credentials b: changed (its source exited 0)' "$es/out" && [ "$(held b)" = 'Bearer standin-NEW-2222' ] || fail "a changed source's value is not put in the secret as one line"
+    grep -qF 'egress-credentials c: failed: its source exited 4; left as it is' "$es/err" && grep -qF 'c: the sign-in has ended; sign in again' "$es/err" &&
+        grep -qF '(a line that holds what it printed, not shown)' "$es/err" && [ "$(held c)" = 'Basic standin-KEPT-4444' ] || fail "a failing source does not leave its key, or is not said with its exit code and why"
+    grep -qF 'egress-credentials d: failed: its source printed nothing (exit 0)' "$es/err" && [ ! -e "$es/cluster/secret-egress-credentials/d" ] || fail "a source that prints nothing is not said, or its key is set"
+    grep -qF 'left as they are, their sources having failed: c d' "$es/err" || fail "a failing source is not named at the end"
+    [ "$(writes)" = 1 ] && [ "$(restarts)" = 1 ] && grep -qxF 'restarted the egress proxy once to read: b' "$es/out" || fail "not one write and one restart for the one change: $(writes) writes, $(restarts) restarts"
+    # Nothing changed: nothing written, no restart.
+    grep -v '^[cd] ' "$es/d/egress-sources" > "$es/d/s" && mv "$es/d/s" "$es/d/egress-sources"
+    : > "$es/cluster/calls"
+    run egress-refresh
+    [ "$rc" = 0 ] && [ "$(grep -c ': unchanged (its source exited 0)$' "$es/out")" = 2 ] && grep -qxF 'nothing changed; the egress proxy was not restarted' "$es/out" &&
+        [ "$(writes)" = 0 ] && [ "$(restarts)" = 1 ] || fail "with nothing changed something was written or restarted"
+    # Two changed, one new to the secret, and kubectl refusing the first
+    # restart as it does one within the second of the one before: one restart.
+    printf 'Bearer standin-NEWER-6666\n' > "$es/tok-b"; printf 'Bearer standin-ADDED-7777' > "$es/tok-e"; echo "e cat $es/tok-e" >> "$es/d/egress-sources"
+    echo 1 > "$es/cluster/refuse"
+    run egress-refresh
+    [ "$rc" = 0 ] && grep -qxF 'egress-credentials b: changed (its source exited 0)' "$es/out" && grep -qxF 'egress-credentials e: changed: set, the secret had none (its source exited 0)' "$es/out" &&
+        [ "$(held e)" = 'Bearer standin-ADDED-7777' ] || fail "a key new to the secret is not set"
+    grep -qF "the egress proxy's restart was refused (try 1 of 5, exit 1: error: failed to create patch" "$es/err" && [ "$(restarts)" = 2 ] &&
+        grep -qxF 'restarted the egress proxy once to read: b e' "$es/out" || fail "a refused restart is not tried again, or the proxy is restarted more than once: $(restarts) restarts"
+    # Three keys piped in by hand in a row, the second's restart refused once: each is restarted for.
+    echo 1 > "$es/cluster/refuse"
+    for k in x y z; do printf 'Bearer standin-PIPED-8888' > "$es/piped"; run secret egress-credentials "$k" < "$es/piped"; [ "$rc" = 0 ] || fail "secret egress-credentials $k"; done
+    [ "$(restarts)" = 5 ] || fail "three pipes into the egress secret in a row do not each restart the proxy: $(restarts) restarts"
+    # A restart refused every time is said, and fails the command.
+    echo 9 > "$es/cluster/refuse"; printf 'Bearer standin-LAST-9999' > "$es/tok-a"
+    run egress-refresh
+    [ "$rc" != 0 ] && grep -qF "refused 5 times" "$es/err" && grep -qF 'egress-refresh --restart' "$es/err" || fail "a restart refused every time is not said"
+    # No value anywhere it could be read: the output, kubectl's arguments, its environment.
+    ! grep -l 'standin-' "$es/all" "$es/cluster/calls" "$es/cluster/env" || { echo "a credential's value was printed, or given to kubectl on its command line or in its environment" >&2; exit 1; }
+    # The deploy brings them up to date before it checks that the keys are there.
+    awk '/^        egress_refresh$/ {r = NR} /the values name a credential .* for the egress proxy, and the cluster has none/ {c = NR} END {exit !(r && c && r < c)}' scripts/deploy.sh ||
+        { echo "scripts/deploy.sh does not refresh the egress credentials before it checks them" >&2; exit 1; }
+) || { rm -rf "$es"; exit 1; }
+rm -rf "$es"
 # A deploy publishes the definition's routines and commands (ADR
 # 0086) and its skills (ADR 0089): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map

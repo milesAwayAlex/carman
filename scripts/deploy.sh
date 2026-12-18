@@ -45,6 +45,11 @@
 #   scripts/deploy.sh CONTEXT model-account NAME [--restart [--now]]   put that account's credential at the proxy,
 #                                       wait until its meter has it (or restart the proxy: --now even
 #                                       while jobs run), record the choice, and take a usage reading on it
+#   scripts/deploy.sh CONTEXT egress-refresh [--restart]   bring the egress proxy's credentials whose source
+#                                       is on this machine (egress-sources in the installation's
+#                                       definition: KEY COMMAND) up to date, as a deploy does: each key
+#                                       said unchanged, changed or failed, never its value; one restart
+#                                       of the proxy for all that changed, none where nothing did
 #   scripts/deploy.sh CONTEXT signin KEY URL    sign in, in a browser, to a service a renewal keeps a sign-in for
 #   scripts/deploy.sh CONTEXT agent run NAME    run an agent once now and show what it reported
 #   scripts/deploy.sh CONTEXT agent log NAME    the report of its latest run
@@ -578,7 +583,7 @@ apply_definition() {  # MESSAGE-ID
             case "$path" in
             .git | .git/* | */.git | */.git/* | .gitignore | */.gitignore | .gitattributes | */.gitattributes | .gitmodules | */.gitmodules)
                 bad="$bad $path(git's own)" ;;
-            model-accounts) look="$look model-accounts(commands that run on this machine)" ;;
+            model-accounts | egress-sources) look="$look $path(commands that run on this machine)" ;;
             tools/*) look="$look $path(a command agents run)" ;;
             routines/*) look="$look $path(what an agent is told)" ;;
             skills/*) look="$look $path(what an agent is told)" ;;
@@ -647,6 +652,113 @@ model_account_at_proxy() {
     done < "$model_accounts_file"
 }
 sha256_hex() { shasum -a 256 | cut -d' ' -f1; }
+
+# The egress proxy's credentials (ADR 0031) whose source is on this machine
+# (ADR new-egress-sources): KEY, then the command that prints that key's
+# whole header value, one to a line, in the installation's definition
+# (egress-sources), as the accounts for the model are listed. A value goes
+# from its command to the cluster's API and nowhere else: never printed,
+# never an argument, never in a child's environment.
+egress_secret="${pre}egress-credentials"
+egress_sources_file="${CARMAN_INSTALLATION:-.local}/egress-sources"
+# What arrives on standard input, as the secret NAME's key KEY, merged
+# with its other keys; fails where the cluster did not take it.
+put_secret_key() {
+    local name="$1" key="$2"
+    "${kube[@]}" get secret "$name" >/dev/null 2>&1 || "${kube[@]}" create secret generic "$name" >/dev/null || return
+    "${kube[@]}" create secret generic "$name" "--from-file=$key=/dev/stdin" --dry-run=client -o 'jsonpath={.data}' | only_data |
+        "${kube[@]}" patch secret "$name" --type merge --patch-file /dev/stdin >/dev/null || return
+    [ "$("${kube[@]}" get secret "$name" -o "jsonpath={.data.${key//./\\.}}" | wc -c)" -ge 4 ]
+}
+# A digest of what the egress secret holds under KEY: of nothing where it
+# holds none.
+egress_held_digest() { { "${kube[@]}" get secret "$egress_secret" -o "jsonpath={.data.${1//./\\.}}" 2>/dev/null || true; } | base64 -d | sha256_hex; }
+# Restarts the egress proxy, which reads its credentials only as it
+# starts, and waits until it is back. kubectl refuses a restart within the
+# second of the one before (its restartedAt annotation is to the second,
+# and an empty patch is refused), and a rollout may still be under way: so
+# each try first waits for the rollout before it, and a refused try is
+# made again, a few times.
+restart_egress() {
+    local tries="${CARMAN_EGRESS_RESTART_TRIES:-5}" n=0 rc errf
+    errf="$(mktemp)"
+    while :; do
+        n=$((n + 1))
+        "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null 2>&1 ||
+            echo "deploy: the egress proxy's rollout before this one did not finish within 180s; restarting it all the same" >&2
+        rc=0
+        "${kube[@]}" rollout restart "deployment/${pre}egress" >/dev/null 2>"$errf" || rc=$?
+        [ "$rc" != 0 ] || break
+        if [ "$n" -ge "$tries" ]; then
+            cat "$errf" >&2; rm -f "$errf"
+            echo "deploy: the egress proxy's restart was refused $n times (exit $rc); it holds the credentials it read as it started" >&2
+            return "$rc"
+        fi
+        echo "deploy: the egress proxy's restart was refused (try $n of $tries, exit $rc: $(head -1 "$errf")); trying again" >&2
+        sleep "${CARMAN_EGRESS_RESTART_WAIT:-2}"
+    done
+    rm -f "$errf"
+    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null ||
+        { echo "deploy: the egress proxy did not come back within 180s; see: kubectl --context $context -n $namespace get pods" >&2; return 1; }
+}
+# Runs each source of egress-sources and puts its value in the egress
+# secret where it differs from the secret's (by digests), saying for each
+# key what was done and the source's exit code, never anything of the
+# value. A source that fails leaves its key as it is, is said, and fails
+# nothing here: egress_failed lists those keys, egress_changed the keys
+# changed. It restarts nothing.
+egress_refresh() {
+    local key command value rc errf line said held new seen=" "
+    egress_changed="" egress_failed=""
+    [ -f "$egress_sources_file" ] || return 0
+    errf="$(mktemp)"
+    while read -r key command <&3 || [ -n "$key" ]; do
+        case "$key" in "" | \#*) continue ;; esac
+        said="$egress_secret $key:"
+        case "$key" in *[!A-Za-z0-9._-]*)
+            echo "deploy: $said failed: a key is letters, digits, dots, dashes and underscores; the line is left out" >&2
+            egress_failed="$egress_failed $key"; continue ;;
+        esac
+        case "$seen" in *" $key "*)
+            echo "deploy: $said failed: listed twice in $egress_sources_file; the first line is the one used" >&2
+            egress_failed="$egress_failed $key"; continue ;;
+        esac
+        seen="$seen$key "
+        [ -n "$command" ] || { echo "deploy: $said failed: no command after the key; left as it is" >&2; egress_failed="$egress_failed $key"; continue; }
+        # The value is this shell's alone: printf is a builtin, so it is on
+        # no command line, and nothing exports it. A header value is one line.
+        rc=0
+        value="$(sh -c "$command" 2>"$errf")" || rc=$?
+        value="${value//$'\n'/}" value="${value//$'\r'/}"
+        if [ "$rc" != 0 ] || [ -z "$value" ]; then
+            if [ "$rc" != 0 ]; then
+                echo "deploy: $said failed: its source exited $rc; left as it is" >&2
+            else
+                echo "deploy: $said failed: its source printed nothing (exit 0); left as it is" >&2
+            fi
+            # Why, in the source's own words: the last lines of its standard
+            # error, but for a line that holds what it printed.
+            tail -n 3 "$errf" | while IFS= read -r line || [ -n "$line" ]; do
+                [ -z "$value" ] || [[ "$line" != *"$value"* ]] || line="(a line that holds what it printed, not shown)"
+                echo "deploy:   $key: ${line:0:200}" >&2
+            done
+            egress_failed="$egress_failed $key"; value=""; continue
+        fi
+        new="$(printf '%s' "$value" | sha256_hex)"
+        held="$(egress_held_digest "$key")"
+        if [ "$new" = "$held" ]; then
+            echo "$said unchanged (its source exited 0)"
+        elif printf '%s' "$value" | put_secret_key "$egress_secret" "$key" && [ "$(egress_held_digest "$key")" = "$new" ]; then
+            if [ "$held" = "$(printf '' | sha256_hex)" ]; then echo "$said changed: set, the secret had none (its source exited 0)"; else echo "$said changed (its source exited 0)"; fi
+            egress_changed="$egress_changed $key"
+        else
+            echo "deploy: $said failed: the cluster did not take the new value; it holds what it held, or nothing" >&2
+            egress_failed="$egress_failed $key"
+        fi
+        value=""
+    done 3< "$egress_sources_file"
+    rm -f "$errf"
+}
 # Makes a new owner token and writes it to the file; prints its hash.
 new_owner_token() {
     local token
@@ -1118,7 +1230,18 @@ EOF
         die "the egress proxy's settings do not render; see above"
     egress_hosts="$(printf '%s\n' "$egress" | sed -n 's/^  hosts: "\(.*\)"$/\1/p')"
     egress_keys="$(printf '%s\n' "$egress" | sed -n 's/^  keys: "\(.*\)"$/\1/p')"
+    egress_revision="" egress_changed="" egress_failed=""
     if [ -n "$egress_hosts" ]; then
+        # Credentials whose source is on this machine are brought up to date
+        # first (ADR new-egress-sources); a source that fails is said, and
+        # a key it leaves missing is refused just below.
+        egress_refresh
+        for key in $(awk '$1 !~ /^#/ && NF {print $1}' "$egress_sources_file" 2>/dev/null); do
+            case " $egress_keys " in *" $key "*) ;; *) echo "deploy: $egress_sources_file has a source for $key, which the values give no host" >&2 ;; esac
+        done
+        # The proxy's pods as they are, to tell below whether this deploy's
+        # rollout reads what changed or the proxy needs a restart for it.
+        [ -z "$egress_changed" ] || egress_revision="$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || true)"
         for key in $egress_keys; do
             [ -n "$("${kube[@]}" get secret egress-credentials -o "jsonpath={.data.$key}" 2>/dev/null)" ] ||
                 die "the values name a credential '$key' for the egress proxy, and the cluster has none: ... | scripts/deploy.sh $context secret egress-credentials $key"
@@ -1213,7 +1336,18 @@ EOF
             "${kube[@]}" patch deployment egress --type merge -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"egress/leaf\":\"$leaf\"}}}}}" >/dev/null
         fi
         run_step "wait for rollout" "${kube[@]}" rollout status deployment/egress --timeout=120s
+        # Credentials changed above: a rollout of this deploy's started its
+        # pods after them, and read them; otherwise one restart for all.
+        if [ -n "$egress_changed" ]; then
+            if [ -n "$egress_revision" ] && [ "$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || true)" = "$egress_revision" ]; then
+                run_step "restart the egress proxy" restart_egress
+                echo "restarted the egress proxy once to read:$egress_changed"
+            else
+                echo "the egress proxy's new pods read:$egress_changed"
+            fi
+        fi
     fi
+    [ -z "$egress_failed" ] || echo "deploy: these credentials of the egress proxy were left as they are, their sources having failed (see above):$egress_failed" >&2
     sleep 3 # a port forward to this machine, if there is one, takes a moment
     if answers; then
         echo "the service answers at $url"
@@ -1416,15 +1550,32 @@ secret)
     [ ! -t 0 ] || die "the value comes on standard input, from the program that holds it; it is never typed or given as an argument"
     # From standard input to the cluster's API, and nowhere else. The key is
     # merged into the secret, so that a secret can hold several.
-    "${kube[@]}" get secret "$name" >/dev/null 2>&1 || "${kube[@]}" create secret generic "$name" >/dev/null
-    "${kube[@]}" create secret generic "$name" "--from-file=$key=/dev/stdin" --dry-run=client -o 'jsonpath={.data}' | only_data |
-        "${kube[@]}" patch secret "$name" --type merge --patch-file /dev/stdin >/dev/null
-    [ "$("${kube[@]}" get secret "$name" -o "jsonpath={.data.${key//./\\.}}" | wc -c)" -ge 4 ] || die "the secret $name came out empty"
+    put_secret_key "$name" "$key" || die "the secret $name (key $key) was not put, or came out empty"
     echo "the cluster holds secret $name (key $key)"
-    # The egress proxy reads its credentials when it starts.
-    if [ "$name" = egress-credentials ] && "${kube[@]}" get deployment egress >/dev/null 2>&1; then
-        "${kube[@]}" rollout restart deployment/egress >/dev/null && echo "restarted the egress proxy to read it"
+    # The egress proxy reads its credentials when it starts: after the
+    # rollout before it, tried again where kubectl refuses (restart_egress).
+    if [ "$name" = "$egress_secret" ] && "${kube[@]}" get "deployment/${pre}egress" >/dev/null 2>&1; then
+        restart_egress || die "the secret holds the new value, and the egress proxy was not restarted to read it: scripts/deploy.sh $context egress-refresh --restart restarts it"
+        echo "restarted the egress proxy to read it"
     fi
+    ;;
+egress-refresh)
+    # The egress proxy's credentials whose source is on this machine
+    # (egress-sources in the installation's definition), as a deploy brings
+    # them up to date: each key said, one restart for all that changed.
+    [ -f "$egress_sources_file" ] || { echo "there is no $egress_sources_file: no credential of the egress proxy has its source here, and nothing was done"; exit 0; }
+    case "${3:-}" in "") ;; --restart) ;; *) die "egress-refresh takes --restart (restart the egress proxy even where nothing changed)" ;; esac
+    egress_refresh
+    if [ -z "$egress_changed" ] && [ "${3:-}" != --restart ]; then
+        echo "nothing changed; the egress proxy was not restarted"
+    elif ! "${kube[@]}" get "deployment/${pre}egress" >/dev/null 2>&1; then
+        echo "there is no egress proxy here; the secret $egress_secret holds what changed"
+    elif restart_egress; then
+        echo "restarted the egress proxy once to read:${egress_changed:- (nothing changed; asked)}"
+    else
+        die "the secret holds what changed:$egress_changed; the egress proxy was not restarted to read it: scripts/deploy.sh $context egress-refresh --restart"
+    fi
+    [ -z "$egress_failed" ] || die "left as they are, their sources having failed:$egress_failed"
     ;;
 model-account)
     # An installation may have more than one account for the model. Their

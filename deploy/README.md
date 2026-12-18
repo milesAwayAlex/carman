@@ -499,6 +499,34 @@ header value, and gets there by a pipe:
 
     printf 'Bearer %s' "$(PROGRAM-THAT-PRINTS-THE-TOKEN)" | scripts/deploy.sh CONTEXT secret egress-credentials KEY
 
+Each such pipe restarts the proxy, which reads its credentials as it
+starts; it waits for the rollout before it and tries again where kubectl
+refuses a second restart within the same second.
+
+**A credential whose source is on this machine** (ADR new-egress-sources),
+such as a token a command-line tool keeps and renews when you sign in
+again, is better listed than piped: a file `egress-sources` in the
+installation's definition (`.local/egress-sources` unless
+`CARMAN_INSTALLATION` names another), a key and the command that prints
+its whole header value, one to a line:
+
+    # KEY      COMMAND (run on this machine at each deploy; prints the header value)
+    code-host  printf 'Bearer %s' "$(EXAMPLE-CLI auth token)"
+    code-git   printf 'Basic %s' "$(printf 'x-access-token:%s' "$(EXAMPLE-CLI auth token)" | base64)"
+
+Every deploy runs them before it checks that the values' keys are there,
+and puts a value in the secret only where its digest differs from the
+secret's, then restarts the proxy once for all that changed (none where
+its own rollout already started new pods, or nothing changed). It says
+for each key `unchanged`, `changed` or `failed` with the command's exit
+code and why, and never the value. A command that fails leaves its key as
+it is and does not stop the deploy. To do only that:
+
+    scripts/deploy.sh CONTEXT egress-refresh [--restart]
+
+which exits 1 when a source failed; `--restart` restarts the proxy even
+where nothing changed.
+
 The credential goes in the `Authorization` header unless its entry names
 another (`header: NAME`). A host that wants two credentials, such as an
 application behind a front that asks for its own in `Proxy-Authorization`,
