@@ -721,7 +721,7 @@ Refused: the renewal's own `renewal.failed`. Another token refused again
 `model.codex.refused`, told once in the row as its own notice (asked of
 the dispatcher again until it takes it), and no more asks in that row.
 An ask after which the token stays the one refused (ADR
-new-unanswered-codex-ask): the meter looks at the token it holds ten
+0169): the meter looks at the token it holds ten
 minutes after each ask (no longer than the bound) and, the same token
 still held in the same row, records `model.codex.unanswered`, told once
 in the row as its own notice (the renewal did not read the ask: an image

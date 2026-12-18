@@ -11,7 +11,7 @@ package meter
 // holds no token. What follows is recorded; the owner is told when the
 // renewed token is refused too, once a row of refusals (a refused renewal
 // is told by the renewal itself, ADR 0148), and when the renewal gives no
-// other token within a while of the ask (ADR new-unanswered-codex-ask: a
+// other token within a while of the ask (ADR 0169: a
 // renewal that does not read the ask, or is not running, says nothing).
 
 import (

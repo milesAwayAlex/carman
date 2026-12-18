@@ -387,7 +387,7 @@ func TestR10M8AnAskNotWrittenIsSaid(t *testing.T) {
 	none.Passed("t", CodexTurnPath)
 }
 
-// TestR10M8AnUnansweredAskIsToldOnce (ADR new-unanswered-codex-ask):
+// TestR10M8AnUnansweredAskIsToldOnce (ADR 0169):
 // a while after an ask (CodexUnansweredAfter, never longer than the
 // bound) the meter looks at the token it holds: still the one refused, in
 // the same row, the renewal did not answer, and the owner is told once in

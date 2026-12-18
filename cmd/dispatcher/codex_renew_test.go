@@ -175,7 +175,7 @@ func TestR10M8TheStandInRefusesAndTheRenewalCures(t *testing.T) {
 // TestR10M8TheMetersAskIsSetUp: the meter asks the renewal only where
 // METER_CODEX_REFRESH_ASK names a file in a directory that is there, with
 // a bound of a minute or more; and looks at the sign-in it holds for the
-// ask's answer (ADR new-unanswered-codex-ask).
+// ask's answer (ADR 0169).
 func TestR10M8TheMetersAskIsSetUp(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()

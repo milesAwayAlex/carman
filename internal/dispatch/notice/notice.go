@@ -83,7 +83,7 @@ type CodexRefused struct {
 
 // TypeCodexUnanswered is the meter's ask for a renewal of the Codex
 // sign-in the plan's host refuses, after which the proxy still held the
-// token refused (the meter's word, ADR new-unanswered-codex-ask;
+// token refused (the meter's word, ADR 0169;
 // meter.TypeCodexUnanswered): told once in a row of refusals, unless the
 // renewal told of its own failure since the ask (renewal.failed), which
 // is then the answer the owner has.

@@ -1,4 +1,4 @@
-# new-unanswered-codex-ask: The meter tells the owner when its ask for a renewal goes unanswered; the renewals' image follows every script they run
+# 0169: The meter tells the owner when its ask for a renewal goes unanswered; the renewals' image follows every script they run
 
 Status: Proposed (2026-12-18). Adds to ADR 0155 (decision 3, its last
 case) and to ADR 0035 (renewals beside the proxy, in the agent image);

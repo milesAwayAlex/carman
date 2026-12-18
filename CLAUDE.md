@@ -755,7 +755,7 @@ Built so far:
   and tells the owner once if the renewed token is refused too
   (`model.codex.refused`; ADR 0155), or if ten minutes after an ask it
   still holds the token refused and the renewal told of no failure
-  (`model.codex.unanswered`; ADR new-unanswered-codex-ask); a deploy
+  (`model.codex.unanswered`; ADR 0169); a deploy
   gives the renewals a new image (and so restarts the proxy) only when a
   script of `deploy/agent` they run, as the chart renders them, changed
   (`scripts/renewal-files.sh`);

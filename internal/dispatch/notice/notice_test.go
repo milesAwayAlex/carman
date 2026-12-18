@@ -882,7 +882,7 @@ func TestR10_ARenewedSignInRefusedIsTold(t *testing.T) {
 	}
 }
 
-// TestR10_AnUnansweredAskIsTold (ADR new-unanswered-codex-ask): the
+// TestR10_AnUnansweredAskIsTold (ADR 0169): the
 // meter's ask after which the proxy still held the token refused is told
 // at once, as Codex being down until the renewal renews: since when, what
 // the host said, when it asked and how long it waited, why the renewal

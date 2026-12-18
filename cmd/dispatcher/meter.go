@@ -1174,7 +1174,7 @@ func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), lo
 // METER_CODEX_REFRESH_EVERY bounds the asks (a duration, 30m as shipped).
 // Each step is recorded in the dispatcher's log where there is one. held
 // is the sign-in as the meter holds it now: an ask after which it stays
-// the token refused is told (ADR new-unanswered-codex-ask).
+// the token refused is told (ADR 0169).
 func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), held func() (string, string, error), log *slog.Logger) (*meter.CodexRenew, error) {
 	file := os.Getenv("METER_CODEX_REFRESH_ASK")
 	if file == "" {

@@ -1622,7 +1622,7 @@ egress:
     # that is the sign-in's), the meter asks the renewal to renew it at
     # once, at most once in so long; the owner is told if the renewed token
     # is refused too (ADR 0155), or if the token held ten minutes after an
-    # ask is still the one refused (ADR new-unanswered-codex-ask). 0:
+    # ask is still the one refused (ADR 0169). 0:
     # renewed only inside the renewal's margin.
     refreshOnRefusal: 30
   # Addresses agent pods may ask for names, beside the name service's own
