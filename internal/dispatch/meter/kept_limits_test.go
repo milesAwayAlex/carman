@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -169,6 +171,11 @@ func TestR3KeptCredentialOnlyOnItsRoutesAndTime(t *testing.T) {
 		"over ASCII":                   {"GET", "/v1/keys/\xc3\xa9", "outside ASCII"},
 		"a method override, query":     {"PUT", "/v1/apiKeyRateLimits?_method=DELETE", "names another method by the query parameter _method"},
 		"a method override, encoded":   {"PUT", "/v1/apiKeyRateLimits?%5Fmethod=DELETE", "the query parameter _method"},
+		"an override, partly encoded":  {"PUT", "/v1/apiKeyRateLimits?_%6dethod=DELETE", "the query parameter _method"},
+		"an override, all encoded":     {"PUT", "/v1/apiKeyRateLimits?%5F%6D%65thod=DELETE", "the query parameter _method"},
+		"an override, $httpMethod":     {"PUT", "/v1/apiKeyRateLimits?a=1&%24http%4Dethod=DELETE", "the query parameter $httpmethod"},
+		"an override with a +":         {"PUT", "/v1/apiKeyRateLimits?_method+=DELETE", "the query parameter _method"},
+		"a query name not decoding":    {"PUT", "/v1/apiKeyRateLimits?_%zzmethod=DELETE", "a query parameter whose name does not decode"},
 		"an encoded space":             {"GET", "/v1/keys/k%201", `encoded " "`},
 	} {
 		now = now.Add(time.Minute) // past the bound on refusals recorded in a minute
@@ -231,7 +238,7 @@ func TestR3KeptCredentialOnlyOnItsRoutesAndTime(t *testing.T) {
 	}
 	now = time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 	a = askKept(k, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin"))
-	if a.code != 403 || a.why != keptRefusal+"admin PUT /v1/apiKeyRateLimits: admin it ended at 2026-12-31T00:00:00Z and is put on nothing since" || a.header.Get("Authorization") != "" {
+	if a.code != 403 || a.why != keptRefusal+"admin PUT /v1/apiKeyRateLimits: it ended at 2026-12-31T00:00:00Z and is put on nothing since" || a.header.Get("Authorization") != "" {
 		t.Errorf("at its until: %d %q", a.code, a.why)
 	}
 	if last := rec.of(TypeKeptRefused); !strings.Contains(last[len(last)-1].data, `"why":"ended: it ended at 2026-12-31T00:00:00Z`) {
@@ -414,5 +421,62 @@ func TestR3KeptRoutesAsWritten(t *testing.T) {
 	l, err := ParseKept(`[{"key":"a","host":"h","hosts":["g"],"for":["d"]}]`)
 	if err != nil || len(l[0].Hosts) != 2 || l[0].Host != "" {
 		t.Errorf("host beside hosts: %+v, %v", l, err)
+	}
+}
+
+// TestR10KeptRecordsUnderLoad: the bounds on what waits do not lose what
+// matters (ADR new-kept-limits): an end is taken past the line's bound,
+// and told once it is; a record the dispatcher refuses for what it is is
+// dropped and the line goes on; past the bound on uses waiting for their
+// answers, a request is refused, neither put on nor on record.
+func TestR10KeptRecordsUnderLoad(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	k, rec, _ := limitedKeeper(t, &now)
+	for i := range QueueBound {
+		if !k.enqueue(keptEvent{typ: TypeKeptRefused, id: "filler/" + strconv.Itoa(i)}) {
+			t.Fatalf("the line refused its %dth record", i)
+		}
+	}
+	if k.enqueue(keptEvent{typ: TypeKeptRefused, id: "one-too-many"}) {
+		t.Error("the line took a record past its bound")
+	}
+	now = time.Date(2026, 12, 31, 0, 0, 1, 0, time.UTC)
+	k.sweep(false)
+	k.sweep(false)
+	k.send(context.Background())
+	if ended := rec.of(TypeKeptEnded); len(ended) != 1 {
+		t.Errorf("an end past the line's bound: %v", ended)
+	}
+	// A record refused for what it is is dropped; the next is sent.
+	rec.mu.Lock()
+	rec.evs = nil
+	rec.mu.Unlock()
+	refusing := &recorded{}
+	k.Record = func(ctx context.Context, typ, id, subject string, at time.Time, v any) error {
+		if id == "bad" {
+			return fmt.Errorf("%w: 400", ErrRecordRefused)
+		}
+		return refusing.record(ctx, typ, id, subject, at, v)
+	}
+	k.enqueue(keptEvent{typ: TypeKeptRefused, id: "bad"})
+	k.enqueue(keptEvent{typ: TypeKeptRefused, id: "good"})
+	k.send(context.Background())
+	if got := refusing.of(TypeKeptRefused); len(got) != 1 || got[0].id != "good" {
+		t.Errorf("after a refused record: %v", got)
+	}
+	// Past the bound on uses waiting for their answers.
+	now = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	r := k.records()
+	r.mu.Lock()
+	for i := range PendingBound {
+		r.pending["g"+strconv.Itoa(i)] = KeptUse{Put: now}
+	}
+	r.mu.Unlock()
+	before := len(refusing.of(TypeKeptUsed))
+	if a := askKept(k, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin")); a.code != 503 || a.header.Get("Authorization") != "" || !strings.Contains(a.why, "too many of its uses wait") {
+		t.Errorf("past the bound on waiting uses: %d %q", a.code, a.why)
+	}
+	if len(refusing.of(TypeKeptUsed)) != before {
+		t.Error("a use past the bound is on record")
 	}
 }

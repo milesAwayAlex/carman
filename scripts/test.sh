@@ -1248,7 +1248,8 @@ if command -v helm >/dev/null; then
         '[{"for":["desk"],"hosts":{"a.example.com":"own"},"host":"b.example.com"}]' '[{"for":["desk"],"hosts":{"a.example.com":"own"},"key":"own"}]' '[{"for":["desk"],"hosts":{}}]' \
         '[{"for":["desk"],"hosts":["a.example.com"]}]' '[{"for":["desk"],"hosts":{"a.example.com":"own"}},{"for":["desk"],"hosts":{"b.example.com":"own"}}]' \
         '[{"for":["desk"],"hosts":{"a.example.com":"own"}},{"host":"b.example.com","key":"own","for":["desk"]}]' '[{"for":["desk"],"hosts":{"api.anthropic.com":"own"}}]' \
-        '[{"for":["desk"],"hosts":{"a.example.com":"Own"}}]'; do
+        '[{"for":["desk"],"hosts":{"a.example.com":"Own"}}]' '[{"for":["desk"],"hosts":{"A.example.com":"own"}}]' '[{"for":["desk"],"hosts":{"a.example.com:443":"own"}}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"],"until":"2099-13-45T99:00:00Z"}]'; do
         if "${kept[@]}" --set-json "egress.credentials=$bad" >/dev/null 2>&1; then echo "the chart renders a limited kept credential it should refuse: $bad" >&2; exit 1; fi
     done
     # Each request a kept credential is put on is recorded in the dispatcher's log first: none without it.

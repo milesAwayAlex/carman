@@ -40,9 +40,10 @@ and, decoded, a `//` or a segment of dots alone (`.`, `..`, `...`). What
 is left is decoded once and matched. A request that names another method
 than its own by the headers or query parameters some servers take for
 one (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`;
-`_method`, `$method`, `$httpMethod` and those three as parameters) is
-refused where routes are named: the proxy passes those headers to the
-meter's question.
+`_method`, `$method`, `$httpMethod` and those three as parameters, a
+parameter's name read decoded whole, as a framework reads it, and one
+that does not decode refused too) is refused where routes are named: the
+proxy passes those headers to the meter's question.
 
 **An entry may say when it ends.** `until: 2026-12-31T00:00:00Z`
 (RFC 3339). From that instant the meter puts the credential on nothing
@@ -98,7 +99,14 @@ so is each the meter holds as it ends. Nothing of the request's headers
 or body is recorded, nor its query. Refusals are `kept.refused` (key,
 host, agent, pod, address, method, path, why), at most 30 a minute; past
 that they are in the meter's log alone and counted into the next one
-recorded. `kept.*` are written by the meter (its role, beside `model.*`)
+recorded. What waits for the dispatcher is bounded (5000 records; an
+end is taken past the bound, and told only once it is taken), a record
+the dispatcher refuses for what it is (a 4xx but 408 and 429) is dropped
+and said in the meter's log rather than hold up the rest, and past 10000
+uses waiting for their answers a request is refused as one that cannot
+be put on record. The meter ends its records after its listeners have
+drained, so that answers said while they drain are taken, and waits for
+them (ten seconds at most). `kept.*` are written by the meter (its role, beside `model.*`)
 and the owner; an agent's are refused. The owner and the log's readers
 read them with `dispatcher log --type kept.used` (and `kept.refused`,
 `kept.ended`).
@@ -162,7 +170,8 @@ Not chosen:
   host's already, for it and the host's place (`KEY.at.N`).
 - A kept credential needs the dispatcher.
 - Tests: `TestR3KeptCredentialOnlyOnItsRoutesAndTime`,
-  `TestR10KeptCredentialUseOnRecord` and `TestR3KeptRoutesAsWritten` in
+  `TestR10KeptCredentialUseOnRecord`, `TestR10KeptRecordsUnderLoad` and
+  `TestR3KeptRoutesAsWritten` in
   `internal/dispatch/meter`; `TestR10_OnlyTheMeterRecordsAKeptCredentialsUse`
   in `internal/dispatch/api`; `TestR10AKeptCredentialsEndIsToldOnce` in
   `internal/dispatch/notice`; the chart's checks in `scripts/test.sh` (the

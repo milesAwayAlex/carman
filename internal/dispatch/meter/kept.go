@@ -267,7 +267,7 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := k.now()
 	if !kept.Until.IsZero() && !now.Before(kept.Until) {
 		why := "it ended at " + kept.Until.UTC().Format(time.RFC3339) + " and is put on nothing since"
-		deny(kept.Key, fmt.Sprintf("%s %s %s: %s %s", kept.Key, refusal.Method, refusal.Path, kept.Key, why), "ended: "+why)
+		deny(kept.Key, fmt.Sprintf("%s %s %s: %s", kept.Key, refusal.Method, refusal.Path, why), "ended: "+why)
 		return
 	}
 	path := rawPath
@@ -309,6 +309,15 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"its use cannot be put on record here (the meter has no dispatcher)")
 		return
 	}
+	rec := k.records()
+	rec.mu.Lock()
+	waiting := len(rec.pending)
+	rec.mu.Unlock()
+	if waiting >= PendingBound {
+		log.Error("a kept credential was not put on a request: too many uses wait for their answers", "key", kept.Key, "agent", who.Agent, "pending", waiting)
+		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"too many of its uses wait for their answers to be put on record; asked again later, it may pass")
+		return
+	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), RecordWait)
 	err = k.Record(rctx, TypeKeptUsed, "kept/put/"+use.Grant, kept.Key, now, use)
 	cancel()
@@ -317,7 +326,6 @@ func (k *Keeper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusServiceUnavailable, "api_error", keptRefusal+"its use could not be put on record just now (the dispatcher did not answer); asked again, it may pass")
 		return
 	}
-	rec := k.records()
 	rec.mu.Lock()
 	rec.pending[use.Grant] = use
 	rec.mu.Unlock()

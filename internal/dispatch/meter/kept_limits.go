@@ -9,8 +9,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -196,11 +198,13 @@ func overridden(header func(string) string, rawQuery string) string {
 		}
 	}
 	for _, kv := range strings.FieldsFunc(rawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
-		name, _, _ := strings.Cut(kv, "=")
-		name = strings.ToLower(name)
-		if strings.Contains(name, "%") {
-			name = strings.NewReplacer("%24", "$", "%5f", "_", "%5F", "_", "%2d", "-", "%2D", "-").Replace(name)
+		raw, _, _ := strings.Cut(kv, "=")
+		// Read as a host's framework reads it: decoded whole, + a space.
+		name, err := url.QueryUnescape(raw)
+		if err != nil {
+			return "a query parameter whose name does not decode (" + strconvQuoteIfOdd(raw) + ")"
 		}
+		name = strings.ToLower(strings.TrimSpace(name))
 		for _, q := range queryOverrides {
 			if name == q {
 				return "the query parameter " + q
@@ -270,13 +274,15 @@ func grantID() string {
 
 // enqueue puts a record in line for the dispatcher; the line is bounded,
 // and what falls off is in the meter's log.
-func (k *Keeper) enqueue(e keptEvent) {
+func (k *Keeper) enqueue(e keptEvent) bool {
 	rec := k.records()
 	rec.mu.Lock()
-	if len(rec.queue) >= 5000 {
+	// An end is always taken: it is what tells the owner to remove the
+	// secret, and there is one a credential.
+	if len(rec.queue) >= QueueBound && e.typ != TypeKeptEnded {
 		rec.mu.Unlock()
 		k.log().Error("a kept credential's record was not kept: too many wait to be sent", "type", e.typ, "id", e.id)
-		return
+		return false
 	}
 	rec.queue = append(rec.queue, e)
 	rec.mu.Unlock()
@@ -284,7 +290,21 @@ func (k *Keeper) enqueue(e keptEvent) {
 	case rec.wake <- struct{}{}:
 	default:
 	}
+	return true
 }
+
+// QueueBound bounds the records waiting for the dispatcher (an end is
+// taken past it); PendingBound the uses put on and not yet answered, past
+// which a request is refused as one that cannot be put on record.
+const (
+	QueueBound   = 5000
+	PendingBound = 10000
+)
+
+// ErrRecordRefused is a record the dispatcher refused for what it is (not
+// for being away): sending it again would be refused again, so it is
+// dropped, said in the log, and the line goes on.
+var ErrRecordRefused = errors.New("the dispatcher refused the record")
 
 // refused records a refusal, within the bound.
 func (k *Keeper) refused(r KeptRefusal) {
@@ -336,8 +356,10 @@ func (k *Keeper) answered(grant string, status int, said string) bool {
 // the uses the proxy never said the answer of within AnswerWait, and tells
 // of each kept credential whose until has passed, once in this process
 // (the dispatcher's log takes it once: its ID is the key's and the
-// until's). Until ctx ends; then what is pending is recorded with no
-// answer, and the line is sent for a few seconds more.
+// until's). Until ctx ends, which the meter does after its listeners have
+// drained (answers the proxy says while they drain are taken); then what
+// is pending is recorded with no answer, and the line is sent for a few
+// seconds more before Run returns.
 func (k *Keeper) Run(ctx context.Context) {
 	rec := k.records()
 	tick := time.NewTicker(15 * time.Second)
@@ -385,11 +407,12 @@ func (k *Keeper) sweep(ending bool) {
 		id := "kept/ended/" + c.Key + "/" + c.Until.UTC().Format(time.RFC3339)
 		rec.mu.Lock()
 		told := rec.ended[id]
-		rec.ended[id] = true
 		rec.mu.Unlock()
-		if !told {
+		if !told && k.enqueue(keptEvent{typ: TypeKeptEnded, id: id, subject: c.Key, at: c.Until, v: KeptEnded{Key: c.Key, Hosts: c.Hosts, For: c.For, Until: c.Until.UTC()}}) {
+			rec.mu.Lock()
+			rec.ended[id] = true
+			rec.mu.Unlock()
 			k.log().Warn("a kept credential has ended: it is put on nothing now, and the owner is told", "key", c.Key, "until", c.Until.UTC().Format(time.RFC3339))
-			k.enqueue(keptEvent{typ: TypeKeptEnded, id: id, subject: c.Key, at: c.Until, v: KeptEnded{Key: c.Key, Hosts: c.Hosts, For: c.For, Until: c.Until.UTC()}})
 		}
 	}
 }
@@ -409,8 +432,11 @@ func (k *Keeper) send(ctx context.Context) {
 		e := rec.queue[0]
 		rec.mu.Unlock()
 		if err := k.Record(ctx, e.typ, e.id, e.subject, e.at, e.v); err != nil {
-			k.log().Warn("a kept credential's record waits for the dispatcher", "type", e.typ, "id", e.id, "error", err)
-			return
+			if !errors.Is(err, ErrRecordRefused) {
+				k.log().Warn("a kept credential's record waits for the dispatcher", "type", e.typ, "id", e.id, "error", err)
+				return
+			}
+			k.log().Error("a kept credential's record was refused by the dispatcher and is dropped", "type", e.typ, "id", e.id, "error", err)
 		}
 		rec.mu.Lock()
 		rec.queue = rec.queue[1:]
