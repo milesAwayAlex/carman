@@ -382,7 +382,7 @@ Built so far:
   `agent.keepFinishedSeconds` after it ends (a watch's an hour at most):
   a finished pod keeps its image on the node (ADR 0158,
   proposed). A session's pod whose Job the cluster still runs past its
-  deadline (its timer does not count a suspended node) has its attempt
+  deadline (the cluster can apply it hours late) has its attempt
   held by the runner (`task.overdue`), so that the Job's own end is the
   one told, not "ran too long" before it (ADR new-session-overran,
   proposed). Its dump is in the nightly backup. `scripts/deploy.sh CONTEXT dispatch

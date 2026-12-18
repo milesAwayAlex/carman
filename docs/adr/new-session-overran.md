@@ -31,24 +31,24 @@ held on paper, by ten minutes.
 
 It did not hold on the cluster. Kubernetes applies a Job's
 `activeDeadlineSeconds` when its Job controller next syncs the Job: at a
-timer it sets for the deadline, or at any change of the Job or its pods.
-The timer counts the node's monotonic time, which stops while the node is
-suspended. Every earlier session Job at its deadline in the log ended
-3-13 seconds late; these two, made in the same minute, both ended 2h05m
-late, the same lateness 12 hours apart: their timers were set together and
-both lost the same two hours. The likely cause, inferred and not seen
-directly: the node's VM was suspended in stretches while its host slept
-(that night the dispatcher's log has stretches of 10-17 minutes with no
-event at all, adding up to about two hours; the VM was restarted at 12-17
-23:52Z, maintenance window 1, with its host kept from sleeping). The
-second Job's end came at that restart, when the controller synced every
-Job and found it past its deadline. The dispatcher counts by the clock, so
-its limit passed first.
+timer it sets for the deadline, or at a change of the Job or its pods, or
+when the controller starts again. Every earlier session Job at its
+deadline in the log ended 3-13 seconds late; these two, made in the same
+minute, both ended 2h05m late, at xx:53:2x twelve hours apart. What made
+them late is not known, and the log fits two readings: the controller's
+timer lost time (it counts the node's monotonic time, which stops while a
+node is suspended; the log has stretches of 10-17 minutes with no event
+at all that night, adding up to about two hours), or the timers were lost
+and each Job was ended at the next event that made the controller look at
+it (the second at 23:52Z, when the node was restarted, in a maintenance
+window; nothing in the log says what made it look at the first at
+11:53Z). Either way the dispatcher counts by the clock, and its limit
+passed first.
 
-No grace fixes that: the lateness is the time the node was suspended (or
-until the next sync of a Job whose pods do not change), which no number
-bounds, and a grace of hours would delay as much the telling of a pod
-that really hangs.
+No grace fixes that: in the first reading the lateness is the time the
+node was suspended, in the second the time to some later event, and
+neither is bounded by anything the dispatcher knows; a grace of hours
+would delay as much the telling of a pod that really hangs.
 
 ## Decision
 
@@ -68,16 +68,20 @@ hold (above).
   in-memory dispatcher and Postgres alike: `tasks.held_until`, migration
   0008). `task.*` events are the dispatcher's and the owner's alone to
   emit through the API, as before.
-- The session runner, each minute (`HoldOverdue`, beside `PodDeadlines`),
-  lists the cluster's Jobs of sessions' pods (`lifecycle=session`, its
-  own by the client's selector). One that has not ended (no `Complete` or
-  `Failed` condition), that names its attempt, and whose
-  `status.startTime` plus `activeDeadlineSeconds` is two minutes past or
-  more, has its attempt held twenty minutes ahead, renewed once less than
-  half is left: `task.overdue` with the Job, how far past its deadline it
-  is and the deadline by the cluster's clock. The two minutes are the
-  cluster's moment to end it as it does (seconds); the ten of
-  `TimeoutOf` leave the runner eight passes.
+- The session runner, each minute and first in its pass (`HoldOverdue`,
+  before the reconciler and `PodDeadlines`, so that their time does not
+  put it off), lists the cluster's Jobs of sessions' pods
+  (`lifecycle=session`, its own by the client's selector). One that has
+  not ended (no `Complete` or `Failed` condition), that names its
+  attempt, and whose `status.startTime` plus `activeDeadlineSeconds` is
+  five minutes away or past, has its attempt held twenty minutes ahead,
+  renewed once less than half is left: `task.overdue` with the Job, how
+  far past its deadline it is and the deadline by the cluster's clock.
+  Holding from before the deadline puts the hold in the log fifteen
+  passes before the attempt's limit (ten minutes after the deadline), so
+  that a pass or two late, or a stall of the dispatcher across the
+  deadline, does not let the limit pass first; a Job the cluster ends on
+  time is held for nothing, as its end comes first.
 - **What is told.** The Job's own end, when the cluster gets to it, is
   the one end told, as ADR 0146 says: a `job.ended` killed for its
   deadline, withheld, and the pod's end put on the session's record.
@@ -86,11 +90,17 @@ hold (above).
   an attempt whose Job the cluster no longer has, or has ended without
   the dispatcher hearing of it: the attempt is overrun at its limit and
   told "ran too long", as before. Nor one whose Job has run twice its
-  deadline: by then something else than a late timer is wrong, and the
-  last hold passes within twenty minutes and is told. A dispatcher that
-  cannot list the Jobs holds nothing, and the overrun is told as before.
+  deadline: the last hold passes within twenty minutes after that, and
+  the overrun is told. So a pod that hangs while its Job runs on is told
+  up to its deadline again later than before (12 hours more for a
+  session, 24 for an owner's conversation; before, ten minutes after its
+  deadline): the runner has only the clock to tell a late cluster from a
+  hang, the lateness seen was two hours, and a tighter bound would bring
+  back the false "ran too long" whenever the cluster is later than it.
+  A dispatcher that cannot list the Jobs holds nothing, and the overrun
+  is told as before.
 
-Reversible: the hold's numbers (two minutes, twenty, twice the deadline)
+Reversible: the hold's numbers (five minutes before, twenty, twice the deadline)
 are constants of `runner/overdue.go`; without the runner (no cluster) no
 hold is made and the dispatcher behaves as before. The column is nullable
 and an older build ignores it.
@@ -98,7 +108,7 @@ and an older build ignores it.
 ## Consequences
 
 - The two notices above would not have been sent. Each attempt would
-  have been held from 12h2m on, its Job's end at 14h05m (26h05m) withheld
+  have been held from 11h55m on, its Job's end at 14h05m (26h05m) withheld
   as a pod's deadline, the session's record taking the end.
 - A pod ends later than `podDeadline` by the clock whenever the cluster
   is late; the dispatcher no longer pretends otherwise. The pod still
@@ -112,19 +122,23 @@ and an older build ignores it.
   the cluster ran late, and by how much.
 - An attempt held past its limit holds its place in its pool as it did
   while it ran: it runs.
-- A dispatcher down across the ten minutes between a Job's deadline and
-  its attempt's limit may overrun the attempt before the runner's first
-  pass after its start; that is told as before.
+- A dispatcher down across the fifteen minutes before an attempt's limit
+  may overrun the attempt before the runner's first pass after its
+  start; that is told as before. A hold that comes after its attempt was
+  overrun does nothing and is not reported.
 - Checked: `internal/dispatch/dispatchtest/suite.go`
   (`R10_AnAttemptKnownRunningIsHeldNotOverrun`, both dispatchers: overrun
   at its hold's end, not at its limit; another attempt's hold and an
   earlier one do nothing; a held attempt that finishes is done; a hold
   from before a start holds nothing); `internal/dispatch/lifecycle/runner/overdue_test.go`
-  (the 12-16 lead pod's Job: not held a minute past its deadline, held at
-  two, not again each pass, renewed with half left, still held two hours
-  on, not once ended; a Job that ended, a volume's, one of no attempt and
-  one at twice its deadline never held; a hold the log refused is an
-  error and made at the next pass).
+  (the 12-16 lead pod's Job: not held six minutes before its deadline,
+  held at five, not again each pass, renewed with half left, still held
+  two hours on, not once ended; a Job that ended, a volume's, one of no
+  attempt and one at twice its deadline never held; a hold the log
+  refused is an error and made at the next pass; and the runner's hold,
+  through the in-memory dispatcher's own `Emit`, keeps an attempt past its
+  limit from being overrun). The Postgres dispatcher runs the same suite
+  where `scripts/test.sh` has Postgres.
 
 ## Open points
 

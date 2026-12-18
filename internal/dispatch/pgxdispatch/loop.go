@@ -149,8 +149,6 @@ func scanWaiter(row pgx.CollectableRow) (waiter, error) {
 	return t, json.Unmarshal(wait, &t.wait)
 }
 
-// finished acts on a task.finished event for the task's current attempt,
-// recording its start first when the task was still pending.
 // overdue holds a running attempt's limit to a task.overdue's Until: it
 // is not overrun before then.
 func (w *wtx) overdue(r dispatch.Record) error {
@@ -171,6 +169,8 @@ func (w *wtx) overdue(r dispatch.Record) error {
 	return err
 }
 
+// finished acts on a task.finished event for the task's current attempt,
+// recording its start first when the task was still pending.
 func (w *wtx) finished(r dispatch.Record) error {
 	var f dispatch.Finished
 	if json.Unmarshal(r.Data, &f) != nil {

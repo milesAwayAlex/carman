@@ -228,8 +228,9 @@ ordinary end of the pod, not a failure: its notice is withheld with
 nothing takes up (below; ADR 0146, proposed). The cluster applies a
 Job's deadline when its Job controller next looks at the Job, which can
 be long after the deadline by the clock (its timer does not count time
-the node was suspended); while the cluster still runs a session's pod's
-Job two minutes past its deadline, the runner holds the attempt's limit
+the node was suspended, or the controller may not look at the Job until
+some later event); while the cluster still runs a session's pod's Job
+from five minutes before its deadline, the runner holds the attempt's limit
 (`task.overdue`, twenty minutes ahead, renewed while the Job runs and
 until it has run twice its deadline), so that the Job's own end is the
 one told and the attempt is not told "ran too long" before it; a Job the
