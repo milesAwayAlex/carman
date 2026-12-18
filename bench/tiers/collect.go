@@ -154,7 +154,7 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 		return Run{}, err
 	}
 	r := Run{Case: c.ID, Arm: arm.Name, Harness: arm.Harness, Model: arm.Model, Effort: arm.Effort, Task: t.ID,
-		State: t.State, Weighted: max(t.TreeUsage, t.Usage), Tokens: map[string]map[string]int64{}, DollarsByKind: map[string]float64{},
+		State: stateOf(t.State, filepath.Dir(taskPath)), Weighted: max(t.TreeUsage, t.Usage), Tokens: map[string]map[string]int64{}, DollarsByKind: map[string]float64{},
 		LimitStops: limitStops}
 	if t.Result != nil {
 		r.Result = strings.TrimSpace(t.Result.First + "\n\n" + t.Result.Report)
@@ -363,4 +363,15 @@ func hostedTools(dir string) map[string]int64 {
 		return nil
 	})
 	return n
+}
+
+// stateOf is the run's end as the record says it: the trial's task's
+// state, or escalated where the runner ended the run on its escalation
+// (a file "escalated" beside the task; the task itself then cancelled, so
+// that nothing worked on after the end).
+func stateOf(state, dir string) string {
+	if _, err := os.Stat(filepath.Join(dir, "escalated")); err == nil {
+		return "escalated"
+	}
+	return state
 }

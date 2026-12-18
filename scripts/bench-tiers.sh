@@ -67,13 +67,15 @@
 # trial's dispatcher does not end it in a wait, and the runner holds the
 # deadline to its working time, the waits (their union over the run's
 # sessions) not counted, and the whole to the deadline and WAIT_MOST: a
-# run still held then (a weekly limit) is cancelled and said so; one
-# whose task is escalated (a session the dispatcher escalated instead of
-# waking, or an agent that asked for what a trial does not give) ends
-# then, as any run's escalated task does, and is said so. Its deadline is
+# run still held then (a weekly limit) is cancelled and said so. Its deadline is
 # thus the runner's, without the platform's warning and wrap-up turn.
 # Each wait, and the first call after it, is in the run's record
 # (limit_waits).
+# Any run whose task is escalated (held or not: an agent that asks for
+# access or a decision, or a session the dispatcher escalated after its
+# tries) ends at once, no answer coming in a trial, its tree cancelled
+# and its record's state escalated; one escalated by the plan's limit or
+# the meter's refusal keeps their ways (below).
 # So is a case the trials'
 # allowance at the installation's meter refused (egress.model.trials.tokens:
 # a day's tokens for all trials, spent), every 30 minutes for a day, each
@@ -816,11 +818,7 @@ def walk(t):
 print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
             b="$(unclosed 2>/dev/null || true)"
             [ -z "$b" ] || printf '%s\n' $b >> "$d/unclosed.txt"
-            # An escalated task is the run's end, held or not: it waits on
-            # an answer no one gives in a trial (the agent asked for access
-            # or a decision; or, held, its session woken and failing past
-            # its tries), and its deadline would only add idle time.
-            case "$state" in done | failed | cancelled | escalated) break ;; esac
+            case "$state" in done | failed | cancelled) break ;; esac
             idle="$(events lifecycle.session.idle | grep -F -f <(printf '"task":"%s"\n' $ids) || true)"
             if [ -n "$wait_limit" ]; then
                 # Held at the limit: its waits so far, in no time, from the
@@ -854,6 +852,14 @@ print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
             # does will change that.
             refused="$(grep -o 'the egress proxy refuses this call to the model: [^"]*' <<<"$idle" | tail -1 || true)"
             [ -z "$refused" ] || break
+            # An escalated task (the root's state) is the run's end, held or
+            # not, once neither the plan's limit nor the meter's refusal is
+            # behind it (those are read first, above, and keep their own
+            # ways): it waits on an answer no one gives in a trial (the
+            # agent asked for access or a decision; or its session, woken,
+            # failed past its tries), and its deadline would add only idle
+            # time. A child's escalation goes to its parent, not here.
+            [ "$state" != escalated ] || break
             sleep 15
         done
         if [ -n "$refused" ]; then
@@ -872,7 +878,11 @@ print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
             break
         elif [ -z "$limited" ]; then
             case "$state" in done | failed | cancelled) ;;
-            escalated) ;; # left so, for the record: the trial goes down with it
+            escalated)
+                # Its tree stopped before the record is read, so that nothing
+                # works on after the end; the record says escalated.
+                owner task cancel "$task" "escalated: no answer comes in a trial" >/dev/null || true
+                : > "$d/escalated" ;;
             *)
                 owner task cancel "$task" "the bench's wait ran out" >/dev/null || true
                 state="cancelled: the wait ran out ($state)" ;;

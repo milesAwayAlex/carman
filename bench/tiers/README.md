@@ -133,10 +133,7 @@ the trial's dispatcher does not end it in a wait, and the runner holds the
 run to the deadline by its working time, the waits not counted (`tiers
 waits` reads them from the trial's whole log since the task as it goes),
 and the whole to the deadline and `WAIT_MOST`: a run still held then is
-cancelled and said so. A run whose task is escalated ends then, held or
-not (its session woken and failing past its tries, or an agent that
-asked for access or a decision): no answer comes in a trial, and its
-deadline would only add idle time; its record's state is `escalated`. Such a run's deadline is the runner's: it has no
+cancelled and said so. Such a run's deadline is the runner's: it has no
 warning and no wrap-up turn from the platform. Each wait is in the
 run's record (`limit_waits`: from the session's limited idle report to
 the next pod started for it, the reset said; the run's time held is the
@@ -147,7 +144,13 @@ percents), since that call reads the run's context with the provider's
 cache gone; the report lists them. An arm's run and the reference's of
 the same case are given the same flag, so their tasks are the same.
 `--bound` holds the trial at its meter to so many weighted tokens a
-day; a task the wait outlives (`--deadline`) is cancelled. `--prices`
+day; a task the wait outlives (`--deadline`) is cancelled. A run whose
+task (the root's state) is escalated ends at once, held or not (an agent
+that asks for access or a decision, or a session the dispatcher
+escalated after its tries): no answer comes in a trial. Its tree is
+cancelled and its record's state is `escalated`; one the plan's limit or
+the meter's refusal escalated keeps their ways. A child's escalation
+goes to its parent and does not end the run. `--prices`
 gives list prices for models the table does not hold (the second
 provider's). `--dry-run` makes what each case is given and stops.
 
