@@ -205,8 +205,13 @@ score --run-checks-here --only tests` there, copies the scores out and
 deletes it; it waits while a bench trial is up. Go runs offline there.
 The check runs as the scorer's user, so the score part and the binary,
 made read-only, could be made writable again by the run's code: the pod
-holds only what scoring the builds needs, and DNS is the one way out of
-a closed pod. `--controls [--case
+holds only what scoring the builds needs (the repository whole, and
+every arm's runs of the build cases, read-only as well), and DNS is the
+one way out of a closed pod. The two sides' checks (a trial's and the
+scorer's) are a list and then a make, with no lock between: one started
+in the seconds the other is coming up can still run beside it, which the
+evaluating session avoids by starting one at a time. A bench run that
+finds the scorer up waits for it within its `--deadline`. `--controls [--case
 ID,...]` runs only the build cases' controls (`tiers score --controls`),
 before any run, so that a case whose check tells no result apart is known
 before a run is spent on it. The reviews, answers and decisions are

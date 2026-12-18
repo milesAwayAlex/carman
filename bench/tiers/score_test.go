@@ -322,8 +322,18 @@ func TestM8ControlsBeforeAnyRun(t *testing.T) {
 	if err != nil || len(cs) != 1 || cs[0].Case != sw.ids["tests"] || cs[0].Why != "" || !cs[0].ReferencePass || !cs[0].BaseFails {
 		t.Fatalf("the set's build case's control: %+v %v", cs, err)
 	}
+	// A score part given only its build cases (score-checks): the set's
+	// other cases, which it does not hold, are not asked for.
+	for kind, ids := range map[string]string{"faults": sw.ids["faults"], "answer": sw.ids["answer"]} {
+		if err := os.Remove(filepath.Join(sw.scoreDir, "cases", ids+".json")); err != nil {
+			t.Fatal(kind, err)
+		}
+	}
+	if cs, err := controlsOf(cfg, nil); err != nil || len(cs) != 1 {
+		t.Fatalf("with the builds alone: %+v %v", cs, err)
+	}
 	// A case of another scorer named is not a build: nothing to run.
-	if cs, err := controlsOf(cfg, []string{sw.ids["faults"]}); err != nil || len(cs) != 0 {
+	if cs, err := controlsOf(cfg, []string{sw.ids["decision"]}); err != nil || len(cs) != 0 {
 		t.Errorf("a review's control: %+v %v", cs, err)
 	}
 }

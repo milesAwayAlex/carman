@@ -81,7 +81,14 @@ else
     # The tier's model and effort, as child-harness asks the seam; a model
     # named directly at its default effort.
     effort=""
-    if plan="$(dispatcher harness child "$model" 2>/dev/null)" && [ "$(sed -n 1p <<<"$plan")" = codex ]; then
+    # The seam is asked as child-harness asks it, and its refusal (a pod
+    # that may not start a Codex child) is kept: the judge runs codex exec
+    # itself, in a read-only sandbox narrower than child-harness's bypass,
+    # but not past a refusal.
+    if python3 -c 'import json, os, sys; sys.exit(0 if sys.argv[1] in json.loads(os.environ.get("AGENT_TIERS") or "{}") else 1)' "$model"; then
+        plan="$(dispatcher harness child "$model")" || { echo "judge: the harness seam refuses a Codex child here (exit $?)" >&2; exit 2; }
+        [ "$(sed -n 1p <<<"$plan")" = codex ] || { echo "judge: $model is not a Codex tier" >&2; exit 2; }
+        [ "$(sed -n 4p <<<"$plan")" != restricted ] || { echo "judge: this pod is held to what its tools name; no Codex judge here" >&2; exit 2; }
         model="$(sed -n 2p <<<"$plan")" effort="$(sed -n 3p <<<"$plan")"
     fi
     mkdir -p "$here/empty" "$here/home"
