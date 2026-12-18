@@ -503,7 +503,7 @@ Each such pipe restarts the proxy, which reads its credentials as it
 starts; it waits for the rollout before it and tries again where kubectl
 refuses a second restart within the same second.
 
-**A credential whose source is on this machine** (ADR new-egress-sources),
+**A credential whose source is on this machine** (ADR 0167),
 such as a token a command-line tool keeps and renews when you sign in
 again, is better listed than piped: a file `egress-sources` in the
 installation's definition (`.local/egress-sources` unless

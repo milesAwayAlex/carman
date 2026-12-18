@@ -3113,7 +3113,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   prints its header value): each deploy, or `scripts/deploy.sh CONTEXT
   egress-refresh`, puts in the secret the values whose digests differ and
   restarts the proxy once for them, a failing source said and left as it
-  is (ADR new-egress-sources, proposed).
+  is (ADR 0167, proposed).
   An installation may have several accounts for the model, their
   credentials on the owner's machine; one is at the proxy, changed with
   `scripts/deploy.sh CONTEXT model-account NAME`, and usage readings count

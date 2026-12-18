@@ -654,7 +654,7 @@ model_account_at_proxy() {
 sha256_hex() { shasum -a 256 | cut -d' ' -f1; }
 
 # The egress proxy's credentials (ADR 0031) whose source is on this machine
-# (ADR new-egress-sources): KEY, then the command that prints that key's
+# (ADR 0167): KEY, then the command that prints that key's
 # whole header value, one to a line, in the installation's definition
 # (egress-sources), as the accounts for the model are listed. A value goes
 # from its command to the cluster's API and nowhere else: never printed,
@@ -1288,7 +1288,7 @@ EOF
     egress_revision="" egress_changed="" egress_failed=""
     if [ -n "$egress_hosts" ]; then
         # Credentials whose source is on this machine are brought up to date
-        # first (ADR new-egress-sources); a source that fails is said, and
+        # first (ADR 0167); a source that fails is said, and
         # a key it leaves missing is refused just below.
         egress_refresh
         [ ! -f "$egress_sources_file" ] || while read -r key _ || [ -n "$key" ]; do

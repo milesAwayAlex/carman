@@ -1,4 +1,4 @@
-# new-egress-sources: The proxy's fixed credentials are brought up to date from the owner's machine at deploy
+# 0167: The proxy's fixed credentials are brought up to date from the owner's machine at deploy
 
 Status: Proposed (2026-12-18). The owner agreed to keeping the egress
 proxy's credentials fresh from his machine. Adds to ADR 0031 (the proxy

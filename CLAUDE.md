@@ -104,7 +104,7 @@ Built so far:
   a fixed one whose source is on the owner's machine is listed with its
   command in the definition's `egress-sources` and brought up to date by
   each deploy, or `deploy.sh CONTEXT egress-refresh`, one restart of the
-  proxy for all that changed (ADR new-egress-sources, proposed),
+  proxy for all that changed (ADR 0167, proposed),
   and can be given plugins, MCP servers, a cloud
   identity (or, with `account: AGENT`, run as that agent's account and
   share its identity: ADR 0118, proposed) and commands of the

@@ -3167,7 +3167,7 @@ rc=0; deploy CARMAN_REGISTRY_AUTH="[ -e $steps/once ] || { touch $steps/once; ec
     { echo "the registry-auth step is not tried again after a failure, or is after a pass: rc=$rc: $(cat "$steps/err")" >&2; rm -rf "$steps"; exit 1; }
 rm -rf "$steps"
 # The egress proxy's credentials whose source is on the owner's machine
-# (ADR new-egress-sources; no requirement of REQUIREMENTS.md is about the
+# (ADR 0167; no requirement of REQUIREMENTS.md is about the
 # deploy script): `deploy.sh CONTEXT egress-refresh` against a stand-in for
 # kubectl that keeps a secret as a directory and a key as a file. With no
 # file nothing is done; a key whose source prints what the secret holds is
