@@ -55,7 +55,10 @@ for those. Several things the runs need no document says.
    0.75M of original use), as ADR 0164 says of a case that cannot run.
 
 4. **Waiting out the limit (ADR 0164).** `run --wait-limit` is given to
-   both arms' runs of a case over one window (the plugins slice), so that
+   both arms' runs of a case over the agents' part of one window (the
+   plugins slice, and t1215-0551, which the measured rate puts at about
+   85 points, so that it never fits the agents' part and would else not
+   be run), so that
    their tasks are the same: the task's deadline is the run's and a day
    more (`WAIT_MOST`), which the trial's dispatcher does not reach in a
    few five-hour waits, and the runner holds the run to its own deadline
@@ -74,7 +77,8 @@ for those. Several things the runs need no document says.
    waits for the reset. The plugins slice starts at a fresh window and
    reaches the plan's limit, as ADR 0164's recommendation, which the owner
    took, implies: that window's last 15 points, the owner's, are used
-   once. No run is started that the agents' share of the week (about 75
+   once (and t1215-0551's, which the same holds of). No run is started
+   that the agents' share of the week (about 75
    points) or stage 1's 165 points in all cannot hold. One bench trial is
    up at a time (E2), so the reference's runs go between Codex's, while
    the first provider's seven-day windows are under the admission line;
@@ -86,8 +90,13 @@ for those. Several things the runs need no document says.
    draw's 22 Codex runs would not fit in 165 points. So every case's
    first run is made before any case's second (work, then hard, then
    the second runs), and the runs stage 1's points cannot hold are said
-   in the report, not made. Both are reversible: the order is a queue
-   file, the estimates are read again before each run.
+   in the report, not made. A run is started only where it fits in what
+   is left of the evaluating session's pod, which is ended at its
+   deadline with everything it runs (12 h, ADR 0099): the driver hands
+   over to a fresh pod rather than start one that would be cut. Smaller
+   Codex runs later in the order use what a large one waiting for a fresh
+   window leaves. All are reversible: the order is a queue file, the
+   estimates are read again before each run.
 
 ## Consequences
 
