@@ -67,8 +67,10 @@
 # trial's dispatcher does not end it in a wait, and the runner holds the
 # deadline to its working time, the waits (their union over the run's
 # sessions) not counted, and the whole to the deadline and WAIT_MOST: a
-# run still held then (a weekly limit, or a session the dispatcher
-# escalated instead of waking) is cancelled and said so. Its deadline is
+# run still held then (a weekly limit) is cancelled and said so; one
+# whose task is escalated (a session the dispatcher escalated instead of
+# waking, or an agent that asked for what a trial does not give) ends
+# then, as any run's escalated task does, and is said so. Its deadline is
 # thus the runner's, without the platform's warning and wrap-up turn.
 # Each wait, and the first call after it, is in the run's record
 # (limit_waits).
@@ -814,10 +816,11 @@ def walk(t):
 print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
             b="$(unclosed 2>/dev/null || true)"
             [ -z "$b" ] || printf '%s\n' $b >> "$d/unclosed.txt"
-            case "$state" in done | failed | cancelled) break ;; esac
-            # Held, a task the trial's dispatcher escalated (its session
-            # woken and failing, past its tries) goes on no more.
-            [ -z "$wait_limit" ] || [ "$state" != escalated ] || break
+            # An escalated task is the run's end, held or not: it waits on
+            # an answer no one gives in a trial (the agent asked for access
+            # or a decision; or, held, its session woken and failing past
+            # its tries), and its deadline would only add idle time.
+            case "$state" in done | failed | cancelled | escalated) break ;; esac
             idle="$(events lifecycle.session.idle | grep -F -f <(printf '"task":"%s"\n' $ids) || true)"
             if [ -n "$wait_limit" ]; then
                 # Held at the limit: its waits so far, in no time, from the
@@ -868,7 +871,9 @@ print(t["state"], " ".join(walk(t)))' 2>/dev/null || echo "? $task")
             state="cancelled: held at the plan's limit past the deadline and WAIT_MOST ($state)"
             break
         elif [ -z "$limited" ]; then
-            case "$state" in done | failed | cancelled) ;; *)
+            case "$state" in done | failed | cancelled) ;;
+            escalated) ;; # left so, for the record: the trial goes down with it
+            *)
                 owner task cancel "$task" "the bench's wait ran out" >/dev/null || true
                 state="cancelled: the wait ran out ($state)" ;;
             esac

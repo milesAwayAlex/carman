@@ -25,7 +25,7 @@ type Run struct {
 	Model   string `json:"model"`
 	Effort  string `json:"effort"`
 	Task    string `json:"task"`  // the run's task in the trial
-	State   string `json:"state"` // the trial's task's state at the end: done, failed, cancelled, timeout
+	State   string `json:"state"` // the trial's task's state at the end: done, failed, cancelled, escalated, timeout
 	Result  string `json:"result"`
 	// What the meter counted, by model and kind of token, weighted and in
 	// list-price dollars.
