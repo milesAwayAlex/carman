@@ -353,6 +353,20 @@ func TestM8ACheckLogKeepsWhyItFailed(t *testing.T) {
 		t.Errorf("its end, within the limit: %d bytes", len(got))
 	}
 	if checkLog("all ok\n", 3000) != "all ok\n" {
-		t.Error("a log with no failure is its end alone")
+		t.Error("a log that fits is itself")
+	}
+	// A build's error, and a long first failure that does not take the
+	// room of the failing packages named after it (review 4).
+	out = "# x/cmd/d\ncmd/d/main.go:12:3: undefined: y\nFAIL\tx/cmd/d [build failed]\n" +
+		"--- FAIL: TestA (0.1s)\n    a_test.go:9: " + strings.Repeat("diff ", 2000) + "\nFAIL\tx/a\t1s\n" +
+		strings.Repeat("ok  \tx/other\t0.1s\n", 400)
+	got = checkLog(out, 3000)
+	for _, want := range []string{"# x/cmd/d", "main.go:12:3: undefined: y", "FAIL\tx/cmd/d [build failed]", "FAIL\tx/a\t1s"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the log lost %q", want)
+		}
+	}
+	if strings.Count(got, "diff ") > 100 {
+		t.Error("a long line is cut")
 	}
 }

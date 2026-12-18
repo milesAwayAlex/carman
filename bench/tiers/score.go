@@ -734,31 +734,47 @@ func runCheck(dir, work string, check []string, timeout time.Duration, log *stri
 }
 
 // checkLog keeps of a check's output what says why it failed, wherever it
-// is (a failing test's lines, a panic, the failing packages, up to a
-// limit), and then its end: a tail alone loses a test's failure to the
-// packages after it.
+// is (a failing test's lines, a build's errors, a panic, the failing
+// packages; each line cut to whyLine bytes, up to a limit), and then its
+// end: a tail alone loses a test's failure to the packages after it. It
+// is a log, as trustworthy as the output it is made of (a run's code can
+// print what it likes): the score is the check's exit, never this.
 func checkLog(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
 	var why []string
-	size := 0
+	size, cut := 0, false
 	for _, l := range strings.Split(s, "\n") {
 		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "--- FAIL") || strings.HasPrefix(t, "panic:") || strings.HasPrefix(l, "FAIL\t") ||
-			testLine.MatchString(t) {
-			if size+len(l) > n {
-				why = append(why, "...")
-				break
-			}
-			why = append(why, l)
-			size += len(l) + 1
+		if !(strings.HasPrefix(t, "--- FAIL") || strings.HasPrefix(t, "panic:") || strings.HasPrefix(l, "FAIL\t") ||
+			strings.HasPrefix(l, "# ") || strings.HasPrefix(t, "vet: ") || goLine.MatchString(t)) {
+			continue
 		}
+		if len(l) > whyLine {
+			l = l[:whyLine] + "..."
+		}
+		if size+len(l) > n {
+			cut = true
+			continue // a shorter line after it may still fit (a failing package's name)
+		}
+		why = append(why, l)
+		size += len(l) + 1
 	}
 	if len(why) == 0 {
 		return tail(s, n)
 	}
+	if cut {
+		why = append(why, "...")
+	}
 	return "--- why it failed ---\n" + strings.Join(why, "\n") + "\n--- its end ---\n" + tail(s, n)
 }
 
-var testLine = regexp.MustCompile(`^[\w./-]+_test\.go:\d+: `)
+// A line of Go's own that names a place: a test's message, a build's or
+// vet's error, a helper's (x.go:12: or x.go:12:3: ).
+var goLine = regexp.MustCompile(`^[\w./-]+\.go:\d+(:\d+)?: `)
+
+const whyLine = 300
 
 func tail(s string, n int) string {
 	if len(s) > n {
