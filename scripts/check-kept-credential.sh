@@ -190,8 +190,10 @@ limited_up "$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)"
 # What the echo saw of a request of METHOD to PATH, sent as it is written.
 askp() {  # AGENT METHOD PATH [curl arguments]
     local agent="$1" method="$2" path="$3"; shift 3
+    local asks=(-H 'Authorization: Bearer held-by-the-egress-proxy.limited')
+    [ -z "${NOASK:-}" ] || asks=()
     "${kube[@]}" exec "${pre}pod-of-$agent" -- curl -sS -m 20 --cacert /etc/agent/egress/ca.crt --path-as-is -X "$method" -w '\nstatus %{http_code}\n' \
-        -H 'Authorization: Bearer held-by-the-egress-proxy.limited' "$@" "https://$echo_host$path" 2>&1 || true
+        ${asks[@]+"${asks[@]}"} "$@" "https://$echo_host$path" 2>&1 || true
 }
 out="$(askp named PUT /anything/allowed)"; has "$out" "status 200"; has "$out" "Bearer made-up-limited"; has "$out" '"method": "PUT"'; hasnot "$out" "made-up-everybody"
 out="$(askp named PUT '/anything/allowed?x=1')"; has "$out" "status 200"; has "$out" "Bearer made-up-limited"
@@ -216,8 +218,9 @@ refused named GET '/anything/under/..;/allowed' "does not normalise: it has a ;"
 refused named GET /anything/under/a "names another method by the header x-http-method-override" -H 'X-HTTP-Method-Override: DELETE'
 refused named PUT '/anything/allowed?_method=DELETE' "names another method by the query parameter _method"
 refused other PUT /anything/allowed "limited is not a credential kept for agent other at this host"
-out="$(askp named PUT /anything/allowed -H 'Authorization: Bearer a-token-of-the-pods-own')"; has "$out" "status 200"; has "$out" "Bearer made-up-everybody"; hasnot "$out" "made-up-limited"
-step "refused off its routes, with which key, method and path and why: another method, another path, the prefix itself, traversal, encoded dots and slashes, double encoding, //, ;, a method override by header or query, another agent; no placeholder carries what every agent has"
+refused named PUT /anything/allowed "(not a key's name)" -H 'Authorization: Bearer a-token-of-the-pods-own'
+out="$(NOASK=1 askp named PUT /anything/allowed -H 'Authorization: Bearer a-token-of-the-pods-own')"; has "$out" "status 200"; has "$out" "Bearer made-up-everybody"; hasnot "$out" "made-up-limited"
+step "refused off its routes, with which key, method and path and why: another method, another path, the prefix itself, traversal, encoded dots and slashes, double encoding, //, ;, a method override by header or query, another agent, the placeholder beside a token of the pod's own; no placeholder carries what every agent has"
 # On record in the trial's dispatcher log: each use with its answer, and the refusals.
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
 await() {  # TYPE PATTERN
