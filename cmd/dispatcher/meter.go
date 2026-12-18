@@ -475,7 +475,7 @@ func meterCmd(ctx context.Context) error {
 		if du != "" && tf != "" {
 			emitTo = dispatcher
 		}
-		if codex.Renew, err = codexRenew(ctx, emitTo, log); err != nil {
+		if codex.Renew, err = codexRenew(ctx, emitTo, codex.Credential, log); err != nil {
 			// Said, and the plan's host metered as before: the renewal
 			// renews inside its margin alone.
 			log.Error("the renewal is not asked to renew a sign-in the plan's host refuses", "error", err)
@@ -1172,8 +1172,10 @@ func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), lo
 // or nil where METER_CODEX_REFRESH_ASK names no file (a
 // credential no renewal keeps: a trial's stand-in, the meter for trials).
 // METER_CODEX_REFRESH_EVERY bounds the asks (a duration, 30m as shipped).
-// Each step is recorded in the dispatcher's log where there is one.
-func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), log *slog.Logger) (*meter.CodexRenew, error) {
+// Each step is recorded in the dispatcher's log where there is one. held
+// is the sign-in as the meter holds it now: an ask after which it stays
+// the token refused is told (ADR new-unanswered-codex-ask).
+func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), held func() (string, string, error), log *slog.Logger) (*meter.CodexRenew, error) {
 	file := os.Getenv("METER_CODEX_REFRESH_ASK")
 	if file == "" {
 		return nil, nil
@@ -1190,6 +1192,9 @@ func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), log
 		return nil, fmt.Errorf("METER_CODEX_REFRESH_ASK %s: its directory is not there", file)
 	}
 	r := &meter.CodexRenew{AskFile: file, Every: every, Log: log}
+	if held != nil {
+		r.Token = func() string { t, _, _ := held(); return t }
+	}
 	if dispatcher != nil {
 		r.Emit = func(typ, id string, at time.Time, rec meter.CodexRefusal) {
 			// Asked again where the dispatcher does not take it (its ID
@@ -1210,12 +1215,13 @@ func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), log
 					if err == nil {
 						return
 					}
-					if (try == 9 && typ != meter.TypeCodexRefused) || ctx.Err() != nil {
+					told := typ == meter.TypeCodexRefused || typ == meter.TypeCodexUnanswered
+					if (try == 9 && !told) || ctx.Err() != nil {
 						log.Error("a step of the plan's refused sign-in could not be recorded", "type", typ, "step", rec.Step, "error", err)
 						return
 					}
-					if try == 0 && typ == meter.TypeCodexRefused {
-						log.Error("the owner is not yet told that the plan's host refuses the renewed sign-in: the dispatcher did not take it; asked again", "error", err)
+					if try == 0 && told {
+						log.Error("the owner is not yet told of the plan's refused sign-in: the dispatcher did not take it; asked again", "type", typ, "error", err)
 					}
 					select {
 					case <-ctx.Done():

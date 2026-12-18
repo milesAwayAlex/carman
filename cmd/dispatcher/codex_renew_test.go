@@ -174,31 +174,34 @@ func TestR10M8TheStandInRefusesAndTheRenewalCures(t *testing.T) {
 
 // TestR10M8TheMetersAskIsSetUp: the meter asks the renewal only where
 // METER_CODEX_REFRESH_ASK names a file in a directory that is there, with
-// a bound of a minute or more.
+// a bound of a minute or more; and looks at the sign-in it holds for the
+// ask's answer (ADR new-unanswered-codex-ask).
 func TestR10M8TheMetersAskIsSetUp(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
-	if r, err := codexRenew(ctx, nil, quiet); r != nil || err != nil {
+	if r, err := codexRenew(ctx, nil, nil, quiet); r != nil || err != nil {
 		t.Errorf("no file named: %v %v", r, err)
 	}
 	dir := t.TempDir()
 	t.Setenv("METER_CODEX_REFRESH_ASK", filepath.Join(dir, "refresh"))
-	if r, err := codexRenew(ctx, nil, quiet); err != nil || r.Every != meter.CodexRefreshEvery || r.Emit != nil {
+	if r, err := codexRenew(ctx, nil, nil, quiet); err != nil || r.Every != meter.CodexRefreshEvery || r.Emit != nil {
 		t.Errorf("as shipped: %+v %v", r, err)
 	}
 	t.Setenv("METER_CODEX_REFRESH_EVERY", "10m")
-	if r, err := codexRenew(ctx, func() (*api.Client, error) { return nil, os.ErrNotExist }, quiet); err != nil || r.Every != 10*time.Minute || r.Emit == nil {
+	held := func() (string, string, error) { return "Bearer tok-1", "acct", nil }
+	if r, err := codexRenew(ctx, func() (*api.Client, error) { return nil, os.ErrNotExist }, held, quiet); err != nil || r.Every != 10*time.Minute || r.Emit == nil ||
+		r.Token == nil || r.Token() != "Bearer tok-1" {
 		t.Errorf("ten minutes: %+v %v", r, err)
 	}
 	for _, bad := range []string{"10s", "soon"} {
 		t.Setenv("METER_CODEX_REFRESH_EVERY", bad)
-		if _, err := codexRenew(ctx, nil, quiet); err == nil {
+		if _, err := codexRenew(ctx, nil, nil, quiet); err == nil {
 			t.Errorf("%s was taken", bad)
 		}
 	}
 	t.Setenv("METER_CODEX_REFRESH_EVERY", "")
 	t.Setenv("METER_CODEX_REFRESH_ASK", filepath.Join(dir, "gone", "refresh"))
-	if _, err := codexRenew(ctx, nil, quiet); err == nil {
+	if _, err := codexRenew(ctx, nil, nil, quiet); err == nil {
 		t.Error("a directory that is not there was taken")
 	}
 }

@@ -55,7 +55,7 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
 	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused, TypeRoutineNotRun,
-	meter.TypeKeptEnded}
+	meter.TypeKeptEnded, TypeCodexUnanswered}
 
 // TypeRoutineNotRun is a schedule's routine whose session the platform
 // held from starting until its time to start was over (ADR
@@ -79,6 +79,28 @@ type CodexRefused struct {
 	Path   string    `json:"path"`
 	Since  time.Time `json:"since"`
 	Asked  time.Time `json:"asked"`
+}
+
+// TypeCodexUnanswered is the meter's ask for a renewal of the Codex
+// sign-in the plan's host refuses, after which the proxy still held the
+// token refused (the meter's word, ADR new-unanswered-codex-ask;
+// meter.TypeCodexUnanswered): told once in a row of refusals, unless the
+// renewal told of its own failure since the ask (renewal.failed), which
+// is then the answer the owner has.
+const TypeCodexUnanswered = "model.codex.unanswered"
+
+// CodexUnanswered is what a model.codex.unanswered says: as
+// model.codex.refused, with how long the meter waited for another token
+// and whether the ask could not be written. Nothing of the token or the
+// account.
+type CodexUnanswered struct {
+	Status  int       `json:"status"`
+	Code    string    `json:"code"`
+	Path    string    `json:"path"`
+	Since   time.Time `json:"since"`
+	Asked   time.Time `json:"asked"`
+	Waited  string    `json:"waited"`
+	Unasked string    `json:"unasked"`
 }
 
 // codexCode and codexPath are the shapes a model.codex.refused may carry
@@ -571,6 +593,17 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		// A step's success is taken in, for its failures to be told again.
 		_, err := n.storageEnded(ctx, r, no, "")
 		return err
+	}
+	// An ask the renewal answered with a failure of its own is told by
+	// that failure's notice: withheld, with why.
+	if r.Type == TypeCodexUnanswered {
+		why, err := n.renewalTold(ctx, r)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			return n.give(ctx, r, no, giving{once: why})
+		}
 	}
 	// A node's disk that came back above a line within
 	// dispatcher.disk.after is recorded, not told.
@@ -1444,6 +1477,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		}
 		no.Title, no.Text = n.codexRefused(d)
 		no.Urgency, no.Importance = "now", "high"
+	case TypeCodexUnanswered:
+		var d CodexUnanswered
+		if json.Unmarshal(r.Data, &d) != nil || d.Since.IsZero() || d.Asked.IsZero() || d.Status < 400 || d.Status > 499 {
+			return no, false
+		}
+		no.Title, no.Text = n.codexUnanswered(d)
+		no.Urgency, no.Importance = "now", "high"
 	case owners.TypeOrphan:
 		var d owners.Orphans
 		if json.Unmarshal(r.Data, &d) != nil || len(d.Groups) == 0 {
@@ -1559,6 +1599,60 @@ func (n *Notifier) codexRefused(d CodexRefused) (string, string) {
 		at(d.Since), said, where, at(d.Asked), n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"),
 		n.deploy("dispatch log --type model.codex.refresh"))
 	return title, text
+}
+
+// codexUnanswered is the notice of the meter's ask for a renewal that the
+// renewal did not answer with another token: nothing else tells of it (a
+// renewal that does not read the ask, or is not running, says nothing).
+func (n *Notifier) codexUnanswered(d CodexUnanswered) (string, string) {
+	said := fmt.Sprintf("status %d", d.Status)
+	if codexCode.MatchString(d.Code) {
+		said += " " + d.Code
+	}
+	where := ""
+	if codexPath.MatchString(d.Path) {
+		where = " at " + d.Path
+	}
+	waited := "a while"
+	if w, err := time.ParseDuration(d.Waited); err == nil && w > 0 {
+		waited = span(w)
+	}
+	asked := "the meter asked its renewal to renew it"
+	why := "Most likely the renewal did not read the ask: it runs an image older than the ask (a deploy keeps the renewals' image unless a script they run changed), " +
+		"or is not running; or its refresh token was refused before, told then."
+	if d.Unasked != "" {
+		asked = "the meter could not write its ask for a renewal (its log says why)"
+		why = "The ask did not reach the renewal."
+	}
+	title := "The Codex sign-in the plan's host refuses was not renewed at the meter's ask"
+	text := fmt.Sprintf("Since %s the plan's host has refused the Codex sign-in the egress proxy holds (%s%s). At %s %s; %s on, the proxy holds the same token "+
+		"and the renewal told of no failure: the agents' Codex requests are refused. %s To renew now: %s. Its standing: %s. Told once until a request passes.",
+		at(d.Since), said, where, at(d.Asked), asked, waited, why,
+		n.kubectl("exec deploy/egress -c renew-codex -- codex-credential refresh"),
+		n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"))
+	return title, text
+}
+
+// renewalTold is why a model.codex.unanswered is not told: the renewal
+// told of its own failure (renewal.failed) at or after the ask, which is
+// the answer the owner already has; "" where it did not.
+func (n *Notifier) renewalTold(ctx context.Context, r dispatch.Record) (string, error) {
+	var d CodexUnanswered
+	if json.Unmarshal(r.Data, &d) != nil || d.Asked.IsZero() {
+		return "", nil
+	}
+	recs, err := n.Log.Before(ctx, TypeRenewalFailed, meter.ProviderCodex, r.Seq, 5)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range recs {
+		var f RenewalFailed
+		if json.Unmarshal(p.Data, &f) != nil || f.Key != "codex" || p.Time.Before(d.Asked) {
+			continue
+		}
+		return fmt.Sprintf("the renewal told of its own failure (%s, at %s) after the meter's ask at %s", line(f.Kind, 20), at(p.Time), at(d.Asked)), nil
+	}
+	return "", nil
 }
 
 // keptKey and keptHost are the shapes of a kept credential's key and of a

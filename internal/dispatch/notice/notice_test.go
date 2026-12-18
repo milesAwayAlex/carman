@@ -728,6 +728,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		TypeRoutineNotRun:   records.NotRun{Scheduled: id, Routine: huge, Agent: huge, Session: id, Until: at, By: huge, Why: huge, Since: at, Next: at, Rest: many(100)},
 		TypeCodexRefused:    CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
 		meter.TypeKeptEnded: meter.KeptEnded{Key: strings.Repeat("k", 63), Hosts: many(200), For: many(200), Until: at},
+		TypeCodexUnanswered: CodexUnanswered{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at, Waited: huge, Unasked: huge},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -878,6 +879,83 @@ func TestR10_ARenewedSignInRefusedIsTold(t *testing.T) {
 	}
 	if _, ok := compose(meter.TypeCodexRefresh, meter.CodexRefusal{Step: "asked", Status: 401, Since: since, Asked: since}); ok {
 		t.Error("an ask was told")
+	}
+}
+
+// TestR10_AnUnansweredAskIsTold (ADR new-unanswered-codex-ask): the
+// meter's ask after which the proxy still held the token refused is told
+// at once, as Codex being down until the renewal renews: since when, what
+// the host said, when it asked and how long it waited, why the renewal
+// may not have read it, and the commands to renew now and to look; or, an
+// ask the meter could not write, that. Withheld, with why, where the
+// renewal told of its own failure since the ask; told where its failure
+// is from before.
+func TestR10_AnUnansweredAskIsTold(t *testing.T) {
+	if TypeCodexUnanswered != meter.TypeCodexUnanswered || !slices.Contains(Watched, TypeCodexUnanswered) {
+		t.Fatalf("the notices watch %s (%v), the meter says %s", TypeCodexUnanswered, slices.Contains(Watched, TypeCodexUnanswered), meter.TypeCodexUnanswered)
+	}
+	n := &Notifier{Context: "local", Namespace: "carman"}
+	since := time.Date(2026, 12, 18, 17, 7, 0, 0, time.UTC)
+	compose := func(d any) (Notice, bool) {
+		t.Helper()
+		b, _ := json.Marshal(d)
+		return n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "x", Type: TypeCodexUnanswered, Time: since.Add(10 * time.Minute), Data: b}})
+	}
+	// What the meter writes is what the notice reads.
+	b, _ := json.Marshal(meter.CodexRefusal{Step: "unanswered", Status: 401, Code: "token_invalidated", Path: "/backend-api/codex/responses", Since: since, Asked: since.Add(time.Minute), Waited: "10m0s"})
+	var d CodexUnanswered
+	if err := json.Unmarshal(b, &d); err != nil {
+		t.Fatal(err)
+	}
+	no, ok := compose(d)
+	if !ok || no.Title != "The Codex sign-in the plan's host refuses was not renewed at the meter's ask" || no.Importance != "high" || no.Urgency != "now" ||
+		!strings.Contains(no.Text, "Since 2026-12-18 17:07 UTC the plan's host has refused the Codex sign-in the egress proxy holds (status 401 token_invalidated at /backend-api/codex/responses)") ||
+		!strings.Contains(no.Text, "At 2026-12-18 17:08 UTC the meter asked its renewal to renew it; 10 min on, the proxy holds the same token") ||
+		!strings.Contains(no.Text, "an image older than the ask") || !strings.Contains(no.Text, "Told once until a request passes") ||
+		!strings.Contains(no.Text, "kubectl --context local -n carman exec deploy/egress -c renew-codex -- codex-credential refresh") ||
+		!strings.Contains(no.Text, "kubectl --context local -n carman exec deploy/egress -c renew-codex -- codex-credential status") {
+		t.Errorf("an unanswered ask: %v %q / %q", ok, no.Title, no.Text)
+	}
+	d.Unasked = "the ask could not be written: open /run/codex-ask/.refresh.new: read-only file system"
+	if no, ok = compose(d); !ok || !strings.Contains(no.Text, "the meter could not write its ask") || strings.Contains(no.Text, "read-only") {
+		t.Errorf("an ask not written: %v %q", ok, no.Text)
+	}
+	for _, bad := range []CodexUnanswered{{Status: 401, Since: since}, {Status: 401, Asked: since}, {Status: 200, Since: since, Asked: since}} {
+		if _, ok := compose(bad); ok {
+			t.Errorf("%+v gave a notice", bad)
+		}
+	}
+	// Through the log: a renewal.failed since the ask withholds it; one
+	// from before does not.
+	ctx := context.Background()
+	d.Unasked = ""
+	for _, c := range []struct {
+		failedAt time.Time
+		told     bool
+	}{{since.Add(2 * time.Minute), false}, {since.Add(-time.Hour), true}} {
+		f := &fakeLog{}
+		n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		n.Pass(ctx)
+		fb, _ := json.Marshal(RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: c.failedAt, Expires: since.Add(time.Hour)})
+		f.recs = append(f.recs, dispatch.Record{Seq: int64(len(f.recs) + 1), Event: dispatch.Event{ID: "rf", Type: TypeRenewalFailed, Subject: "codex", Time: c.failedAt, Data: fb}})
+		ub, _ := json.Marshal(d)
+		f.recs = append(f.recs, dispatch.Record{Seq: int64(len(f.recs) + 1), Event: dispatch.Event{ID: "codex/unanswered/x", Type: TypeCodexUnanswered, Subject: "codex", Time: since.Add(11 * time.Minute), Data: ub}})
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		told := false
+		for _, s := range f.submitted {
+			told = told || strings.Contains(s.ID, "codex/unanswered/x")
+		}
+		var withheld []string
+		for _, r := range f.recs {
+			if r.Type == TypeWithheld && strings.Contains(r.ID, "codex/unanswered/x") {
+				withheld = append(withheld, string(r.Data))
+			}
+		}
+		if told != c.told || (!c.told && (len(withheld) != 1 || !strings.Contains(withheld[0], "the renewal told of its own failure (denied"))) {
+			t.Errorf("renewal.failed at %s: told %v, withheld %q", c.failedAt, told, withheld)
+		}
 	}
 }
 

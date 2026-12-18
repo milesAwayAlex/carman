@@ -8,9 +8,11 @@ package meter
 // the host's answers, asks the renewal to renew at once, as Codex itself
 // does on a 401 (its auth manager's unauthorized recovery): once in Every
 // at most, by a file in a directory the two containers share and that
-// holds no token. What follows is recorded; the owner is told only when
-// the renewed token is refused too, once a row of refusals (a refused
-// renewal is told by the renewal itself, ADR 0148).
+// holds no token. What follows is recorded; the owner is told when the
+// renewed token is refused too, once a row of refusals (a refused renewal
+// is told by the renewal itself, ADR 0148), and when the renewal gives no
+// other token within a while of the ask (ADR new-unanswered-codex-ask: a
+// renewal that does not read the ask, or is not running, says nothing).
 
 import (
 	"bytes"
@@ -33,11 +35,20 @@ import (
 // (asked: the renewal was asked to renew; passed: a request passed again,
 // with the renewed token or the same), and TypeCodexRefused the host's
 // refusal of a token the renewal gave after the meter's ask: the one the
-// owner is told of (the notices' TypeCodexRefused).
+// owner is told of (the notices' TypeCodexRefused); TypeCodexUnanswered
+// an ask after which the token stayed the one refused (the notices'
+// TypeCodexUnanswered).
 const (
-	TypeCodexRefresh = "model.codex.refresh"
-	TypeCodexRefused = "model.codex.refused"
+	TypeCodexRefresh    = "model.codex.refresh"
+	TypeCodexRefused    = "model.codex.refused"
+	TypeCodexUnanswered = "model.codex.unanswered"
 )
+
+// CodexUnansweredAfter is how long after an ask the token may stay the
+// one refused before the owner is told, as shipped (the bound, where that
+// is shorter): ten of the renewal's rounds of a minute, and its own
+// retries of a failed renewal within them.
+const CodexUnansweredAfter = 10 * time.Minute
 
 // CodexRefreshEvery is the bound on the meter's asks as shipped: at most
 // one in half an hour.
@@ -48,14 +59,15 @@ const CodexRefreshEvery = 30 * time.Minute
 // row of refusals began, when the renewal was asked; nothing of the token
 // or the account.
 type CodexRefusal struct {
-	Step    string    `json:"step"` // asked, passed (TypeCodexRefresh); refused (TypeCodexRefused)
+	Step    string    `json:"step"` // asked, passed (TypeCodexRefresh); refused (TypeCodexRefused); unanswered (TypeCodexUnanswered)
 	Status  int       `json:"status,omitempty"`
 	Code    string    `json:"code,omitempty"`
 	Path    string    `json:"path,omitempty"`
 	Since   time.Time `json:"since"`
 	Asked   time.Time `json:"asked,omitzero"`
 	Renewed bool      `json:"renewed,omitempty"` // passed: with a token other than the one refused at the ask
-	Unasked string    `json:"unasked,omitempty"` // asked: why the ask could not be written
+	Unasked string    `json:"unasked,omitempty"` // asked, unanswered: why the ask could not be written
+	Waited  string    `json:"waited,omitempty"`  // unanswered: how long the token stayed after the ask
 }
 
 // CodexRenew asks the renewal to renew the plan's sign-in when the host
@@ -73,6 +85,15 @@ type CodexRenew struct {
 	Emit func(typ, id string, at time.Time, r CodexRefusal)
 	Log  *slog.Logger
 	Now  func() time.Time
+	// Token is the sign-in's token as held now, read again where the
+	// renewal writes it; nil: no ask is watched for an answer.
+	Token func() string
+	// Unanswered is how long after an ask the token may stay the one
+	// refused before the owner is told: CodexUnansweredAfter where 0, and
+	// never longer than Every.
+	Unanswered time.Duration
+	// After runs f once d has passed; nil is time.AfterFunc.
+	After func(d time.Duration, f func())
 
 	mu       sync.Mutex
 	since    time.Time       // a row of refusals runs since then; zero: none
@@ -82,6 +103,7 @@ type CodexRenew struct {
 	fresh    string          // the digest of another token refused after the ask
 	freshAt  time.Time       // when that one was first refused
 	told     bool            // the owner was told in this row
+	unheard  bool            // the owner was told in this row of an ask unanswered
 }
 
 // CodexRefusedGrace is how long after the first refusal of a renewed token
@@ -137,7 +159,7 @@ func (r *CodexRenew) Refused(token string, status int, code, path string) {
 		if now.Sub(r.asked) > 2*r.every() {
 			// Long after the ask: not the renewal's answer to it, but a
 			// refusal of its own.
-			r.since, r.paths = now, map[string]bool{path: true}
+			r.since, r.paths, r.unheard = now, map[string]bool{path: true}, false
 		} else {
 			if r.fresh != sig {
 				r.fresh, r.freshAt = sig, now
@@ -170,6 +192,53 @@ func (r *CodexRenew) Refused(token string, status int, code, path string) {
 		r.log().Warn("the plan's host refuses the sign-in; the renewal is asked to renew it at once", "status", status, "code", code, "path", path)
 	}
 	r.emit(TypeCodexRefresh, "codex/asked/"+now.UTC().Format(time.RFC3339Nano), now, rec)
+	if r.Token != nil {
+		wait := r.unanswered()
+		r.after(wait, func() { r.answered(rec, sig, wait) })
+	}
+}
+
+// answered looks, a while after an ask, at whether the renewal answered
+// it: a token other than the one refused at the ask (or none) is an
+// answer, whatever came of it (a renewed token refused too is told by
+// Refused; a renewal refused, by the renewal). The same token still held,
+// in the same row and with no ask since, is not: the renewal did not read
+// the ask, is not running, or could not renew, and nothing else tells of
+// it. Told to the owner once in the row.
+func (r *CodexRenew) answered(ask CodexRefusal, sig string, wait time.Duration) {
+	r.mu.Lock()
+	if !r.since.Equal(ask.Since) || !r.asked.Equal(ask.Asked) || r.told || r.unheard {
+		r.mu.Unlock()
+		return
+	}
+	if token := r.Token(); token == "" || tokenSig(token) != sig {
+		r.mu.Unlock()
+		return
+	}
+	r.unheard = true
+	now := r.now()
+	rec := CodexRefusal{Step: "unanswered", Status: ask.Status, Code: ask.Code, Path: ask.Path, Since: ask.Since, Asked: ask.Asked,
+		Unasked: ask.Unasked, Waited: wait.String()}
+	r.mu.Unlock()
+	r.log().Error("the renewal gave no other sign-in after the meter's ask, while the plan's host refuses the one held; the owner is told",
+		"asked", ask.Asked.UTC().Format(time.RFC3339), "waited", wait.String())
+	r.emit(TypeCodexUnanswered, "codex/unanswered/"+ask.Since.UTC().Format(time.RFC3339Nano), now, rec)
+}
+
+func (r *CodexRenew) unanswered() time.Duration {
+	d := r.Unanswered
+	if d <= 0 {
+		d = CodexUnansweredAfter
+	}
+	return min(d, r.every())
+}
+
+func (r *CodexRenew) after(d time.Duration, f func()) {
+	if r.After != nil {
+		r.After(d, f)
+		return
+	}
+	time.AfterFunc(d, f)
 }
 
 // Passed is a request the host answered with the sign-in taken, on path:
@@ -191,7 +260,7 @@ func (r *CodexRenew) Passed(token, path string) {
 	if askedInRow {
 		rec.Asked, rec.Renewed = r.asked, tokenSig(token) != r.askedSig
 	}
-	r.since, r.paths, r.told, r.askedSig, r.fresh = time.Time{}, nil, false, "", ""
+	r.since, r.paths, r.told, r.unheard, r.askedSig, r.fresh = time.Time{}, nil, false, false, "", ""
 	r.mu.Unlock()
 	r.log().Info("the plan's host takes the sign-in again", "since", rec.Since.UTC().Format(time.RFC3339), "asked", askedInRow, "renewed", rec.Renewed)
 	if askedInRow {

@@ -386,3 +386,111 @@ func TestR10M8AnAskNotWrittenIsSaid(t *testing.T) {
 	none.Refused("t", 401, "", CodexTurnPath)
 	none.Passed("t", CodexTurnPath)
 }
+
+// TestR10M8AnUnansweredAskIsToldOnce (ADR new-unanswered-codex-ask):
+// a while after an ask (CodexUnansweredAfter, never longer than the
+// bound) the meter looks at the token it holds: still the one refused, in
+// the same row, the renewal did not answer, and the owner is told once in
+// the row (model.codex.unanswered), the asks going on as before; another
+// token, or a request passing, is an answer and tells nothing; an ask
+// that could not be written is told too, saying so.
+func TestR10M8AnUnansweredAskIsToldOnce(t *testing.T) {
+	f := &renewFake{status: 401, body: `{"error":{"code":"token_invalidated"}}`}
+	host := f.server(t)
+	defer host.Close()
+	type timer struct {
+		d time.Duration
+		f func()
+	}
+	rig := func(dir string) (*renewRig, func() []timer) {
+		g := newRenewRig(t, host, dir)
+		var mu sync.Mutex
+		var timers []timer
+		g.r.Token = func() string { g.mu.Lock(); defer g.mu.Unlock(); return "Bearer " + g.token }
+		g.r.After = func(d time.Duration, f func()) { mu.Lock(); defer mu.Unlock(); timers = append(timers, timer{d, f}) }
+		return g, func() []timer { mu.Lock(); defer mu.Unlock(); out := timers; timers = nil; return out }
+	}
+
+	// The renewal never reads the ask: the token stays; told once, after
+	// ten minutes; asked again past the bound, told no more.
+	g, due := rig(t.TempDir())
+	g.turn(t)
+	ts := due()
+	if len(ts) != 1 || ts[0].d != CodexUnansweredAfter {
+		t.Fatalf("the ask's look: %+v", ts)
+	}
+	g.set("", 10*time.Minute)
+	ts[0].f()
+	s := g.seen()
+	if steps(s) != "model.codex.refresh:asked model.codex.unanswered:unanswered" {
+		t.Fatalf("an unanswered ask: %q", steps(s))
+	}
+	if r := s[1].rec; r.Status != 401 || r.Code != "token_invalidated" || r.Path != CodexTurnPath || !r.Asked.Equal(s[0].rec.Asked) || !r.Since.Equal(s[0].rec.Since) ||
+		r.Waited != "10m0s" || r.Unasked != "" || s[1].id != "codex/unanswered/"+r.Since.UTC().Format(time.RFC3339Nano) {
+		t.Errorf("the unanswered ask told: %s %+v", s[1].id, r)
+	}
+	g.set("", 30*time.Minute)
+	g.turn(t)
+	for _, x := range due() {
+		x.f()
+	}
+	if got := steps(g.seen()); got != "model.codex.refresh:asked model.codex.unanswered:unanswered model.codex.refresh:asked" {
+		t.Fatalf("a second unanswered ask in the row: %q", got)
+	}
+	// A request passes: the row ends; the next row may tell again.
+	f.take("tok-1")
+	g.turn(t)
+	f.take()
+	g.set("", time.Hour)
+	g.turn(t)
+	g.set("", 10*time.Minute)
+	for _, x := range due() {
+		x.f()
+	}
+	if got := steps(g.seen()); !strings.HasSuffix(got, "model.codex.refresh:passed model.codex.refresh:asked model.codex.unanswered:unanswered") {
+		t.Fatalf("a later row's unanswered ask: %q", got)
+	}
+
+	// The renewal answers with another token, refused or not: nothing of
+	// this; a request passing before the look: nothing.
+	g2, due2 := rig(t.TempDir())
+	g2.turn(t)
+	g2.set("tok-2", 2*time.Minute)
+	for _, x := range due2() {
+		x.f()
+	}
+	if got := steps(g2.seen()); got != "model.codex.refresh:asked" {
+		t.Fatalf("an ask answered by another token: %q", got)
+	}
+	f4 := &renewFake{status: 401, body: `{}`}
+	host4 := f4.server(t)
+	defer host4.Close()
+	g3 := newRenewRig(t, host4, t.TempDir())
+	var looks []func()
+	g3.r.Token = func() string { return "Bearer tok-1" }
+	g3.r.After = func(_ time.Duration, f func()) { looks = append(looks, f) }
+	g3.turn(t)
+	f4.take("tok-1")
+	g3.turn(t)
+	for _, x := range looks {
+		x()
+	}
+	if got := steps(g3.seen()); got != "model.codex.refresh:asked model.codex.refresh:passed" {
+		t.Fatalf("an ask whose row ended before the look: %q", got)
+	}
+
+	// The ask cannot be written: told all the same, saying so; with a
+	// bound of five minutes the look is at five.
+	g4, due4 := rig(filepath.Join(t.TempDir(), "gone"))
+	g4.r.Every = 5 * time.Minute
+	g4.turn(t)
+	ts = due4()
+	if len(ts) != 1 || ts[0].d != 5*time.Minute {
+		t.Fatalf("the look under a bound of five minutes: %+v", ts)
+	}
+	ts[0].f()
+	s = g4.seen()
+	if steps(s) != "model.codex.refresh:asked model.codex.unanswered:unanswered" || !strings.HasPrefix(s[1].rec.Unasked, "the ask could not be written") {
+		t.Fatalf("an ask not written: %q %+v", steps(s), s)
+	}
+}

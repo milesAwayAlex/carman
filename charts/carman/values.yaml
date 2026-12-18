@@ -1579,7 +1579,9 @@ egress:
   renewals: []
   # The image renewals run in: the agent image unless said. A deploy that
   # changes it restarts the proxy, so it is worth changing only when what
-  # the renewals run has changed.
+  # the renewals run has changed; scripts/deploy.sh sets it, to the image
+  # running unless a script of deploy/agent the renewals run (as rendered:
+  # scripts/renewal-files.sh) has changed.
   renewalImage: ""
   renewalStorage: 100Mi
   # Codex under a ChatGPT plan (ADR 0147, ADR 0148): the plan's host Codex
@@ -1619,8 +1621,9 @@ egress:
     # Minutes: when the plan's host refuses the sign-in (a 401, or a 403
     # that is the sign-in's), the meter asks the renewal to renew it at
     # once, at most once in so long; the owner is told if the renewed token
-    # is refused too (ADR 0155). 0: renewed only
-    # inside the renewal's margin.
+    # is refused too (ADR 0155), or if the token held ten minutes after an
+    # ask is still the one refused (ADR new-unanswered-codex-ask). 0:
+    # renewed only inside the renewal's margin.
     refreshOnRefusal: 30
   # Addresses agent pods may ask for names, beside the name service's own
   # pods. A cluster whose nodes answer for the name service themselves (a

@@ -719,9 +719,28 @@ steps `asked` and `passed`; a row with no ask, nothing), nobody told.
 Refused: the renewal's own `renewal.failed`. Another token refused again
 30 seconds after its first refusal, within twice the bound of the ask:
 `model.codex.refused`, told once in the row as its own notice (asked of
-the dispatcher again until it takes it), and no more asks in that row. `check-codex-credential.sh`'s part `meter`
+the dispatcher again until it takes it), and no more asks in that row.
+An ask after which the token stays the one refused (ADR
+new-unanswered-codex-ask): the meter looks at the token it holds ten
+minutes after each ask (no longer than the bound) and, the same token
+still held in the same row, records `model.codex.unanswered`, told once
+in the row as its own notice (the renewal did not read the ask: an image
+from before it, or a container not running; or a refresh token refused
+before), withheld with why where the renewal recorded `renewal.failed`
+since the ask. `check-codex-credential.sh`'s part `meter`
 tries the renewal's side; the meter's tests (`codex_renew_test.go`, and
 in `cmd/dispatcher` against the stand-in) the meter's.
+
+The renewals run in the agent image, and a new image of theirs restarts
+the proxy's pod, which every agent feels: a deploy keeps the image they
+run unless what they run has changed. What they run is read from the
+chart as rendered (`scripts/renewal-files.sh`): each executable script
+of `deploy/agent` a renewal's container names in its command or args,
+and each script those name; the deploy hashes that list with the base
+and registry and keeps it on the proxy's Deployment
+(`renewal-source`). The dispatcher's binary the renewal calls to tell of
+a failure is not counted. `scripts/test.sh` holds the list to every
+such script the rendered pod names.
 
 ### The meter's second provider (ADR 0148, slice A5)
 
