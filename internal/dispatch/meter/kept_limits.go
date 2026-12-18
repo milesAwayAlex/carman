@@ -8,11 +8,13 @@ package meter
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,15 +48,23 @@ type Route struct {
 // KeptUse is what a kept.used says. Nothing of the request's headers or
 // body, and not its query.
 type KeptUse struct {
-	Step   string    `json:"step"` // put, answered
-	Grant  string    `json:"grant"`
-	Key    string    `json:"key"`
-	Host   string    `json:"host"`
-	Agent  string    `json:"agent"`
-	Pod    string    `json:"pod,omitempty"`
-	Method string    `json:"method"`
-	Path   string    `json:"path"`
-	Put    time.Time `json:"put"`
+	Step   string `json:"step"` // put, answered
+	Grant  string `json:"grant"`
+	Key    string `json:"key"`
+	Host   string `json:"host"`
+	Agent  string `json:"agent"`
+	Pod    string `json:"pod,omitempty"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	// PathSHA is a digest of the whole path where Path is cut (past 200
+	// bytes), its length PathLen; Query the names of the query's
+	// parameters (not their values) and QuerySHA a digest of the whole
+	// query, so that two requests that differ only there are told apart.
+	PathSHA  string    `json:"path_sha256,omitempty"`
+	PathLen  int       `json:"path_len,omitempty"`
+	Query    []string  `json:"query,omitempty"`
+	QuerySHA string    `json:"query_sha256,omitempty"`
+	Put      time.Time `json:"put"`
 	// Status is the host's answer (answered); 0 where none was seen, and
 	// Said says why.
 	Status int    `json:"status,omitempty"`
@@ -72,8 +82,10 @@ type KeptRefusal struct {
 	Path   string `json:"path,omitempty"`
 	Why    string `json:"why"`
 	// Unrecorded is how many refusals before this one were in the meter's
-	// log alone, past the bound on these records.
-	Unrecorded int `json:"unrecorded,omitempty"`
+	// log alone, past the bounds on these records, and UnrecordedBy whose
+	// they were (an agent, or the address of a pod that is none).
+	Unrecorded   int            `json:"unrecorded,omitempty"`
+	UnrecordedBy map[string]int `json:"unrecorded_by,omitempty"`
 }
 
 // KeptEnded is what a kept.ended says.
@@ -182,13 +194,42 @@ func (r Route) allows(method, path string) bool {
 	return path == r.Path
 }
 
-// methodOverrides are the headers and query parameters by which some
-// servers take a request's method from the request instead of its line:
-// a GET allowed must not be a DELETE to the host. A request that carries
-// one is refused where routes are named.
+// methodOverrides are the headers by which some servers take a request's
+// method from the request instead of its line: a GET allowed must not be
+// a DELETE to the host. A request that carries one, or a query parameter
+// with "method" in its name, is refused where routes are named; and there
+// the request's headers are held to keptHeaders besides.
 var methodOverrides = []string{"x-http-method-override", "x-http-method", "x-method-override"}
 
-var queryOverrides = []string{"_method", "$method", "$httpmethod", "x-http-method-override", "x-http-method", "x-method-override"}
+// keptHeaders are the headers a request may carry where its credential
+// names its routes, beside the credential's own header, the other kept
+// credentials' headers of its host, and those the entry names (headers):
+// what says how a body is shaped, what is accepted, and the proxy's own.
+// Any other is refused: a host may take a path, a host or a method from a
+// header (X-Original-URL, X-Forwarded-Host, an override), and a list of
+// what is allowed ends the guessing of what a host honours.
+var keptHeaders = []string{"accept", "accept-charset", "accept-encoding", "accept-language", "cache-control", "connection", "content-encoding",
+	"content-language", "content-length", "content-type", "date", "expect", "if-match", "if-modified-since", "if-none-match", "if-range",
+	"if-unmodified-since", "keep-alive", "pragma", "te", "traceparent", "tracestate", "transfer-encoding", "user-agent",
+	"x-forwarded-for", "x-forwarded-proto", "x-request-id", "x-egress-host",
+	// The proxy's own, on its question to the meter.
+	"x-envoy-expected-rq-timeout-ms"}
+
+// strayHeader is the first header of a request not on the list, if any.
+func strayHeader(h map[string][]string, more []string) string {
+	var stray []string
+	for name := range h {
+		n := strings.ToLower(name)
+		if !slices.Contains(keptHeaders, n) && !slices.Contains(more, n) {
+			stray = append(stray, n)
+		}
+	}
+	slices.Sort(stray)
+	if len(stray) == 0 {
+		return ""
+	}
+	return stray[0]
+}
 
 // overridden says which override a request carries, if any.
 func overridden(header func(string) string, rawQuery string) string {
@@ -204,11 +245,11 @@ func overridden(header func(string) string, rawQuery string) string {
 		if err != nil {
 			return "a query parameter whose name does not decode (" + strconvQuoteIfOdd(raw) + ")"
 		}
-		name = strings.ToLower(strings.TrimSpace(name))
-		for _, q := range queryOverrides {
-			if name == q {
-				return "the query parameter " + q
-			}
+		name = strings.ToLower(name)
+		// Any name with "method" in it, however spelled around it: a list
+		// of exact names is a guess at what a host honours.
+		if strings.Contains(name, "method") {
+			return "the query parameter " + strconvQuoteIfOdd(name)
 		}
 	}
 	return ""
@@ -223,11 +264,15 @@ type keptRecords struct {
 	queue   []keptEvent
 	wake    chan struct{}
 	ended   map[string]bool // told in this process, by key and until
-	// The bound on kept.refused: at most refusalsPerMinute in a minute,
-	// the rest in the meter's log alone and counted into the next.
+	// The bounds on kept.refused: in a minute, RefusalsPerMinute of each
+	// caller and RefusalsPerMinuteAll of all; past them the first of each
+	// caller, key and kind of reason all the same; the rest in the meter's
+	// log alone, counted into the next recorded, by whose.
 	windowStart time.Time
 	inWindow    int
-	unrecorded  int
+	byCaller    map[string]int
+	firsts      map[string]bool
+	unrecorded  map[string]int
 }
 
 type keptEvent struct {
@@ -236,14 +281,20 @@ type keptEvent struct {
 	v                any
 }
 
-// RefusalsPerMinute bounds the refusals recorded in the dispatcher's log:
-// an agent that asks again and again fills the meter's log, not the
-// dispatcher's.
-const RefusalsPerMinute = 30
+// RefusalsPerMinute bounds the refusals of one caller recorded in the
+// dispatcher's log in a minute, RefusalsPerMinuteAll all of them: an agent
+// that asks again and again fills the meter's log, not the dispatcher's,
+// and cannot keep another's refusals out of it.
+const (
+	RefusalsPerMinute    = 30
+	RefusalsPerMinuteAll = 300
+)
 
 // AnswerWait is how long a use put on a request waits for the host's
-// answer to be said by the proxy: after it, it is recorded with none.
-const AnswerWait = time.Hour
+// answer to be said by the proxy: after it, it is recorded with none. The
+// proxy ends a kept request after five minutes (the chart's
+// max_stream_duration), so an answer comes within it or not at all.
+const AnswerWait = 6 * time.Minute
 
 func (k *Keeper) records() *keptRecords {
 	k.once.Do(func() {
@@ -313,17 +364,35 @@ func (k *Keeper) refused(r KeptRefusal) {
 	}
 	rec := k.records()
 	now := k.now()
-	rec.mu.Lock()
-	if now.Sub(rec.windowStart) >= time.Minute {
-		rec.windowStart, rec.inWindow = now, 0
+	caller := r.Agent
+	if caller == "" {
+		caller = "address " + r.From
 	}
-	if rec.inWindow >= RefusalsPerMinute {
-		rec.unrecorded++
+	kind, _, _ := strings.Cut(r.Why, ":")
+	first := caller + "|" + r.Key + "|" + kind
+	rec.mu.Lock()
+	if now.Sub(rec.windowStart) >= time.Minute || rec.byCaller == nil {
+		rec.windowStart, rec.inWindow, rec.byCaller, rec.firsts = now, 0, map[string]int{}, map[string]bool{}
+	}
+	if (rec.inWindow >= RefusalsPerMinuteAll || rec.byCaller[caller] >= RefusalsPerMinute) && (rec.firsts[first] || len(rec.firsts) >= 200) {
+		if rec.unrecorded == nil {
+			rec.unrecorded = map[string]int{}
+		}
+		if len(rec.unrecorded) < 100 || rec.unrecorded[caller] > 0 {
+			rec.unrecorded[caller]++
+		} else {
+			rec.unrecorded["others"]++
+		}
 		rec.mu.Unlock()
 		return
 	}
 	rec.inWindow++
-	r.Unrecorded, rec.unrecorded = rec.unrecorded, 0
+	rec.byCaller[caller]++
+	rec.firsts[first] = true
+	for _, n := range rec.unrecorded {
+		r.Unrecorded += n
+	}
+	r.UnrecordedBy, rec.unrecorded = rec.unrecorded, nil
 	rec.mu.Unlock()
 	k.enqueue(keptEvent{typ: TypeKeptRefused, id: "kept/refused/" + grantID(), subject: subjectOf(r.Key), at: now, v: r})
 }
@@ -393,9 +462,9 @@ func (k *Keeper) sweep(ending bool) {
 		}
 	}
 	rec.mu.Unlock()
-	said := fmt.Sprintf("the proxy did not say the host's answer within %s (the caller went, or the answer is still coming)", AnswerWait)
+	said := fmt.Sprintf("no answer seen within %s: the request may have been done (the caller went before the answer, or it was cut)", AnswerWait)
 	if ending {
-		said = "the meter ended before the proxy said the host's answer"
+		said = "no answer seen: the meter ended first; the request may have been done"
 	}
 	for _, g := range lapsed {
 		k.answered(g, 0, said)
@@ -442,4 +511,33 @@ func (k *Keeper) send(ctx context.Context) {
 		rec.queue = rec.queue[1:]
 		rec.mu.Unlock()
 	}
+}
+
+// queryNames are the names of a query's parameters, decoded where they
+// decode, each once, at most twenty, each cut to forty bytes.
+func queryNames(rawQuery string) []string {
+	var names []string
+	for _, kv := range strings.FieldsFunc(rawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
+		raw, _, _ := strings.Cut(kv, "=")
+		name, err := url.QueryUnescape(raw)
+		if err != nil {
+			name = raw
+		}
+		if len(name) > 40 {
+			name = name[:40]
+		}
+		name = strconvQuoteIfOdd(name)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+		if len(names) == 20 {
+			break
+		}
+	}
+	return names
+}
+
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

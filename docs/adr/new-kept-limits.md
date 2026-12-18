@@ -37,13 +37,38 @@ which some servers read into a segment: `..;/`); a `%` not followed by two
 hex digits; an encoded `/`, `\`, `.`, `%` (double encoding), `;`, `?`,
 `#`, a control, a space or a byte outside ASCII (overlong forms of `.`);
 and, decoded, a `//` or a segment of dots alone (`.`, `..`, `...`). What
-is left is decoded once and matched. A request that names another method
-than its own by the headers or query parameters some servers take for
-one (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`;
-`_method`, `$method`, `$httpMethod` and those three as parameters, a
-parameter's name read decoded whole, as a framework reads it, and one
-that does not decode refused too) is refused where routes are named: the
-proxy passes those headers to the meter's question.
+is left is decoded once and matched.
+
+**Where routes are named, a request carries only the headers that say
+how its body is shaped and what it accepts.** A host may take a method,
+a path or a host from a header (`X-HTTP-Method-Override`,
+`X-Original-URL`, `X-Forwarded-Host`, `Forwarded`, and others no list
+of refusals would finish), so the meter refuses a request with any header
+not on a list of what is allowed: the `Accept`, `Content-*`, `If-*`,
+`Cache-Control`, `Pragma`, `Date`, `Expect`, `User-Agent`, trace and
+connection headers, the proxy's own, the credentials' own headers of that
+host, and those the entry names (`headers: [x-name, ...]`, lower case,
+only with `allow`). The proxy passes the meter every header's name and
+value for this. A header spelled with `_` (which some hosts read as with
+`-`) is refused by the proxy itself on a host with a limited credential
+(`headers_with_underscores_action: REJECT_REQUEST`, for that host's
+other requests too). A query parameter whose name, decoded whole as a
+framework decodes it, has `method` in it is refused, and so is one whose
+name does not decode. Inside the tunnel the listener of a host with a
+kept credential speaks HTTP/1 alone (`codec_type: HTTP1`; the TLS offers
+`http/1.1` already), so that the meter is asked of the request line the
+host is sent, with no translation from HTTP/2 between (whose `:path`
+may hold bytes the question to the meter would show cleaned).
+
+**A limited credential's request is bounded, and its answer is not a
+way around the limits.** On its route a request lasts five minutes at
+most (`max_stream_duration`), so that `until` bounds when a write is
+done and not only when it began (a body sent slowly would otherwise
+carry a grant of before the end into the hours after it), and the
+host's `Set-Cookie` is taken off the answer: a session the host makes
+from the owner's sign-in would be the agent's to use with no
+placeholder, no route, no until and no record. A kept credential with
+no limits is as before (an MCP server's stream is not cut).
 
 **An entry may say when it ends.** `until: 2026-12-31T00:00:00Z`
 (RFC 3339). From that instant the meter puts the credential on nothing
@@ -56,8 +81,8 @@ for whom and where, and how its secret is removed. The chart refuses an
 ended does not deploy again until its entry is taken out, which is the
 reminder that the secret is to go too.
 
-**`allow`, `until` and `hosts` are for a kept credential alone.** An
-entry without `for` that says any of them is refused at the render: on a
+**`allow`, `until`, `hosts` and `headers` are for a kept credential
+alone.** An entry without `for` that says any of them is refused at the render: on a
 credential every agent has they would read as limits the proxy does not
 apply (only the meter applies them).
 
@@ -83,8 +108,11 @@ override, ended). To any other pod it says as little as before (ADR
 **Every request a kept credential is put on is on record, and none is
 put on unrecorded.** The meter writes `kept.used` (step `put`: a grant,
 the key, the host, the agent, its pod, the method, the normalised path,
-when) to the dispatcher's log *before* it says yes, and says no (503,
-"could not be put on record", which a caller may ask again) when the
+when; the names of the query's parameters and a digest of the query;
+for a path past 200 bytes, its length and a digest) to the dispatcher's
+log *before* it says yes, and says no (429, "could not be put on record",
+which a caller may ask again; a 5xx would reach the caller as a bare 403)
+when the
 dispatcher does not take it within 1.5 seconds, or when the meter has no
 dispatcher. A kept credential therefore needs the dispatcher
 (`dispatcher.enabled`; the chart refuses one without). The meter's yes
@@ -93,13 +121,16 @@ carries the grant in a header the proxy keeps as the request's metadata
 answers, a Lua filter on that host's listener says the grant and the
 status to the meter at its socket (`POST /answered`), and the meter
 writes `kept.used` again, step `answered`, with all of the put's fields
-and the status. A use whose answer is not said within an hour (the
-caller went before the answer) is recorded with no status and why, and
-so is each the meter holds as it ends. Nothing of the request's headers
-or body is recorded, nor its query. Refusals are `kept.refused` (key,
-host, agent, pod, address, method, path, why), at most 30 a minute; past
-that they are in the meter's log alone and counted into the next one
-recorded. What waits for the dispatcher is bounded (5000 records; an
+and the status. A use whose answer is not said within six minutes (the
+caller went before the answer) is recorded with no status, saying that
+the request may have been done, and so is each the meter holds as it
+ends. Nothing of the request's headers or body is recorded, nor the
+query's values. Refusals are `kept.refused` (key, host, agent, pod,
+address, method, path, why): in a minute at most 30 of each caller and
+300 of all, and past that still the first of each caller, key and kind
+of reason, so that one pod's refusals cannot keep another's out of the
+log; the rest are in the meter's log alone and counted, by whose, into
+the next one recorded. What waits for the dispatcher is bounded (5000 records; an
 end is taken past the bound, and told only once it is taken), a record
 the dispatcher refuses for what it is (a 4xx but 408 and 429) is dropped
 and said in the meter's log rather than hold up the rest, and past 10000
@@ -142,10 +173,27 @@ Not chosen:
   maps an alias) is not covered beyond what is refused above; every
   encoding of `/`, `\`, `.` and `%` is refused for that reason.
 - A method override in the body (a form's `_method`) is not seen: the
-  meter does not see bodies. Override headers other than the three named
-  are passed.
-- A request granted before `until` may be answered after it. The meter's
-  clock is the one that counts.
+  meter does not see bodies. Nor is a target in the query: the query is
+  no part of the match, so a host that takes what a write acts on from
+  the query is as wide there as its query (the record has the
+  parameters' names and a digest of the query).
+- What an answer carries in its body (a token an allowed route returns,
+  an export of keys) is the agent's; only `Set-Cookie` is taken off. A
+  route whose answer is a credential is as wide as that credential.
+- A request granted before `until` may be done up to five minutes after
+  it. The meter's clock is the one that counts.
+- A named agent can keep a status off the record by going before the
+  answer; the put is on record, and its answered step says the request
+  may have been done.
+- Requests with and without the kept credential share the proxy's
+  connections to a host. A disagreement between the proxy and a host on
+  where a request ends could let one ride on another's line; none is
+  known for HTTP/1 in the proxy's version, and a pool of its own for the
+  kept routes is left for when one is.
+- The proxy's version (v1.33.0) has later patch releases fixing its Lua
+  runtime; the script here takes nothing of the agent's but the status,
+  and moving to the latest patch release is left to the next update of
+  the proxy.
 - An ended credential stays in the secret until a person takes it out
   (the notice says how); the meter puts it on nothing meanwhile.
 - The record needs the dispatcher: while it is away no kept credential is
@@ -168,10 +216,15 @@ Not chosen:
   a Lua filter that reports the answer. Its listener and clusters are
   named for its first key, or, where that key is shared and named another
   host's already, for it and the host's place (`KEY.at.N`).
-- A kept credential needs the dispatcher.
+- A kept credential needs the dispatcher. A key with `.at.` in it is
+  refused, and so is a credential in a header the proxy uses for this
+  (`x-egress-kept-grant`, `x-egress-status`, the override headers). The
+  meter reads its list strictly: a word it does not know, or an empty
+  `allow`, and it keeps nothing.
 - Tests: `TestR3KeptCredentialOnlyOnItsRoutesAndTime`,
-  `TestR10KeptCredentialUseOnRecord`, `TestR10KeptRecordsUnderLoad` and
-  `TestR3KeptRoutesAsWritten` in
+  `TestR10KeptCredentialUseOnRecord`, `TestR10KeptRecordsUnderLoad`,
+  `TestR10KeptRefusalsNotCrowdedOut`, `TestR3KeptCredentialHeldToItsHeaders`
+  and `TestR3KeptRoutesAsWritten` in
   `internal/dispatch/meter`; `TestR10_OnlyTheMeterRecordsAKeptCredentialsUse`
   in `internal/dispatch/api`; `TestR10AKeptCredentialsEndIsToldOnce` in
   `internal/dispatch/notice`; the chart's checks in `scripts/test.sh` (the
@@ -181,6 +234,7 @@ Not chosen:
   (`scripts/check-kept-credential.sh`): the routes passed, each kind of
   refusal (another method and path, the prefix itself, traversal, encoded
   dots and slashes, double encoding, `//`, `;`, an override by header and
-  by query, another agent), the records with their statuses in the
+  by query, a header off the list, one spelled with `_`, another agent),
+  the host's `Set-Cookie` taken off, the records with their statuses in the
   trial's log, and the end after a near `until`, recorded and its notice
   made.

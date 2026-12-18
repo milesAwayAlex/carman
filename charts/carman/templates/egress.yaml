@@ -18,6 +18,7 @@ entry's hosts share it), and its limits (ADR new-kept-limits). */}}
 {{- $one := dict "key" .key "hosts" (list .host) "header" (.header | default "Authorization") "for" .for }}
 {{- with .allow }}{{- $_ := set $one "allow" . }}{{- end }}
 {{- with .until }}{{- $_ := set $one "until" (toString .) }}{{- end }}
+{{- with .headers }}{{- $_ := set $one "headers" . }}{{- end }}
 {{- $_ := set $byKey .key $one }}{{- $kept = append $kept $one }}{{- $keptKeys = append $keptKeys .key }}
 {{- end }}
 {{- else if not (has .key $renewed) }}{{- $own = append $own .key }}{{- end }}{{- end }}

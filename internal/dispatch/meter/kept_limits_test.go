@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -276,7 +277,8 @@ func TestR10KeptCredentialUseOnRecord(t *testing.T) {
 	}
 	var u KeptUse
 	json.Unmarshal([]byte(put[0].data), &u)
-	if (u != KeptUse{Step: "put", Grant: a.grant, Key: "admin", Host: "a.example.com", Agent: "lead", Pod: "lead-0", Method: "PUT", Path: "/v1/apiKeyRateLimits", Put: now}) {
+	if want := (KeptUse{Step: "put", Grant: a.grant, Key: "admin", Host: "a.example.com", Agent: "lead", Pod: "lead-0", Method: "PUT", Path: "/v1/apiKeyRateLimits",
+		Query: []string{"limit"}, QuerySHA: digest("limit=5"), Put: now}); !reflect.DeepEqual(u, want) {
 		t.Errorf("the put says %+v", u)
 	}
 	// The proxy says the host's answer.
@@ -313,7 +315,7 @@ func TestR10KeptCredentialUseOnRecord(t *testing.T) {
 	rec.mu.Lock()
 	rec.fail = errors.New("the dispatcher is away")
 	rec.mu.Unlock()
-	if a := askKept(k, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin")); a.code != 503 || a.header.Get("Authorization") != "" || a.grant != "" || !strings.Contains(a.why, "could not be put on record") {
+	if a := askKept(k, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin")); a.code != 429 || a.header.Get("Authorization") != "" || a.grant != "" || !strings.Contains(a.why, "could not be put on record") {
 		t.Errorf("with no record taken: %d %v %q", a.code, a.header, a.why)
 	}
 	rec.mu.Lock()
@@ -321,7 +323,7 @@ func TestR10KeptCredentialUseOnRecord(t *testing.T) {
 	rec.mu.Unlock()
 	k2, _, _ := limitedKeeper(t, &now)
 	k2.Record = nil
-	if a := askKept(k2, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin")); a.code != 503 || a.header.Get("Authorization") != "" {
+	if a := askKept(k2, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin")); a.code != 429 || a.header.Get("Authorization") != "" {
 		t.Errorf("with no dispatcher: %d %v", a.code, a.header)
 	}
 	// A use whose answer is never said: recorded with none after AnswerWait.
@@ -336,14 +338,14 @@ func TestR10KeptCredentialUseOnRecord(t *testing.T) {
 	k.sweep(false)
 	k.send(context.Background())
 	used = rec.of(TypeKeptUsed)
-	if len(used) != 4 || used[3].id != "kept/answered/"+b.grant || !strings.Contains(used[3].data, `"said":"the proxy did not say the host's answer`) || strings.Contains(used[3].data, `"status"`) {
+	if len(used) != 4 || used[3].id != "kept/answered/"+b.grant || !strings.Contains(used[3].data, `"said":"no answer seen within 6m0s: the request may have been done`) || strings.Contains(used[3].data, `"status"`) {
 		t.Errorf("a use with no answer: %v", used)
 	}
 	// And as the meter ends.
 	c := askKept(k, "GET", "/v1/keys/k", "a.example.com", "10.0.0.1", asking("admin"))
 	k.sweep(true)
 	k.send(context.Background())
-	if used = rec.of(TypeKeptUsed); used[len(used)-1].id != "kept/answered/"+c.grant || !strings.Contains(used[len(used)-1].data, "the meter ended") {
+	if used = rec.of(TypeKeptUsed); used[len(used)-1].id != "kept/answered/"+c.grant || !strings.Contains(used[len(used)-1].data, "the meter ended first") {
 		t.Errorf("a use with no answer as the meter ends: %v", used[len(used)-1])
 	}
 	// Its until passes: told once in this process, under an ID of its own.
@@ -364,7 +366,7 @@ func TestR10KeptCredentialUseOnRecord(t *testing.T) {
 	rec.fail = errors.New("away")
 	rec.mu.Unlock()
 	d := askKept(k, "GET", "/v1/x", "b.example.com", "10.0.0.1", asking("shared"))
-	if d.code != 503 {
+	if d.code != 429 {
 		t.Errorf("a put with the dispatcher away: %d", d.code)
 	}
 	k.refused(KeptRefusal{Key: "shared", Why: "a test"})
@@ -473,10 +475,96 @@ func TestR10KeptRecordsUnderLoad(t *testing.T) {
 	}
 	r.mu.Unlock()
 	before := len(refusing.of(TypeKeptUsed))
-	if a := askKept(k, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin")); a.code != 503 || a.header.Get("Authorization") != "" || !strings.Contains(a.why, "too many of its uses wait") {
+	if a := askKept(k, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", asking("admin")); a.code != 429 || a.header.Get("Authorization") != "" || !strings.Contains(a.why, "too many of its uses wait") {
 		t.Errorf("past the bound on waiting uses: %d %q", a.code, a.why)
 	}
 	if len(refusing.of(TypeKeptUsed)) != before {
 		t.Error("a use past the bound is on record")
+	}
+}
+
+// TestR3KeptCredentialHeldToItsHeaders: where a kept credential names its
+// routes, a request carries only the headers that say how its body is
+// shaped and what it accepts, the credentials' own and those its entry
+// names: a host may take a path, a host or a method from another
+// (X-Original-URL, X-Forwarded-Host, an override, spelled with _). And the
+// list of kept credentials is read strictly (ADR new-kept-limits).
+func TestR3KeptCredentialHeldToItsHeaders(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	k, _, _ := limitedKeeper(t, &now)
+	with := func(extra map[string]string) keptAnswer {
+		h := asking("admin")
+		for n, v := range extra {
+			h[n] = v
+		}
+		return askKept(k, "PUT", "/v1/apiKeyRateLimits", "a.example.com", "10.0.0.1", h)
+	}
+	ordinary := map[string]string{"Content-Type": "application/json", "Content-Length": "12", "Accept": "*/*", "User-Agent": "curl/8", "Accept-Encoding": "gzip",
+		"X-Request-Id": "r", "X-Forwarded-Proto": "https", "Expect": "100-continue", "If-Match": "e"}
+	if a := with(ordinary); a.code != 200 {
+		t.Errorf("ordinary headers: %d %q", a.code, a.why)
+	}
+	for _, h := range []string{"X-Original-URL", "X-Rewrite-URL", "X-Forwarded-Host", "Forwarded", "X-Host", "X-Forwarded-Prefix", "X_HTTP_Method_Override", "Cookie", "X-Envoy-Original-Path"} {
+		a := with(map[string]string{h: "/v1/admin"})
+		if a.code != 403 || !strings.Contains(a.why, "carries the header "+strings.ToLower(h)) || a.header.Get("Authorization") != "" {
+			t.Errorf("%s: %d %q", h, a.code, a.why)
+		}
+	}
+	// Named in the entry, a header passes.
+	k.Kept[0].Headers = []string{"x-org"}
+	if a := with(map[string]string{"X-Org": "o"}); a.code != 200 {
+		t.Errorf("a header the entry names: %d %q", a.code, a.why)
+	}
+	// With no routes named, headers are not held.
+	if a := askKept(k, "GET", "/x", "d.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "solo", "X-Original-URL": "/y"}); a.code != 200 {
+		t.Errorf("no routes named: %d %q", a.code, a.why)
+	}
+	// A path past 200 bytes is on record cut, with its length and digest.
+	long := "/v1/keys/" + strings.Repeat("a", 300)
+	k2, rec, _ := limitedKeeper(t, &now)
+	if a := askKept(k2, "GET", long+"?b=1&a=2&b=3", "a.example.com", "10.0.0.1", asking("admin")); a.code != 200 {
+		t.Fatalf("a long path: %d %q", a.code, a.why)
+	}
+	var u KeptUse
+	json.Unmarshal([]byte(rec.of(TypeKeptUsed)[0].data), &u)
+	if u.PathLen != len(long) || u.PathSHA != digest(long) || len(u.Path) > 210 || !reflect.DeepEqual(u.Query, []string{"b", "a"}) || u.QuerySHA != digest("b=1&a=2&b=3") {
+		t.Errorf("a long path on record: %+v", u)
+	}
+	for _, bad := range []string{
+		`[{"key":"a","hosts":["h"],"for":["d"],"alow":[{"method":"GET","path":"/v1"}]}]`,
+		`[{"key":"a","hosts":["h"],"for":["d"],"allow":[]}]`,
+		`[{"key":"a","hosts":["h"],"for":["d"],"allow":[{"method":"GET","path":"/v1","regex":"x"}]}]`,
+		`[{"key":"a","hosts":["h"],"for":["d"],"headers":["X-Org"]}]`,
+	} {
+		if _, err := ParseKept(bad); err == nil {
+			t.Errorf("taken: %s", bad)
+		}
+	}
+}
+
+// TestR10KeptRefusalsNotCrowdedOut: one caller's refusals do not keep
+// another's out of the dispatcher's log, and the first of each kind is on
+// record past the bound; what is not is counted by whose (ADR
+// new-kept-limits).
+func TestR10KeptRefusalsNotCrowdedOut(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	k, rec, _ := limitedKeeper(t, &now)
+	for range 2 * RefusalsPerMinute {
+		askKept(k, "GET", "/v1/x", "b.example.com", "10.0.0.2", asking("nothing"))
+	}
+	before := len(rec.of(TypeKeptRefused))
+	askKept(k, "DELETE", "/v1/admin/users", "a.example.com", "10.0.0.1", asking("admin"))
+	if len(rec.of(TypeKeptRefused)) != before+1 {
+		t.Error("a named agent's refusal is kept out of the log by another's flood")
+	}
+	// The flooder's first of another kind is on record past its bound.
+	askKept(k, "GET", "/v1/x", "b.example.com", "10.0.0.2", asking("shared"))
+	got := rec.of(TypeKeptRefused)
+	if len(got) != before+2 || !strings.Contains(got[len(got)-1].data, `"agent":"builder"`) {
+		t.Errorf("the first of another kind: %v", got[len(got)-1])
+	}
+	// The next recorded carries the count of those that were not, by whose.
+	if !strings.Contains(got[len(got)-2].data, `"unrecorded":`+strconv.Itoa(RefusalsPerMinute)+`,"unrecorded_by":{"builder":`+strconv.Itoa(RefusalsPerMinute)+`}`) {
+		t.Errorf("the count of what was not recorded: %v", got[len(got)-2].data)
 	}
 }

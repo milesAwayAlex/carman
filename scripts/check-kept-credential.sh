@@ -179,6 +179,7 @@ egress:
       allow:
         - {method: PUT, path: /anything/allowed}
         - {method: GET, path: /anything/under/*}
+        - {method: GET, path: /response-headers}
       hosts: {$echo_host: limited}
 YAML
     TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
@@ -219,6 +220,18 @@ refused named GET /anything/under/a "names another method by the header x-http-m
 refused named PUT '/anything/allowed?_method=DELETE' "names another method by the query parameter _method"
 refused other PUT /anything/allowed "limited is not a credential kept for agent other at this host"
 refused named PUT /anything/allowed "(not a key's name)" -H 'Authorization: Bearer a-token-of-the-pods-own'
+refused named GET /anything/under/a "carries the header x-original-url" -H 'X-Original-URL: /anything/other'
+refused named GET /anything/under/a "carries the header x-forwarded-host" -H 'X-Forwarded-Host: elsewhere.example.com'
+refused named GET '/anything/under/a?_%6dethod=DELETE' "names another method by the query parameter _method"
+# A header spelled with _ is refused by the proxy itself.
+out="$(askp named GET /anything/under/a -H 'X_HTTP_Method_Override: DELETE')"; has "$out" "status 400"; hasnot "$out" "made-up"
+# HTTP/2 inside the tunnel is not spoken: the request goes as HTTP/1.1.
+out="$(askp named GET /anything/under/a --http2)"; has "$out" "status 200"; has "$out" "Bearer made-up-limited"
+# A session the host sets is not handed to the agent on a kept request; with what every agent has it is.
+out="$(askp named GET '/response-headers?Set-Cookie=session%3Dfrom-the-host' -D -)"; has "$out" "status 200"; hasnot "$out" "set-cookie: session"
+out="$(NOASK=1 askp named GET '/response-headers?Set-Cookie=session%3Dfrom-the-host' -D -)"; has "$out" "status 200"; grep -qi "set-cookie: session=from-the-host" <<<"$out" || die "with what every agent has, the host's Set-Cookie should pass:
+$out"
+step "a header not on the list (X-Original-URL, X-Forwarded-Host) and an override's name partly encoded are refused by the meter, one spelled with _ by the proxy; HTTP/2 is not spoken; the host's Set-Cookie is taken off a kept answer"
 out="$(NOASK=1 askp named PUT /anything/allowed -H 'Authorization: Bearer a-token-of-the-pods-own')"; has "$out" "status 200"; has "$out" "Bearer made-up-everybody"; hasnot "$out" "made-up-limited"
 step "refused off its routes, with which key, method and path and why: another method, another path, the prefix itself, traversal, encoded dots and slashes, double encoding, //, ;, a method override by header or query, another agent, the placeholder beside a token of the pod's own; no placeholder carries what every agent has"
 # On record in the trial's dispatcher log: each use with its answer, and the refusals.
