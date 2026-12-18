@@ -311,3 +311,19 @@ func TestM8ClaimsMatchedWholeAndBlindAdjacent(t *testing.T) {
 		t.Errorf("an arm's name left in: %q", b)
 	}
 }
+
+// M8 (E3 stage 1): the build cases' controls alone, before any run, so a
+// case whose check tells no result apart is known before a run is spent.
+func TestM8ControlsBeforeAnyRun(t *testing.T) {
+	sw := newScoreWorld(t)
+	cfg := scoreConfig{ScoreDir: sw.scoreDir, Work: t.TempDir(), RunChecksHere: true, controls: map[string]*Control{},
+		Repos: map[string]string{"code.example/team/app": sw.w.f.dir}}
+	cs, err := controlsOf(cfg, nil)
+	if err != nil || len(cs) != 1 || cs[0].Case != sw.ids["tests"] || cs[0].Why != "" || !cs[0].ReferencePass || !cs[0].BaseFails {
+		t.Fatalf("the set's build case's control: %+v %v", cs, err)
+	}
+	// A case of another scorer named is not a build: nothing to run.
+	if cs, err := controlsOf(cfg, []string{sw.ids["faults"]}); err != nil || len(cs) != 0 {
+		t.Errorf("a review's control: %+v %v", cs, err)
+	}
+}

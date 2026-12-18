@@ -123,7 +123,23 @@ nothing). A run the plan's limit stopped (the session of any task
 of its tree idle and `limited`) is cancelled, its trial taken down, and
 the case made again in a new trial after the reset, so the retry reads
 nothing of the first attempt; a run the meter refused is written as
-`refused.json`, not scored. `--bound` holds the trial at its meter to so many weighted tokens a
+`refused.json`, not scored. With `--wait-limit` (a case larger than one
+of the plan's five-hour windows, which made again from the start would
+reach the limit again; ADR 0164) such a run is held instead: its trial
+and its task are kept, the trial's dispatcher wakes its session after the
+reset as it does any session the plan's limit stopped, and the run goes
+on. The task is given its deadline and `WAIT_MOST` (10h) more, so that
+the trial's dispatcher never ends it in a wait, and the runner holds the
+run to the deadline by its working time, the waits not counted (`tiers
+waits` reads them from the trial's log as it goes). Each wait is in the
+run's record (`limit_waits`: from the session's limited idle report to
+its next wake, the reset said), not in its wall time, with the first call
+after it apart (its tokens and weighted tokens from the conversation; on
+Codex the five-hour standing that answer and the next said, in whole
+percents), since that call reads the run's context with the provider's
+cache gone; the report lists them. An arm's run and the reference's of
+the same case are given the same flag, so their tasks are the same.
+`--bound` holds the trial at its meter to so many weighted tokens a
 day; a task the wait outlives (`--deadline`) is cancelled. `--prices`
 gives list prices for models the table does not hold (the second
 provider's). `--dry-run` makes what each case is given and stops.
@@ -170,6 +186,33 @@ pushed is its result), its sessions' conversations, and what it was
 given.
 
 ## Scores and the report
+
+**Where each is scored.** A build's check runs the run's code, so it is
+scored in a pod of its own: `scripts/bench-tiers.sh score-checks CONTEXT
+--score DIR --repo NAME=CLONE --runs DIR --out FILE` makes one in the
+namespace (from `TRIAL_AGENT_BASE`, labelled `closed-to-world`, no service
+account's token, no service links), gives it the tiers binary, the score
+part, the build cases' runs (their bundles and records, not their
+conversations), the repository as a bundle and the Go modules of the
+cases' commits (fetched first into a cache of the scorer's), runs `tiers
+score --run-checks-here --only tests` there, copies the scores out and
+deletes it; it waits while a bench trial is up. `--controls [--case
+ID,...]` runs only the build cases' controls (`tiers score --controls`),
+before any run, so that a case whose check tells no result apart is known
+before a run is spent on it. The reviews, answers and decisions are
+scored where the judges are, with `tiers score --only
+faults,answer,decision`; the two files of scores are one list, joined.
+
+**The judges.** `bench/tiers/judge.sh FAMILY MODEL-OR-TIER [CLONE]` is
+the seam's command, for an agent's pod: one model, by the pod's
+`child-harness`, given no tool (the first harness `--tools ""`; Codex
+with its shell and the rest switched off, in an empty directory), the
+question, the reference, and, where a clone is given, the lines the
+candidate cites (`PATH:LINE`, forty either side) at the commit reviewed;
+it prints the verdict as the seam reads it. One of each family:
+`--judge claude="bench/tiers/judge.sh claude scoped CLONE" --judge
+codex="bench/tiers/judge.sh codex scoped-codex CLONE"` judges with each
+family's scoped tier (ADR 0106: one surface against a stated promise).
 
 `tiers score` reads the score part and the runs. A run the meter
 refused (`refused.json`, or a `run.json` whose state begins `refused`)
