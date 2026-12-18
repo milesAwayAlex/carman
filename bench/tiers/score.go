@@ -547,16 +547,16 @@ func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, 
 	}
 	first := runCheck(dir, work, res.Check, cfg.Timeout, &log)
 	if len(res.Tests) == 0 {
-		return first, first, commit, tail(log.String(), 4000), nil
+		return first, first, commit, checkLog(log.String(), 4000), nil
 	}
 	if why, err := overlay(src, res.Commit, dir, res.Tests); err != nil {
 		return false, false, commit, "", fmt.Errorf("%s: %v", r.Case, err)
 	} else if why != "" {
-		return first, false, commit, tail(log.String(), 3000) + "\n" + why, nil
+		return first, false, commit, checkLog(log.String(), 3000) + "\n" + why, nil
 	}
 	fmt.Fprintf(&log, "\n--- with the reference's tests (%s) ---\n", strings.Join(res.Tests, ", "))
 	second := runCheck(dir, work, res.Check, cfg.Timeout, &log)
-	return first, second, commit, tail(log.String(), 4000), nil
+	return first, second, commit, checkLog(log.String(), 4000), nil
 }
 
 // control runs a build case's check on its reference result and on its
@@ -601,13 +601,13 @@ func control(sc ScoreCase, cfg scoreConfig) (*Control, error) {
 	if err != nil {
 		return nil, err
 	}
-	first := tail(log.String(), 3000)
+	first := checkLog(log.String(), 3000)
 	basePass, err := at(or(res.From, res.Base), true)
 	if err != nil {
 		return nil, err
 	}
 	c.ReferencePass, c.BaseFails = pass, !basePass
-	c.Log = "--- the reference ---\n" + first + "\n--- the starting commit with the reference's tests ---\n" + tail(log.String(), 3000)
+	c.Log = "--- the reference ---\n" + first + "\n--- the starting commit with the reference's tests ---\n" + checkLog(log.String(), 3000)
 	switch {
 	case !pass:
 		c.Why = "the reference result fails its own check here: the case cannot tell a result apart"
@@ -732,6 +732,33 @@ func runCheck(dir, work string, check []string, timeout time.Duration, log *stri
 	}
 	return err == nil
 }
+
+// checkLog keeps of a check's output what says why it failed, wherever it
+// is (a failing test's lines, a panic, the failing packages, up to a
+// limit), and then its end: a tail alone loses a test's failure to the
+// packages after it.
+func checkLog(s string, n int) string {
+	var why []string
+	size := 0
+	for _, l := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "--- FAIL") || strings.HasPrefix(t, "panic:") || strings.HasPrefix(l, "FAIL\t") ||
+			testLine.MatchString(t) {
+			if size+len(l) > n {
+				why = append(why, "...")
+				break
+			}
+			why = append(why, l)
+			size += len(l) + 1
+		}
+	}
+	if len(why) == 0 {
+		return tail(s, n)
+	}
+	return "--- why it failed ---\n" + strings.Join(why, "\n") + "\n--- its end ---\n" + tail(s, n)
+}
+
+var testLine = regexp.MustCompile(`^[\w./-]+_test\.go:\d+: `)
 
 func tail(s string, n int) string {
 	if len(s) > n {

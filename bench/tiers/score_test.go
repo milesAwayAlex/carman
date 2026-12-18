@@ -337,3 +337,22 @@ func TestM8ControlsBeforeAnyRun(t *testing.T) {
 		t.Errorf("a review's control: %+v %v", cs, err)
 	}
 }
+
+// M8 (E3 stage 1): a check's log keeps why a test failed, though the
+// packages after it push it out of the end that is kept.
+func TestM8ACheckLogKeepsWhyItFailed(t *testing.T) {
+	out := "ok  \tx/a\t1s\n--- FAIL: TestHeld (0.10s)\n    held_test.go:42: the volume is still held\nFAIL\nFAIL\tx/cmd/d\t29.8s\n" +
+		strings.Repeat("ok  \tx/other\t0.1s\n", 400)
+	got := checkLog(out, 3000)
+	for _, want := range []string{"--- FAIL: TestHeld", "held_test.go:42: the volume is still held", "FAIL\tx/cmd/d"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the log lost %q:\n%s", want, got[:400])
+		}
+	}
+	if !strings.HasSuffix(got, "ok  \tx/other\t0.1s\n") || len(got) > 6100 {
+		t.Errorf("its end, within the limit: %d bytes", len(got))
+	}
+	if checkLog("all ok\n", 3000) != "all ok\n" {
+		t.Error("a log with no failure is its end alone")
+	}
+}
