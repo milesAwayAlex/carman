@@ -266,7 +266,7 @@ until="$(date -u -d '+150 seconds' +%Y-%m-%dT%H:%M:%SZ)"
 limited_up "$until"
 out="$(askp named PUT /anything/allowed)"; has "$out" "status 200"; has "$out" "Bearer made-up-limited"
 while [ "$(date -u +%s)" -le "$(date -u -d "$until" +%s)" ]; do sleep 5; done
-refused named PUT /anything/allowed "limited PUT /anything/allowed: limited it ended at $until and is put on nothing since"
+refused named PUT /anything/allowed "limited PUT /anything/allowed: it ended at $until and is put on nothing since"
 await kept.ended '"key": ?"limited"'
 # The owner's notice: sent, or withheld where the trial's notices are off.
 told=""
