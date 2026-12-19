@@ -119,6 +119,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "bench-tiers: $*" >&2; exit 1; }
 say() { echo "bench-tiers: $*"; }
+# tries N CMD...: CMD until it succeeds, N times at most, 10 s apart.
+tries() { local n="$1" i; shift; for i in $(seq "$n"); do "$@" && return 0; [ "$i" = "$n" ] || sleep 10; done; return 1; }
 
 work=".local/bench-tiers"
 mkdir -p "$work/bin"
@@ -909,11 +911,12 @@ except Exception:
     say "$id: $state"
     # The meter sends its count a while after a pod's last request.
     sleep 150
-    owner task show "$task" --json > "$d/task.json"
+    task_json() { owner task show "$task" --json > "$d/task.json"; }
+    tries 6 task_json || die "$id: the task's record could not be read; the run is lost"
     : > "$d/log.txt"
     after="$seq0"
     while :; do
-        page="$(owner log --after "$after" --limit 1000)"
+        page="$(tries 6 owner log --after "$after" --limit 1000)" || die "$id: the trial's log could not be read; the run is lost"
         [ -n "$page" ] || break
         printf '%s\n' "$page" >> "$d/log.txt"
         after="$(tail -1 <<<"$page" | awk '{print $1}')"
@@ -930,15 +933,18 @@ def walk(t):
         yield from walk(c)
 print(" ".join(walk(json.load(open(sys.argv[1])))))' "$d/task.json"); do
         for _ in $(seq 60); do
-            "${kube[@]}" get pods -l "session=$s,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -qE '^(Pending|Running)$' || break
+            "${kube[@]}" get pods -l "session=$s,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -E '^(Pending|Running)$' >/dev/null || break
             sleep 5
         done
         # A session with no volume said (one handed the task as the run
         # ended, before its pod) is passed over: under pipefail a grep that
         # finds nothing would end the runner before the mirror is read.
         vol="$(volume_of "$(events lifecycle.session.volume | grep -F "$s" | tail -1 || true)" || true)"
-        [ -n "$vol" ] || continue
-        "${kube[@]}" apply -f - >/dev/null <<EOF
+        if [ -z "$vol" ]; then
+            say "$id: $s has no volume said; its transcript is passed over"
+            continue
+        fi
+        "${kube[@]}" apply -f - >/dev/null <<EOF || { say "$id: $s: the reader pod could not be made; its transcript is passed over"; continue; }
 apiVersion: v1
 kind: Pod
 metadata: {name: ${pre}reader, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", closed-to-world: "true"}}
@@ -965,7 +971,9 @@ EOF
         "${kube[@]}" delete pod "${pre}reader" --wait=true >/dev/null 2>&1 || true
     done
     # The mirror after the run: what it pushed is its result.
-    "${kube[@]}" exec "${pre}mirror" -- sh -c 'git -C /srv/repo bundle create -q /tmp/mirror.bundle --all >/dev/null 2>&1; cat /tmp/mirror.bundle' > "$d/mirror.bundle"
+    mirror_bundle() { "${kube[@]}" exec "${pre}mirror" -- sh -c 'git -C /srv/repo bundle create -q /tmp/mirror.bundle --all >/dev/null 2>&1; cat /tmp/mirror.bundle' > "$d/mirror.bundle"; }
+    tries 3 mirror_bundle ||
+        die "$id: the mirror could not be read; the run's result is lost"
     b="$(unclosed 2>/dev/null || true)"
     [ -z "$b" ] || printf '%s\n' $b >> "$d/unclosed.txt"
     closed="$probe"
