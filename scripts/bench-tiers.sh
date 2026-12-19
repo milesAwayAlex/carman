@@ -602,7 +602,7 @@ owner() {
      DISPATCHER_IDENTITY=/dev/null DISPATCHER_URL="$durl" DISPATCHER_TOKEN="$(tr -d '\n' < "$tw/dispatcher-owner.token")" "$work/bin/dispatcher" "$@")
 }
 events() { owner log --type "$1" --last 300 2>/dev/null || true; }
-volume_of() { grep -o '"volume":"session-[0-9a-f-]*"' <<<"$1" | head -1 | cut -d'"' -f4; }
+volume_of() { grep -o '"volume":"session-[0-9a-f-]*"' <<<"$1" | head -1 | cut -d'"' -f4 || true; }
 
 # The session volumes the trial's dispatcher names, made here (a trial's
 # dispatcher makes none), and those it leaves, deleted.
@@ -933,7 +933,10 @@ print(" ".join(walk(json.load(open(sys.argv[1])))))' "$d/task.json"); do
             "${kube[@]}" get pods -l "session=$s,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -qE '^(Pending|Running)$' || break
             sleep 5
         done
-        vol="$(volume_of "$(events lifecycle.session.volume | grep -F "$s" | tail -1)")"
+        # A session with no volume said (one handed the task as the run
+        # ended, before its pod) is passed over: under pipefail a grep that
+        # finds nothing would end the runner before the mirror is read.
+        vol="$(volume_of "$(events lifecycle.session.volume | grep -F "$s" | tail -1 || true)" || true)"
         [ -n "$vol" ] || continue
         "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
