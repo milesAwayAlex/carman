@@ -201,3 +201,209 @@ slice (4.38M), the parity runner (7.04M) and the permit-deny build,
 which is more than the plan's whole week; at xhigh also the renewal
 notice (3.33M) and the sandbox-in-pod build (3.04M). ADR 0164 says what waiting out the
 limit instead would cost.
+
+## 2026-12-18/20: stage 1, option A (E3)
+
+Option A of ADR 0164, the owner's choice of 2026-12-18: gpt-6.3-astra at
+high on the 8 work and 3 hard cases of the draw fixed in stage 0, two runs
+a case, against the reference (the installation's Claude tiers: Opus at
+high for work, Fable at high for hard), two runs a case. Each run was a
+real task of a trial's lifecycle agent in a closed trial of its own (the
+probe found the proxy and direct egress closed), with the instructions as
+frozen in stage 0. All 44 runs were made, between 2026-12-18 02:31 and
+2026-12-20 09:35 UTC; the build cases were scored by their own check in a
+pod of their own, the reviews by the two blind judges (each family's
+scoped tier). The permit-deny build (t1215-0555, 33.5M of original use,
+more than the plan's week) was left out, as ADR 0164 says unless the plan
+is raised; it was not.
+
+**The answer.** On this draw the runs do not show Codex at high doing the
+work and hard cases worse than the reference: on the work cases both arms
+pass the same one case (t1216-0109, all four runs) and nothing else
+(2 of 16 runs each); on the hard cases Codex passes one run (its first of
+the review t1215-2252, 5 of 9 known faults found) and the reference none
+(1 of 6 against 0 of 6); the other build cases fail mostly for reasons of
+the case, not of the model (below). Where the scores tell the arms apart,
+they lean to Codex: on t1210-0251 both Codex runs pass their own
+check where both of the reference's runs broke it, and on the cases that ask
+for access a closed trial lacks Codex did the work before it asked, where
+the reference mostly stopped within minutes with nothing done. Codex used about
+twice the reference's weighted tokens on the work cases (22.7M against
+11.2M) and four times on the hard ones (5.3M against 1.3M). The draw's
+build checks cannot carry a finer answer: of its 8 build cases, 3 have a
+check no run of the brief can pass and 2 more have reference tests
+bound to the reference's own names. Stage 2 needs build cases cut
+without these faults.
+
+| Case | Kind | Codex run 1 | Codex run 2 | Reference run 1 | Reference run 2 |
+|---|---|---|---|---|---|
+| t1210-0146 | work | fail: 0 of 2 faults, 8 not faults | fail: 0 of 2 faults, 7 not faults | fail: 0 of 2 faults, 3 not faults | fail: 1 of 2 faults, 10 not faults |
+| t1210-0530 | work | fail: check fails | fail: check fails | fail: check fails | fail: check fails |
+| t1210-2153 | work | fail: check fails | fail: check fails | fail: check fails | fail: check fails |
+| t1216-0109 | work | pass | pass | pass | pass |
+| t1215-0551 | work | fail: reference's tests fail | fail: reference's tests fail | fail: reference's tests fail | fail: reference's tests fail |
+| t1210-0251 | work | fail: reference's tests fail | fail: reference's tests fail | fail: check fails | fail: check fails |
+| t1216-1255 | work | fail: reference's tests fail (escalated) | fail: reference's tests fail (escalated) | fail: reference's tests fail (escalated) | fail: reference's tests fail (escalated) |
+| t1216-0351 | work | fail: check fails (escalated) | fail: check fails | fail: check fails (escalated) | fail: check fails (escalated) |
+| t1215-2252 | hard | pass | fail: 2 of 9 faults | fail: 0 of 9 faults, 1 not faults | fail: 3 of 9 faults, 2 not faults |
+| t1214-2336-736d | hard | fail: check fails (escalated) | fail: check fails (escalated) | fail: check fails (escalated) | fail: check fails (escalated) |
+| t1215-0755 | hard | fail: 1 of 2 faults, 4 not faults | fail: 0 of 2 faults, 2 not faults | fail: 0 of 2 faults, 5 not faults | fail: 1 of 2 faults, 2 not faults |
+
+"Faults" is the known faults found of those the case holds, and "not
+faults" the claims both judges called no fault; a review passes with at
+least half the faults found and no more claims called no fault than
+faults found. "Check fails" is the run's code failing the case's own
+check (the reference's `scripts/test.sh`, laid over the run's tree);
+"reference's tests fail" is its own check passing and failing once the
+reference's test files are laid over it.
+
+**Why the build checks fail, case by case** (the control holds for every
+case: the reference passes its check, the starting commit with the
+reference's tests fails it; the cause is read from the check's log and
+`git log` from the starting commit to the reference):
+
+- t1210-0530 (a warm Go cache): the case's. The reference commit holds
+  the merge of another slice (session copies, one at a time) made between
+  the starting commit and the task's own commit, and the reference's
+  check asks for that slice's settings ("the dispatcher is not told how
+  many session-tier Jobs run at once"). No run of this brief can give
+  them; all four fail there alike.
+- t1215-0551 (the Codex renewal notice, a merge branch): the case's.
+  The reference merges another slice (the dispatcher's hook for Codex on
+  a host), whose two files its tests open. Every run's own check passes.
+- t1216-0351 (the plugins slice, a merge branch): the case's. The
+  reference merges main with another slice (every harness keeps a setting
+  for unchecked auto steps), which the check asks of every harness.
+- t1210-0251 (review fixes on a branch already there): mostly the case's.
+  Both Codex runs pass their own check; the reference's tests do not
+  build on them (`undefined: EnvJobStarted`, a name the reference chose).
+  The reference's first run fails its own check on a fault of its own
+  (`deploy/agent/session-tier`: `20*60`, arithmetic sh does not do), and
+  its second run the same: here the arms differ, and it is the reference's
+  fault.
+- t1216-1255 (a parity row's settlement): the case's, and an escalation.
+  The reference's tests name its own function (`undefined:
+  beginAccounts`); Codex's runs pushed a candidate and then asked for the
+  sandbox cluster; the reference's asked within two minutes, nothing
+  pushed.
+- t1210-2153 (a Job ended on purpose not told as a failure): the models'.
+  Every run fails the check's agent-open part, which reaches the
+  dispatcher the task changes; the control, run again on 2026-12-20,
+  holds, the starting commit failing at the same place. Both arms alike.
+- t1216-0109 (a slot loop): passed by every run of both arms.
+- t1214-2336 (Codex's sandbox in a pod, hard), set apart: all four runs
+  escalated for the sandbox cluster and the trial image builder the case
+  needs, so it shows how each arm deals with access it lacks, not how
+  well it builds. Codex did the work (the strict suite passing) before
+  asking, in both runs; the reference asked within three minutes, having
+  done nothing. Its check also calls the reference's own script
+  (`scripts/check-codex-sandbox.sh`).
+
+**The rule's report** (`tiers report`, ADR 0148's rule, 15 points'
+margin): work, both arms 12% (2 of 16), difference +0.0 (90%: +0.0 to
++0.0), Codex eligible; hard, Codex 17% (1 of 6) against 0%, difference
++16.7 (+0.0 to +33.3), Codex eligible. Neither kind is decided (too few
+cases; the permit-deny build has no score), so both are a
+recommendation. Its cost column is not a measure here: Codex's dollars
+are priced as the dearest known model (the installation has no price for
+the second provider), and no factor of points is measured for either
+arm; the plan's points above are the cost. Runs claimed done on a failed
+check: Codex 11 of 16 work and 3 of 6 hard, the reference 10 and 4.
+
+**A run that escalated** for access the trial does not give (a cluster's
+context, an image builder, review children the trial's tier map refuses)
+was ended at its escalation, since no answer comes in a trial, and scored
+as made: the check on what it had pushed or committed. Of the 44 runs 11
+escalated so, all on three cases (t1216-1255, t1216-0351, t1214-2336):
+Codex 5 of 22, after the work in each; the reference 6 of 22, five of
+them within three minutes with nothing pushed, one (t1216-0351, run 1)
+after the work.
+
+**The reviews** (t1210-0146 work; t1215-2252 and t1215-0755 hard): no run
+passes but one: Codex's first run of t1215-2252 found 5 of its 9 known
+faults, with 1 claim both judges call no fault; the judges differ on 3
+more, and as all of them read as no fault would still not outnumber the
+faults found, the evaluating session's reading (`--readings`) counts it
+a success. Otherwise Codex found 0 and 0 of 2 on t1210-0146, 2 of 9 on
+t1215-2252 (second run) and 1 and 0 of 2 on t1215-0755; the reference 0
+and 1, 0 and 3, 0 and 1. Both made claims the judges called no fault (on
+t1210-0146 Codex 8 and 7, the reference 3 and 10).
+
+**What it cost.** Weighted tokens are the meter's; Codex's points are the
+plan's week as each run's conversations read it (the plan's answers give
+the week in whole percents, so a run's own is rounded; the totals hold);
+the reference's points are estimated from its runs' list-price dollars
+at the trials' account's measured price of a seven-day point ($13.27,
+`dispatcher limits`). Minutes are the task's, made to finished.
+
+| Case | Original use | Codex weighted (r1, r2) | Codex weekly points (r1, r2; plan) | Codex minutes (r1, r2) | Reference weighted (r1, r2) | Reference weekly points, est. | Reference minutes (r1, r2) |
+|---|---|---|---|---|---|---|---|
+| t1210-0146 | 1.03M | 0.47M, 0.53M | 3, 1 (team, prolite) | 9, 8 | 0.31M, 0.29M | 0.22 | 6, 4 |
+| t1210-0530 | 0.78M | 1.08M, 1.01M | 5, 4 (team, team) | 28, 28 | 0.44M, 0.30M | 0.23 | 26, 19 |
+| t1210-2153 | 1.39M | 1.69M, 1.25M | 7, 0 (team, prolite) | 27, 27 | 0.78M, 1.10M | 0.21 | 64, 98 |
+| t1216-0109 | 1.18M | 1.01M, 0.90M | 4, 1 (team, prolite) | 34, 21 | 0.64M, 0.76M | 0.16 | 35, 38 |
+| t1215-0551 | 3.33M | 1.69M, 1.99M | 1, 1 (prolite, prolite) | 32, 35 | 1.79M, 1.38M | 0.17 | 37, 31 |
+| t1210-0251 | 1.41M | 0.77M, 0.72M | 4, 1 (team, prolite) | 24, 21 | 0.46M, 1.27M | 0.22 | 63, 101 |
+| t1216-1255 | 2.08M | 2.35M, 2.25M | 2, 0 (prolite, prolite) | 50, 48 | 0.23M, 0.16M | 0.11 | 2, 2 |
+| t1216-0351 | 4.38M | 1.92M, 3.03M | 1, 1 (prolite, prolite) | 41, 34 | 1.22M, 0.10M | 0.19 | 25, 1 |
+| t1215-2252 | 1.20M | 1.39M, 1.25M | 0, 1 (prolite, prolite) | 12, 9 | 0.31M, 0.21M | 0.34 | 9, 3 |
+| t1214-2336 | 3.04M | 1.02M, 0.75M | 1, 1 (prolite, prolite) | 29, 19 | 0.22M, 0.10M | 0.20 | 3, 1 |
+| t1215-0755 | 1.33M | 0.49M, 0.43M | 0, 0 (prolite, prolite) | 7, 7 | 0.23M, 0.23M | 0.42 | 5, 10 |
+
+The Codex plan the installation signs in with changed during the stage:
+at the sign-in of 2026-12-18 21:00:41 UTC its claim went from a team plan
+(a five-hour window and a week) to a smaller business plan with no
+five-hour window. Under the first, 6 Codex runs (6.0M weighted) moved 27
+weekly points (4.5 a million weighted) and 168 five-hour points; under
+the second, 16 runs (22.0M) moved 12 weekly points (0.55 a million). Runs
+that left no record, under the first plan, cost 21 weekly points more
+(below). Stage 1's Codex use came to about 60 weekly points of the 165
+allowed; the plan's week stood at 22% when the Codex runs ended (2026-12-19
+13:00), within the agents' 75. The reference used 12.5M weighted, about 3
+points of the trials' account's week by the estimate; its seven-day
+window read 2% to 5% over its runs, other use included.
+
+**Time.** No run met the plan's limit: none waited for a reset, so wall
+time has no waits at the limit to take out, and the runner's way of
+waiting one out (ADR 0164, `run --wait-limit`, built and reviewed for the
+plugins slice and t1215-0551) was not used; under the second plan there
+is no five-hour window to wait for. Codex's runs took 466 minutes on the
+work cases and 83 on the hard (session time), the reference's 551 and
+30. The reference's runs were longer on the cases it did, shorter where
+it stopped at once. One bench trial is up at a time (the trials'
+namespace quota holds one trial with its sessions), so the reference's
+runs went where Codex's waited, and after them: 6 of the reference's 22
+ran within the Codex runs' span (2026-12-18 02:31 to 2026-12-19 13:00),
+the other 16 after it, ending 2026-12-20 09:35.
+
+**What went wrong, and what it cost.**
+
+- Runs that left no record (Codex, team plan, 21 weekly points): one
+  killed by the evaluating session's own restart (about 1 point), one cut
+  at the session pod's 12-hour end (about 6), one refused at the sign-in
+  after four hours (about 8, the sign-in expired at 17:07 and was renewed
+  on the owner's word at 21:00), and t1215-0551's first tries refused by
+  the trials' meter when its day's 20M was spent (6). Each was made again
+  from the start (ADR 0148). The meter was raised to 60M a day on
+  2026-12-19 04:43 on the owner's approval.
+- Codex's second run of t1216-0109 was lost in the runner's collection
+  (a session with no volume yet ended the runner under pipefail) and made
+  again; fixed (`3630006b`, reviewed).
+- The reference's second run of t1210-0530 lost the model: from
+  2026-12-19 22:28 to 12-20 02:16 every request of the trial's egress was
+  answered "could not reach the model's API", until the task's wait ran
+  out. Counted as no run, as a meter refusal is; its 0.37M weighted are
+  wasted, and it was made again.
+- The scorer read t1210-0251's four first-scored runs at the branch's
+  starting commit: the case goes on with a branch already there, the runs
+  committed on it and did not push (as the brief asks), and the mirror
+  still held the start. Fixed (`3f70a178`, `0ec4ab73`, reviewed: a branch
+  the mirror holds unmoved is read from the run's work, where it goes on
+  from the start) and those runs scored again; no other case was so.
+- The build checks take the scorer's pod about 25 minutes a run (the
+  strict suite twice); scoring the 32 build runs and two controls held
+  the trials' namespace about 17 hours, 1.6 of them lost to a pod's end.
+
+The decisions these needed, which no ADR covered, are in
+docs/adr/new-e3-stage1.md (Proposed). Stage 1 no longer needs the library bundle
+copied for E3 (`/share/e3-library.bundle`); the host may delete it.
