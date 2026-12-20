@@ -405,5 +405,5 @@ the other 16 after it, ending 2026-12-20 09:35.
   the trials' namespace about 17 hours, 1.6 of them lost to a pod's end.
 
 The decisions these needed, which no ADR covered, are in
-docs/adr/new-e3-stage1.md (Proposed). Stage 1 no longer needs the library bundle
+docs/adr/0170-e3-stage1.md (Proposed). Stage 1 no longer needs the library bundle
 copied for E3 (`/share/e3-library.bundle`); the host may delete it.
