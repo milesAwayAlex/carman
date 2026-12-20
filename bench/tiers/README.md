@@ -185,7 +185,11 @@ branch as its sessions' own work left it: the runner keeps the branches
 of every repository in each session's work as a bundle beside the run
 (`work/SESSION/N.bundle`, made in the trial's pod with none of a
 repository's own config run), and the scorer reads the branch from the
-last session that has it.
+latest session that moved it. A branch the task went on with (there
+when the task was made) and still on the mirror where it stood counts
+as not pushed; a branch of that name in the work is the result only
+where it goes on from where the branch stood (a session may hold one in
+another repository).
 
 Each run's record (`run.json`) has its result, the trial's task state,
 weighted tokens, tokens and list-price dollars by model and kind, wall
@@ -253,9 +257,8 @@ when a place it names is the fault's file and a line within ten, a span
 of more than twenty lines naming none, one claim to one fault; a
 table's rows and every place an item names are read), what else was
 claimed judged, and no more claims both judges call no fault than faults
-found; the reference's check on the run's branch (as pushed to its mirror; where it pushed nothing of it, as its
-sessions' work left it, a branch the task went on with included), then again with the
-reference's test files laid over it; the budget kept. Before a build case's runs are scored, its control:
+found; the reference's check on the run's branch (its result, below),
+then again with the reference's test files laid over it; the budget kept. Before a build case's runs are scored, its control:
 the reference's commit must pass the check, and the starting commit
 (where the branch stood, if it was there already) with the reference's
 tests laid over it must fail; a case that fails either is unscorable,

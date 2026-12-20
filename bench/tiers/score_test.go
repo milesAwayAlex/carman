@@ -388,25 +388,77 @@ func TestM8ResultOnAGivenBranchKeptInWork(t *testing.T) {
 		}
 		return r
 	}
+	str := func(cs []resultCand) string {
+		var out []string
+		for _, c := range cs {
+			out = append(out, c.commit+"@"+c.bundle)
+		}
+		return strings.Join(out, " ")
+	}
 	for _, c := range []struct {
-		name           string
-		r              Run
-		commit, bundle string
+		name string
+		r    Run
+		want string
 	}{
-		{"pushed", run("p1", "w1"), "p1", "mirror.bundle"},
-		{"not pushed, branch given", run("f0", "w1"), "w1", "work/s-0/1.bundle"},
-		{"not pushed, the last session that moved it", run("f0", "w1", "w2", "f0"), "w2", "work/s-1/1.bundle"},
-		{"not pushed, new branch", run("", "w1"), "w1", "work/s-0/1.bundle"},
-		{"nothing done", run("f0", "f0"), "f0", "mirror.bundle"},
-		{"no branch", run(""), "", "mirror.bundle"},
+		{"pushed", run("p1", "w1"), "p1@mirror.bundle"},
+		{"not pushed, branch given", run("f0", "w1"), "w1@work/s-0/1.bundle f0@mirror.bundle"},
+		{"not pushed, the latest session that moved it first", run("f0", "w1", "w2", "f0"), "w2@work/s-1/1.bundle w1@work/s-0/1.bundle f0@mirror.bundle"},
+		{"not pushed, new branch", run("", "w1"), "w1@work/s-0/1.bundle"},
+		{"nothing done", run("f0", "f0"), "f0@mirror.bundle"},
+		{"deleted from the mirror, the work at its start", run("", "f0"), "f0@work/s-0/1.bundle"},
+		{"no branch", run(""), ""},
 	} {
-		commit, bundle := resultRef(c.r, res)
-		if commit != c.commit || bundle != c.bundle {
-			t.Errorf("%s: %s %s, want %s %s", c.name, commit, bundle, c.commit, c.bundle)
+		if got := str(resultRefs(c.r, res)); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 	// A branch the task made: no starting commit, the pushed one wins.
-	if commit, _ := resultRef(run("p1", "w1"), Result{Branch: "slice/fix"}); commit != "p1" {
-		t.Errorf("a new branch pushed: %s", commit)
+	if got := str(resultRefs(run("p1", "w1"), Result{Branch: "slice/fix"})); got != "p1@mirror.bundle" {
+		t.Errorf("a new branch pushed: %s", got)
+	}
+}
+
+// A work bundle with the case's branch name in another repository is not
+// read as the result: it does not go on from where the branch stood.
+func TestM8ResultInWorkGoesOnFromTheBranch(t *testing.T) {
+	sw := newScoreWorld(t)
+	kept := sw.result(t, "kept", map[string]string{"b.txt": "bad\n", "own_test.sh": "test -f b.txt\n"})
+	dir := filepath.Join(sw.runDir, "kept", sw.ids["tests"])
+	// The branch as pushed is taken as where it stood: nothing pushed after.
+	start := kept.Refs["refs/heads/slice/new"]
+	if start == "" {
+		t.Fatalf("no pushed branch: %+v", kept.Refs)
+	}
+	// The case's own clone, a good result on top; another repository with
+	// a branch of the same name, made later.
+	f := &fixture{t: t, dir: filepath.Join(t.TempDir(), "own")}
+	f.git(at(9), "clone", "-q", filepath.Join(dir, "mirror.bundle"), f.dir)
+	f.git(at(9), "checkout", "-q", "slice/new")
+	f.commit(at(9), "the run's result", map[string]string{"b.txt": "good\n"})
+	own, _ := git(f.dir, "rev-parse", "HEAD")
+	o := &fixture{t: t, dir: filepath.Join(t.TempDir(), "other")}
+	o.git(at(9), "init", "-q", "-b", "slice/new", o.dir)
+	o.commit(at(9), "elsewhere", map[string]string{"b.txt": "good\n", "own_test.sh": "true\n"})
+	other, _ := git(o.dir, "rev-parse", "HEAD")
+	for i, d := range []string{f.dir, o.dir} {
+		wb := filepath.Join(dir, "work", fmt.Sprintf("s-%d", i), "1.bundle")
+		os.MkdirAll(filepath.Dir(wb), 0o755)
+		if _, err := git(d, "bundle", "create", "-q", wb, "--branches"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept.Work = []WorkBundle{
+		{Bundle: "work/s-0/1.bundle", Path: "app", Refs: map[string]string{"refs/heads/slice/new": strings.TrimSpace(own)}},
+		{Bundle: "work/s-1/1.bundle", Path: "other", Refs: map[string]string{"refs/heads/slice/new": strings.TrimSpace(other)}},
+	}
+	var sc ScoreCase
+	if err := readJSON(filepath.Join(sw.scoreDir, "cases", sw.ids["tests"]+".json"), &sc); err != nil {
+		t.Fatal(err)
+	}
+	sc.Result.From = start
+	_, _, commit, log, err := runTests(kept, dir, sc, scoreConfig{ScoreDir: sw.scoreDir, Work: t.TempDir(), Timeout: time.Minute,
+		Repos: map[string]string{"code.example/team/app": sw.w.f.dir}, RunChecksHere: true})
+	if err != nil || commit != strings.TrimSpace(own) {
+		t.Errorf("read at %s, want the case's own %s (not %s): %v\n%s", commit, own, other, err, log)
 	}
 }
