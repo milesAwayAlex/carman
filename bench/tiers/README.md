@@ -70,9 +70,39 @@ own claim:
 | Scorer | A task that | Its score part |
 |---|---|---|
 | `faults` | is a review (its title says so) of one branch served | the must-fix and should-fix findings of its report, each citing a file and line, that a later commit of that branch's own (before it ended; by first parents, a merge taking main in no fix, only moving the lines) changed the lines of (give or take three), with that commit |
-| `tests` | made a branch its brief names (so a run is told where its result goes) that had commits of its own when it finished | that commit, the test files it changed, and the repository's check (`scripts/test.sh`, else `make test`); at score time a control shows the check tells a result apart (below) |
+| `tests` | made a branch its brief names (so a run is told where its result goes) that had commits of its own when it finished, with a check a run from its start can pass (below) | that commit, the test files it changed, and the repository's check (`scripts/test.sh`, else `make test`); at score time a control shows the check tells a result apart and that the reference's own change passes it from the start (below) |
 | `decision` | was a decision (`--decide`) that a later task's brief names | its decision and what those later tasks were and said |
 | `answer` | is none of these, a later task's brief naming it and carrying part of its answer | of its first line's parts in backticks, numbers (whole, dates and times left out) and paths, those a settling brief carries (the rest is the original's own claim), with which brief carried which; at least one of them more than a number of one or two digits |
+
+**A build's check must be one a run can pass** (E3 stage 1, where five
+of eight build cases had a check no run of the brief could pass; ADR
+new-e3-fair-builds). A build is left out where, between where its run
+starts (the starting commit, or where its branch stood) and its
+reference:
+
+- there is a merge (`git rev-list --merges START..REFERENCE`): main
+  taken in, or another slice; its check and tests ask for what that
+  brought, which a run from the start does not have;
+- its own change (a three-way merge of the reference onto the start,
+  their merge base the base: where the branch began at an older main,
+  only what the branch changed) does not apply without conflicts
+  (`git merge-tree`, its objects written apart from the clone, which
+  the selector never writes);
+- its tests, or its check, laid over a run's tree, name what only the
+  reference made and the brief and done criterion do not say: an
+  identifier a Go test file uses (and does not declare) that a Go file
+  the reference changed declares and that package did not declare at
+  the start (functions, types, values, fields and methods; read with
+  `go/parser`, by name, not by type), or a file the reference added
+  that a test names by its path (or, in its own directory, by its
+  name). A run would have to choose the same names. Other languages'
+  tests are read only for paths.
+
+Leaving such a case out, rather than rewriting its tests (laying over
+only the test files that name nothing of the reference's), is the
+simpler of the two: it is decided by git alone, and what is left is
+checked whole, where a rewritten check tests part of the brief and is
+known to tell a result apart only once its control has run.
 
 By kind, at most 12 check, 12 scoped, 8 work and 6 hard (forty at most),
 drawn by a seeded shuffle; the next two of each kind are the reserve,
@@ -259,9 +289,15 @@ table's rows and every place an item names are read), what else was
 claimed judged, and no more claims both judges call no fault than faults
 found; the reference's check on the run's branch (its result, below),
 then again with the reference's test files laid over it; the budget kept. Before a build case's runs are scored, its control:
-the reference's commit must pass the check, and the starting commit
+the reference's commit must pass the check, the starting commit
 (where the branch stood, if it was there already) with the reference's
-tests laid over it must fail; a case that fails either is unscorable,
+tests laid over it must fail, and the reference's own change laid on
+the starting commit (the selector's three-way merge, with the
+reference's check and tests laid over, as a run's result is checked)
+must pass: a run from the start can pass the check. Where that merge is
+the reference's own tree (its branch goes on from the start) the
+reference's check is that answer and nothing is run again. A case that
+fails any is unscorable,
 its runs listed and counted in nothing. The check is the
 reference's own (a run that changed its check is checked as the case
 was), runs with none of the scorer's environment but its tools' paths, a

@@ -407,3 +407,40 @@ the other 16 after it, ending 2026-12-20 09:35.
 The decisions these needed, which no ADR covered, are in
 docs/adr/0170-e3-stage1.md (Proposed). Stage 1 no longer needs the library bundle
 copied for E3 (`/share/e3-library.bundle`); the host may delete it.
+
+## 2026-12-20: the draw again, with build checks a run can pass (E3)
+
+A dry draw, no model run: the selector with ADR new-e3-fair-builds (a
+build is left out where its reference range holds a merge, where its own
+change does not lay on its start, or where its tests name what only the
+reference made), seed `e2`, the repository's clone alone given.
+
+| | Stage 1's rule, records of 12-20 (358) | This rule, records of 12-20 (358) | This rule, records as at stage 1's draw (322) |
+|---|---|---|---|
+| Work admitted | 94: 78 builds, 16 reviews | 21: 5 builds, 16 reviews | 21: 5 builds, 16 reviews |
+| Work set (8) | 7 builds, 1 review | 1 build (t1210-2052), 7 reviews | the same |
+| Work reserve (2) | 2 builds | t1216-0109 (build), a review | the same |
+| Hard admitted | 4: 2 builds, 2 reviews | 2 reviews | 2 reviews |
+
+Of the 78 work builds stage 1's rule admits today, 45 are left out for a
+merge between their start and their reference and 28 for tests that
+name what the reference made (identifiers such as `EnvJobStarted`,
+`beginAccounts`, or a file it added). The five left are t1210-0243,
+t1210-0426, t1210-0637, t1210-2052 and t1216-0109; each goes on from its
+start, so its own-change control is the reference's check and costs no
+run more. Both hard builds merge other work.
+
+Against stage 1's draw (ADR 0164): of its seven work builds only
+t1216-0109 is admitted, the one case every run of both arms passed;
+t1210-0530, t1215-0551, t1216-1255 and t1216-0351 merge other work,
+t1210-2153 and t1210-0251 name the reference's own identifiers. Its
+review (t1210-0146) and its two hard reviews stay. The records as they
+stood then do not give stage 1's draw exactly under its own rule (90
+work admitted where it said 89; not traced, the clone used then not
+being at hand), but under this rule they draw the same
+cases as today's records.
+
+Laying over only the test files that name nothing of the reference's
+would keep about 25 of the 33 work builds with no merge, each then
+needing its control run before it is trusted; ADR new-e3-fair-builds
+says why this draw leaves them out instead.

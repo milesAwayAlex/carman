@@ -24,7 +24,7 @@ type scoreWorld struct {
 func newScoreWorld(t *testing.T) *scoreWorld {
 	w := newWorld(t)
 	review := withResult(task("t2030-0101-0000aaaa", "scoped", "Review: slice/feat", "Review slice/feat.", 1, 1), "x", reviewReport)
-	build := withResult(task("t2030-0101-0000bbbb", "work", "Build slice/new", "Build slice/new.", 2, 5), "pushed slice/new", "")
+	build := withResult(task("t2030-0101-0000bbbb", "work", "Build slice/new", "Build slice/new: b.txt says good.", 2, 5), "pushed slice/new", "")
 	decision := withResult(task("t2030-0101-0000cccc", "hard", "DECIDE: which way", "Decide which way.", 2, 2), "Go left.", "")
 	decision.Decision = true
 	lookup := withResult(task("t2030-0101-0000eeee", "check", "The limit", "What limit?", 2, 2), "The limit is `42`, in config.yaml", "")

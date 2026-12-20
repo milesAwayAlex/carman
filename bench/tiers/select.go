@@ -438,6 +438,15 @@ func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task, cfg se
 		if len(tests) == 0 {
 			return sc, "a build whose result changed no test (its check would not tell a result apart)"
 		}
+		if m := mergesIn(repo, from, at); len(m) > 0 {
+			return sc, fmt.Sprintf("a build whose reference merges other work (%d merges from where it started): its check asks for what they brought, which a run from its start does not have", len(m))
+		}
+		if _, why, err := ownChange(repo.Dir, from, at, true); err != nil || why != "" {
+			return sc, "a build whose reference cannot be laid on where it started: " + or(why, fmt.Sprint(err))
+		}
+		if names := boundNames(repo, from, at, append(checkFiles(check), tests...), t.Brief+"\n"+t.Done); len(names) > 0 {
+			return sc, "a build whose reference's tests name what only the reference made (" + clip(strings.Join(names, ", "), 160) + "): a run told only the brief would have to choose the same names"
+		}
 		sc.Scorer = "tests"
 		sc.Result = &Result{Branch: b, Commit: at, Base: run.Commit, Tests: tests, Check: check}
 		if from != run.Commit {

@@ -215,14 +215,21 @@ type Score struct {
 }
 
 // Control is a build case's check shown to tell a result apart: the
-// reference's result passes it, and the starting commit with the
-// reference's tests laid over it fails it.
+// reference's result passes it, the starting commit with the reference's
+// tests laid over it fails it, and the reference's own change laid on the
+// starting commit passes it.
 type Control struct {
 	Case          string `json:"case"`
 	ReferencePass bool   `json:"reference_passed"`
 	BaseFails     bool   `json:"base_failed"`
-	Why           string `json:"why,omitempty"` // where it does not hold
-	Log           string `json:"log,omitempty"`
+	// The reference's own change laid on the starting commit (a three-way
+	// merge onto it), with the reference's check and tests laid over,
+	// passes: a run from where it starts can pass the check (E3 stage 1).
+	// Where that is the reference's own tree, the reference's check is it.
+	OwnPass bool   `json:"own_change_passed"`
+	Own     string `json:"own_change,omitempty"` // how it was shown
+	Why     string `json:"why,omitempty"`        // where it does not hold
+	Log     string `json:"log,omitempty"`
 }
 
 type scoreConfig struct {
@@ -653,22 +660,80 @@ func control(sc ScoreCase, cfg scoreConfig) (*Control, error) {
 		return nil, err
 	}
 	first := checkLog(log.String(), 3000)
-	basePass, err := at(or(res.From, res.Base), true)
+	start := or(res.From, res.Base)
+	basePass, err := at(start, true)
 	if err != nil {
 		return nil, err
 	}
+	second := checkLog(log.String(), 3000)
 	c.ReferencePass, c.BaseFails = pass, !basePass
-	c.Log = "--- the reference ---\n" + first + "\n--- the starting commit with the reference's tests ---\n" + checkLog(log.String(), 3000)
+	c.Log = "--- the reference ---\n" + first + "\n--- the starting commit with the reference's tests ---\n" + second
+	ownPass, own, err := ownControl(sc, cfg, src, start, pass, &log)
+	if err != nil {
+		return nil, err
+	}
+	c.OwnPass, c.Own = ownPass, own
+	if own == ownChecked {
+		c.Log += "\n--- the reference's own change on the starting commit ---\n" + checkLog(log.String(), 3000)
+	}
 	switch {
 	case !pass:
 		c.Why = "the reference result fails its own check here: the case cannot tell a result apart"
 	case basePass:
 		c.Why = "the starting commit passes the check with the reference's tests: a result that changes nothing would pass"
+	case !ownPass:
+		c.Why = "the reference's own change laid on the starting commit fails the check (" + own + "): no run from the start is shown to pass it"
 	}
 	if cfg.controls != nil {
 		cfg.controls[sc.ID] = c
 	}
 	return c, nil
+}
+
+const ownChecked = "laid on the start and checked"
+
+// ownControl lays the reference's own change on the starting commit (a
+// three-way merge onto it, with their merge base as the base) and runs
+// the check there with the reference's check and tests laid over, as a
+// run's result is checked. Where the merge is the reference's own tree
+// (the reference goes on from the start), the reference's check is the
+// answer and nothing is run again.
+func ownControl(sc ScoreCase, cfg scoreConfig, src, start string, refPass bool, log *strings.Builder) (bool, string, error) {
+	res := sc.Result
+	log.Reset()
+	work, err := os.MkdirTemp(cfg.Work, "control-")
+	if err != nil {
+		return false, "", err
+	}
+	defer os.RemoveAll(work)
+	dir := filepath.Join(work, "tree")
+	if _, err := git(work, "clone", "-q", "--no-checkout", src, dir); err != nil {
+		return false, "", err
+	}
+	tree, why, err := ownChange(dir, start, res.Commit, false)
+	if err != nil {
+		return false, "", fmt.Errorf("%s: %v", sc.ID, err)
+	}
+	if why != "" {
+		return false, why, nil
+	}
+	refTree, err := git(dir, "rev-parse", res.Commit+"^{tree}")
+	if err != nil {
+		return false, "", err
+	}
+	if tree == refTree {
+		return refPass, "the reference's own tree: its check above", nil
+	}
+	if _, err := git(dir, "checkout", "-q", "--detach", start); err != nil {
+		return false, "", err
+	}
+	if _, err := git(dir, "read-tree", "-u", "--reset", tree); err != nil {
+		return false, "", err
+	}
+	if why, err := overlay(src, res.Commit, dir, append(checkFiles(res.Check), res.Tests...)); err != nil || why != "" {
+		return false, "", fmt.Errorf("%s: the reference's tests on its own change: %v%s", sc.ID, err, why)
+	}
+	return runCheck(dir, work, res.Check, cfg.Timeout, log), ownChecked, nil
 }
 
 // checkFiles are the files of the repository a check runs: its script, or

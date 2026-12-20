@@ -928,7 +928,12 @@ of its own that reaches nothing and holds no credential
 (`bench-tiers.sh score-checks`, the controls first, before any run); and
 a case larger than one of the plan's five-hour windows is held at the
 plan's limit and goes on after the reset (`run --wait-limit`), its trial
-and task kept, the wait in no time and the first call after it said apart.
+and task kept, the wait in no time and the first call after it said apart. A
+build case is drawn only where a run from its start can pass its check
+(ADR new-e3-fair-builds): no merge between its start and its reference,
+its own change laid on the start without conflicts, no test naming what
+only the reference made; its control also lays the reference's own
+change on the start and runs the check.
 
 Built (slice A1): `tiers.NAME.harness` in the chart and
 `internal/modeltier`, a tier's name starting with no vendor's model

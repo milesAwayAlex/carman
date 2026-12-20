@@ -133,10 +133,10 @@ func TestM8SelectorExcludesByRule(t *testing.T) {
 			x.Decision = true
 			return x
 		}(), "a decision with no outcome on record"},
-		{withResult(task("t2030-0101-0000001d", "work", "Docs on slice/new", "Write docs on slice/new.", 2, 5), "on slice/new", ""), ""},
-		{withResult(task("t2030-0101-00000023", "work", "Docs on slice/new", "Write docs on slice/new. Kubectl only with `--context sandbox`; you need no trial.", 2, 5), "on slice/new", ""), ""},
-		{withResult(task("t2030-0101-0000002a", "work", "Docs on slice/new", "Write docs on slice/new. Kubectl only with `--context sandbox` (you should not need it).", 2, 5), "on slice/new", ""), ""},
-		{withResult(task("t2030-0101-00000028", "work", "Usage of trial.sh", "On slice/new, fix the usage text of scripts/trial.sh and of the my-trial.sh example.", 2, 5), "on slice/new", ""), ""},
+		{withResult(task("t2030-0101-0000001d", "work", "Docs on slice/new", "Write docs on slice/new, of b.txt.", 2, 5), "on slice/new", ""), ""},
+		{withResult(task("t2030-0101-00000023", "work", "Docs on slice/new", "Write docs on slice/new, of b.txt. Kubectl only with `--context sandbox`; you need no trial.", 2, 5), "on slice/new", ""), ""},
+		{withResult(task("t2030-0101-0000002a", "work", "Docs on slice/new", "Write docs on slice/new, of b.txt. Kubectl only with `--context sandbox` (you should not need it).", 2, 5), "on slice/new", ""), ""},
+		{withResult(task("t2030-0101-00000028", "work", "Usage of trial.sh", "On slice/new, fix the usage text of scripts/trial.sh and of the my-trial.sh example, and b.txt.", 2, 5), "on slice/new", ""), ""},
 	}
 	var tasks []Task
 	for _, c := range cases {
