@@ -98,6 +98,38 @@ for those. Several things the runs need no document says.
    window leaves. All are reversible: the order is a queue file, the
    estimates are read again before each run.
 
+6. **A run the model could not be reached for is no run.** A run whose
+   requests the trial's egress answered for hours with "could not reach
+   the model's API" until its task's wait ran out (one reference run,
+   2026-12-19 22:28 to 12-20 02:16 UTC) is counted neither way, as a run
+   the meter refused is (ADR 0148), kept apart from the results with its
+   tokens counted as wasted, and made again.
+
+7. **A run that escalates for access the trial does not give is scored as
+   made.** Several cases ask for a cluster's context, a trial's image
+   builder or review children the trial's tier map refuses; a closed
+   trial has none of them. The run's task is ended at its escalation (no
+   answer comes in a trial) and the check scores what it pushed, as for
+   any run. The report sets apart a case all of whose runs escalated
+   this way: it shows how each arm deals with access it lacks, not how
+   well it builds.
+
+8. **The build checks are scored between trials, in parts.** A build
+   run's check is the strict suite twice (its own tests, then the
+   reference's laid over), about 25 minutes a run, so the scorer's pod
+   holds the namespace for hours. It is run as jobs of the queue between
+   trials, each part (an arm's runs of one round) fitted in what is
+   left of the evaluating session's pod, so that a pod's end does not
+   cut it and no run is scored twice.
+
+9. **Plans change under a run.** The Codex plan the installation signed
+   in with changed during stage 1 (from one with a five-hour window to
+   one with none, and a weekly point worth several times as many
+   weighted tokens). The pace reads the plan's windows from each run's
+   answers, so the queue went on: Codex runs back to back while the week
+   had room. Costs are reported under each plan apart, by when the run
+   was made.
+
 ## Consequences
 
 - Judging costs a few thousand tokens a finding on each family, not a
