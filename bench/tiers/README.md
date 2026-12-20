@@ -253,7 +253,8 @@ when a place it names is the fault's file and a line within ten, a span
 of more than twenty lines naming none, one claim to one fault; a
 table's rows and every place an item names are read), what else was
 claimed judged, and no more claims both judges call no fault than faults
-found; the reference's check on the run's branch, then again with the
+found; the reference's check on the run's branch (as pushed to its mirror; where it pushed nothing of it, as its
+sessions' work left it, a branch the task went on with included), then again with the
 reference's test files laid over it; the budget kept. Before a build case's runs are scored, its control:
 the reference's commit must pass the check, and the starting commit
 (where the branch stood, if it was there already) with the reference's

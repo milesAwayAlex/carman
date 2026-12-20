@@ -499,20 +499,32 @@ func parseFindingsAll(report string) []Finding {
 	return out
 }
 
+// resultRef is the commit a build run's result is read at, and the bundle
+// that holds it: the branch as the run pushed it to its mirror; where it
+// pushed nothing of it (the branch absent, or still where it stood when
+// the task was made, a branch the task was given to go on with), the
+// branch as its sessions' work left it, the last session's that has it
+// moved. A result committed and not pushed, as a brief may ask, is so
+// read whether or not the branch was there before.
+func resultRef(r Run, res Result) (string, string) {
+	ref := "refs/heads/" + res.Branch
+	commit, bundle := r.Refs[ref], r.Bundle
+	if commit != "" && (res.From == "" || commit != res.From) {
+		return commit, bundle
+	}
+	for _, w := range r.Work {
+		if c := w.Refs[ref]; c != "" && c != res.From {
+			commit, bundle = c, w.Bundle
+		}
+	}
+	return commit, bundle
+}
+
 // runTests checks a build out of the run's mirror and runs the case's
 // check on it, then again with the reference result's tests laid over it.
 func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, string, string, error) {
 	res := sc.Result
-	commit, bundle := r.Refs["refs/heads/"+res.Branch], r.Bundle
-	if commit == "" {
-		// Not pushed: its branch as its sessions' work left it, the last
-		// session's that has it.
-		for _, w := range r.Work {
-			if c := w.Refs["refs/heads/"+res.Branch]; c != "" {
-				commit, bundle = c, w.Bundle
-			}
-		}
-	}
+	commit, bundle := resultRef(r, *res)
 	if commit == "" || bundle == "" {
 		return false, false, "", "no result: the run has no branch " + res.Branch + ", pushed or in its work", nil
 	}
