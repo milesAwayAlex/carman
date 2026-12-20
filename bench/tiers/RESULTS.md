@@ -410,7 +410,7 @@ copied for E3 (`/share/e3-library.bundle`); the host may delete it.
 
 ## 2026-12-20: the draw again, with build checks a run can pass (E3)
 
-A dry draw, no model run: the selector with ADR new-e3-fair-builds (a
+A dry draw, no model run: the selector with ADR 0171 (a
 build is left out where its reference range holds a merge, where its own
 change does not lay on its start, or where its tests name what only the
 reference made), seed `e2`, the repository's clone alone given.
@@ -442,5 +442,5 @@ cases as today's records.
 
 Laying over only the test files that name nothing of the reference's
 would keep about 25 of the 33 work builds with no merge, each then
-needing its control run before it is trusted; ADR new-e3-fair-builds
+needing its control run before it is trusted; ADR 0171
 says why this draw leaves them out instead.

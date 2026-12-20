@@ -930,7 +930,7 @@ a case larger than one of the plan's five-hour windows is held at the
 plan's limit and goes on after the reset (`run --wait-limit`), its trial
 and task kept, the wait in no time and the first call after it said apart. A
 build case is drawn only where a run from its start can pass its check
-(ADR new-e3-fair-builds): no merge between its start and its reference,
+(ADR 0171): no merge between its start and its reference,
 its own change laid on the start without conflicts, no test naming what
 only the reference made; its control also lays the reference's own
 change on the start and runs the check.

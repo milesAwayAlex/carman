@@ -76,7 +76,7 @@ own claim:
 
 **A build's check must be one a run can pass** (E3 stage 1, where five
 of eight build cases had a check no run of the brief could pass; ADR
-new-e3-fair-builds). A build is left out where, between where its run
+0171). A build is left out where, between where its run
 starts (the starting commit, or where its branch stood) and its
 reference:
 

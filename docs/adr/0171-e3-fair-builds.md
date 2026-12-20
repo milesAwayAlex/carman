@@ -1,4 +1,4 @@
-# new-e3-fair-builds: A build case is drawn only where a run from its start can pass its check
+# 0171: A build case is drawn only where a run from its start can pass its check
 
 Status: Proposed (2026-12-20). Adds to ADR 0148 (E2, "The set") and ADR
 0170 (decision 3, controls first).
