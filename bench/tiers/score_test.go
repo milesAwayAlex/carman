@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -368,5 +369,44 @@ func TestM8ACheckLogKeepsWhyItFailed(t *testing.T) {
 	}
 	if strings.Count(got, "diff ") > 100 {
 		t.Error("a long line is cut")
+	}
+}
+
+// A build case that goes on with a branch already there: a run that
+// committed on it and did not push is read from its work, not at the
+// branch's starting commit, which its mirror still holds (E3 stage 1:
+// t1210-0251's four runs were first scored at the starting commit).
+func TestM8ResultOnAGivenBranchKeptInWork(t *testing.T) {
+	res := Result{Branch: "slice/fix", From: "f0"}
+	run := func(mirror string, work ...string) Run {
+		r := Run{Bundle: "mirror.bundle", Refs: map[string]string{}}
+		if mirror != "" {
+			r.Refs["refs/heads/slice/fix"] = mirror
+		}
+		for i, c := range work {
+			r.Work = append(r.Work, WorkBundle{Bundle: fmt.Sprintf("work/s-%d/1.bundle", i), Refs: map[string]string{"refs/heads/slice/fix": c}})
+		}
+		return r
+	}
+	for _, c := range []struct {
+		name           string
+		r              Run
+		commit, bundle string
+	}{
+		{"pushed", run("p1", "w1"), "p1", "mirror.bundle"},
+		{"not pushed, branch given", run("f0", "w1"), "w1", "work/s-0/1.bundle"},
+		{"not pushed, the last session that moved it", run("f0", "w1", "w2", "f0"), "w2", "work/s-1/1.bundle"},
+		{"not pushed, new branch", run("", "w1"), "w1", "work/s-0/1.bundle"},
+		{"nothing done", run("f0", "f0"), "f0", "mirror.bundle"},
+		{"no branch", run(""), "", "mirror.bundle"},
+	} {
+		commit, bundle := resultRef(c.r, res)
+		if commit != c.commit || bundle != c.bundle {
+			t.Errorf("%s: %s %s, want %s %s", c.name, commit, bundle, c.commit, c.bundle)
+		}
+	}
+	// A branch the task made: no starting commit, the pushed one wins.
+	if commit, _ := resultRef(run("p1", "w1"), Result{Branch: "slice/fix"}); commit != "p1" {
+		t.Errorf("a new branch pushed: %s", commit)
 	}
 }
