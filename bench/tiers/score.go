@@ -499,33 +499,56 @@ func parseFindingsAll(report string) []Finding {
 	return out
 }
 
-// resultRef is the commit a build run's result is read at, and the bundle
-// that holds it: the branch as the run pushed it to its mirror; where it
-// pushed nothing of it (the branch absent, or still where it stood when
-// the task was made, a branch the task was given to go on with), the
-// branch as its sessions' work left it, the last session's that has it
-// moved. A result committed and not pushed, as a brief may ask, is so
-// read whether or not the branch was there before.
-func resultRef(r Run, res Result) (string, string) {
+// resultRefs are the commits a build run's result may be read at, each
+// with the bundle that holds it, in the order they are tried: the branch
+// as the run pushed it to its mirror; where it pushed nothing of it (the
+// branch absent, or still where it stood when the task was made, a branch
+// the task was given to go on with), the branch as its sessions' work left
+// it, the latest session's first (r.Work is in the order the runner read
+// the sessions, the task's tree), each that moved it; last, the branch
+// unmoved, where the mirror or the work holds it so. A result committed and
+// not pushed, as a brief may ask, is so read whether or not the branch was
+// there before. A work candidate is the case's only if it descends from
+// where the branch stood (runTests checks: a session may hold a branch of
+// the same name in another repository).
+type resultCand struct {
+	commit, bundle string
+	work           bool
+}
+
+func resultRefs(r Run, res Result) []resultCand {
 	ref := "refs/heads/" + res.Branch
-	commit, bundle := r.Refs[ref], r.Bundle
-	if commit != "" && (res.From == "" || commit != res.From) {
-		return commit, bundle
+	var out []resultCand
+	mirror := r.Refs[ref]
+	if mirror != "" && (res.From == "" || mirror != res.From) {
+		return []resultCand{{mirror, r.Bundle, false}}
 	}
-	for _, w := range r.Work {
-		if c := w.Refs[ref]; c != "" && c != res.From {
-			commit, bundle = c, w.Bundle
+	unmoved := resultCand{}
+	if mirror != "" {
+		unmoved = resultCand{mirror, r.Bundle, false}
+	}
+	for i := len(r.Work) - 1; i >= 0; i-- {
+		w := r.Work[i]
+		switch c := w.Refs[ref]; {
+		case c == "":
+		case c != res.From:
+			out = append(out, resultCand{c, w.Bundle, true})
+		case unmoved.commit == "":
+			unmoved = resultCand{c, w.Bundle, true}
 		}
 	}
-	return commit, bundle
+	if unmoved.commit != "" {
+		out = append(out, unmoved)
+	}
+	return out
 }
 
 // runTests checks a build out of the run's mirror and runs the case's
 // check on it, then again with the reference result's tests laid over it.
 func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, string, string, error) {
 	res := sc.Result
-	commit, bundle := resultRef(r, *res)
-	if commit == "" || bundle == "" {
+	cands := resultRefs(r, *res)
+	if len(cands) == 0 {
 		return false, false, "", "no result: the run has no branch " + res.Branch + ", pushed or in its work", nil
 	}
 	work, err := os.MkdirTemp(cfg.Work, "result-")
@@ -534,16 +557,32 @@ func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, 
 	}
 	defer os.RemoveAll(work)
 	dir := filepath.Join(work, "tree")
-	// Its path as the scorer was given it, whatever directory git runs in.
-	from, err := filepath.Abs(filepath.Join(runDir, bundle))
-	if err != nil {
-		return false, false, "", "", err
+	commit, passed := "", []string{}
+	for _, c := range cands {
+		os.RemoveAll(dir)
+		// Its path as the scorer was given it, whatever directory git runs in.
+		from, err := filepath.Abs(filepath.Join(runDir, c.bundle))
+		if err != nil {
+			return false, false, "", "", err
+		}
+		if _, err := git(work, "clone", "-q", "--no-checkout", from, dir); err != nil {
+			return false, false, "", "", err
+		}
+		if _, err := git(dir, "checkout", "-q", "--detach", c.commit); err != nil {
+			return false, false, c.commit, "", err
+		}
+		if c.work && res.From != "" {
+			if _, err := git(dir, "merge-base", "--is-ancestor", res.From, c.commit); err != nil {
+				passed = append(passed, c.commit[:min(12, len(c.commit))]+" in "+c.bundle)
+				continue
+			}
+		}
+		commit = c.commit
+		break
 	}
-	if _, err := git(work, "clone", "-q", "--no-checkout", from, dir); err != nil {
-		return false, false, "", "", err
-	}
-	if _, err := git(dir, "checkout", "-q", "--detach", commit); err != nil {
-		return false, false, commit, "", err
+	if commit == "" {
+		return false, false, "", "no result: the work holds branch " + res.Branch + " only where it does not go on from " +
+			res.From + " (" + strings.Join(passed, ", ") + ")", nil
 	}
 	src := cfg.Repos[sc.Repository]
 	if src == "" {
