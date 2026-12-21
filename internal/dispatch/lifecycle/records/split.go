@@ -24,6 +24,7 @@ func (p Profile) AssignedTier() string {
 	return p.TierAsked
 }
 func (t *Task) changeTier(name string) {
+	t.InheritedHard = nil
 	if t.Split != nil {
 		t.TierAnswered = name
 	} else {
@@ -37,6 +38,7 @@ func (t *Task) changeTier(name string) {
 type SplitRow struct {
 	Tier        string   `json:"tier"`
 	Side        string   `json:"side"`
+	Selection   string   `json:"selection"`
 	Tasks       int      `json:"tasks"`
 	Done        int      `json:"done"`
 	Failed      int      `json:"failed"`
@@ -58,19 +60,23 @@ func (s *Service) SplitReport(ctx context.Context, c message.Caller, since time.
 		SplitRow
 		minutes []float64
 	}
-	groups := map[[2]string]*group{}
+	groups := map[[3]string]*group{}
 	for _, t := range tasks {
 		p := t.Split
 		if p == nil || t.Created.Before(since) || !visible(c, t) {
 			continue
 		}
+		selection := "drawn"
+		if p.Why != "share" {
+			selection = "forced"
+		}
 		for _, side := range []string{p.Asked, p.Tier} {
-			key := [2]string{p.Asked, side}
+			key := [3]string{p.Asked, side, selection}
 			if groups[key] == nil {
-				groups[key] = &group{SplitRow: SplitRow{Tier: p.Asked, Side: side}}
+				groups[key] = &group{SplitRow: SplitRow{Tier: p.Asked, Side: side, Selection: selection}}
 			}
 		}
-		g := groups[[2]string{p.Asked, p.Answered}]
+		g := groups[[3]string{p.Asked, p.Answered, selection}]
 		g.Tasks++
 		g.Tokens += t.Usage
 		g.Escalations += t.Escalations
@@ -95,6 +101,8 @@ func (s *Service) SplitReport(ctx context.Context, c message.Caller, since time.
 		}
 		rows = append(rows, g.SplitRow)
 	}
-	slices.SortFunc(rows, func(a, b SplitRow) int { return cmp.Or(cmp.Compare(a.Tier, b.Tier), cmp.Compare(a.Side, b.Side)) })
+	slices.SortFunc(rows, func(a, b SplitRow) int {
+		return cmp.Or(cmp.Compare(a.Tier, b.Tier), cmp.Compare(a.Side, b.Side), cmp.Compare(a.Selection, b.Selection))
+	})
 	return rows, nil
 }

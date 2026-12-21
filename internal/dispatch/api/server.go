@@ -1234,11 +1234,6 @@ func (s *Server) taskView(r *http.Request, role Role, st dispatch.TaskStatus) Ta
 	}
 	if json.Unmarshal(t.Payload, &payload) == nil {
 		t.Split = payload.Env["TASK_SPLIT"]
-		if id := payload.Env[runner.EnvSession]; id != "" && s.Lifecycle != nil && t.Split == "" {
-			if ss, ok, err := s.Lifecycle.Session(r.Context(), id); err == nil && ok && ss.Profile.Split != nil {
-				t.Split = ss.Profile.Split.String()
-			}
-		}
 	}
 	if role == RoleOwner || !strings.HasPrefix(t.ID, notice.TaskID("")) || s.noticeReader(role, callerOf(r)) {
 		return t

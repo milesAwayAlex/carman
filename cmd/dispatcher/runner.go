@@ -294,17 +294,20 @@ func (w *sessionRunning) Amend(ctx context.Context, a dispatch.Attempt, job map[
 
 // The message layer's view (message.Lifecycle).
 
-func (w *sessionRunning) Runs(agent string) bool        { return w.cfg.Runs(agent) }
-func (w *sessionRunning) Payload(env map[string]string) { runner.Payload(env) }
+func (w *sessionRunning) Runs(agent string) bool { return w.cfg.Runs(agent) }
 
 // Place is a wake's pool and time: an owner's conversation's are the
 // attended pool's (ADR 0118), as its profile says.
-func (w *sessionRunning) Place(ctx context.Context, session string) (string, time.Duration) {
+func (w *sessionRunning) Place(ctx context.Context, session string, env map[string]string) (string, time.Duration) {
+	runner.Payload(env)
 	var p records.Profile
 	if rec := w.records.Load(); rec != nil {
 		if s, ok, err := rec.Session(ctx, session); err == nil && ok {
 			p = s.Profile
 		}
+	}
+	if p.Split != nil {
+		env["TASK_SPLIT"] = p.Split.String()
 	}
 	return w.cfg.PoolOf(p), w.cfg.TimeoutOf(p)
 }

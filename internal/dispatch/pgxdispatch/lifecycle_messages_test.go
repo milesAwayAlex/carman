@@ -53,9 +53,9 @@ func (f *fakeLifecycle) retry() error {
 	return nil
 }
 
-func (f *fakeLifecycle) Runs(agent string) bool        { return agent == "life" }
-func (f *fakeLifecycle) Payload(env map[string]string) { env["TASK_LIFECYCLE"] = "wake" }
-func (f *fakeLifecycle) Place(context.Context, string) (string, time.Duration) {
+func (f *fakeLifecycle) Runs(agent string) bool { return agent == "life" }
+func (f *fakeLifecycle) Place(_ context.Context, _ string, env map[string]string) (string, time.Duration) {
+	env["TASK_LIFECYCLE"] = "wake"
 	return "sessions", f.timeout
 }
 func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent string) (string, string, error) {

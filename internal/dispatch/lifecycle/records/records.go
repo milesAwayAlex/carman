@@ -236,12 +236,15 @@ type Task struct {
 	// parent's session could not after gathering data; it decides, or
 	// escalates to the owner, who is told.
 	Decision bool `json:"decision,omitempty"`
+	// InheritedHard keeps a split parent's grant charge when the
+	// child takes its assignment without making a draw of its own.
+	InheritedHard *bool `json:"inherited_hard,omitempty"`
 	// HardGrant: a child on the strongest model made under its agent's
 	// grant (hardChildren on its entry), past what its parent task may.
 	HardGrant bool `json:"hard_grant,omitempty"`
-	// RanStrong: the task ran on the strongest model and has since been
+	// RanStrong: the task counted against the hard limit and has since been
 	// handed over or moved to a tier below it (ADR 0148, decision 12). The
-	// counts of work made on the strongest model count it still: a move
+	// counts of requests for the strongest model include it still: a move
 	// down does not give a maker back what it spent.
 	RanStrong bool `json:"ran_strong,omitempty"`
 	// Follows is the finished task this one goes on from: new work asked

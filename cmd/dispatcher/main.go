@@ -1434,25 +1434,22 @@ func serve(ctx context.Context) error {
 	// model of the tier the chart names strongest (queue.strongest, else
 	// the tier hard; ADR 0148, decision 1), whether or not the queue runs.
 	priorities.Strongest = strongestOf(os.Getenv("DISPATCHER_STRONGEST"), tiers, qc)
-	room := &queueRunner{cfg: queueConfig{tiers: tiers}, hold: queueHoldOf(readingsOn, modelAccounts, pacing, planCeiling, time.Now, false),
-		// An item on a tier of the second harness: on that provider's
-		// one account, its refusals the plan's (ADR 0148, slice C6).
-		holdSecond: queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return secondReadings(ctx) },
-			func(ctx context.Context) (meter.Logged, error) {
-				rs, err := secondReadings(ctx)
-				if err != nil {
-					return meter.Logged{}, err
-				}
-				return secondLogged(secondPlanOf(rs, time.Now(), defaultPlan(), false)), nil
-			}, pacing, planCeiling, time.Now, true),
+	holds := func(pace paceConfig) *queueRunner {
+		return providerHolds(tiers, readingsOn, modelAccounts, secondReadings, pace, planCeiling, time.Now)
 	}
 	if kubeStarter != nil && slices.ContainsFunc(tiers.Names(), func(n string) bool { return tiers[n].Split != nil }) {
 		priorities.DefaultTier, priorities.HardTier = qc.modelTier, tiers.SplitForModel(priorities.Strongest)
+		room := holds(paceConfig{}) // no weekly pacing at assignment
 		priorities.Router = &modeltier.Router{Tiers: tiers, Counts: d.SplitCounts,
 			Held: func(ctx context.Context, name string) (bool, string) {
-				return room.held(ctx, budget.Item{Tier: name, Model: tiers[name].Model})
+				return room.splitHeld(ctx, name, d.CodexSignInRefused, secondReadings)
 			},
-			Entry: func(ctx context.Context, agent string) (map[string]string, error) {
+			Entry: func(ctx context.Context, agent string) (env map[string]string, err error) {
+				defer func() {
+					if err != nil {
+						logger.Warn("skipping tier split: cannot read job template", "agent", agent, "error", err)
+					}
+				}()
 				all, err := agentsOf.Agents(ctx)
 				if err != nil {
 					return nil, err
@@ -1467,6 +1464,7 @@ func serve(ctx context.Context) error {
 	if on && messages == nil {
 		logger.Warn("the queue is not run: this dispatcher is not in a cluster, so no message starts a run")
 	} else if on {
+		room := holds(pacing)
 		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger, hold: room.hold, holdSecond: room.holdSecond,
 			send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
 				res, err := messages.SendQueued(ctx, id, to, body, o)

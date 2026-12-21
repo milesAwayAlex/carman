@@ -45,6 +45,8 @@ sessions:
 tiers:
   work: {model: claude-haiku-5-5, effort: low, split: {tier: work-codex, share: 0.5}}
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+  hard: {model: claude-fable-5-2, effort: high, split: {tier: hard-codex, share: 0.5}}
+  hard-codex: {model: gpt-5.6-luna, effort: high, harness: codex}
 EOF
 TRIAL_PROXY=1 TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 . scripts/tier-trial.sh
@@ -81,9 +83,15 @@ dispatcher task finish "$DISPATCHER_SESSION_NAME" done SPLIT-DONE
 EOF
 )"
 batch() {
-    local stage="$1" ids=() made id
-    for i in 1 2 3 4; do
-        made="$(owner task create "split $stage $i" --agent worker --tier work --done 'the session finished it' --brief "$brief")"
+    local stage="$1" ids=() made id i args=() cases=(1 2 3 4)
+    if [ "$stage" = hard ]; then cases=(first fixed second); fi
+    for i in "${cases[@]}"; do
+        case "$i" in
+            first|second) args=(--model claude-fable-5-2) ;;
+            fixed) args=(--tier hard --fixed-tier) ;;
+            *) args=(--tier work) ;;
+        esac
+        made="$(owner task create "split $stage $i" --agent worker "${args[@]}" --done 'the session finished it' --brief "$brief")"
         ids+=("$(task_of "$made")")
     done
     for id in "${ids[@]}"; do
@@ -94,23 +102,32 @@ batch() {
 import json, sys
 stage, work, *ids = sys.argv[1:]
 sides = []
-for task in ids:
+tier = "hard" if stage == "hard" else "work"
+for i, task in enumerate(ids):
     with open(f"{work}/{task}.json") as f:
         t = json.load(f)
     s, = t["sessions"]
-    p, reason = s["profile"], t["split"]
-    assert t["state"] == "done" and reason["share"] == .5, t
-    assert t["tier_asked"] == p["tier_asked"] == "work", t
+    p = s["profile"]
+    assert t["state"] == "done" and t["tier_asked"] == p["tier_asked"] == tier, t
+    sides.append(p["harness_name"])
+    if stage == "hard" and i == 1:
+        assert not t.get("split") and not p.get("split") and t["model"] == "claude-fable-5-2", t
+        continue
+    reason = t["split"]
+    assert reason["share"] == .5 and reason.get("hard", False) == (stage == "hard"), t
     assert p["tier_answered"] == t["tier_answered"] == reason["answered"], t
-    assert p["harness_name"] == {"work":"claude", "work-codex":"codex"}[t["tier_answered"]], t
+    assert p["harness_name"] == {tier:"claude", tier+"-codex":"codex"}[t["tier_answered"]], t
     if stage == "refused":
         assert "held" in reason["why"], reason
-    sides.append(p["harness_name"])
-assert sides == (["claude", "codex"] * 2 if stage == "room" else ["claude"] * 4), sides
+    else:
+        assert reason["why"] == "share", reason
+assert sides == {"room": ["claude", "codex"] * 2, "hard": ["claude", "claude", "codex"],
+                 "refused": ["claude"] * 4}[stage], sides
 print(stage, sides)
 PYTEST
 }
 batch room
+batch hard
 standing '{"provider":"codex","status":"rejected","windows":{"5h":{"utilization":1,"reset_in":3600,"status":"rejected"}}}'
 said="$("${kube[@]}" exec "${pre}reader" -- dispatcher reading --codex 2>&1 || true)"
 grep -qF 'LIMIT REACHED' <<<"$said" || die "expected a refusal: $said"
@@ -118,7 +135,11 @@ await 120 usage.observed '"provider":"codex"' '"refused"' >/dev/null
 batch refused
 report="$(owner tiers split-report --since 1h)"
 echo "$report"
-awk '$1=="work" && $2=="work" && $3==6 && $4==6 {a=1}
-     $1=="work" && $2=="work-codex" && $3==2 && $4==2 {b=1}
-     END {exit !(a && b)}' <<<"$report" || die "split-report disagrees with the sessions"
+awk '$4!=$5 {next}
+     $1=="work" && $2=="work" && $3=="drawn" && $4==2 {a=1}
+     $1=="work" && $2=="work-codex" && $3=="drawn" && $4==2 {b=1}
+     $1=="work" && $2=="work" && $3=="forced" && $4==4 {c=1}
+     $1=="hard" && $2=="hard" && $3=="drawn" && $4==1 {d=1}
+     $1=="hard" && $2=="hard-codex" && $3=="drawn" && $4==1 {e=1}
+     END {exit !(a && b && c && d && e)}' <<<"$report" || die "split-report disagrees with the sessions"
 step "the split and the hold in trial $name"

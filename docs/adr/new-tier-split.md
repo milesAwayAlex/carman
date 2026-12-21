@@ -22,8 +22,12 @@ Choose once, when making a task or adding a queue item. This includes
 the entry's default tier for a new task, the queue's default tier for
 an item and the hard tier for `--decide`, `--hard` and requests for the
 strongest model itself. A decision child remains a decision child.
-Charging the grant for hard work includes work assigned to the other
-side. A split gives an agent no new grant to request the strongest model.
+Charge the grant on the request before assignment. An entry or queue
+default costs no hard grant even when its tier is hard. Children taking
+their parent's assignment inherit its grant classification. An explicit
+hard request counts on either side. Other models named directly stay
+on that model because a model name alone does not identify a tier.
+A split gives an agent no new grant to request the strongest model.
 A queue item's message carries the choice into its task. Putting an item
 back on the list keeps its choice. An explicit edit of the item's
 model replaces the assignment. Its original draw still counts in the
@@ -36,9 +40,11 @@ A child asking for its own tier gets its own choice. Wakes, retries and
 hand-overs never draw again. An explicit move or hand-over naming a
 tier and the existing `else` rule still apply to the assigned tier.
 
-Read the last 99 assignments of this pair in this direction, including
-choices forced by availability, from the task and item creation events
-in sequence order. A choice carried from an item counts once. Let N be
+Read the last 99 draws of this pair in this direction from the task
+and item creation events in sequence order. Only choices made with
+both sides available count. A forced choice would otherwise change
+the share for other entries and cause a run of compensating choices
+after recovery. A choice carried from an item counts once. Let N be
 the number found and B the number sent to the other tier. Its shortfall
 at the next total is `share * (N + 1) - B`. The two shortfalls sum to
 one, so give it the work above 0.5 and keep ties on the requested tier.
@@ -46,15 +52,23 @@ The resulting 100 places give percentage-point precision. A change of
 share uses the same history. The dispatcher serializes choices through
 commit and rebuilds counts from the log after a restart.
 
-Ask the queue's hold for each tier's model on its own provider, even
-where the queue is off. Check the entry's mode and releases from its
+Check each tier's model on its provider for a refusal or the five-hour
+ceiling, even where the queue is off. Weekly pacing still applies
+when the queue dispatches an item. A refused or unanswered Codex
+sign-in or failed renewal rules out that side until a passed refresh
+or a later successful turn. Use event times to handle late delivery. Check the entry's mode and releases from its
 job template, the harness's list of built starts and any explicit effort.
-If the job template cannot be read, skip the split and leave the
-ordinary start checks in charge. An auto entry without a release for the Codex tier stays on Claude.
+If the job template cannot be read, log the skipped split and leave
+ordinary start checks in charge. Without a verified entry there is no
+draw to count. An auto entry without a release for the Codex tier stays
+on Claude. A release authorizes bypass for all starts on that tier,
+including assignments by split. The same release check runs at start.
 One side available gets the work. With neither available keep the
 requested tier under its usual holds and start checks. Admission still
 judges the actual start. The selected tier supplies model, effort and
-harness, with an explicit effort taking precedence.
+harness, with an explicit effort taking precedence. Freeze both sides
+at creation so an entry edit cannot change the comparison before
+start. This includes the hard tier's effort for a decision child.
 
 ## Record and check
 
@@ -65,12 +79,21 @@ top and priority list show the choice.
 
 `dispatcher tiers split-report --since 168h` (one week by default)
 groups visible lifecycle tasks created in the interval by request and
-initial side. Each row counts tasks, done, failed, cancelled, transitions
+initial side, separately for drawn and forced assignments. Each row counts tasks, done, failed, cancelled, transitions
 to escalated, and the weighted tokens of their own sessions. Median
 minutes run from creation to finish for finished tasks, including waits.
 An item is represented by its task. Items still waiting and jobs without
 lifecycle tasks have no task outcome to report.
 
-R7 and M8 cover the rule and its exceptions. Run
+The window uses the existing event log and filters on the split JSON.
+An index specific to this query would force a forward-only schema
+upgrade even where splits are off, preventing rollback to the preceding
+build. Defer that migration until measurements of creation latency
+justify it. The read runs under the router lock.
+
+R7 and M8 cover the rule and its exceptions. The trial checks both
+sides, a named strongest model, a fixed tier and a provider refusal.
+Go tests cover inherited children, decisions, queue items, replay of
+committed draws and fallback so each can control the exact history. Run
 `HARNESS=codex scripts/check-tier-split.sh CONTEXT` with
 `TRIAL_AGENT_BASE` set to try both harnesses against the stand-in.

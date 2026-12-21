@@ -258,7 +258,7 @@ func TestR7SplitCLIShowsReasonAndSkipsFixed(t *testing.T) {
 	if err := splitReport(t.Context(), c, "1h", &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), "work other 1 0 0 0 0 0 - work work 0 0 0 0 0 0 -") {
+	if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), "work other drawn 1 0 0 0 0 0 - work work drawn 0 0 0 0 0 0 -") {
 		t.Fatal(out.String())
 	}
 }

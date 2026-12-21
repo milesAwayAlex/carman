@@ -2507,13 +2507,13 @@ on that model count it still.
 
 A tier may share new tasks and items (ADR new-tier-split, proposed).
 `tiers.NAME.split` names the other tier and its share. The dispatcher
-chooses at creation from the last 99 assignments and the room and
+chooses at creation from the last 99 unforced draws and the room and
 permissions on each side. A queue item's task keeps its assignment.
 The split includes the strongest tier and decision children. It leaves
 fixed requests (`--fixed-tier`), conversations, standing sessions,
 routine ladders and inherited harnesses alone. The task records the
 request, side and reason. `dispatcher tiers split-report` compares the
-outcomes by initial side. With no split configured nothing changes.
+outcomes by initial side, with forced assignments counted separately. With no split configured nothing changes.
 
 The fallback by rule (ADR 0148, decision 12, slice C8): a tier may name
 the tier that takes its work when its provider refuses (`tiers.NAME.else`,

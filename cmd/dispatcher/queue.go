@@ -483,6 +483,44 @@ func (q *queueRunner) provider(it budget.Item) string {
 	return providerOfTier(q.cfg.tiers, q.tier(it))
 }
 
+// A split asks both providers about refusal and ceiling only. The
+// queue checks again at dispatch with its weekly pacing policy.
+func providerHolds(tiers modeltier.Set, first func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), second func(context.Context) ([]dispatch.Record, error), pace paceConfig, ceiling float64, now func() time.Time) *queueRunner {
+	return &queueRunner{cfg: queueConfig{tiers: tiers}, hold: queueHoldOf(first, accounts, pace, ceiling, now, false),
+		holdSecond: queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return second(ctx) },
+			func(ctx context.Context) (meter.Logged, error) {
+				rs, err := second(ctx)
+				if err != nil {
+					return meter.Logged{}, err
+				}
+				return secondLogged(secondPlanOf(rs, now(), defaultPlan(), false)), nil
+			}, pace, ceiling, now, true),
+	}
+}
+
+func (q *queueRunner) splitHeld(ctx context.Context, name string, refused func(context.Context) (time.Time, error), readings func(context.Context) ([]dispatch.Record, error)) (bool, string) {
+	it := budget.Item{Tier: name, Model: q.cfg.tiers[name].Model}
+	if q.provider(it) == meter.ProviderCodex {
+		at, err := refused(ctx)
+		if err != nil {
+			return true, "could not read the Codex sign-in state"
+		}
+		if !at.IsZero() {
+			// A meter restarted during a refusal may have no refresh
+			// to mark passed. A later successful turn also proves recovery.
+			rs, _ := readings(ctx)
+			passed := slices.ContainsFunc(rs, func(r dispatch.Record) bool {
+				var rd meter.Reading
+				return json.Unmarshal(r.Data, &rd) == nil && rd.Model != "" && rd.Code >= 200 && rd.Code < 300 && rd.Seen.After(at)
+			})
+			if !passed {
+				return true, "Codex sign-in refused or renewal unanswered"
+			}
+		}
+	}
+	return q.held(ctx, it)
+}
+
 // held says whether an item waits for usage, and why: on its own
 // provider's windows, and on no other's.
 func (q *queueRunner) held(ctx context.Context, it budget.Item) (bool, string) {
@@ -542,7 +580,7 @@ func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, er
 	return func(ctx context.Context, model string) (bool, string) {
 		l, err := accounts(ctx)
 		judged, bound := judgedAccounts(l, model)
-		if bound && meter.NoRoomFor(model, l.PlaceableOf, l.PlaceableNone) && len(judged) == 1 {
+		if pacing.target > 0 && bound && meter.NoRoomFor(model, l.PlaceableOf, l.PlaceableNone) && len(judged) == 1 {
 			// The bindings have room nowhere: a session goes, all the
 			// same, to the one they fall back to. Held, by their rule
 			// whatever the queue's own says of that account.
@@ -617,6 +655,9 @@ func queueHoldOn(ctx context.Context, readingsOn func(context.Context, string) (
 		return true, fmt.Sprintf("the five-hour window%s is at %s, at the ceiling of %s above which only the owner's own work runs; it resets at %s",
 			of, pct(w.Utilization), pct(ceiling), time.Unix(w.ResetsAt, 0).UTC().Format("15:04 UTC"))
 	}
+	if pacing.target == 0 {
+		return false, ""
+	} // only the queue waits for its weekly line
 	weeks := []struct {
 		name string
 		w    meter.Window
