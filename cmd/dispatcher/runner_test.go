@@ -68,10 +68,10 @@ func TestR7AttendedPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.records.Store(rec)
-	if pool, timeout := w.Place(context.Background(), "s-conv"); pool != runner.PoolAttended || timeout < 24*time.Hour {
+	if pool, timeout := w.Place(context.Background(), "s-conv", map[string]string{}); pool != runner.PoolAttended || timeout < 24*time.Hour {
 		t.Errorf("a conversation's wake: %q, %v", pool, timeout)
 	}
-	if pool, _ := w.Place(context.Background(), "s-other"); pool != runner.Pool {
+	if pool, _ := w.Place(context.Background(), "s-other", map[string]string{}); pool != runner.Pool {
 		t.Errorf("another session's wake: %q", pool)
 	}
 	for k, bad := range map[string]string{"DISPATCHER_ATTENDED_MAX_RUNNING": "0", "DISPATCHER_ATTENDED_GRACE": "ten", "DISPATCHER_ATTENDED_POD_DEADLINE": "0s"} {

@@ -609,13 +609,13 @@ func splitReport(ctx context.Context, c *api.Client, since string, out io.Writer
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "tier\tside\ttasks\tdone\tfailed\tcancelled\tescalations\tweighted tokens\tmedian minutes")
+	fmt.Fprintln(w, "tier\tside\tselection\ttasks\tdone\tfailed\tcancelled\tescalations\tweighted tokens\tmedian minutes")
 	for _, r := range rows {
 		median := "-"
 		if r.Median != nil {
 			median = fmt.Sprintf("%.2f", *r.Median)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r.Tier, r.Side, r.Tasks, r.Done, r.Failed, r.Cancelled, r.Escalations, r.Tokens, median)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r.Tier, r.Side, r.Selection, r.Tasks, r.Done, r.Failed, r.Cancelled, r.Escalations, r.Tokens, median)
 	}
 	return w.Flush()
 }

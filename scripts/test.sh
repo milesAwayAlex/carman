@@ -37,8 +37,9 @@ cd "$(dirname "$0")/.."
 # way out (a proxy, in a pod) is still named.
 go mod download >/dev/null 2>&1 || true
 go -C charts/celcheck mod download >/dev/null 2>&1 || true
+export CODEX_THREAD_ID=check-clean-env
 . scripts/clean-env.sh
-left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|KUBERNETES_|KUBECONFIG$|HTTPS?_PROXY$|PG)' || true)"
+left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|CODEX_|AGENT_|TASK_|METER_|KUBERNETES_|KUBECONFIG$|HTTPS?_PROXY$|PG)' || true)"
 [ -z "$left" ] || { echo "scripts/clean-env.sh left these in the environment: $left" >&2; exit 1; }
 [ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] ||
     { echo "notify-owner is not the checks' stand-in: $(command -v notify-owner)" >&2; exit 1; }

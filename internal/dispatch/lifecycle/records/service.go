@@ -820,10 +820,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		return Task{}, fmt.Errorf("%w: a task needs a title of one line, at most 200 bytes; the rest goes in its brief", ErrInvalid)
 	case len(in.Brief) > 32<<10 || len(in.Done) > 4<<10:
 		return Task{}, fmt.Errorf("%w: a brief is at most 32 KiB and a done-criterion 4 KiB; put more in a file or a repository and name it", ErrInvalid)
-	case !kind.TakesEffort(in.Effort):
-		if kind == harness.Codex {
-			return Task{}, fmt.Errorf("%w: effort on %s must be one of %s", ErrInvalid, kind, strings.Join(harness.Efforts[kind], ", "))
-		}
+	case in.Split != nil && !kind.TakesEffort(in.Effort):
+		return Task{}, fmt.Errorf("%w: effort on %s must be one of %s", ErrInvalid, kind, strings.Join(harness.Efforts[kind], ", "))
+	case in.Split == nil && !budget.Efforts[in.Effort]:
+		// Only a routed item's assigned tier may supply a harness-specific default.
 		return Task{}, fmt.Errorf("%w: effort is low, medium, high, xhigh or max", ErrInvalid)
 	case in.Budget < 0:
 		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)
@@ -960,7 +960,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		defer release()
 		if choice != nil {
 			t.Split, t.TierAsked, t.TierAnswered = choice, choice.Asked, choice.Answered
-			choice.Hard = strong(t.Model) || strong(s.Tiers[choice.Asked].Model)
+			choice.Hard = strong(t.Model)
 			side := s.Tiers[choice.Answered]
 			t.Model, t.Effort, t.HarnessName = side.Model, cmp.Or(explicitEffort, side.Effort), string(s.Tiers.Harness(choice.Answered))
 		}
@@ -1041,6 +1041,12 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			effortInherited := false
 			if inherited {
 				t.Model = p.Model
+				// Inherit the request's charge too. An entry default
+				// cost no grant before the split, even on a hard tier.
+				if p.Split != nil || p.InheritedHard != nil {
+					hard := p.hardRequest(strong)
+					t.InheritedHard = &hard
+				}
 				// A parent's tier is inherited whole: its effort too.
 				if t.TierAsked = p.AssignedTier(); t.TierAsked != "" && t.Effort == "" {
 					t.Effort, effortInherited = p.Effort, true
@@ -1076,6 +1082,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 							return fmt.Errorf("%w: %s", ErrForbidden, s.hardWords(p, own, a.who, hard, allowed))
 						}
 						notInherited, t.Model, t.Decision = t.Model, "", false
+						t.InheritedHard = nil
 						if effortInherited {
 							t.Effort = ""
 						}
@@ -1158,8 +1165,14 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 }
 
 // hardRequest counts the original request on either side of a split.
-// RanStrong remains evidence of actual use before a move.
+// RanStrong keeps a prior charge after a move.
 func (t Task) hardRequest(strong func(string) bool) bool {
+	if t.InheritedHard != nil {
+		return *t.InheritedHard
+	}
+	if t.Split != nil && t.AssignedTier() == t.Split.Answered {
+		return t.Split.Hard
+	}
 	return strong(t.Model) || t.Split != nil && t.Split.Hard
 }
 

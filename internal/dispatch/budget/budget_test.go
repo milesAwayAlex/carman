@@ -904,7 +904,14 @@ func TestR7QueueSplitHardAndFixed(t *testing.T) {
 	}
 
 	s.QueueAgent = agent.Agent
-	s.Adders = map[string]Grant{agent.Agent: {Items: 2, Hard: 1}}
+	s.Adders = map[string]Grant{agent.Agent: {Items: 4, Hard: 1}}
+	s.DefaultTier = "hard"
+	for _, own := range []int{0, 1} {
+		s.Router.Counts = func(context.Context, string, string, int) (int, int, error) { return own, 0, nil }
+		if it, err := s.Change(t.Context(), agent, Change{Title: "default", Priority: "jobs"}); err != nil || it.Split == nil || it.Split.Hard || it.Hard {
+			t.Errorf("default item: %+v %v", it, err)
+		}
+	}
 	ch := Change{Title: "hard", Priority: "jobs", Hard: &hard}
 	if it, err := s.Change(t.Context(), agent, ch); err != nil || !it.Split.Hard || it.Tier != "other" {
 		t.Fatal(it, err)

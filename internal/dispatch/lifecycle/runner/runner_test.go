@@ -1345,6 +1345,15 @@ func TestM8SplitUsesReleaseOfAssignedTier(t *testing.T) {
 	if err != nil || p.TierAsked != "work" || p.AssignedTier() != "other" || p.HarnessName != "codex" {
 		t.Fatal(p, err)
 	}
+	if err := h.runner.submitStart(t.Context(), Session{ID: "s1", Agent: "builder", Profile: p}); err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(h.lastSubmitted().Payload, &payload); err != nil || payload.Env["TASK_SPLIT"] != task.Split.String() {
+		t.Fatal(payload, err)
+	}
 	setEnv(c, map[string]string{"AGENT_MODE_RELEASED": "work"})
 	if _, err := h.runner.freeze(t.Context(), "agent-builder", task); err == nil {
 		t.Fatal("a release for work let other through")

@@ -3,6 +3,7 @@ package pgxdispatch
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -100,7 +101,24 @@ func (d *Dispatcher) SplitCounts(ctx context.Context, asked, other string, limit
 	err = d.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE side=$1), count(*) FILTER (WHERE side=$2)
  FROM (SELECT data->'split'->>'answered' AS side FROM events
  WHERE type IN ('budget.item','lifecycle.task.created') AND source='dispatcher'
+ AND data->'split'->>'why'='share'
  AND data->'split'->>'asked'=$1 AND data->'split'->>'tier'=$2
  ORDER BY seq DESC LIMIT $3) recent`, asked, other, limit).Scan(&own, &away)
 	return
+}
+
+// CodexSignInRefused returns the most recent unresolved refusal. The
+// meter can retry delivery after the sign-in passed, so compare event
+// times. Asking for another renewal does not end a refusal.
+func (d *Dispatcher) CodexSignInRefused(ctx context.Context) (time.Time, error) {
+	var at time.Time
+	err := d.pool.QueryRow(ctx, `SELECT time FROM (
+ SELECT type,time FROM events WHERE subject='codex' AND
+ (type IN ('model.codex.refused','model.codex.unanswered','renewal.failed')
+ OR (type='model.codex.refresh' AND data->>'step'='passed'))
+ ORDER BY time DESC,seq DESC LIMIT 1) last WHERE type <> 'model.codex.refresh'`).Scan(&at)
+	if err == pgx.ErrNoRows {
+		return time.Time{}, nil
+	}
+	return at, err
 }

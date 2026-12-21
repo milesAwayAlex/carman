@@ -20,7 +20,7 @@ var (
 	prefixes = []string{
 		"DISPATCHER_", "CMEM_", "CARMAN_", // the dispatcher's client, the memory's, the owner's command
 		"AGENT_", "TASK_", "METER_", "USAGE_", "WATCH_", "WORLD_", "STAND_IN_", "EGRESS_", "BACKUP_", "RESTIC_", // what a pod or a job is started with
-		"CLAUDE_", "ANTHROPIC_", // the harness, and the model's API
+		"CLAUDE_", "CODEX_", "ANTHROPIC_", // the harness, and the model's API
 		"KUBERNETES_", // the cluster, as a pod finds it
 		"PG",          // Postgres, as its clients find it where an address names no host
 	}

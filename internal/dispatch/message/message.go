@@ -396,13 +396,11 @@ type AgentInfo struct {
 type Lifecycle interface {
 	// Runs says whether an agent's sessions are run under it.
 	Runs(agent string) bool
-	// Payload marks the variables of a wake's Job as a session's.
-	Payload(env map[string]string)
-	// Place is the dispatcher's pool a wake of the session is counted in
+	// Place marks the wake with its session's profile and returns its pool
 	// (dispatch.Config.Pools), apart from the work that is not a session's,
 	// and how long its attempt may run: an owner's conversation's are
 	// its own (ADR 0118).
-	Place(ctx context.Context, session string) (pool string, timeout time.Duration)
+	Place(ctx context.Context, session string, env map[string]string) (pool string, timeout time.Duration)
 	// Wakeable says why a session cannot be woken (it ended with its
 	// task), or nil.
 	Wakeable(ctx context.Context, session string) error
@@ -1345,8 +1343,7 @@ func (s *Service) startOne(ctx context.Context, m Message, agent, session string
 	}
 	if lifecycle {
 		// A session's pod, on its own volume, for as long as its pod may run.
-		s.Lifecycle.Payload(env)
-		pool, timeout = s.Lifecycle.Place(ctx, session)
+		pool, timeout = s.Lifecycle.Place(ctx, session, env)
 	}
 	payload, _ := json.Marshal(map[string]any{"env": env})
 	spec := dispatch.TaskSpec{ID: task, Class: info.Class, Priority: s.Priority, Payload: payload, AttemptTimeout: timeout}

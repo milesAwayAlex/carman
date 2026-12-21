@@ -477,10 +477,49 @@ func TestR7SplitCountsCommittedCreationsOnce(t *testing.T) {
 	if err != nil || a.TierAsked != "work" || a.TierAnswered != "other" || a.Split == nil {
 		t.Fatal(a, err)
 	}
+	// Forced assignments neither count as draws nor displace them.
+	s.Router.Held = func(_ context.Context, tier string) (bool, string) { return tier == "other", "no room" }
+	if _, err := list.Change(ctx, owner, budget.Change{Priority: "jobs", Title: "forced"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, owner, records.NewTask{Title: "forced", Agent: "worker", Done: "ok", Tier: "work"}); err != nil {
+		t.Fatal(err)
+	}
 	if x, y, err := d.SplitCounts(ctx, "work", "other", 99); err != nil || x != 1 || y != 1 {
 		t.Fatal(x, y, err)
 	}
 	if x, y, err := d.SplitCounts(ctx, "work", "other", 1); err != nil || x != 0 || y != 1 {
 		t.Fatal(x, y, err)
+	}
+}
+
+func TestR7SplitSignInRefusedUntilPassed(t *testing.T) {
+	_, d := lifecycle(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Second)
+	for i, step := range []struct {
+		typ, step    string
+		offset, want int
+	}{
+		{meter.TypeCodexRefresh, "asked", 1, 0},
+		{meter.TypeCodexUnanswered, "unanswered", 2, 2},
+		{meter.TypeCodexRefresh, "asked", 3, 2},
+		{meter.TypeCodexRefresh, "passed", 4, 0},
+		{meter.TypeCodexRefused, "refused", 5, 5},
+		{meter.TypeCodexRefresh, "passed", 7, 0},
+		{meter.TypeCodexRefused, "refused", 6, 0}, // late delivery
+		{"renewal.failed", "", 8, 8},
+	} {
+		data, _ := json.Marshal(map[string]string{"step": step.step})
+		if err := d.Emit(ctx, dispatch.Event{ID: fmt.Sprint(i), Type: step.typ, Subject: meter.ProviderCodex, Source: "meter/proxy", Data: data, Time: at.Add(time.Duration(step.offset) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+		var want time.Time
+		if step.want != 0 {
+			want = at.Add(time.Duration(step.want) * time.Second)
+		}
+		if got, err := d.CodexSignInRefused(ctx); err != nil || !got.Equal(want) {
+			t.Fatalf("after %v got %v %v, want %v", step, got, err, want)
+		}
 	}
 }

@@ -781,7 +781,9 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			for _, it := range st.items {
 				if it.AddedBy == ch.Who && it.Added.After(since) {
 					n++
-					if s.strong(it.Hard, it.Model) {
+					// The assignment may name a strongest model
+					// that the maker never requested (or vice versa).
+					if it.Split != nil && it.Split.Hard || it.Split == nil && s.strong(it.Hard, it.Model) {
 						nHard++
 					}
 				}
@@ -829,7 +831,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 				}
 				defer release()
 				if choice != nil {
-					choice.Hard = s.strong(ch.Hard != nil && *ch.Hard, s.Tiers[asked].Model)
+					choice.Hard = s.strong(ch.Hard != nil && *ch.Hard, ch.Model)
 					if choice.Hard {
 						hard := true
 						ch.Hard = &hard

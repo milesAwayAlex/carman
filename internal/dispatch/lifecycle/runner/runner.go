@@ -649,6 +649,9 @@ func (r *Runner) WakeState(ctx context.Context, sessionID, key string) (string, 
 
 func (r *Runner) submit(ctx context.Context, s Session, class, id string, priority int, env map[string]string) error {
 	env[EnvSession] = s.ID
+	if s.Profile.Split != nil {
+		env["TASK_SPLIT"] = s.Profile.Split.String()
+	}
 	if env[EnvAsked] == "" {
 		env[EnvAsked] = r.now().UTC().Format(time.RFC3339)
 	}

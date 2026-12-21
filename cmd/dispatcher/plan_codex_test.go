@@ -15,6 +15,7 @@ import (
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/limits"
 	"carman/internal/dispatch/meter"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -332,4 +333,71 @@ func TestR7M8TheReadingAsksCodexsPlan(t *testing.T) {
 	if err := readCodex(context.Background(), srv.Client(), srv.URL+meter.CodexUsagePath, &out); err == nil || !strings.Contains(err.Error(), "reading job's to ask") {
 		t.Errorf("a refusal: %v", err)
 	}
+}
+
+// The queue waits when ahead of pace. Assignment still draws at the
+// configured share on both providers until a refusal or ceiling.
+func TestR7SplitRoom(t *testing.T) {
+	ctx := t.Context()
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	five, week := at.Add(3*time.Hour), at.Add(84*time.Hour)
+	tiers := modeltier.Set{"hard": {Model: "strong", Split: &modeltier.Split{Tier: "other", Share: .5}}, "other": {Model: "gpt-example", Harness: "codex"}}
+	first := meter.Logged{Held: "a", Accounts: map[string]meter.LoggedAccount{"a": {Stood: meter.Stood{At: at, FiveHour: meter.Window{Utilization: .2, ResetsAt: five.Unix()}, SevenDay: meter.Window{Utilization: .6, ResetsAt: week.Unix()}}}}}
+	var second []dispatch.Record
+	secondRead := func(context.Context) ([]dispatch.Record, error) { return second, nil }
+	var refusal time.Time
+	refused := func(context.Context) (time.Time, error) { return refusal, nil }
+	holds := func(p paceConfig) *queueRunner {
+		return providerHolds(tiers, func(context.Context, string) ([]dispatch.Record, error) { return nil, nil }, func(context.Context) (meter.Logged, error) { return first, nil }, secondRead, p, .85, func() time.Time { return at })
+	}
+	room := holds(paceConfig{})
+	paced := holds(paceConfig{target: .95, soon: time.Hour})
+	own, away := 0, 0
+	r := modeltier.Router{Tiers: tiers, Entry: func(context.Context, string) (map[string]string, error) {
+		return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
+	},
+		Held:   func(ctx context.Context, n string) (bool, string) { return room.splitHeld(ctx, n, refused, secondRead) },
+		Counts: func(context.Context, string, string, int) (int, int, error) { return own, away, nil }}
+	if held, _ := paced.held(ctx, budget.Item{Tier: "hard", Model: "strong"}); !held {
+		t.Fatal("queue no longer paces")
+	}
+	for range 20 {
+		c, release, err := r.Choose(ctx, "worker", "hard", "", harness.TaskSession, "")
+		release()
+		if err != nil || c == nil || c.Why != "share" {
+			t.Fatal(c, err)
+		}
+		if c.Answered == "other" {
+			away++
+		} else {
+			own++
+		}
+	}
+	if away != 10 {
+		t.Fatalf("paced week: %d of 20 went away", away)
+	}
+	check := func(want string) {
+		t.Helper()
+		held, why := r.Held(ctx, "other")
+		if held != (want != "") || !strings.Contains(why, want) {
+			t.Fatalf("held %v (%s), want %q", held, why, want)
+		}
+	}
+	second = []dispatch.Record{codexReading(1, at, "plan", "", .2, .7, five, week, time.Time{})}
+	check("")
+	refusal = at
+	check("sign-in")
+	if held, _ := r.Held(ctx, "hard"); held {
+		t.Fatal("Codex sign-in held first provider")
+	}
+	// A fresh successful turn after the meter restarted.
+	rd := meter.Reading{Seen: at.Add(time.Minute), Model: "gpt-example", Code: 200, Provider: meter.ProviderCodex}
+	data, _ := json.Marshal(rd)
+	second = append(second, dispatch.Record{Event: dispatch.Event{Data: data}})
+	check("")
+	refusal = time.Time{}
+	second = []dispatch.Record{codexReading(2, at, "plan", "", .9, .2, five, week, time.Time{})}
+	check("ceiling")
+	second = []dispatch.Record{codexReading(3, at, "plan", "", .2, .2, five, week, five)}
+	check("limit")
 }

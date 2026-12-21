@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 )
 
@@ -601,5 +602,17 @@ func TestR10_OnlyTheMeterRecordsAKeptCredentialsUse(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 403 {
 		t.Errorf("another type from the meter: %d", resp.StatusCode)
+	}
+}
+
+func TestR7TaskViewNeedsNoSessionRead(t *testing.T) {
+	// A lifecycle service with no store will panic on any session read.
+	s := Server{Lifecycle: &records.Service{}}
+	for _, split := range []string{"", "split work -> other"} {
+		payload, _ := json.Marshal(map[string]any{"env": map[string]string{"TASK_SESSION": "s1", "TASK_SPLIT": split}})
+		st := dispatch.TaskStatus{Spec: dispatch.TaskSpec{ID: "task", Payload: payload}}
+		if got := s.taskView(httptest.NewRequest("GET", "/", nil), RoleOwner, st); got.Split != split {
+			t.Fatal(got)
+		}
 	}
 }

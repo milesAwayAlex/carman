@@ -19,6 +19,7 @@ func TestR10TestsBeginWithTheClientsVariablesCleared(t *testing.T) {
 		"CMEM_URL": true, "CMEM_TOKEN": true, "CMEM_SCOPE": true, "CARMAN_OWNER_TOKEN_FILE": true,
 		"KUBECONFIG": true, "KUBERNETES_SERVICE_HOST": true, "AGENT_NAME": true, "AGENT_EFFORT": true, "TASK_TRIGGER_KIND": true,
 		"METER_UPSTREAM": true, "USAGE_MODELS": true, "EGRESS_CA": true, "HTTPS_PROXY": true, "https_proxy": true, "NO_PROXY": true,
+		"CODEX_HOME": true, "CODEX_THREAD_ID": true, "CODEX_TOOL_CALL_ID": true, "CODEX_CI": true,
 		"CLAUDE_CODE_OAUTH_TOKEN": true, "CLAUDE_ENV_FILE": true, "CLAUDECODE": true, "ANTHROPIC_BASE_URL": true,
 		"PGHOST": true, "PGUSER": true, "PGPASSWORD": true, "BACKUP_REPOSITORY": true, "GOOGLE_APPLICATION_CREDENTIALS": true,
 		// Kept: what steers the tests, and what a program needs to run at all.

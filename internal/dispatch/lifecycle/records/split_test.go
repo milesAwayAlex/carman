@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/budget"
 	"carman/internal/modeltier"
 )
 
@@ -34,6 +35,11 @@ func TestR7SplitTaskAndInheritance(t *testing.T) {
 	mk := func(in NewTask) Task {
 		in.Title, in.Done, in.Agent = "task", "done", "worker"
 		return must[Task](t)(s.Create(t.Context(), owner, in))
+	}
+	for _, effort := range []string{"ultra", "persistent"} {
+		if _, err := s.Create(t.Context(), owner, NewTask{Agent: "worker", Title: "task", Done: "d", Tier: "other", Effort: effort}); !errors.Is(err, ErrInvalid) {
+			t.Fatal(effort, err)
+		}
 	}
 	a := mk(NewTask{})
 	if a.TierAsked != "work" || a.TierAnswered != "other" || a.Model != "gpt-example" || a.HarnessName != "codex" || a.Effort != "medium" || a.Split.Own != 1 {
@@ -129,5 +135,52 @@ func TestR7SplitQueuedHardTaskHasNoFreeHardChild(t *testing.T) {
 	}
 	if _, err := child(t, s, task, "hard child", NewTask{Tier: "hard"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("free hard child: %v", err)
+	}
+}
+
+// An entry default is not a request for the strongest model. Neither
+// side costs the maker a grant or uses a parent's decision child.
+func TestR7SplitDefaultHardEntry(t *testing.T) {
+	for _, own := range []int{0, 1} {
+		s, _, _, _ := newService(t)
+		env := splitService(s)
+		env["AGENT_TIER"] = "hard"
+		s.MaxLive = 100
+		s.Router.Counts = func(context.Context, string, string, int) (int, int, error) { return own, 0, nil }
+		s.Creators = map[string]budget.Grant{"platform": {Items: 10}}
+		s.Writers = map[string][]string{"thinker": {"platform"}}
+		top := must[Task](t)(s.Create(t.Context(), agent("platform"), NewTask{Title: "default", Done: "d", Agent: "thinker", Top: true}))
+		if top.Split == nil || top.Split.Hard || s.hardLimit(top) != 1 {
+			t.Fatal(top)
+		}
+		k := must[Task](t)(child(t, s, top, "inherits", NewTask{}))
+		if k.Model != top.Model || k.HardGrant || s.hardLimit(k) != 1 {
+			t.Fatal(k)
+		}
+		parent := must[Task](t)(s.Create(t.Context(), owner, NewTask{Title: "parent", Done: "d", Agent: "platform", Tier: "work"}))
+		for range 2 {
+			k := must[Task](t)(child(t, s, parent, "default", NewTask{Agent: "thinker"}))
+			if k.HardGrant || k.Split.Hard || s.hardLimit(k) != 1 {
+				t.Fatal(k)
+			}
+		}
+		must[Task](t)(child(t, s, parent, "decision", NewTask{Decide: true, Brief: "data"}))
+		if _, err := child(t, s, parent, "second", NewTask{Tier: "hard"}); !errors.Is(err, ErrForbidden) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestR7SplitReportSeparatesForcedChoices(t *testing.T) {
+	s, _, clock, _ := newService(t)
+	env := splitService(s)
+	since := clock.now()
+	for _, mode := range []string{"auto", "bypassPermissions"} {
+		env["AGENT_EFFECTIVE_MODE"] = mode
+		must[Task](t)(s.Create(t.Context(), owner, NewTask{Title: "task", Done: "d", Agent: "worker"}))
+	}
+	rows := must[[]SplitRow](t)(s.SplitReport(t.Context(), owner, since))
+	if len(rows) != 4 || rows[0].Selection != "drawn" || rows[0].Tasks != 1 || rows[1].Tasks != 0 || rows[2].Tasks != 0 || rows[3].Selection != "forced" || rows[3].Tasks != 1 {
+		t.Fatal(rows)
 	}
 }
