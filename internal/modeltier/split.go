@@ -8,7 +8,7 @@ import (
 	"carman/internal/harness"
 )
 
-// Split is the installation's rule for new work only (ADR new-tier-split).
+// Split is the installation's rule for new work only (ADR 0172).
 type Split struct {
 	Tier  string  `json:"tier"`
 	Share float64 `json:"share"`

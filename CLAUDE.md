@@ -902,7 +902,7 @@ Built so far:
   that waits (`check-session-attach.sh`, `check-attended.sh`,
   `check-attended-director.sh` with `HARNESS=codex`).
   A tier's optional `split: {tier: work-codex, share: 0.4}` shares new
-  tasks and queue items, once at creation (ADR new-tier-split, proposed).
+  tasks and queue items, once at creation (ADR 0172, proposed).
   `--fixed-tier` skips it. `dispatcher tiers split-report [--since 168h]`
   compares outcomes. `scripts/check-tier-split.sh CONTEXT` tries both
   harnesses with the stand-in under `HARNESS=codex`.

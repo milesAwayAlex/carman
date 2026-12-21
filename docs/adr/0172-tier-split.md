@@ -1,4 +1,4 @@
-# new-tier-split: A tier can give another tier a share of new work
+# 0172: A tier can give another tier a share of new work
 
 Status: Proposed (2026-12-21). Adds to ADRs 0106, 0079, 0108 and 0148
 (decisions 9 and 12).

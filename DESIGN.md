@@ -2505,7 +2505,7 @@ already, unless the owner names it. A task that ran on the strongest
 model keeps `ran_strong` when it goes below it, and the counts of work
 on that model count it still.
 
-A tier may share new tasks and items (ADR new-tier-split, proposed).
+A tier may share new tasks and items (ADR 0172, proposed).
 `tiers.NAME.split` names the other tier and its share. The dispatcher
 chooses at creation from the last 99 assignments and the room and
 permissions on each side. A queue item's task keeps its assignment.

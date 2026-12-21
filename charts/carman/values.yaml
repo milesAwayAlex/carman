@@ -541,7 +541,7 @@ dispatcher:
 # the owner told in a line. An else is the owner's word for that tier:
 # nothing else makes the rule send work anywhere.
 #   work: {model: claude-opus-5-5, effort: high, else: work-codex}
-# A split (ADR new-tier-split) shares only new tasks and queue items.
+# A split (ADR 0172) shares only new tasks and queue items.
 #   work: {model: claude-opus-5-5, effort: high, split: {tier: work-codex, share: 0.4}}
 # The strongest is queue.strongest, else the tier hard: a tier, or a
 # tier's model; an item or a child is hard when it names its model.
