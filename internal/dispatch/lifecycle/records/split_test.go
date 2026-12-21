@@ -118,3 +118,16 @@ func TestR7SplitReportKeepsOriginalSideAfterElse(t *testing.T) {
 		t.Fatal(later)
 	}
 }
+
+func TestR7SplitQueuedHardTaskHasNoFreeHardChild(t *testing.T) {
+	s, _, _, _ := newService(t)
+	splitService(s)
+	choice := &modeltier.Choice{Asked: "hard", Answered: "other", Hard: true, Split: *s.Tiers["hard"].Split}
+	task := must[Task](t)(s.CreateAs(t.Context(), "owner", "", NewTask{Title: "hard item", Agent: "worker", Model: "gpt-example", Effort: "ultra", Tier: "other", Split: choice, Resolved: true}))
+	if task.Effort != "ultra" || !task.hardRequest(s.strong) || s.hardLimit(task) != 0 || task.RanStrong {
+		t.Fatal(task)
+	}
+	if _, err := child(t, s, task, "hard child", NewTask{Tier: "hard"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("free hard child: %v", err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // running puts a task's latest session in a pod on a volume, as the runner
@@ -287,6 +288,10 @@ func fill(t *testing.T, p *Profile) {
 	v := reflect.ValueOf(p).Elem()
 	for i := 0; i < v.NumField(); i++ {
 		f, name := v.Field(i), v.Type().Field(i).Name
+		if name == "Split" {
+			p.Split = &modeltier.Choice{Asked: "work", Answered: "other", Split: modeltier.Split{Tier: "other", Share: .4}}
+			continue
+		}
 		switch f.Kind() {
 		case reflect.String:
 			f.SetString("the " + name)
@@ -317,6 +322,9 @@ func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 	first := running(t, s, tk, "session-vol-1")
 	var full Profile
 	fill(t, &full)
+	if moved := nextProfile(tk, full, Handover{Tier: "named", Model: "second"}, s.Tiers.Answered); moved.Split != nil || moved.AssignedTier() != "named" {
+		t.Fatal(moved)
+	}
 	first = must[Session](t)(s.SessionEvent(ctx, first.ID, "profile", nil, func(x *Session) error { x.Profile = full; return nil }))
 	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half. Left: half.", ""))
 	next, _, _ := s.Session(ctx, tk.Sessions[1])

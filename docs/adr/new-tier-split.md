@@ -25,7 +25,9 @@ strongest model itself. A decision child remains a decision child.
 Charging the grant for hard work includes work assigned to the other
 side. A split gives an agent no new grant to request the strongest model.
 A queue item's message carries the choice into its task. Putting an item
-back on the list keeps its choice.
+back on the list keeps its choice. An explicit edit of the item's
+model replaces the assignment. Its original draw still counts in the
+creation window, as does the draw of a cancelled task.
 
 `--fixed-tier` on `task create` or `priority add` skips the split.
 So do the owner's conversations, standing sessions, restricted entries,
@@ -47,7 +49,8 @@ commit and rebuilds counts from the log after a restart.
 Ask the queue's hold for each tier's model on its own provider, even
 where the queue is off. Check the entry's mode and releases from its
 job template, the harness's list of built starts and any explicit effort.
-An auto entry without a release for the Codex tier stays on Claude.
+If the job template cannot be read, skip the split and leave the
+ordinary start checks in charge. An auto entry without a release for the Codex tier stays on Claude.
 One side available gets the work. With neither available keep the
 requested tier under its usual holds and start checks. Admission still
 judges the actual start. The selected tier supplies model, effort and

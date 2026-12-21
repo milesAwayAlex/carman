@@ -81,3 +81,22 @@ func TestR7SplitParse(t *testing.T) {
 		}
 	}
 }
+
+func TestR7SplitDecimalTiesStayHome(t *testing.T) {
+	for percent := 1; percent < 100; percent++ {
+		for total := 1; total <= 100; total++ {
+			other := percent * total / 100
+			if otherBehind(float64(percent)/100, total-1-other, other) != (percent*total > 100*other+50) {
+				t.Fatalf("share %d%%, next total %d, other %d", percent, total, other)
+			}
+		}
+	}
+}
+func TestR7SplitUnknownEntryKeepsOriginalStart(t *testing.T) {
+	r := Router{Tiers: Set{"work": {Split: &Split{"other", .4}}}, Entry: func(context.Context, string) (map[string]string, error) { return nil, fmt.Errorf("no template") }}
+	c, release, err := r.Choose(t.Context(), "worker", "work", "", harness.TaskSession, "")
+	defer release()
+	if c != nil || err != nil {
+		t.Fatal(c, err)
+	}
+}

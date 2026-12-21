@@ -67,6 +67,7 @@
 #   scripts/deploy.sh CONTEXT dispatch submit CLASS [ID] [--priority N] ...   start a run of the CronJob CLASS
 #                                       through the dispatcher (ADR 0042)
 #   scripts/deploy.sh CONTEXT dispatch plan [--json]   the plan of the model's budget: which account the proxy should hold
+#   scripts/deploy.sh CONTEXT dispatch tiers split-report [--since 168h]   outcomes by requested tier and side
 #   scripts/deploy.sh CONTEXT dispatch priority [set NAME --share N | add NAME 'WHAT' | ...]   what the usage is for
 #   scripts/deploy.sh CONTEXT dispatch maintenance [show [ID] | open 'REASON' --expected 10m | close ['SAID']]
 #                                       a planned stop (ADR 0135): the notices it
@@ -1829,7 +1830,7 @@ dreamer)
     ;;
 dispatch)
     case "${3:-}" in
-    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | whoami | improve | lift | limit | limits | timed | plan | priority | task | account | maintenance | slots | usage)
+    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | whoami | improve | lift | limit | limits | timed | plan | priority | tiers | task | account | maintenance | slots | usage)
         # Every command of the client's that the owner gives the dispatcher
         # (cmd/dispatcher's TestDeployPassesTheOwnersCommands keeps this
         # list whole): messages (ADR 0045) sent and read as the owner, the
@@ -1897,7 +1898,7 @@ EOF
         *) die "say: dispatch owner-token new, or dispatch owner-token back" ;;
         esac
         ;;
-    *) die "say: dispatch status [ID], dispatch log, dispatch notices, dispatch submit CLASS [ID], dispatch emit TYPE, dispatch dump > FILE, dispatch restore FILE, dispatch owner-token new|back, or for messages: dispatch peers, send TO 'TEXT', reply ID 'TEXT', inbox [--read], read ID, message ID, watch SESSION, whoami; dispatch slots [mode MODE], dispatch usage pods|pressure|waits, dispatch limits, dispatch plan, dispatch priority ..., dispatch task ..., dispatch account ..., dispatch maintenance ..., dispatch limit ..., dispatch timed, dispatch lift SENDER, dispatch deployed; for the list of improvements: dispatch improve [list|show ID|agree ID|decline ID 'WHY'|...]" ;;
+    *) die "say: dispatch status [ID], dispatch log, dispatch notices, dispatch submit CLASS [ID], dispatch emit TYPE, dispatch dump > FILE, dispatch restore FILE, dispatch owner-token new|back, or for messages: dispatch peers, send TO 'TEXT', reply ID 'TEXT', inbox [--read], read ID, message ID, watch SESSION, whoami; dispatch slots [mode MODE], dispatch usage pods|pressure|waits, dispatch limits, dispatch plan, dispatch priority ..., dispatch tiers split-report, dispatch task ..., dispatch account ..., dispatch maintenance ..., dispatch limit ..., dispatch timed, dispatch lift SENDER, dispatch deployed; for the list of improvements: dispatch improve [list|show ID|agree ID|decline ID 'WHY'|...]" ;;
     esac
     ;;
 *)

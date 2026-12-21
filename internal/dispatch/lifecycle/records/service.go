@@ -527,8 +527,6 @@ func (s *Service) tierOfModel(model string) string {
 // DecisionDone is a decision child's done-criterion when none is given.
 const DecisionDone = "The decision is made and given as the result's first line, with its reasons in the report; or, if it is the owner's to make, it is escalated to him with the question, the options and a recommendation."
 
-var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
-
 // Create makes a task: top-level by the owner, his machine or an agent
 // with the grant (on the owner's behalf), or a child of the task whose
 // session asks, at most MaxDepth deep, its budget reserved out of what its
@@ -822,7 +820,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		return Task{}, fmt.Errorf("%w: a task needs a title of one line, at most 200 bytes; the rest goes in its brief", ErrInvalid)
 	case len(in.Brief) > 32<<10 || len(in.Done) > 4<<10:
 		return Task{}, fmt.Errorf("%w: a brief is at most 32 KiB and a done-criterion 4 KiB; put more in a file or a repository and name it", ErrInvalid)
-	case !efforts[in.Effort]:
+	case !kind.TakesEffort(in.Effort):
+		if kind == harness.Codex {
+			return Task{}, fmt.Errorf("%w: effort on %s must be one of %s", ErrInvalid, kind, strings.Join(harness.Efforts[kind], ", "))
+		}
 		return Task{}, fmt.Errorf("%w: effort is low, medium, high, xhigh or max", ErrInvalid)
 	case in.Budget < 0:
 		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)

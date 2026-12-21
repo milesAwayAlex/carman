@@ -898,8 +898,18 @@ func TestR7QueueSplitHardAndFixed(t *testing.T) {
 			if it.Split != nil || it.Tier != "hard" {
 				t.Fatal(it)
 			}
-		} else if !it.Hard || it.TierAsked != "hard" || it.TierAnswered != "other" || it.Split.Share != .5 || it.Model != "gpt-example" || it.Effort != "high" {
+		} else if !it.Hard || it.TierAsked != "hard" || it.TierAnswered != "other" || !it.Split.Hard || it.Split.Share != .5 || it.Model != "gpt-example" || it.Effort != "high" {
 			t.Fatal(it)
 		}
+	}
+
+	s.QueueAgent = agent.Agent
+	s.Adders = map[string]Grant{agent.Agent: {Items: 2, Hard: 1}}
+	ch := Change{Title: "hard", Priority: "jobs", Hard: &hard}
+	if it, err := s.Change(t.Context(), agent, ch); err != nil || !it.Split.Hard || it.Tier != "other" {
+		t.Fatal(it, err)
+	}
+	if _, err := s.Change(t.Context(), agent, ch); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a second hard item: %v", err)
 	}
 }

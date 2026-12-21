@@ -398,3 +398,15 @@ func TestR7TheStrongestIsATiersModel(t *testing.T) {
 		}
 	}
 }
+
+func TestR7SplitItemKeepsTheSidesEffort(t *testing.T) {
+	q := queueRunner{cfg: queueConfig{StrongestEffort: "max"}}
+	it := budget.Item{Hard: true, Model: "gpt-example", Tier: "other", Split: &modeltier.Choice{Asked: "hard", Answered: "other", Hard: true}}
+	if got := q.effort(it); got != "" {
+		t.Fatalf("a split item with no effort took %s", got)
+	}
+	it.Split = nil
+	if got := q.effort(it); got != "max" {
+		t.Fatalf("an unsplit hard item took %s", got)
+	}
+}

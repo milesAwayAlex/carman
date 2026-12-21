@@ -55,7 +55,7 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 	}
 	env, err := r.Entry(ctx, agent)
 	if err != nil {
-		return nil, noop, err
+		return nil, noop, nil // no verified entry, leave the original start checks in charge
 	}
 	if asked == "" {
 		asked = env["AGENT_TIER"]
@@ -106,10 +106,16 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 		c.Answered, c.Why = other, asked+" refused: "+ownErr.Error()
 	case ownHeld:
 		c.Answered, c.Why = other, asked+" held: "+ownWhy
-	case rule.Share*float64(own+n+1)-float64(n) > 0.5:
+	case otherBehind(rule.Share, own, n):
 		c.Answered = other
 	}
 	return c, r.mu.Unlock, nil
+}
+
+// Compare with the break-even share, rounded once like the configured
+// decimal. Multiplying first can turn an exact tie into a win.
+func otherBehind(share float64, own, other int) bool {
+	return share > (float64(other)+0.5)/float64(own+other+1)
 }
 
 // SplitForModel resolves a strongest-model request (including --decide

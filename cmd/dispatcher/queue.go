@@ -192,7 +192,7 @@ func (q *queueRunner) model(it budget.Item) string {
 // the agent's.
 func (q *queueRunner) effort(it budget.Item) string {
 	switch {
-	case it.Effort != "":
+	case it.Split != nil || it.Effort != "":
 		return it.Effort
 	case it.Hard && q.cfg.StrongestEffort != "":
 		return q.cfg.StrongestEffort
