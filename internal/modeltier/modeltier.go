@@ -24,6 +24,7 @@ type Tier struct {
 	Model   string `json:"model"`
 	Effort  string `json:"effort,omitempty"`
 	Harness string `json:"harness,omitempty"`
+	Split   *Split `json:"split,omitempty"`
 	Else    string `json:"else,omitempty"`
 }
 
@@ -41,7 +42,7 @@ var (
 
 // Parse reads the tiers as the chart gives them (AGENT_TIERS,
 // DISPATCHER_TIERS): a JSON object of name to {model, effort, harness,
-// else}. Empty is no tiers. A tier's name starts with no vendor's model
+// else, split}. Empty is no tiers. A tier's name starts with no vendor's model
 // prefix, its effort is one its harness takes, and its else is another
 // tier of the set, on another harness.
 func Parse(raw string) (Set, error) {
@@ -70,6 +71,11 @@ func Parse(raw string) (Set, error) {
 		s[name] = t
 	}
 	for name, t := range s {
+		if p := t.Split; p != nil {
+			if _, ok := s[p.Tier]; !ok || p.Tier == name || !(p.Share > 0 && p.Share < 1) {
+				return nil, fmt.Errorf("tiers: %s: split needs another tier of the installation and a share strictly between 0 and 1", name)
+			}
+		}
 		if t.Else == "" {
 			continue
 		}

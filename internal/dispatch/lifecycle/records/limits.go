@@ -689,6 +689,9 @@ func holdAt(tx Tx, t *Task, words, over string) error {
 	}
 	t.HeldBy = over
 	if o.Parent == "" {
+		if t.State != Escalated {
+			t.Escalations++
+		}
 		t.State, t.Waits = Escalated, heldWaits(words, over)
 		return nil
 	}
@@ -702,6 +705,9 @@ func (s *Service) holdCapped(t *Task, n int) {
 	t.HeldBy = t.ID
 	cap := fmt.Sprintf("its sessions have handed it over %d times since it was last let go on, past what the installation lets a task go on from by itself (sessions.handover.max: %d)", n, s.maxHandovers())
 	if t.Parent == "" {
+		if t.State != Escalated {
+			t.Escalations++
+		}
 		t.State, t.Waits = Escalated, fmt.Sprintf("%s; the next starts with the last hand-over when the owner lets it: dispatcher task extend %s", cap, t.ID)
 		return
 	}

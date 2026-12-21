@@ -391,7 +391,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	// tier (ADR 0148, decision 9), said beside the flag.
 	released := ""
 	if s.kind() == harness.Codex {
-		released = harness.ReleasedTier(harness.Codex, s.Profile.TierAsked, harness.PodFromEnv(os.Getenv))
+		released = harness.ReleasedTier(harness.Codex, s.Profile.AssignedTier(), harness.PodFromEnv(os.Getenv))
 	}
 	reply, err := s.D.Report(ctx, runner.Report{Session: s.Session, Kind: runner.KindPod, Lifecycle: s.Lifecycle,
 		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key, ReleasedTier: released})
@@ -416,7 +416,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		// A session on Codex (ADR 0148, decision 8): the mode its turns run
 		// in, from its entry's (decision 9), and its conversation's id, as
 		// kept, or found again where a pod before ended before keeping it.
-		mode, err := harness.SessionMode(harness.Codex, reply.Profile.TierAsked, harness.PodFromEnv(os.Getenv))
+		mode, err := harness.SessionMode(harness.Codex, reply.Profile.AssignedTier(), harness.PodFromEnv(os.Getenv))
 		if err != nil {
 			s.report(ctx, runner.Report{Kind: runner.KindFailed, Reason: err.Error()})
 			s.end(ctx, "no turn on Codex in this pod: "+err.Error())

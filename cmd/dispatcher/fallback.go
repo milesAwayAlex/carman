@@ -168,7 +168,7 @@ func sessionTier(ctx context.Context, sessions *sessionRunning, task dispatch.Ta
 	if err != nil || !ok {
 		return ""
 	}
-	return s.Profile.TierAsked
+	return s.Profile.AssignedTier()
 }
 
 // ruleReadings are one account's readings for the rule, oldest first:

@@ -510,6 +510,7 @@ func nextProfile(t Task, last Profile, h Handover, answered func(model, effort, 
 		p.Scope = t.Scope
 	}
 	if h.Tier != "" {
+		p.Split = nil
 		p.Model, p.Effort, p.TierAsked, p.HarnessName = h.Model, h.Effort, h.Tier, h.Harness
 		p.TierAnswered = answered(h.Model, h.Effort, h.Tier)
 	}
@@ -536,7 +537,8 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 		// record starts on it. What it ran on before is kept for the
 		// counts of work on the strongest model.
 		t.RanStrong = t.RanStrong || s.strong(t.Model)
-		t.Model, t.Effort, t.TierAsked, t.HarnessName = h.Model, h.Effort, h.Tier, h.Harness
+		t.changeTier(h.Tier)
+		t.Model, t.Effort, t.HarnessName = h.Model, h.Effort, h.Harness
 	}
 	data := map[string]any{"after": ss.ID}
 	movable := ss.Volume != "" && (ss.Tiering == nil || ss.Tiering.Op == "" || ss.Tiering.Op == "compact") &&

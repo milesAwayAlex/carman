@@ -473,7 +473,7 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	// The harness (ADR 0148, decision 1): its task's, else its tier's;
 	// a kind of start not built on it is not started.
 	tiers, _ := modeltier.Parse(env["AGENT_TIERS"])
-	asked := t.TierAsked
+	asked := t.AssignedTier()
 	if asked == "" && t.Model == "" {
 		asked = env["AGENT_TIER"]
 		// A routine with a ladder of its own asks for that ladder's tier
@@ -505,7 +505,11 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 				p.TierAsked = env["AGENT_TIER_"+RoutineEnv(t.Routine)]
 			}
 		}
-		p.TierAnswered = tiers.Answered(p.Model, p.Effort, p.TierAsked)
+		p.TierAnswered = tiers.Answered(p.Model, p.Effort, asked)
+		if t.Split != nil {
+			p.Split = t.Split
+			p.TierAnswered = asked
+		}
 		if p.TierAsked == "" {
 			p.TierAsked = modeltier.None
 		}
@@ -561,7 +565,12 @@ const templateImage = "=image"
 // templateEnv is the plain environment of the first container of the
 // job template of the CronJob class names, and its image (templateImage).
 func (r *Runner) templateEnv(ctx context.Context, class string) (map[string]string, error) {
-	tmpl, _, err := r.Starter.Template(ctx, class)
+	return TemplateEnv(ctx, r.Starter, class)
+}
+
+// TemplateEnv reads the same job entry for the queue and for sessions.
+func TemplateEnv(ctx context.Context, starter *kube.Starter, class string) (map[string]string, error) {
+	tmpl, _, err := starter.Template(ctx, class)
 	if err != nil {
 		return nil, err
 	}

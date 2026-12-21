@@ -20,6 +20,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // The states of a task. Done, failed and cancelled are finished.
@@ -166,6 +167,10 @@ type Task struct {
 	// Effort are then that tier's as it was (ADR 0106). Not the
 	// storage tier of its sessions.
 	TierAsked string `json:"tier_asked,omitempty"`
+	// For a split, keep the request and initial choice across moves.
+	TierAnswered string            `json:"tier_answered,omitempty"`
+	Split        *modeltier.Choice `json:"split,omitempty"`
+	Escalations  int               `json:"escalations,omitempty"`
 	// HarnessName is the harness its sessions run on (ADR 0148, decision
 	// 1): its tier's (claude, codex), the first harness for a model named
 	// directly; a child that inherits its parent's model, its parent's.
@@ -700,8 +705,9 @@ type Profile struct {
 	// where the task named no model; TierAnswered the tier whose model and
 	// effort these are, "none" where none's are. Both empty where the
 	// installation has no tiers (ADR 0106).
-	TierAsked    string `json:"tier_asked,omitempty"`
-	TierAnswered string `json:"tier_answered,omitempty"`
+	Split        *modeltier.Choice `json:"split,omitempty"`
+	TierAsked    string            `json:"tier_asked,omitempty"`
+	TierAnswered string            `json:"tier_answered,omitempty"`
 	// HarnessName is the kind of harness it runs (claude, codex; ADR
 	// 0148): Harness above is the harness's version, read in places as
 	// "it has started", and stays that.

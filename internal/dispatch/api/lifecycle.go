@@ -71,6 +71,23 @@ type Extended struct {
 	Held string `json:"held,omitempty"`
 }
 
+func (s *Server) splitReport(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	l, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	d, err := time.ParseDuration(r.URL.Query().Get("since"))
+	if err != nil || d <= 0 {
+		return nil, fmt.Errorf("%w: since is a positive duration, such as 72h", errBadRequest)
+	}
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
+	out, err := l.SplitReport(r.Context(), callerOf(r), now.Add(-d))
+	return out, lifecycleErr(err)
+}
+
 func (s *Server) lifecycleTasks(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	l, err := s.lifecycle(r)
 	if err != nil {

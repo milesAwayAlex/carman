@@ -15,6 +15,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
+	"carman/internal/modeltier"
 )
 
 type lifeStarter struct{ s *records.Service }
@@ -439,5 +440,47 @@ func TestR2ARoutinesTimeBeginsAtItsStartOnPostgres(t *testing.T) {
 	}
 	if types[records.TaskBegan+" tr-a"] != 1 || types[records.RoutineNotRun+" tr-b"] != 1 || types[records.RoutineNotRun+" tr-a"] != 0 || types[records.TaskBegan+" tr-b"] != 0 {
 		t.Errorf("events: %v", types)
+	}
+}
+
+// R7: one durable window for the queue and direct work. The task made
+// from an item and a fixed request spend no second turn in that window.
+func TestR7SplitCountsCommittedCreationsOnce(t *testing.T) {
+	s, d := lifecycle(t)
+	ctx := t.Context()
+	owner := message.Caller{Owner: true}
+	tiers, err := modeltier.Parse(`{"work":{"model":"plain","split":{"tier":"other","share":0.5}},"other":{"model":"gpt-other","harness":"codex"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tiers = tiers
+	s.Router = &modeltier.Router{Tiers: tiers, Counts: d.SplitCounts,
+		Entry: func(context.Context, string) (map[string]string, error) {
+			return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
+		},
+		Held: func(context.Context, string) (bool, string) { return false, "" }}
+	list := &budget.Service{Store: d, QueueAgent: "worker", Tiers: tiers, DefaultTier: "work", Router: s.Router}
+	if _, err := list.Set(ctx, owner, budget.Priority{Name: "jobs", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixed := range []bool{true, false} {
+		a, err := s.Create(ctx, owner, records.NewTask{Title: "direct", Agent: "worker", Done: "ok", Tier: "work", FixedTier: fixed})
+		if err != nil || a.AssignedTier() != "work" || (a.Split == nil) != fixed {
+			t.Fatal(a, err)
+		}
+	}
+	item, err := list.Change(ctx, owner, budget.Change{Priority: "jobs", Title: "queued"})
+	if err != nil || item.Tier != "other" || item.TierAsked != "work" || item.HarnessName != "codex" || item.Split.Own != 1 {
+		t.Fatal(item, err)
+	}
+	a, err := s.CreateAs(ctx, message.Owner, "", records.NewTask{Title: "from item", Agent: "worker", Tier: item.Tier, Model: item.Model, Split: item.Split, Resolved: true})
+	if err != nil || a.TierAsked != "work" || a.TierAnswered != "other" || a.Split == nil {
+		t.Fatal(a, err)
+	}
+	if x, y, err := d.SplitCounts(ctx, "work", "other", 99); err != nil || x != 1 || y != 1 {
+		t.Fatal(x, y, err)
+	}
+	if x, y, err := d.SplitCounts(ctx, "work", "other", 1); err != nil || x != 0 || y != 1 {
+		t.Fatal(x, y, err)
 	}
 }

@@ -121,7 +121,7 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 func (s *Service) MoveByRule(ctx context.Context, id, from, tier, why string) (Task, error) {
 	return s.move(ctx, actor{who: ByRule, rule: true}, id, tier, why, func(t Task, ss Session) error {
 		switch {
-		case s.Tiers.Else(cmp.Or(ss.Profile.TierAsked, t.TierAsked)) != tier || cmp.Or(ss.Profile.TierAsked, t.TierAsked) != from:
+		case s.Tiers.Else(cmp.Or(ss.Profile.AssignedTier(), t.AssignedTier())) != tier || cmp.Or(ss.Profile.AssignedTier(), t.AssignedTier()) != from:
 			return fmt.Errorf("%w: session %s is no longer of tier %s, whose else is %s", ErrInvalid, short(ss.ID), from, tier)
 		case ss.TurnFailed.IsZero() || ss.Activity == Turn || ss.Attached != nil || ss.FollowUp != nil:
 			return fmt.Errorf("%w: session %s's turn no longer stands failed", ErrInvalid, short(ss.ID))
@@ -341,7 +341,7 @@ func (a actor) mayMove(t Task) error {
 func madeText(t Task, ss Session, by, why string, on *onward) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The platform moved this task from session %s (harness %s, tier %s, model %s) to a session on tier %s (harness %s, model %s), at the word of %s: %s\n\n",
-		ss.ID, harnessOf(ss.Profile), cmp.Or(ss.Profile.TierAsked, t.TierAsked, "none named"), cmp.Or(ss.Profile.Model, "its agent's"), on.tier, on.harness, on.model, by, why)
+		ss.ID, harnessOf(ss.Profile), cmp.Or(ss.Profile.AssignedTier(), t.AssignedTier(), "none named"), cmp.Or(ss.Profile.Model, "its agent's"), on.tier, on.harness, on.model, by, why)
 	fmt.Fprintf(&b, "Session %s did not write this hand-over: the platform made it from the task's records, with no model. "+
 		"What was only in that session's context is lost; what it said last, and what its working tree holds that no commit does, follow below where its volume came with the task. "+
 		"The task's brief is given to you as to every session of it.\n", ss.ID)

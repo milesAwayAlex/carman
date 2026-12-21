@@ -105,3 +105,4 @@ A new record is written as `new-SLUG.md` and numbered when it is merged
 | [0153](0153-renewal-identity.md) | Only the renewal beside the proxy raises a renewal that failed; a check reaches nothing of the installation it is run beside unless it says it is a check of the installation | Proposed |
 | [0154](0154-trial-orphans-to-maker.md) | What a trial's dispatcher made stays its maker's, and what is left over goes to its maker first | Proposed |
 | [0156](0156-harness-env.md) | Every agent's harness is started with `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`, which no installation turns off; `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` is not set, its effect not shown; the meter answers the harness's calls for who the account is with the API's 403 for a setup-token and sends none on | Proposed |
+| [new-tier-split](new-tier-split.md) | A tier can give another tier a share of new tasks and queue items while both providers have room | Proposed |

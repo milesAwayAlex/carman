@@ -1694,6 +1694,15 @@ if command -v helm >/dev/null; then
         { echo "a tier's else does not reach the dispatcher" >&2; exit 1; }
     refused 'else "gone" is no tier' --set tiers.work.else=gone
     refused 'else check is on the claude harness too' --set tiers.work.else=check
+    # R7: a split reaches the dispatcher only with a valid tier and fraction.
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work.split.tier=work-codex,tiers.work.split.share=0.5 | grep -A1 'name: DISPATCHER_TIERS$' | grepq -F '\"split\":{\"share\":0.5,\"tier\":\"work-codex\"}' ||
+        { echo "a tier's split did not reach the dispatcher" >&2; exit 1; }
+    for side in gone work; do
+        refused 'split needs another tier' --set "tiers.work.split.tier=$side,tiers.work.split.share=0.5"
+    done
+    for share in -0.1 0 1 1.1; do
+        refused 'split share must be' --set "tiers.work.split.tier=scoped,tiers.work.split.share=$share"
+    done
     # A standing agent on a Codex tier (slice C2): held by its mode alone,
     # auto (a standing agent's default) refused until the sandbox or the
     # entry's release of the tier, bypass rendered.

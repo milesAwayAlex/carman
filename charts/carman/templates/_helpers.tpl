@@ -224,7 +224,7 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- $prefixed := false }}{{ range $seam.modelPrefixes }}{{ if hasPrefix . $name }}{{ $prefixed = true }}{{ end }}{{ end }}
 {{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,31}$" $name)) $prefixed }}{{ fail (printf "tiers: %q is not a tier's name (a short lowercase word, not a model's: none of %s first)" $name (join ", " $seam.modelPrefixes)) }}{{ end }}
 {{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL, harness: claude|codex, else: TIER}" $name) }}{{ end }}
-{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness" "else")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort, a harness and the tier that takes its work when its provider refuses (else)" $name $k) }}{{ end }}{{ end }}
+{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness" "else" "split")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort, a harness and the tier that takes its work when its provider refuses (else)" $name $k) }}{{ end }}{{ end }}
 {{- if not (regexMatch "^[A-Za-z0-9][][A-Za-z0-9._:-]*$" (toString ($t.model | default ""))) }}{{ fail (printf "tiers.%s: model %q is not a model's name" $name (toString ($t.model | default ""))) }}{{ end }}
 {{- if hasKey $.Values.tiers (toString $t.model) }}{{ fail (printf "tiers.%s: model %q is a tier's name; a tier names a model" $name (toString $t.model)) }}{{ end }}
 {{- $h := toString ($t.harness | default "claude") }}
@@ -238,6 +238,13 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- if not (kindIs "map" $e) }}{{ fail (printf "tiers.%s: else %q is no tier of the installation's" $name (toString .)) }}{{ end }}
 {{- if eq (toString ($e.harness | default "claude")) $h }}{{ fail (printf "tiers.%s: else %s is on the %s harness too; the tier that takes its work when its provider refuses is on the other (ADR 0148, decision 12)" $name (toString .) $h) }}{{ end }}
 {{- $_ := set $entry "else" (toString .) }}
+{{- end }}
+{{- if hasKey $t "split" }}
+{{- $p := $t.split }}
+{{- if not (and (kindIs "map" $p) (eq (len $p) 2) (kindIs "string" $p.tier) (hasKey $.Values.tiers $p.tier) (ne $name $p.tier)) }}{{ fail (printf "tiers.%s: split needs another tier of the installation and a share" $name) }}{{ end }}
+{{- $share := float64 $p.share }}
+{{- if not (and (gt $share 0.0) (lt $share 1.0)) }}{{ fail (printf "tiers.%s: split share must be strictly between 0 and 1" $name) }}{{ end }}
+{{- $_ := set $entry "split" (dict "tier" $p.tier "share" $share) }}
 {{- end }}
 {{- $_ := set $out $name $entry }}
 {{- end }}

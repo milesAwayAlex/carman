@@ -489,7 +489,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	// A release is of the session's own tier, the only one its pod runs:
 	// another is no word of its, and not kept.
 	released := ""
-	if rep.ReleasedTier != "" && rep.ReleasedTier == s.Profile.TierAsked {
+	if rep.ReleasedTier != "" && rep.ReleasedTier == s.Profile.AssignedTier() {
 		released = rep.ReleasedTier
 		detail["released_tier"] = released
 	}

@@ -292,7 +292,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		env["CMEM_SCOPE"] = s.Profile.Scope
 	}
 	// Its runs record the tier its session asked for, not the entry's.
-	if asked := s.Profile.TierAsked; asked == modeltier.None {
+	if asked := s.Profile.AssignedTier(); asked == modeltier.None {
 		env["AGENT_TIER"] = ""
 	} else if asked != "" {
 		env["AGENT_TIER"] = asked

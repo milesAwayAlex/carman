@@ -110,7 +110,7 @@ func (r *Runner) startOnElse(ctx context.Context, class string, t Task) Task {
 	if r.Refuses == nil || !ok || t.Routine != "" || t.Conversation() || len(t.Sessions) > 0 {
 		return t
 	}
-	tier := t.TierAsked
+	tier := t.AssignedTier()
 	if tier == "" && t.Model == "" && r.Starter != nil {
 		if env, err := r.templateEnv(ctx, class); err == nil {
 			tier = env["AGENT_TIER"]
@@ -121,7 +121,7 @@ func (r *Runner) startOnElse(ctx context.Context, class string, t Task) Task {
 		return t
 	}
 	why := fmt.Sprintf("tier %s's provider refuses: %s", tier, ref.Why)
-	u, err := fr.StartOnElse(ctx, t.ID, t.TierAsked, tier, other, why)
+	u, err := fr.StartOnElse(ctx, t.ID, t.AssignedTier(), tier, other, why)
 	if err != nil {
 		r.fallbackHeld(ctx, t.ID, tier, other, err)
 		return t
@@ -165,7 +165,7 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 			s.Activity == records.Turn || s.FollowUp != nil || s.Attached != nil {
 			continue
 		}
-		tier := cmp.Or(s.Profile.TierAsked, t.TierAsked)
+		tier := cmp.Or(s.Profile.AssignedTier(), t.AssignedTier())
 		other, ref := pass.elseNow(ctx, tier)
 		why := ""
 		if other == "" && !cutOut(s) && r.ModelTiers.Else(tier) != "" {

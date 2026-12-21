@@ -128,6 +128,7 @@ codex | check-codex-credential.sh                 |                             
 codex | check-codex-hook.sh CONTEXT               | TRIAL_AGENT_BASE             | Codex only: cmem'"'"'s hook on Codex in a real turn under a person'"'"'s sign-in (A6)
 codex | check-codex-pod.sh                        |                              | Codex only: the pod'"'"'s side of the sign-in against a stand-in for the proxy and the plan'"'"'s host
 codex | check-codex-sandbox.sh CONTEXT            | TRIAL_AGENT_BASE             | Codex only: whether Codex'"'"'s own sandbox starts in a pod as the platform makes it (ADR 0149)
+codex | check-tier-split.sh CONTEXT               | TRIAL_AGENT_BASE             | Codex only: both harnesses in one trial, sharing new tasks by rule
 codex | check-fallback.sh CONTEXT                 | TRIAL_AGENT_BASE             | Codex only: the fallback by rule moves work from the first harness to Codex and needs both in one trial (TRIAL_HARNESS=codex), as the part across of check-session-life.sh does (C8)
 claude | check-account.sh CONTEXT                 | TRIAL_AGENT_BASE             | the choice between several accounts of one provider; one Codex account at first, and the column is owed when a second is added
 claude | check-switch.sh CONTEXT                  |                              | the choice between several accounts of one provider; one Codex account at first, and the column is owed when a second is added

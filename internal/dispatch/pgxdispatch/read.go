@@ -93,3 +93,14 @@ func (d *Dispatcher) Before(ctx context.Context, typ, subject string, before int
 	}
 	return pgx.CollectRows(rows, scanRecord)
 }
+
+// SplitCounts reads one window across both creation paths. A queue
+// item's task carries its choice but makes no second assignment.
+func (d *Dispatcher) SplitCounts(ctx context.Context, asked, other string, limit int) (own, away int, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE side=$1), count(*) FILTER (WHERE side=$2)
+ FROM (SELECT data->'split'->>'answered' AS side FROM events
+ WHERE type IN ('budget.item','lifecycle.task.created') AND source='dispatcher'
+ AND data->'split'->>'asked'=$1 AND data->'split'->>'tier'=$2
+ ORDER BY seq DESC LIMIT $3) recent`, asked, other, limit).Scan(&own, &away)
+	return
+}

@@ -873,3 +873,33 @@ func TestM8AnItemOnACodexTierRecordsItsHarness(t *testing.T) {
 		}
 	}
 }
+
+func TestR7QueueSplitHardAndFixed(t *testing.T) {
+	s := service()
+	s.QueueAgent, s.HardTier, s.Strongest = "worker", "hard", "strong"
+	s.Tiers = modeltier.Set{"hard": {Model: "strong", Split: &modeltier.Split{Tier: "other", Share: .5}}, "other": {Model: "gpt-example", Harness: "codex", Effort: "high"}}
+	s.Router = &modeltier.Router{Tiers: s.Tiers,
+		Entry: func(context.Context, string) (map[string]string, error) {
+			return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
+		},
+		Held:   func(context.Context, string) (bool, string) { return false, "" },
+		Counts: func(context.Context, string, string, int) (int, int, error) { return 1, 0, nil }}
+	if _, err := s.Set(t.Context(), owner, Priority{Name: "jobs", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	hard := true
+	for _, ch := range []Change{{Hard: &hard}, {Tier: "hard"}, {Model: "strong"}, {Tier: "hard", FixedTier: true}} {
+		ch.Title, ch.Priority = "job", "jobs"
+		it, err := s.Change(t.Context(), owner, ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ch.FixedTier {
+			if it.Split != nil || it.Tier != "hard" {
+				t.Fatal(it)
+			}
+		} else if !it.Hard || it.TierAsked != "hard" || it.TierAnswered != "other" || it.Split.Share != .5 || it.Model != "gpt-example" || it.Effort != "high" {
+			t.Fatal(it)
+		}
+	}
+}

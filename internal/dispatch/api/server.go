@@ -369,6 +369,7 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/budget/priorities", messengers, s.priorities},
 		{http.MethodPost, "/v1/budget/priorities", messengers, s.prioritySet},
 		{http.MethodPost, "/v1/budget/items", messengers, s.priorityItem},
+		{http.MethodGet, "/v1/lifecycle/split-report", messengers, s.splitReport},
 		{http.MethodGet, "/v1/lifecycle/tasks", messengers, s.lifecycleTasks},
 		{http.MethodPost, "/v1/lifecycle/tasks", messengers, s.lifecycleCreate},
 		{http.MethodGet, "/v1/lifecycle/tasks/{id}", messengers, s.lifecycleTask},
@@ -1130,6 +1131,7 @@ type SubmitRequest struct {
 
 // Task is a task's status as the API shows it.
 type Task struct {
+	Split          string          `json:"split,omitempty"`
 	ID             string          `json:"id"`
 	Class          string          `json:"class"`
 	Priority       int             `json:"priority"`
@@ -1227,6 +1229,17 @@ func (s *Server) task(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 // notice's record (ADR 0096).
 func (s *Server) taskView(r *http.Request, role Role, st dispatch.TaskStatus) Task {
 	t := view(st)
+	var payload struct {
+		Env map[string]string `json:"env"`
+	}
+	if json.Unmarshal(t.Payload, &payload) == nil {
+		t.Split = payload.Env["TASK_SPLIT"]
+		if id := payload.Env[runner.EnvSession]; id != "" && s.Lifecycle != nil && t.Split == "" {
+			if ss, ok, err := s.Lifecycle.Session(r.Context(), id); err == nil && ok && ss.Profile.Split != nil {
+				t.Split = ss.Profile.Split.String()
+			}
+		}
+	}
 	if role == RoleOwner || !strings.HasPrefix(t.ID, notice.TaskID("")) || s.noticeReader(role, callerOf(r)) {
 		return t
 	}

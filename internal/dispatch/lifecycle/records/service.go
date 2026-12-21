@@ -1,6 +1,7 @@
 package records
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,7 +51,8 @@ type Service struct {
 	Strongest string
 	// Tiers are the installation's tiers: a tier's name given for a task
 	// stands for its model and effort (ADR 0106).
-	Tiers modeltier.Set
+	Tiers  modeltier.Set
+	Router *modeltier.Router
 	// WarnAt is the share of a budget, or of the time to a deadline, at
 	// which a task's session is told how much is left (80 when zero).
 	WarnAt int
@@ -238,7 +240,7 @@ func (s *Service) hardLimit(t Task) int {
 	switch {
 	case t.HardLimit > 0:
 		return t.HardLimit
-	case s.strong(t.Model):
+	case s.strong(t.Model) || t.Split != nil && t.RanStrong:
 		return 0
 	case s.HardPerTask < 0:
 		return 0
@@ -403,7 +405,10 @@ type NewTask struct {
 	Effort string `json:"effort,omitempty"`
 	// Tier is a tier's name, in place of Model: its model, and its effort
 	// unless Effort says one. A tier's name given as Model is the same.
-	Tier string `json:"tier,omitempty"`
+	Tier      string `json:"tier,omitempty"`
+	FixedTier bool   `json:"fixed_tier,omitempty"`
+	// Only the queue can supply a choice already made.
+	Split *modeltier.Choice `json:"-"`
 	// Resolved: Model and Effort are Tier's as the dispatcher resolved
 	// them when the work was made (a queue's item); kept as they are,
 	// though the tier has changed since (CreateAs only).
@@ -772,6 +777,7 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask) (Task, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Done = strings.TrimSpace(in.Done)
+	explicitEffort := in.Effort
 	tierAsked, terr := s.tierOf(&in)
 	if terr != nil {
 		return Task{}, terr
@@ -916,6 +922,48 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	if t.Agent != "" && s.Agents != nil && !s.Agents(t.Agent) {
 		return Task{}, fmt.Errorf("%w: agent %s does not run its sessions under the lifecycle (lifecycle: sessions on its entry)", ErrInvalid, t.Agent)
 	}
+	// A queue decision is already durable. For a direct task choose
+	// before taking the store lock (the entry and readings may need I/O).
+	if s.Router != nil && !in.FixedTier && !in.Resolved && (tierAsked == "" || in.Decide && s.Tiers[tierAsked].Split == nil) && strong(t.Model) {
+		tierAsked = s.Tiers.SplitForModel(t.Model)
+	}
+	if in.Split != nil {
+		t.Split, t.TierAsked, t.TierAnswered = in.Split, in.Split.Asked, in.Split.Answered
+	} else if s.Router != nil && !in.FixedTier && !in.Resolved && !t.Conversation() && t.Routine == "" && (tierAsked != "" || t.Model == "") {
+		target := t.Agent
+		if parent != "" {
+			p, ok, err := s.Store.Task(ctx, parent)
+			if err != nil {
+				return Task{}, err
+			}
+			if ok {
+				if target == "" {
+					target = p.Agent
+				}
+				if target == p.Agent && t.Model == "" {
+					target = "" // inherits in the transaction
+				}
+			}
+		}
+		if _, attended := s.Attended[target]; attended && parent == "" {
+			target = ""
+		}
+		forbidden := ""
+		if !a.owns && !strong(t.Model) {
+			forbidden = s.Strongest
+		}
+		choice, release, err := s.Router.Choose(ctx, target, tierAsked, explicitEffort, harness.TaskSession, forbidden)
+		if err != nil {
+			return Task{}, err
+		}
+		defer release()
+		if choice != nil {
+			t.Split, t.TierAsked, t.TierAnswered = choice, choice.Asked, choice.Answered
+			t.RanStrong = strong(t.Model) || strong(s.Tiers[choice.Asked].Model)
+			side := s.Tiers[choice.Answered]
+			t.Model, t.Effort, t.HarnessName = side.Model, cmp.Or(explicitEffort, side.Effort), string(s.Tiers.Harness(choice.Answered))
+		}
+	}
 	var notInherited string
 	var asked *int64 // what a child asked of a parent with a budget
 	err := s.Store.Update(ctx, func(tx Tx) error {
@@ -949,7 +997,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if len(made) >= grant.Items {
 				return fmt.Errorf("%w: %s has made %d top-level tasks in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, a.who, len(made), grant.Items)
 			}
-			if strong(t.Model) && hard >= grant.Hard {
+			if (strong(t.Model) || t.RanStrong) && hard >= grant.Hard {
 				return fmt.Errorf("%w: %s has made %d top-level tasks on the strongest model in the last 24 hours, as many as the installation lets it (addsHardItems: %d)", ErrForbidden, a.who, hard, grant.Hard)
 			}
 		}
@@ -993,7 +1041,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if inherited {
 				t.Model = p.Model
 				// A parent's tier is inherited whole: its effort too.
-				if t.TierAsked = p.TierAsked; t.TierAsked != "" && t.Effort == "" {
+				if t.TierAsked = p.AssignedTier(); t.TierAsked != "" && t.Effort == "" {
 					t.Effort, effortInherited = p.Effort, true
 				}
 				// And its harness, as it was made: a tier redefined since
@@ -1009,7 +1057,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			// what its task may (HardPerTask, or what the owner raised it
 			// to), then within its agent's grant; past both, one it did not
 			// name takes its agent's own model.
-			if !a.owns && strong(t.Model) {
+			if !a.owns && (strong(t.Model) || t.RanStrong) {
 				own := hardMade(kids, strong)
 				if own >= s.hardLimit(p) {
 					made, err := tx.ChildrenMadeBy(a.who, t.Created.Add(-24*time.Hour))
@@ -1096,6 +1144,12 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		}
 		if asked != nil && *asked != t.Budget {
 			data["budget_asked"] = *asked
+		}
+		if t.Split != nil {
+			data["tier_asked"], data["tier_answered"] = t.TierAsked, t.TierAnswered
+			if in.Split == nil {
+				data["split"] = t.Split
+			}
 		}
 		return taskEvent(tx, TaskCreated, t, data)
 	})
@@ -1693,6 +1747,9 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 			next = n
 			a.intervene(t, tx.Now(), "let it go on")
 			return TaskState, map[string]any{"from": from, "waits": t.Waits, "by": a.who, "next": n}, nil
+		}
+		if state == Escalated && from != Escalated {
+			t.Escalations++
 		}
 		t.State, t.Waits = state, waits
 		a.intervene(t, tx.Now(), state+" "+waits)

@@ -76,6 +76,7 @@ import (
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
@@ -165,7 +166,8 @@ dispatcher usage pods|pressure|waits [--window 24h|--since T [--until T]] [--by 
                                           pool, to be scheduled and for a build slot (ADR 0132)
 
 The session lifecycle's tasks (ADR 0099; only where an agent's entry says lifecycle: sessions):
-dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--tier T|--model M] [--effort LEVEL]
+dispatcher tiers split-report [--since 168h]
+dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--tier T|--model M] [--fixed-tier] [--effort LEVEL]
         [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top] [--scope repo:HOST/OWNER/NAME]
                                           the owner's, his machine's, an agent's whose entry says addsItems (on the
                                           owner's behalf, so many a day); in a task's session: a child of its task, at
@@ -202,7 +204,7 @@ dispatcher priority [list]                    the priorities, their parts of the
 dispatcher priority set NAME --share N [--default] [--note 'WORDS']
                                               the owner's or his machine's: make or change one; a part is a share of the sum
 dispatcher priority remove NAME               the same: remove one with nothing waiting under it
-dispatcher priority add NAME 'WHAT' [--hard] [--tier T|--model M] [--effort LEVEL] [--kind LABEL] [--scope repo:HOST/OWNER/NAME] [--agent A] [--budget TOKENS] [--first]
+dispatcher priority add NAME 'WHAT' [--hard] [--tier T|--model M] [--fixed-tier] [--effort LEVEL] [--kind LABEL] [--scope repo:HOST/OWNER/NAME] [--agent A] [--budget TOKENS] [--first]
                                               the same: something to be done under it; --hard: for the strongest model;
                                               --scope: the repository its run's memory is about, over the agent's;
                                               --agent: one of the queue's agents (queue.agents), else its default;
@@ -519,7 +521,7 @@ func run(ctx context.Context, args []string) error {
 		return deployed(ctx, mc, nil, nil, os.Stdin)
 	}
 	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
-	if args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "limits" || args[0] == "notices" || args[0] == "usage" {
+	if args[0] == "tiers" || args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "limits" || args[0] == "notices" || args[0] == "usage" {
 		// What is read, an agent the installation names as a reader reads
 		// too, by its pod's own token (dispatcher.readers): that token
 		// wherever the pod has one, also beside DISPATCHER_TOKEN. A job's
@@ -554,6 +556,11 @@ func run(ctx context.Context, args []string) error {
 		return submit(ctx, c, pos, flags)
 	case "emit":
 		return emit(ctx, c, pos, flags)
+	case "tiers":
+		if len(pos) != 1 || pos[0] != "split-report" {
+			return errors.New("say: dispatcher tiers split-report [--since 168h]")
+		}
+		return splitReport(ctx, c, one(flags, "since", "168h"), os.Stdout)
 	case "status":
 		return status(ctx, c, pos)
 	case "log":
@@ -600,7 +607,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" || name == "pace" || name == "loop" || name == "maker" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "fixed-tier" || name == "top" || name == "items" || name == "decide" || name == "pace" || name == "loop" || name == "maker" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}
@@ -691,6 +698,9 @@ func emit(ctx context.Context, c *api.Client, pos []string, flags map[string][]s
 // describe says where a task is, and why it is not running.
 func describe(t api.Task) string {
 	s := string(t.State)
+	if t.Split != "" {
+		s += ", " + t.Split
+	}
 	if t.Attempt > 0 {
 		s += fmt.Sprintf(", attempt %d", t.Attempt)
 	}
@@ -1424,21 +1434,40 @@ func serve(ctx context.Context) error {
 	// model of the tier the chart names strongest (queue.strongest, else
 	// the tier hard; ADR 0148, decision 1), whether or not the queue runs.
 	priorities.Strongest = strongestOf(os.Getenv("DISPATCHER_STRONGEST"), tiers, qc)
+	room := &queueRunner{cfg: queueConfig{tiers: tiers}, hold: queueHoldOf(readingsOn, modelAccounts, pacing, planCeiling, time.Now, false),
+		// An item on a tier of the second harness: on that provider's
+		// one account, its refusals the plan's (ADR 0148, slice C6).
+		holdSecond: queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return secondReadings(ctx) },
+			func(ctx context.Context) (meter.Logged, error) {
+				rs, err := secondReadings(ctx)
+				if err != nil {
+					return meter.Logged{}, err
+				}
+				return secondLogged(secondPlanOf(rs, time.Now(), defaultPlan(), false)), nil
+			}, pacing, planCeiling, time.Now, true),
+	}
+	if kubeStarter != nil && slices.ContainsFunc(tiers.Names(), func(n string) bool { return tiers[n].Split != nil }) {
+		priorities.DefaultTier, priorities.HardTier = qc.modelTier, tiers.SplitForModel(priorities.Strongest)
+		priorities.Router = &modeltier.Router{Tiers: tiers, Counts: d.SplitCounts,
+			Held: func(ctx context.Context, name string) (bool, string) {
+				return room.held(ctx, budget.Item{Tier: name, Model: tiers[name].Model})
+			},
+			Entry: func(ctx context.Context, agent string) (map[string]string, error) {
+				all, err := agentsOf.Agents(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if all[agent].Class == "" {
+					return nil, fmt.Errorf("agent %s has no job template", agent)
+				}
+				return runner.TemplateEnv(ctx, kubeStarter, all[agent].Class)
+			},
+		}
+	}
 	if on && messages == nil {
 		logger.Warn("the queue is not run: this dispatcher is not in a cluster, so no message starts a run")
 	} else if on {
-		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger,
-			hold: queueHoldOf(readingsOn, modelAccounts, pacing, planCeiling, time.Now, false),
-			// An item on a tier of the second harness: on that provider's
-			// one account, its refusals the plan's (ADR 0148, slice C6).
-			holdSecond: queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return secondReadings(ctx) },
-				func(ctx context.Context) (meter.Logged, error) {
-					rs, err := secondReadings(ctx)
-					if err != nil {
-						return meter.Logged{}, err
-					}
-					return secondLogged(secondPlanOf(rs, time.Now(), defaultPlan(), false)), nil
-				}, pacing, planCeiling, time.Now, true),
+		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger, hold: room.hold, holdSecond: room.holdSecond,
 			send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
 				res, err := messages.SendQueued(ctx, id, to, body, o)
 				if err == nil && res.State == "refused" {
@@ -1498,6 +1527,7 @@ func serve(ctx context.Context) error {
 	}
 	if lifecycle != nil {
 		lifecycle.Tiers = tiers
+		lifecycle.Router = priorities.Router
 		if messages != nil {
 			startRule(messages, lifecycle)
 		}

@@ -81,7 +81,11 @@ type Change struct {
 	// Tier is a tier's name in place of Model (ADR 0106): its
 	// model, and its effort unless Effort says one. Recorded resolved:
 	// Model the tier's model, Tier its name.
-	Tier string `json:"tier,omitempty"`
+	Tier         string            `json:"tier,omitempty"`
+	Split        *modeltier.Choice `json:"split,omitempty"`
+	TierAsked    string            `json:"tier_asked,omitempty"`
+	TierAnswered string            `json:"tier_answered,omitempty"`
+	FixedTier    bool              `json:"fixed_tier,omitempty"`
 	// HarnessName is the harness its run is on (ADR 0148, decision 1):
 	// its tier's, the first harness for a model named or none; set by the
 	// dispatcher as it records an item added or its model changed.
@@ -126,7 +130,10 @@ type Item struct {
 	Effort   string `json:"effort,omitempty"`
 	// Tier is the tier it was added for, where it named one: Model and
 	// Effort are then that tier's as it was.
-	Tier string `json:"tier,omitempty"`
+	Tier         string            `json:"tier,omitempty"`
+	Split        *modeltier.Choice `json:"split,omitempty"`
+	TierAsked    string            `json:"tier_asked,omitempty"`
+	TierAnswered string            `json:"tier_answered,omitempty"`
 	// HarnessName is the harness it runs on: its tier's as it was, claude
 	// where it named none (ADR 0148). Empty on an item added before.
 	HarnessName string `json:"harness_name,omitempty"`
@@ -213,7 +220,9 @@ type Service struct {
 	Strongest string
 	// Tiers are the installation's tiers, whose names an item may give
 	// for its model (ADR 0106).
-	Tiers modeltier.Set
+	Tiers                 modeltier.Set
+	Router                *modeltier.Router
+	DefaultTier, HardTier string
 	// Session says whether a session is the calling agent's own, where
 	// an agent names the session that adds an item; nil: not checked.
 	Session func(ctx context.Context, c message.Caller, session string) error
@@ -507,6 +516,7 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				}
 				if c.Model != "" {
 					it.Model, it.Tier = strings.TrimPrefix(c.Model, "-"), c.Tier
+					it.Split, it.TierAsked, it.TierAnswered = c.Split, c.TierAsked, c.TierAnswered
 				}
 				if c.HarnessName != "" {
 					it.HarnessName = c.HarnessName
@@ -675,6 +685,8 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		return Item{}, err
 	}
 	ch.Who = by
+	ch.Split, ch.TierAsked, ch.TierAnswered = nil, "", "" // dispatcher only
+	explicitEffort := ch.Effort
 	ch.Root = nil // the dispatcher's to say, as an item is added
 	switch ch.State {
 	case "", Waiting, Started, Done, Dropped, Failed:
@@ -792,6 +804,41 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			}
 		} else {
 			ch.Session = ""
+		}
+		if s.Router != nil && !ch.FixedTier && (ch.Tier != "" || ch.Model == "" || s.strong(false, ch.Model)) {
+			asked := ch.Tier
+			if asked == "" {
+				asked = s.DefaultTier
+				if s.strong(ch.Hard != nil && *ch.Hard, ch.Model) {
+					asked = s.HardTier
+				}
+			}
+			agent := orElse(ch.Agent, s.QueueAgent)
+			start := harness.TaskSession
+			if s.Tasks != nil && !s.Tasks(agent) {
+				start = harness.Job
+			}
+			forbidden := ""
+			if adds && !s.strong(ch.Hard != nil && *ch.Hard, ch.Model) {
+				forbidden = s.Strongest
+			}
+			if asked != "" {
+				choice, release, err := s.Router.Choose(ctx, agent, asked, explicitEffort, start, forbidden)
+				if err != nil {
+					return Item{}, err
+				}
+				defer release()
+				if choice != nil {
+					if s.strong(false, s.Tiers[asked].Model) {
+						hard := true
+						ch.Hard = &hard
+					}
+					ch.Split, ch.TierAsked, ch.TierAnswered = choice, asked, choice.Answered
+					ch.Tier = choice.Answered
+					side := s.Tiers[ch.Tier]
+					ch.Model, ch.Effort, ch.HarnessName = side.Model, orElse(explicitEffort, side.Effort), string(s.Tiers.Harness(ch.Tier))
+				}
+			}
 		}
 		ch.ID = fmt.Sprintf("%s-%d", ch.Priority, st.count[ch.Priority]+1)
 		ch.State = ""

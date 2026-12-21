@@ -303,6 +303,7 @@ type Peer struct {
 // message's words), the task's state, the session's tier, and the session
 // its task went on in when it handed it over.
 type LifecyclePeer struct {
+	Split     string `json:"split,omitempty"`
 	Task      string `json:"task"`
 	Title     string `json:"title,omitempty"`
 	TaskState string `json:"task_state"`

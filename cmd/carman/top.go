@@ -425,6 +425,9 @@ func taskLabels(t api.Task) string {
 	if m := p.Env["TASK_MODEL"]; m != "" {
 		l += ", " + m
 	}
+	if t.Split != "" {
+		l += ", " + t.Split
+	}
 	return l
 }
 
@@ -641,6 +644,9 @@ func (s session) row(now time.Time) string {
 	// 0127).
 	if r := s.request(); r != "" {
 		heard = r + prefixedBy(heard) + heard
+	}
+	if s.Lifecycle != nil && s.Lifecycle.Split != "" {
+		heard = s.Lifecycle.Split + prefixedBy(heard) + heard
 	}
 	// Who opened it, in the words there is room for.
 	if s.OpenedBy != "" {

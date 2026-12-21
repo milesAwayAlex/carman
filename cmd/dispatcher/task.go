@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"carman/internal/dispatch/api"
@@ -20,7 +21,7 @@ import (
 	"carman/internal/dispatch/owners"
 )
 
-const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--tier T|--model M]
+const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--tier T|--model M] [--fixed-tier]
                      [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
                      [--scope repo:HOST/OWNER/NAME]   (the repository its memory is about; a child takes its parent's)
                      [--follows ID]   (new work on a finished task: a new task that follows it)
@@ -123,7 +124,7 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		}
 		in := records.NewTask{Title: strings.Join(pos, " "), Done: one(flags, "done", ""), Agent: one(flags, "agent", ""),
 			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Tier: one(flags, "tier", ""), Parent: one(flags, "parent", ""),
-			Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags), Follows: one(flags, "follows", ""), Scope: one(flags, "scope", "")}
+			FixedTier: has(flags, "fixed-tier"), Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags), Follows: one(flags, "follows", ""), Scope: one(flags, "scope", "")}
 		if b := one(flags, "brief", ""); b != "" {
 			var err error
 			if in.Brief, err = text([]string{b}); err != nil {
@@ -426,7 +427,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	if t.Effort != "" {
 		fmt.Fprintf(w, ", effort %s", t.Effort)
 	}
-	if t.TierAsked != "" {
+	if t.Split != nil {
+		fmt.Fprintf(w, ", %s", t.Split)
+	} else if t.TierAsked != "" {
 		fmt.Fprintf(w, ", tier %s", t.TierAsked)
 	}
 	if t.HarnessName != "" && t.HarnessName != "claude" {
@@ -598,4 +601,21 @@ func printLeft(out io.Writer, left []owners.Entry) {
 	fmt.Fprintf(out, "Remove what is no longer needed:\n  kubectl --context sandbox -n %s delete %s\n", ns, strings.Join(names, " "))
 	fmt.Fprintf(out, "or, to keep one, say why on it (the owner is told of it, with the reason):\n  kubectl --context sandbox -n %s annotate KIND/NAME %s='WHY'\n", ns, owners.AnnotationKeep)
 	fmt.Fprintln(out, "Whatever a finished task leaves is told to the owner a while after it finished.")
+}
+
+func splitReport(ctx context.Context, c *api.Client, since string, out io.Writer) error {
+	var rows []records.SplitRow
+	if err := c.Do(ctx, http.MethodGet, "/v1/lifecycle/split-report", url.Values{"since": {since}}, nil, &rows); err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "tier\tside\ttasks\tdone\tfailed\tcancelled\tescalations\tweighted tokens\tmedian minutes")
+	for _, r := range rows {
+		median := "-"
+		if r.Median != nil {
+			median = fmt.Sprintf("%.2f", *r.Median)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r.Tier, r.Side, r.Tasks, r.Done, r.Failed, r.Cancelled, r.Escalations, r.Tokens, median)
+	}
+	return w.Flush()
 }

@@ -1,0 +1,120 @@
+package records
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/modeltier"
+)
+
+func splitService(s *Service) map[string]string {
+	s.Strongest = "strong"
+	s.Strong = func(m string) bool { return m == "strong" }
+	s.Tiers = modeltier.Set{
+		"work":  {Model: "plain", Split: &modeltier.Split{Tier: "other", Share: .4}},
+		"hard":  {Model: "strong", Split: &modeltier.Split{Tier: "other", Share: .5}},
+		"other": {Model: "gpt-example", Harness: "codex", Effort: "medium", Else: "work"},
+	}
+	env := map[string]string{"AGENT_TIER": "work", "AGENT_EFFECTIVE_MODE": "bypassPermissions"}
+	s.Router = &modeltier.Router{Tiers: s.Tiers,
+		Entry:  func(context.Context, string) (map[string]string, error) { return env, nil },
+		Held:   func(context.Context, string) (bool, string) { return false, "" },
+		Counts: func(context.Context, string, string, int) (int, int, error) { return 1, 0, nil },
+	}
+	return env
+}
+
+func TestR7SplitTaskAndInheritance(t *testing.T) {
+	s, _, _, _ := newService(t)
+	env := splitService(s)
+	s.MaxLive = 100
+	mk := func(in NewTask) Task {
+		in.Title, in.Done, in.Agent = "task", "done", "worker"
+		return must[Task](t)(s.Create(t.Context(), owner, in))
+	}
+	a := mk(NewTask{})
+	if a.TierAsked != "work" || a.TierAnswered != "other" || a.Model != "gpt-example" || a.HarnessName != "codex" || a.Effort != "medium" || a.Split.Own != 1 {
+		t.Fatal(a)
+	}
+	if k := must[Task](t)(child(t, s, a, "inherits", NewTask{})); k.TierAsked != "other" || k.Split != nil || k.Model != a.Model || k.HarnessName != "codex" {
+		t.Fatal(k)
+	}
+	if k := mk(NewTask{Tier: "work", FixedTier: true}); k.Split != nil || k.Model != "plain" {
+		t.Fatal(k)
+	}
+	if k := mk(NewTask{Tier: "work", Effort: "low"}); k.Effort != "low" || k.Split == nil {
+		t.Fatal(k)
+	}
+	if k := mk(NewTask{Model: "strong"}); k.TierAsked != "hard" || k.TierAnswered != "other" || !k.RanStrong {
+		t.Fatal(k)
+	}
+	d := must[Task](t)(child(t, s, a, "decide", NewTask{Decide: true, Brief: "data"}))
+	if !d.Decision || d.TierAsked != "hard" || d.TierAnswered != "other" || !d.RanStrong || s.hardLimit(d) != 0 {
+		t.Fatal(d)
+	}
+	if _, err := child(t, s, a, "past the grant", NewTask{Decide: true, Brief: "more"}); !errors.Is(err, ErrForbidden) {
+		t.Fatal(err)
+	}
+	env["AGENT_EFFECTIVE_MODE"] = "auto"
+	if k := mk(NewTask{Tier: "work"}); k.Model != "plain" || k.TierAnswered != "work" || !strings.Contains(k.Split.Why, "auto") {
+		t.Fatal(k)
+	}
+}
+
+func TestM8SplitLeavesConversationsAndRoutinesAlone(t *testing.T) {
+	s, _ := attendedService(t)
+	splitService(s)
+	a, _, err := s.Open(t.Context(), owner, NewConversation{Agent: "aide", Name: "plan", Tier: "work"})
+	if err != nil || a.Split != nil || a.Model != "plain" {
+		t.Fatal(a, err)
+	}
+	a = must[Task](t)(s.CreateAs(t.Context(), "dispatcher", "", NewTask{Title: "job", Agent: "worker", Routine: "tidy"}))
+	if a.Split != nil || a.Model != "" {
+		t.Fatal(a)
+	}
+}
+
+func TestR7SplitReportKeepsOriginalSideAfterElse(t *testing.T) {
+	s, mem, clock, _ := newService(t)
+	s.Starter = nil
+	splitService(s)
+	ctx := t.Context()
+	since := clock.now()
+	for i, state := range []string{Done, Failed, Cancelled, Done} {
+		a := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "task", Done: "d", Agent: "worker", Tier: "work"}))
+		if i == 0 {
+			a = must[Task](t)(s.StartOnElse(ctx, a.ID, "other", "other", "work", "refused"))
+			if a.AssignedTier() != "work" || a.Split.Answered != "other" {
+				t.Fatal(a)
+			}
+			must[Task](t)(s.SetStateAs(ctx, "dispatcher", a.ID, Escalated, "why"))
+			must[Task](t)(s.SetStateAs(ctx, "dispatcher", a.ID, Open, ""))
+		}
+		clock.add(time.Duration(i+1) * time.Minute)
+		if err := mem.Update(ctx, func(tx Tx) error {
+			task, _, err := tx.Task(a.ID)
+			if err != nil {
+				return err
+			}
+			task.Usage = 100
+			task.State, task.Finished = state, tx.Now()
+			return tx.PutTask(task)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := must[[]SplitRow](t)(s.SplitReport(ctx, owner, since))
+	if len(rows) != 2 || rows[1].Tasks != 0 || rows[1].Median != nil {
+		t.Fatal(rows)
+	}
+	r := rows[0]
+	if r.Tier != "work" || r.Side != "other" || r.Tasks != 4 || r.Done != 2 || r.Failed != 1 || r.Cancelled != 1 || r.Escalations != 1 || r.Tokens != 400 || *r.Median != 2.5 {
+		t.Fatal(r)
+	}
+	if later := must[[]SplitRow](t)(s.SplitReport(ctx, owner, since.Add(time.Second))); later[0].Tasks != 3 {
+		t.Fatal(later)
+	}
+}

@@ -338,6 +338,9 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 			lp.Conversation = t.Name
 			if c.Owner || c.Host {
 				lp.Title = t.Title
+				if t.Split != nil {
+					lp.Split = t.Split.String()
+				}
 				if t.Request != nil {
 					lp.Request = t.Request.Root
 				}
