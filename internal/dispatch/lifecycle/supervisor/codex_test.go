@@ -57,7 +57,8 @@ func newCodexSupervisor(t *testing.T, lifecycle string) (*Supervisor, *fakeD, *f
 	t.Setenv("AGENT_DENIED_TOOLS", "")
 	t.Setenv("AGENT_PERMISSIONS", "")
 	s, d, _ := newSupervisor(t, lifecycle)
-	t.Setenv("CODEX_HOME", filepath.Join(s.Dir, "codex"))
+	// The fixture may take over another test pod's volume after setup.
+	t.Setenv("CODEX_HOME", "")
 	h := &fakeCodex{name: conv}
 	s.Harness = h
 	d.reply.Profile = runner.Profile{Model: "gpt-5.6-luna", Effort: "low", Harness: "0.177.4", HarnessName: "codex", TierAsked: "work-codex"}
