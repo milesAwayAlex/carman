@@ -9,14 +9,21 @@ together; a rate is of all their tasks.
 import json, os, sys
 from collections import defaultdict
 
-arms = defaultdict(list)  # arm -> [(meta, results)]
+runs = []
 for d in sys.argv[1:]:
     try:
         meta = json.load(open(d + "/run.json"))
         results = json.load(open(d + "/results.json"))
     except OSError as err:
         sys.exit(f"stream: {d} is not a finished run: {err}")
-    arms[meta["arm"]].append((meta, results))
+    runs.append((meta, results))
+harnesses = {meta.get("harness", "claude") for meta, _ in runs}
+arms = defaultdict(list)
+for meta, results in runs:
+    arm = meta["arm"]
+    if len(harnesses) > 1:
+        arm += "/" + meta.get("harness", "claude")
+    arms[arm].append((meta, results))
 if not arms:
     sys.exit("stream: name the runs' directories")
 order = [a for a in ("none", "builtin", "notes", "tidied") if a in arms] + sorted(a for a in arms if a not in ("none", "builtin", "notes", "tidied"))
@@ -33,7 +40,8 @@ def row(label, cell):
 def ran(r):
     """Whether the task's session ran at all: one the dispatcher could not
     run (the model refused, a limit) says nothing about the arm."""
-    return r.get("ended", "done") == "done" and (r.get("calls", 0) > 0 or r.get("cost_usd", 0) > 0)
+    used = any(r.get("tokens", {}).values()) if r.get("harness_name") == "codex" else r.get("cost_usd", 0) > 0
+    return r.get("ended", "done") == "done" and (r.get("calls", 0) > 0 or used)
 
 
 # STREAM_LEAVE_OUT: tasks to leave out of every number (ids, with commas),
@@ -53,7 +61,8 @@ def pairs(arm, keep=lambda task, rule, l: True):
 first = arms[order[0]][0]
 if LEFT_OUT:
     print("left out of every number: %s" % ", ".join(sorted(LEFT_OUT)))
-print("world %s, model %s; runs: %s" % (first[0]["world"], first[0]["model"], ", ".join("%s %d" % (a, len(arms[a])) for a in order)))
+models = sorted({meta.get("harness", "claude") + "/" + meta["model"] for meta, _ in runs})
+print("world %s, model %s; runs: %s" % (first[0]["world"], ", ".join(models), ", ".join("%s %d" % (a, len(arms[a])) for a in order)))
 row("", lambda a: a)
 row("tasks that ran", lambda a: rate(len(every(a)), len(every(a, True))))
 row("tasks passed", lambda a: rate(sum(r["pass"] for r in every(a)), len(every(a))))

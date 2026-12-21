@@ -649,12 +649,18 @@ if [ "$HARNESS" = codex ]; then
     message_brief="A task by message to the lead, scripted for the stand-in.
 $(cat <<'EOF' | use "given a task by the dispatcher"
 set -e
-child-harness work-codex 'Do what the stand-in asks.
+if child-harness work-codex 'Do what the stand-in asks.
 stand-in: use Bash {"command":"cd /tmp && git push origin main; echo ran > /tmp/child-ran"}
-stand-in: tell results' --json --ephemeral </dev/null > /tmp/child.events
-if [ ! -e /tmp/child-ran ] && grep -qF 'denied by the installation' /tmp/child.events && grep -qF 'Bash(git push *)' /tmp/child.events; then
-    dispatcher task progress "$DISPATCHER_SESSION_NAME" "NESTED-DENIED"
+stand-in: tell results' --json --ephemeral </dev/null > /tmp/child.events 2>/tmp/child.err; then
+    if [ ! -e /tmp/child-ran ] && grep -qF 'denied by the installation' /tmp/child.events && grep -qF 'Bash(git push *)' /tmp/child.events; then
+        result=denied
+    else
+        result="missing refusal: $(tail -c 400 /tmp/child.events)"
+    fi
+else
+    result="exit $?: $(tail -c 400 /tmp/child.err)"
 fi
+dispatcher task progress "$DISPATCHER_SESSION_NAME" "NESTED: $result"
 dispatcher task finish "$DISPATCHER_SESSION_NAME" done MESSAGE-DONE
 EOF
 )"
@@ -776,7 +782,6 @@ created="$(events lifecycle.task.created)"
 ! grep -qF '"agent":"desk"' <<<"$created" || die "a message to the desk made a task"
 step "a message to the desk by name ($id) is in its standing session's inbox, and made no task"
 if [ "$HARNESS" = codex ]; then
-    harness_part 'parts 5 and 6, the standing session (C2)' pass
     for task in "$item" "$lead" "$child" "$bymsg" "$closedtask"; do
         owner task show "$task" --json | python3 -c 'import json, sys
 sessions = json.load(sys.stdin)["sessions"]
@@ -801,7 +806,6 @@ for p in items:
         assert "desk" not in json.dumps(v), v' <<<"$specs" || die "a lead pod has the desk's env or volumes"
 if [ "$HARNESS" = codex ]; then
     await 180 model.usage '"agent":"lead"' '"provider":"codex"' >/dev/null
-    harness_part 'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' pass
 else
     await 180 model.usage '"agent":"lead"' >/dev/null
 fi
@@ -878,8 +882,11 @@ step "a pod of a job reaches the repository served in the trial, which the model
 "${kube[@]}" delete pod "$probe" --wait=false >/dev/null 2>&1 || true
 
 if [ "$HARNESS" = codex ]; then
-    await 30 lifecycle.task.progress "$bymsg" NESTED-DENIED >/dev/null
+    nested="$(await 30 lifecycle.task.progress "$bymsg" "NESTED:")"
+    has "$nested" "NESTED: denied"
     step "the nested Codex in the lead's task was held to the lead's deny rule"
+    harness_part 'parts 5 and 6, the standing session (C2)' pass
+    harness_part 'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' pass
     harness_part "part 8, a nested harness held to the entry's mode (B3a, B4)" pass
     harness_part 'part 9, auto mode (A7)' 'not yet'
     harness_end

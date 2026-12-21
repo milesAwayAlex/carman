@@ -16,8 +16,8 @@
 # sessions), tidied (notes, and the dreamer's routines between one day and
 # the next).
 # It calls a model: a task is ten to fifteen requests. The model is the
-# cheapest unless --model says otherwise, and trials may use only what the
-# installation lets them (ADR 0065).
+# first one the meter lists for the harness (its cheapest, ADR 0157)
+# unless --model says otherwise. The all runner names its own model.
 #
 # HARNESS=codex runs the matrix's none arm (ADR 0148, A5 and B4)
 # on a Codex tier behind the trial's proxy. It records tokens, with no
@@ -379,11 +379,12 @@ PY
         echo "$row" >> "$out/tasks.jsonl"
         next="$(awk -v id="$id" 'found {print $1; exit} $1 == id {found = 1}' "$out/order")"
         [ -z "$next" ] || stop_here "$next" "asked to, after $id (--stop-after)"
-    # On the plan a Codex run has no dollar cost. Its token count
-    # says whether the model answered.
     elif ! python3 -c 'import json, sys
 r = json.loads(sys.argv[1])
-sys.exit(0 if r.get("cost_usd") or any(r.get("tokens", {}).values()) else 1)' "$row"; then
+# On the plan a Codex run has no dollar cost. Its token count
+# says whether the model answered.
+used = any(r.get("tokens", {}).values()) if r.get("harness_name") == "codex" else r.get("cost_usd")
+sys.exit(0 if used else 1)' "$row"; then
         stop_here "$id" "its session used nothing of the model, and the dispatcher does not say the plan's limit stopped it (the installation's limit for trials, egress.model.trials.requests, ADR 0065?)"
     fi
     [ "$stop_after" = "$id" ] || echo "$row" >> "$out/tasks.jsonl"
@@ -403,7 +404,7 @@ if [ "$arm" = builtin ]; then
 fi
 mkdir -p "$out/memory" && tar -C "$out/memory" -xf "$out/library.tar" 2>/dev/null || true
 owner log --type run.usage --last 100 > "$out/run-usage.log" 2>/dev/null || true
-python3 bench/stream/collect.py "$out" "$arm" "$world" "$model" "$began_all" "$tasks"
+HARNESS="$HARNESS" python3 bench/stream/collect.py "$out" "$arm" "$world" "$model" "$began_all" "$tasks"
 owner log --last 400 > "$out/dispatcher.log" 2>/dev/null || true
 "${kube[@]}" logs "${pre}cmem-0" > "$out/memory.log" 2>/dev/null || true
 rm -f "$out/resume.env"

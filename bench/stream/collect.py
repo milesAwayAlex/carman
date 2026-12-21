@@ -95,5 +95,5 @@ try:
             nights += json.loads(m.group(0)).get("cost_usd", 0)
 except OSError:
     pass
-json.dump({"arm": arm, "world": world, "model": model, "seconds": int(time.time()) - int(began),
+json.dump({"arm": arm, "world": world, "harness": os.environ.get("HARNESS", "claude"), "model": model, "seconds": int(time.time()) - int(began),
            "nights_cost_usd": nights, "entries_ever": len(text)}, open(out + "/run.json", "w"))
