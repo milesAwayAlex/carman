@@ -130,6 +130,10 @@ func TestR2CodexHostNixLaysTheHostsHooks(t *testing.T) {
 // registers idle and leaves what waits for the first prompt; without it the
 // session is busy and headless, as ADR 0148 says until C2 and C3.
 func TestR2CodexHostOnAPersonsMachineIsASessionOfTheirPlace(t *testing.T) {
+	// No headless harness above the hook, even when one runs this test.
+	root := procRoot
+	procRoot = t.TempDir()
+	t.Cleanup(func() { procRoot = root })
 	turn := codexTurn(t)
 	start := func(kind string) (reg map[string]any, takes []string, said string) {
 		d := &codexDispatcher{hand: map[string]string{"prompt": "WAITED-word"}}

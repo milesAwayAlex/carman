@@ -57,6 +57,7 @@ func newCodexSupervisor(t *testing.T, lifecycle string) (*Supervisor, *fakeD, *f
 	t.Setenv("AGENT_DENIED_TOOLS", "")
 	t.Setenv("AGENT_PERMISSIONS", "")
 	s, d, _ := newSupervisor(t, lifecycle)
+	t.Setenv("CODEX_HOME", filepath.Join(s.Dir, "codex"))
 	h := &fakeCodex{name: conv}
 	s.Harness = h
 	d.reply.Profile = runner.Profile{Model: "gpt-5.6-luna", Effort: "low", Harness: "0.177.4", HarnessName: "codex", TierAsked: "work-codex"}
@@ -90,6 +91,9 @@ func TestM8CodexSessionLearnsItsConversationAndResumesIt(t *testing.T) {
 	}
 	d.send(message.Message{ID: "m1", From: "owner", Body: "and then?"})
 	wait(t, done, 5*time.Second)
+	if mark, err := os.ReadFile(filepath.Join(s.Dir, "codex", "carman-session-"+sid)); err != nil || strings.TrimSpace(string(mark)) != conv {
+		t.Fatalf("session mark outside the test volume or missing: %q, %v", mark, err)
+	}
 	turns := h.all()
 	if len(turns) != 2 {
 		t.Fatalf("turns = %+v", turns)
