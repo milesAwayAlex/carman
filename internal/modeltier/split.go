@@ -22,11 +22,17 @@ type Choice struct {
 	Answered string `json:"answered"`
 	Own      int    `json:"own"`
 	Other    int    `json:"other"`
-	Why      string `json:"why"`
+	// Hard preserves the grant charge for a strongest-model request.
+	Hard bool   `json:"hard,omitempty"`
+	Why  string `json:"why"`
 }
 
 func (c Choice) String() string {
-	return fmt.Sprintf("split %s -> %s (%s share %g, prior %d/%d on %s/%s, %s)", c.Asked, c.Answered, c.Tier, c.Share, c.Own, c.Other, c.Asked, c.Tier, c.Why)
+	why := ""
+	if c.Why != "share" && c.Why != "" {
+		why = ", " + c.Why
+	}
+	return fmt.Sprintf("split %s -> %s (%s share %g, prior %d/%d on %s/%s%s)", c.Asked, c.Answered, c.Tier, c.Share, c.Own, c.Other, c.Asked, c.Tier, why)
 }
 
 // Router is shared by tasks and items. Serialize the read through the
@@ -59,7 +65,6 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 	if rule == nil || pod.Restricted || env["AGENT_INTERACTIVE"] != "" {
 		return nil, noop, nil
 	}
-	pod.DenyRules = false
 	pod.RulesElsewhere = true
 	allowed := func(name string) error {
 		k := r.Tiers.Harness(name)
@@ -91,6 +96,7 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 		return nil, noop, err
 	}
 	c := &Choice{Split: *rule, Asked: asked, Answered: asked, Own: own, Other: n, Why: "share"}
+	// At the next total, the deficits sum to one. Ties stay home.
 	switch {
 	case otherErr != nil:
 		c.Why = other + " refused: " + otherErr.Error()
@@ -100,7 +106,6 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 		c.Answered, c.Why = other, asked+" refused: "+ownErr.Error()
 	case ownHeld:
 		c.Answered, c.Why = other, asked+" held: "+ownWhy
-	// At the next total, the deficits sum to one. Ties stay home.
 	case rule.Share*float64(own+n+1)-float64(n) > 0.5:
 		c.Answered = other
 	}

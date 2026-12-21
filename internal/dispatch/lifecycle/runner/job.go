@@ -291,7 +291,11 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	if s.Profile.Scope != "" {
 		env["CMEM_SCOPE"] = s.Profile.Scope
 	}
-	// Its runs record the tier its session asked for, not the entry's.
+	// The harness needs the assignment for permission checks. A run's
+	// usage records the original request separately.
+	if s.Profile.Split != nil {
+		env["TASK_TIER_ASKED"] = s.Profile.TierAsked
+	}
 	if asked := s.Profile.AssignedTier(); asked == modeltier.None {
 		env["AGENT_TIER"] = ""
 	} else if asked != "" {

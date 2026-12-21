@@ -240,7 +240,7 @@ func (s *Service) hardLimit(t Task) int {
 	switch {
 	case t.HardLimit > 0:
 		return t.HardLimit
-	case s.strong(t.Model) || t.Split != nil && t.RanStrong:
+	case t.hardRequest(s.strong):
 		return 0
 	case s.HardPerTask < 0:
 		return 0
@@ -959,7 +959,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		defer release()
 		if choice != nil {
 			t.Split, t.TierAsked, t.TierAnswered = choice, choice.Asked, choice.Answered
-			t.RanStrong = strong(t.Model) || strong(s.Tiers[choice.Asked].Model)
+			choice.Hard = strong(t.Model) || strong(s.Tiers[choice.Asked].Model)
 			side := s.Tiers[choice.Answered]
 			t.Model, t.Effort, t.HarnessName = side.Model, cmp.Or(explicitEffort, side.Effort), string(s.Tiers.Harness(choice.Answered))
 		}
@@ -990,14 +990,14 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			}
 			hard := 0
 			for _, m := range made {
-				if strong(m.Model) || m.RanStrong {
+				if m.hardRequest(strong) || m.RanStrong {
 					hard++
 				}
 			}
 			if len(made) >= grant.Items {
 				return fmt.Errorf("%w: %s has made %d top-level tasks in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, a.who, len(made), grant.Items)
 			}
-			if (strong(t.Model) || t.RanStrong) && hard >= grant.Hard {
+			if t.hardRequest(strong) && hard >= grant.Hard {
 				return fmt.Errorf("%w: %s has made %d top-level tasks on the strongest model in the last 24 hours, as many as the installation lets it (addsHardItems: %d)", ErrForbidden, a.who, hard, grant.Hard)
 			}
 		}
@@ -1057,7 +1057,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			// what its task may (HardPerTask, or what the owner raised it
 			// to), then within its agent's grant; past both, one it did not
 			// name takes its agent's own model.
-			if !a.owns && (strong(t.Model) || t.RanStrong) {
+			if !a.owns && t.hardRequest(strong) {
 				own := hardMade(kids, strong)
 				if own >= s.hardLimit(p) {
 					made, err := tx.ChildrenMadeBy(a.who, t.Created.Add(-24*time.Hour))
@@ -1066,7 +1066,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 					}
 					hard := 0
 					for _, m := range made {
-						if (strong(m.Model) || m.RanStrong) && m.HardGrant {
+						if (m.hardRequest(strong) || m.RanStrong) && m.HardGrant {
 							hard++
 						}
 					}
@@ -1156,13 +1156,19 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	return t, err
 }
 
+// hardRequest counts the original request on either side of a split.
+// RanStrong remains evidence of actual use before a move.
+func (t Task) hardRequest(strong func(string) bool) bool {
+	return strong(t.Model) || t.Split != nil && t.Split.Hard
+}
+
 // hardMade counts a task's children on the strongest model made within
 // what it may itself: not the owner's or his machine's, nor those its
 // agent's grant gave.
 func hardMade(kids []Task, strong func(string) bool) int {
 	n := 0
 	for _, k := range kids {
-		if (strong(k.Model) || k.RanStrong) && !k.HardGrant && strings.HasPrefix(k.Creator, "agent/") {
+		if (k.hardRequest(strong) || k.RanStrong) && !k.HardGrant && strings.HasPrefix(k.Creator, "agent/") {
 			n++
 		}
 	}

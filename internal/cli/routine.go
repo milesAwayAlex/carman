@@ -239,6 +239,9 @@ func (c *command) runTiers(u *runUsage) {
 		u.TierAsked = c.getenv("AGENT_TIER")
 	}
 	u.TierAnswered = set.Answered(u.answered, u.Effort, u.TierAsked)
+	if asked := c.getenv("TASK_TIER_ASKED"); asked != "" {
+		u.TierAsked = asked
+	}
 	if u.TierAsked == "" {
 		u.TierAsked = modeltier.None
 	}

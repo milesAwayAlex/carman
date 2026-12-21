@@ -1322,6 +1322,7 @@ func (s *Service) startOne(ctx context.Context, m Message, agent, session string
 	}
 	if m.Split != nil {
 		env["TASK_SPLIT"] = m.Split.String()
+		env["TASK_TIER_ASKED"] = m.Split.Asked
 	}
 	if m.Tier != "" {
 		env["TASK_TIER"] = m.Tier

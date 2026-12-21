@@ -48,11 +48,11 @@ func TestR7SplitTaskAndInheritance(t *testing.T) {
 	if k := mk(NewTask{Tier: "work", Effort: "low"}); k.Effort != "low" || k.Split == nil {
 		t.Fatal(k)
 	}
-	if k := mk(NewTask{Model: "strong"}); k.TierAsked != "hard" || k.TierAnswered != "other" || !k.RanStrong {
+	if k := mk(NewTask{Model: "strong"}); k.TierAsked != "hard" || k.TierAnswered != "other" || !k.Split.Hard {
 		t.Fatal(k)
 	}
 	d := must[Task](t)(child(t, s, a, "decide", NewTask{Decide: true, Brief: "data"}))
-	if !d.Decision || d.TierAsked != "hard" || d.TierAnswered != "other" || !d.RanStrong || s.hardLimit(d) != 0 {
+	if !d.Decision || d.TierAsked != "hard" || d.TierAnswered != "other" || !d.Split.Hard || s.hardLimit(d) != 0 {
 		t.Fatal(d)
 	}
 	if _, err := child(t, s, a, "past the grant", NewTask{Decide: true, Brief: "more"}); !errors.Is(err, ErrForbidden) {

@@ -318,3 +318,11 @@ func TestR2TopScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestR10TopShowsSplitOnSessionsAndRuns(t *testing.T) {
+	reason := "split work -> other (other share 0.4, prior 1/0 on work/other, share)"
+	s := session{Lifecycle: &message.LifecyclePeer{Task: "t1", Split: reason}}
+	if !strings.Contains(s.row(topNow), reason) || !strings.Contains(taskLabels(api.Task{Split: reason}), reason) {
+		t.Fatal(s.row(topNow))
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/owners"
+	"carman/internal/modeltier"
 )
 
 type cliStarter struct{ s *records.Service }
@@ -208,5 +209,56 @@ func TestR10ATaskFinishSaysWhatItLeftInTheSandbox(t *testing.T) {
 	}
 	if out := run("finish", second, "done", "nothing made"); strings.Contains(out, "sandbox") {
 		t.Errorf("a task that left nothing is told of the sandbox:\n%s", out)
+	}
+}
+
+func TestR7SplitCLIShowsReasonAndSkipsFixed(t *testing.T) {
+	tiers := modeltier.Set{"work": {Model: "plain", Split: &modeltier.Split{Tier: "other", Share: .5}}, "other": {Model: "second", Harness: "codex"}}
+	l := &records.Service{Store: records.NewMemory(), Tiers: tiers, Router: &modeltier.Router{Tiers: tiers,
+		Entry: func(context.Context, string) (map[string]string, error) {
+			return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
+		},
+		Held:   func(context.Context, string) (bool, string) { return false, "" },
+		Counts: func(context.Context, string, string, int) (int, int, error) { return 1, 0, nil }}}
+	srv := httptest.NewServer((&api.Server{Tokens: map[string]api.Role{"o": api.RoleOwner}, Lifecycle: l, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+	defer srv.Close()
+	c := &api.Client{URL: srv.URL, Token: "o"}
+	run := func(args ...string) string {
+		t.Helper()
+		pos, flags, err := parse(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := taskCmd(t.Context(), c, pos, flags, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	for _, fixed := range []bool{true, false} {
+		args := []string{"create", "work", "--tier", "work", "--agent", "worker", "--done", "checked"}
+		if fixed {
+			args = append(args, "--fixed-tier")
+		}
+		id := strings.Fields(run(args...))[0]
+		shown := run("show", id)
+		if fixed {
+			if strings.Contains(shown, "split") || !strings.Contains(shown, "model plain") {
+				t.Fatal(shown)
+			}
+		} else {
+			a, _, _ := l.Task(t.Context(), id)
+			why := a.Split.String()
+			if !strings.Contains(shown, why) || !strings.Contains(describe(api.Task{Split: why}), why) {
+				t.Fatal(shown)
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := splitReport(t.Context(), c, "1h", &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), "work other 1 0 0 0 0 0 - work work 0 0 0 0 0 0 -") {
+		t.Fatal(out.String())
 	}
 }

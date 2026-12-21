@@ -829,7 +829,8 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 				}
 				defer release()
 				if choice != nil {
-					if s.strong(false, s.Tiers[asked].Model) {
+					choice.Hard = s.strong(ch.Hard != nil && *ch.Hard, s.Tiers[asked].Model)
+					if choice.Hard {
 						hard := true
 						ch.Hard = &hard
 					}

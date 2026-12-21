@@ -242,6 +242,10 @@ func compareStrings(a, b string) int {
 }
 
 func clone(t Task) Task {
+	if t.Split != nil {
+		choice := *t.Split
+		t.Split = &choice
+	}
 	t.Sessions = slices.Clone(t.Sessions)
 	t.Interventions = slices.Clone(t.Interventions)
 	t.Handovers = slices.Clone(t.Handovers)
@@ -254,6 +258,10 @@ func clone(t Task) Task {
 }
 
 func cloneSession(s Session) Session {
+	if s.Profile.Split != nil {
+		choice := *s.Profile.Split
+		s.Profile.Split = &choice
+	}
 	s.Wakes = slices.Clone(s.Wakes)
 	s.Commands = slices.Clone(s.Commands)
 	s.Profile.Flags = slices.Clone(s.Profile.Flags)

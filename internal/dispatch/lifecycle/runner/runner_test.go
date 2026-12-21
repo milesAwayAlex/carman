@@ -19,6 +19,7 @@ import (
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // fakeAPI is as much of the Kubernetes API as the runner uses, for one
@@ -1331,5 +1332,21 @@ func TestM8ASessionsProfileSaysItsHarness(t *testing.T) {
 	// No tiers in the template: the first harness.
 	if p, _ := newHarness(t).runner.freeze(ctx, "agent-builder", Task{}); p.HarnessName != "claude" {
 		t.Errorf("no tiers: %+v", p)
+	}
+}
+
+func TestM8SplitUsesReleaseOfAssignedTier(t *testing.T) {
+	h := newHarness(t)
+	c := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	setEnv(c, map[string]string{"AGENT_EFFECTIVE_MODE": "auto", "AGENT_MODE_RELEASED": "other",
+		"AGENT_TIERS": `{"work":{"model":"plain"},"other":{"model":"gpt-example","harness":"codex","effort":"medium"}}`})
+	task := Task{Model: "gpt-example", Effort: "medium", TierAsked: "work", TierAnswered: "other", HarnessName: "codex", Split: &modeltier.Choice{Asked: "work", Answered: "other"}}
+	p, err := h.runner.freeze(t.Context(), "agent-builder", task)
+	if err != nil || p.TierAsked != "work" || p.AssignedTier() != "other" || p.HarnessName != "codex" {
+		t.Fatal(p, err)
+	}
+	setEnv(c, map[string]string{"AGENT_MODE_RELEASED": "work"})
+	if _, err := h.runner.freeze(t.Context(), "agent-builder", task); err == nil {
+		t.Fatal("a release for work let other through")
 	}
 }

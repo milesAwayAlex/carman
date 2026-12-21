@@ -296,6 +296,7 @@ func TestR7ARunRecordsTheTierAskedAndAnswered(t *testing.T) {
 	}{
 		{map[string]string{"AGENT_TIER": "work", "AGENT_EFFORT": "high"}, []string{"claude-opus-5-5"}, "work", "work"},
 		{map[string]string{"AGENT_TIER": "work", "AGENT_EFFORT": "high"}, []string{"claude-opus-5-5", "claude-fable-5-2"}, "work", "hard"},
+		{map[string]string{"TASK_TIER_ASKED": "work", "TASK_TIER": "hard", "TASK_EFFORT": "high"}, []string{"claude-fable-5-2"}, "work", "hard"},
 		{map[string]string{"AGENT_TIER": "work", "TASK_TIER": "hard", "TASK_EFFORT": "high"}, []string{"claude-fable-5-2"}, "hard", "hard"},
 		{map[string]string{"AGENT_TIER": "work", "TASK_MODEL": "claude-opus-5-5", "TASK_EFFORT": "high"}, []string{"claude-opus-5-5"}, "none", "work"},
 		{map[string]string{"AGENT_EFFORT": "medium"}, []string{"claude-opus-5-5"}, "none", "none"},
