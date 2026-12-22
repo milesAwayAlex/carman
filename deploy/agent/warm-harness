@@ -7,9 +7,19 @@
 #
 # It asks the channel for its version first, which is one small request,
 # and rebuilds only when that or the agent image under the warm one has
-# changed. Each run ends with one line, for collecting later:
+# changed. Where the installation names a minimum (HARNESS_MINIMUM_VERSION,
+# agent.harness.minimumVersion; ADR new-harness-updates) and the channel is
+# behind it, the warm image carries the minimum instead, until the
+# channel passes it: then the channel's, as without one. Each run ends
+# with one line, for collecting later:
 #
 #   warm: at=2026-11-24T12:00:00Z channel=stable version=2.1.325 had=2.1.323 rebuilt=yes seconds=74 image=...
+#
+# with minimum=VERSION after the channel where one is named, and
+# fallback=VERSION at the end where the agent image's own copy (the
+# Dockerfile's pin, what pods run when the tag holds no warm build) is
+# older than the version the warm image carries: how far the pin has
+# fallen behind.
 #
 # What it needs from the environment (the chart sets it):
 #   WARM_BASE        the agent image, by the name this job reaches it by
@@ -23,12 +33,17 @@
 #                    WARM_REGISTRY_PASSWORD
 #   WARM_KEEP        builds kept beside the current one; older ones are
 #                    deleted where the registry allows it
-#   HARNESS_CHANNEL  the channel agents install from (stable)
-#   AGENT_HARNESS_INSTALL_SECONDS  0: agents do not install the harness, nor
-#                    does this; with a channel the installer refuses, the
-#                    same (agent_harness_uninstalled in agent-env). This job
+#   HARNESS_CHANNEL  the channel the harness comes from (stable); with a
+#                    channel the installer refuses, nothing is built and
+#                    pods start on the image's own copy
+#                    (agent_harness_channel_refused in agent-env). This job
 #                    has the installation's agent.env, not an agent's own
 #                    env: a value set for one agent alone is not seen here
+#   HARNESS_MINIMUM_VERSION  the version it carries at least, where the
+#                    channel is behind it (agent.harness.minimumVersion)
+#
+# AGENT_HARNESS_INSTALL_SECONDS is not read here: no pod's start waits on
+# this job's download, which is tried again for a while when it fails.
 #
 # No build daemon and no privilege: crane (go-containerregistry) adds the
 # layer to the image in the registry, uploading only the layer and a new
@@ -38,15 +53,16 @@ set -uo pipefail
 started="$(date +%s)"
 at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 channel="${HARNESS_CHANNEL:-stable}"
+minimum="${HARNESS_MINIMUM_VERSION:-}"
 base="${WARM_BASE:?WARM_BASE names the agent image}"
 repo="${WARM_REPOSITORY:?WARM_REPOSITORY names where warm images go}"
 tag="${WARM_TAG:-warm}"
 keep="${WARM_KEEP:-3}"
 releases=https://downloads.claude.ai/claude-code-releases
-version="" had="" note=""
+version="" had="" note="" fallback=""
 
 line() {
-    echo "warm: at=$at channel=$channel version=${version:-unknown} had=${had:-none} rebuilt=$1 seconds=$(($(date +%s) - started))${2:+ $2}${note:+ $note}"
+    echo "warm: at=$at channel=$channel${minimum:+ minimum=$minimum} version=${version:-unknown} had=${had:-none} rebuilt=$1 seconds=$(($(date +%s) - started))${2:+ $2}${note:+ $note}${fallback:+ fallback=$fallback}"
 }
 fail() {
     echo "warm: $*" >&2
@@ -99,14 +115,32 @@ tag_state() {
     had_base="$(jq -r '.config.Labels["harness.base"] // empty' <<<"$config" 2>/dev/null)"
 }
 
-# Where the installer is not to be tried (the same answer a pod's start
-# takes: AGENT_HARNESS_INSTALL_SECONDS=0, or a channel the installer
-# refuses), no harness is added, and nothing failed: pods start on the
-# image's copy. A warm build on this agent image stays (its harness was
-# installed when that could be done); one on another agent image, or none,
-# gives way to the agent image itself, as until a build. Seen 2026-12-15:
-# with HARNESS_CHANNEL=image-copy this job failed at every run.
-if why="$(agent_harness_uninstalled)"; then
+# The agent image's own copy (the Dockerfile's pin, what pods run where
+# the tag holds no warm build), where it is older than the version the
+# warm image carries: said in the line, so that a pin left behind shows.
+fallback_behind() {
+    local own
+    own="$("${AGENT_HARNESS_IMAGE_COPY:-/usr/local/bin/claude}" --version 2>/dev/null | cut -d' ' -f1)" || own=""
+    if [[ "$own" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ -n "$version" ] && agent_harness_below "$own" "${version%%-*}"; then
+        fallback="$own"
+    fi
+}
+
+# A minimum that is not a version is said, and not taken.
+if [ -n "$minimum" ] && ! printf '%s\n' "$minimum" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+    echo "warm: HARNESS_MINIMUM_VERSION=$minimum is not a version (such as 2.1.356); the channel alone is taken" >&2
+    minimum=""
+fi
+
+# Where the channel is one the installer refuses, no harness is added,
+# and nothing failed: pods start on the image's copy. A warm build on this
+# agent image stays (its harness was installed when that could be done);
+# one on another agent image, or none, gives way to the agent image
+# itself, as until a build. Seen 2026-12-15: with HARNESS_CHANNEL=image-copy
+# this job failed at every run. AGENT_HARNESS_INSTALL_SECONDS=0 no longer
+# stops it (ADR new-harness-updates): pods do not install, so a slow line
+# holds back only this job, which tries again.
+if why="$(agent_harness_channel_refused)"; then
     echo "warm: the harness is not installed ($why); pods start on the image's copy" >&2
     tag_state
     version="$had"
@@ -134,10 +168,21 @@ stable | latest) version="$(curl -fsS --max-time 30 "${retry[@]}" "$releases/$ch
 *) version="$channel" ;;
 esac
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { version=""; fail "the $channel channel's version could not be read from $releases"; }
+# The installer is given the channel, or the minimum where the channel is
+# behind it; a version named as the channel is taken as it is.
+target="$channel"
+case "$channel" in
+stable | latest)
+    if [ -n "$minimum" ] && agent_harness_below "$version" "$minimum"; then
+        version="$minimum" target="$minimum"
+    fi
+    ;;
+esac
 
 tag_state
 
 if [ "$had" = "$version" ] && [ "$had_base" = "$base_digest" ]; then
+    fallback_behind
     line no
     exit 0
 fi
@@ -156,11 +201,21 @@ trap 'rm -rf "$work" "$tag_errs"' EXIT
 # What a pod's start runs, in a home of its own.
 mkdir -p "$work/home"
 # The installer is kept in a file first: a try again of a download into a
-# pipe would add to what bash had already been given.
-if ! curl -fsSL --max-time 120 "${retry[@]}" -o "$work/install.sh" https://claude.ai/install.sh 2>"$work/install.log" ||
-    ! HOME="$work/home" bash "$work/install.sh" "$channel" </dev/null >>"$work/install.log" 2>&1; then
-    fail "the harness's installer did not finish: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
-fi
+# pipe would add to what bash had already been given. Its own download of
+# the harness is not tried again by it: the whole is, a few times, a while
+# apart (WARM_INSTALL_WAITS, seconds), each in a home of its own.
+installed=""
+for wait in 0 ${WARM_INSTALL_WAITS-30 120}; do
+    sleep "$wait"
+    rm -rf "$work/home" && mkdir -p "$work/home"
+    if curl -fsSL --max-time 120 "${retry[@]}" -o "$work/install.sh" https://claude.ai/install.sh 2>>"$work/install.log" &&
+        HOME="$work/home" bash "$work/install.sh" "$target" </dev/null >>"$work/install.log" 2>&1 &&
+        [ -x "$work/home/.local/bin/claude" ]; then
+        installed=1
+        break
+    fi
+done
+[ -n "$installed" ] || fail "the harness's installer did not finish: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
 bin="$(readlink -f "$work/home/.local/bin/claude" 2>/dev/null)"
 got="$(HOME="$work/home" "$bin" --version 2>/dev/null | cut -d' ' -f1)"
 [[ "$got" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || fail "the harness the installer left does not run"
@@ -185,7 +240,7 @@ build="$repo:warm-$(date -u +%Y%m%d%H%M)-$version"
 "${crane[@]}" append -b "$base@$base_digest" -f "$work/layer.tar" -t "$build" >/dev/null 2>"$work/push.log" ||
     fail "could not push $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
 "${crane[@]}" mutate "$build" -t "$build" \
-    -l "harness.version=$version" -l "harness.channel=$channel" -l "harness.base=$base_digest" \
+    -l "harness.version=$version" -l "harness.channel=$channel" -l "harness.base=$base_digest" ${minimum:+-l "harness.minimum=$minimum"} \
     >/dev/null 2>"$work/push.log" || fail "could not label $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
 "${crane[@]}" tag "$build" "$tag" >/dev/null 2>"$work/push.log" ||
     fail "could not move $repo:$tag to $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
@@ -214,4 +269,5 @@ prune() {
     done
 }
 prune
+fallback_behind
 line yes "image=$build"

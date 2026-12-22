@@ -570,6 +570,28 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
             { echo "agent_harness_settings: with HARNESS_CHANNEL=$given the settings' channel is '$got', not '$want', and it said '$(cat "$home/err")'" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home"
     done
+    # ADR new-harness-updates: the settings name the installation's minimum
+    # beside the channel (minimumVersion, below which the harness's updater
+    # takes nothing), and a harness linked from the image does not update
+    # itself (DISABLE_AUTOUPDATER in the settings' env); what a start put
+    # there goes when it is no longer said, and what the user set stays.
+    home="$(mktemp -d)" && mkdir "$home/.claude"
+    put() { HOME="$home" AGENT_SETTINGS=deploy/agent/settings.json "$@" sh -c '. deploy/agent/agent-env && agent_harness_settings "$AGENT_FROM_IMAGE"' </dev/null 2>"$home/err"; }
+    got() { python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s.get("autoUpdatesChannel"), s.get("minimumVersion"), s.get("env", {}).get("DISABLE_AUTOUPDATER"))' "$home/.claude/settings.json"; }
+    put env HARNESS_MINIMUM_VERSION=2.1.356 AGENT_FROM_IMAGE=1
+    [ "$(got)" = "stable 2.1.356 1" ] && [ ! -s "$home/err" ] ||
+        { echo "agent_harness_settings does not name the minimum beside the channel, or let an image's harness update itself: $(got); $(cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    put env AGENT_FROM_IMAGE=
+    [ "$(got)" = "stable None None" ] && [ ! -e "$home/.claude/agent-harness-given" ] ||
+        { echo "agent_harness_settings keeps a minimum or the updater's switch it put there once they are no longer said: $(got)" >&2; rm -rf "$home"; exit 1; }
+    python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["minimumVersion"]="2.1.340"; s["env"]["DISABLE_AUTOUPDATER"]="1"; json.dump(s, open(p,"w"))' "$home/.claude/settings.json"
+    put env AGENT_FROM_IMAGE=1 && put env AGENT_FROM_IMAGE=
+    [ "$(got)" = "stable 2.1.340 1" ] ||
+        { echo "agent_harness_settings removes a minimum or an updater's switch the user set: $(got)" >&2; rm -rf "$home"; exit 1; }
+    put env HARNESS_MINIMUM_VERSION=2.1 AGENT_FROM_IMAGE=
+    [ "$(got)" = "stable 2.1.340 1" ] && [ "$(cat "$home/err")" = "agent: HARNESS_MINIMUM_VERSION=2.1 is not a version (such as 2.1.356); the settings name no minimum" ] ||
+        { echo "agent_harness_settings takes a minimum that is not a version, or does not say so: $(got); $(cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home"
     # R2, R10: a settings file the harness does not load is said at the
     # start, each with why, as the harness's doctor names it; a doctor that
     # names none, or no harness, says nothing. agent_setup asks once the
@@ -620,12 +642,61 @@ $bad /w/.claude/settings.json › hooks: Expected object" ] ||
             { echo "agent_harness_uninstalled keeps the installer from the channel $channel, which it takes" >&2; rm -rf "$home"; exit 1; }
     done
     rm -rf "$home"
-    # R2: the warm image's job (warm-harness) takes the same answer: with
-    # AGENT_HARNESS_INSTALL_SECONDS=0 or a channel the installer refuses it
-    # installs nothing and succeeds, a warm build on this agent image kept,
-    # one on another given way to the agent image (pods start on the image's
-    # copy). Seen 2026-12-15: with HARNESS_CHANNEL=image-copy it failed at
-    # every run. A channel the installer takes is still installed from.
+    # ADR new-harness-updates: every kind of pod runs the image's harness,
+    # linked where the installer would put it, and no start installs where
+    # the image has one. A home that kept a copy of its own is pointed at
+    # the image's (its own left), one whose link is not the installer's is
+    # left, and an image's copy that does not run leaves the home as it was.
+    home="$(mktemp -d)" && mkdir -p "$home/img" "$home/bin"
+    printf '#!/bin/sh\necho "2.1.356 (Claude Code)"\n' > "$home/img/claude.exe" && chmod +x "$home/img/claude.exe" && ln -s "$home/img/claude.exe" "$home/img/claude"
+    printf '#!/bin/sh\necho tried >> "%s/tried"; exit 7\n' "$home" > "$home/bin/curl" && chmod +x "$home/bin/curl"
+    link() { HOME="$home/h" PATH="$home/bin:/usr/bin:/bin" AGENT_HARNESS_IMAGE_COPY="$home/img/claude" "$@" sh -c '. deploy/agent/agent-env && agent_harness_link' 2>&1; }
+    mkdir -p "$home/h"
+    said="$(link env)" && [ "$said" = "agent: harness 2.1.356, the image's own copy" ] &&
+        [ "$(readlink "$home/h/.local/bin/claude")" = "$home/h/.local/share/claude/versions/2.1.356" ] &&
+        [ "$(readlink "$home/h/.local/share/claude/versions/2.1.356")" = "$home/img/claude.exe" ] && [ ! -e "$home/tried" ] ||
+        { echo "agent_harness_link does not link a new home to the image's copy, or asks the line out: $said" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home/h" && mkdir -p "$home/h/.local/bin" "$home/h/.local/share/claude/versions"
+    printf '#!/bin/sh\necho "2.1.352 (Claude Code)"\n' > "$home/h/.local/share/claude/versions/2.1.352" && chmod +x "$home/h/.local/share/claude/versions/2.1.352"
+    ln -s "$home/h/.local/share/claude/versions/2.1.352" "$home/h/.local/bin/claude"
+    said="$(link env HARNESS_MINIMUM_VERSION=2.1.356)" &&
+        [ "$said" = "agent: harness 2.1.356, the image's own copy (the copy 2.1.352 the home kept of its own is no longer used)" ] &&
+        [ "$("$home/h/.local/bin/claude" --version)" = "2.1.356 (Claude Code)" ] && [ -x "$home/h/.local/share/claude/versions/2.1.352" ] ||
+        { echo "agent_harness_link does not point a standing home's own copy at the image's, or does not say so: $said" >&2; rm -rf "$home"; exit 1; }
+    said="$(link env HARNESS_MINIMUM_VERSION=2.1.360)" && [[ "$said" == *"the image's harness 2.1.356 is below the installation's minimum 2.1.360; it runs until an image has one at or above it"* ]] ||
+        { echo "agent_harness_link does not say the image's harness is below the installation's minimum: $said" >&2; rm -rf "$home"; exit 1; }
+    ln -sfn "$home/h/.local/share/claude/versions/2.1.352" "$home/h/.local/bin/claude"
+    printf '#!/bin/sh\nexit 1\n' > "$home/img/claude.exe"
+    ! link env >/dev/null && [ "$(readlink "$home/h/.local/bin/claude")" = "$home/h/.local/share/claude/versions/2.1.352" ] ||
+        { echo "agent_harness_link with an image's copy that does not run does not leave the home's own as it was" >&2; rm -rf "$home"; exit 1; }
+    printf '#!/bin/sh\necho "2.1.356 (Claude Code)"\n' > "$home/img/claude.exe"
+    rm "$home/h/.local/bin/claude" && cp "$home/h/.local/share/claude/versions/2.1.352" "$home/h/.local/bin/claude"
+    said="$(link env)" && { echo "agent_harness_link replaces a ~/.local/bin/claude that is not the installer's link: $said" >&2; rm -rf "$home"; exit 1; }
+    [ "$("$home/h/.local/bin/claude" --version)" = "2.1.352 (Claude Code)" ] || { echo "agent_harness_link changed a ~/.local/bin/claude that is not a link" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home/h" && mkdir "$home/h"
+    link env AGENT_HARNESS_IMAGE_COPY="$home/none" >/dev/null && { echo "agent_harness_link succeeds where the image has no harness" >&2; rm -rf "$home"; exit 1; }
+    [ ! -e "$home/h/.local" ] || { echo "agent_harness_link where the image has no harness leaves something in the home" >&2; rm -rf "$home"; exit 1; }
+    grep -q '^    if agent_harness_link; then$' deploy/agent/agent-env && [ "$(grep -n -e '^    if agent_harness_link; then$' -e '^        agent_harness_install || return 1$' deploy/agent/agent-env | cut -d: -f2 | tr -d ' \n')" = "ifagent_harness_link;thenagent_harness_install||return1" ] ||
+        { echo "agent_setup does not take the image's harness first, and install only where it has none" >&2; rm -rf "$home"; exit 1; }
+    # What the installer is given (where an image has no copy, and in the
+    # warm job): the channel, or the minimum where the channel is behind it
+    # or cannot be read; a version named as the channel, as it is.
+    printf '#!/bin/sh\necho asked >> "%s/asked"; [ -n "$AT" ] && echo "$AT"\n' "$home" > "$home/bin/curl"
+    for case in "stable|||stable|0" "stable|2.1.356|2.1.352|2.1.356|1" "stable|2.1.356|2.1.356|stable|1" "latest|2.1.356|2.1.360|latest|1" "stable|2.1.356||2.1.356|1" "2.1.345|2.1.356|2.1.352|2.1.345|0" "stable|2.1|2.1.352|stable|0"; do
+        IFS='|' read -r channel minimum at want asks <<<"$case"
+        rm -f "$home/asked"
+        got="$(HOME="$home/h" PATH="$home/bin:/usr/bin:/bin" HARNESS_CHANNEL="$channel" HARNESS_MINIMUM_VERSION="$minimum" AT="$at" sh -c '. deploy/agent/agent-env && agent_harness_target')"
+        [ "$got" = "$want" ] && [ "$([ -e "$home/asked" ] && echo 1 || echo 0)" = "$asks" ] ||
+            { echo "agent_harness_target with channel $channel, minimum '$minimum' and the channel at '$at' gives '$got', not $want (asked the channel: $([ -e "$home/asked" ] && echo yes || echo no))" >&2; rm -rf "$home"; exit 1; }
+    done
+    rm -rf "$home"
+    # R2: the warm image's job (warm-harness) with a channel the installer
+    # refuses installs nothing and succeeds, a warm build on this agent
+    # image kept, one on another given way to the agent image (pods start
+    # on the image's copy). Seen 2026-12-15: with HARNESS_CHANNEL=image-copy
+    # it failed at every run. AGENT_HARNESS_INSTALL_SECONDS=0 no longer
+    # stops it (ADR new-harness-updates): no pod's start waits on its
+    # download. A channel the installer takes is still installed from.
     if command -v jq >/dev/null; then
         home="$(mktemp -d)" && mkdir "$home/bin"
         cat > "$home/bin/crane" <<CRANE
@@ -640,14 +711,25 @@ copy*) ;;
 *) exit 1 ;;
 esac
 CRANE
-        printf '#!/bin/sh\necho curl >> "%s/calls"; exit 7\n' "$home" > "$home/bin/curl"
+        # The channel's file answers AT; the installer is fetched, and
+        # says what it was given and fails.
+        cat > "$home/bin/curl" <<CURL
+#!/bin/sh
+echo curl >> "$home/calls"
+out=""; last=""
+while [ \$# -gt 0 ]; do [ "\$1" = -o ] && { out="\$2"; shift; }; last="\$1"; shift; done
+case "\$last" in
+*/install.sh) printf '#!/bin/sh\necho "install \$1" >> "%s/calls"; exit 1\n' "$home" > "\$out" ;;
+*) [ -n "\$AT" ] && echo "\$AT" || exit 7 ;;
+esac
+CURL
         chmod +x "$home/bin/crane" "$home/bin/curl"
         warm() { : > "$home/calls"; HOME="$home" PATH="$home/bin:$(dirname "$(command -v jq)"):/usr/bin:/bin" AGENT_ENV=deploy/agent/agent-env \
-            WARM_BASE=base:1 WARM_REPOSITORY=repo "$@" bash deploy/agent/warm-harness 2>"$home/err"; }
+            AGENT_HARNESS_IMAGE_COPY="$home/none" WARM_INSTALL_WAITS="" WARM_BASE=base:1 WARM_REPOSITORY=repo "$@" bash deploy/agent/warm-harness 2>"$home/err"; }
         echo sha256:warm > "$home/current"; echo '{"config":{"Labels":{"harness.version":"2.1.323","harness.base":"sha256:base"}}}' > "$home/config"
-        said="$(warm env AGENT_HARNESS_INSTALL_SECONDS=0)" && [[ "$said" =~ \ version=2\.1\.323\ had=2\.1\.323\ rebuilt=no\ seconds=[0-9]+\ install=off$ ]] &&
-            ! grep -q -e curl -e copy "$home/calls" && grep -q "the harness is not installed (AGENT_HARNESS_INSTALL_SECONDS=0)" "$home/err" ||
-            { echo "warm-harness with AGENT_HARNESS_INSTALL_SECONDS=0 does not keep a warm build on this agent image and succeed: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        said="$(warm env HARNESS_CHANNEL=image-copy)" && [[ "$said" =~ \ version=2\.1\.323\ had=2\.1\.323\ rebuilt=no\ seconds=[0-9]+\ install=off$ ]] &&
+            ! grep -q -e curl -e copy "$home/calls" && grep -q "the harness is not installed (HARNESS_CHANNEL=image-copy" "$home/err" ||
+            { echo "warm-harness with a channel the installer refuses does not keep a warm build on this agent image and succeed: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
         echo '{"config":{"Labels":{"harness.version":"2.1.323","harness.base":"sha256:old"}}}' > "$home/config"
         said="$(warm env HARNESS_CHANNEL=image-copy)" && [[ "$said" =~ \ version=unknown\ had=2\.1\.323\ rebuilt=no\ seconds=[0-9]+\ install=off\ tag=base$ ]] &&
             grep -qx "copy base:1 repo:warm" "$home/calls" && ! grep -q curl "$home/calls" ||
@@ -655,18 +737,40 @@ CRANE
         # A tag that is not there gives way to the agent image; one that
         # could not be read for another reason is left, and the run fails.
         echo 'GET https://repo/v2/manifests/warm: MANIFEST_UNKNOWN: manifest unknown' > "$home/tagerr"; echo '{}' > "$home/config"
-        said="$(warm env AGENT_HARNESS_INSTALL_SECONDS=0)" && grep -qx "copy base:1 repo:warm" "$home/calls" ||
+        said="$(warm env HARNESS_CHANNEL=image-copy)" && grep -qx "copy base:1 repo:warm" "$home/calls" ||
             { echo "warm-harness with install off does not point a tag that is not there at the agent image: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
         echo 'GET https://repo/v2/manifests/warm: unexpected status code 502 Bad Gateway' > "$home/tagerr"
-        warm env AGENT_HARNESS_INSTALL_SECONDS=0 >/dev/null && { echo "warm-harness with install off succeeds where the tag could not be read" >&2; rm -rf "$home"; exit 1; }
+        warm env HARNESS_CHANNEL=image-copy >/dev/null && { echo "warm-harness with install off succeeds where the tag could not be read" >&2; rm -rf "$home"; exit 1; }
         ! grep -q copy "$home/calls" && grep -q "could not be read, and it is left as it is" "$home/err" ||
             { echo "warm-harness with install off overwrites a tag it could not read, or does not say why it failed: $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
         rm "$home/tagerr"
         warm env HARNESS_CHANNEL=stable >/dev/null && { echo "warm-harness on the stable channel succeeds with a channel that cannot be read" >&2; rm -rf "$home"; exit 1; }
         grep -qx curl "$home/calls" || { echo "warm-harness on the stable channel does not ask the channel" >&2; rm -rf "$home"; exit 1; }
+        warm env AGENT_HARNESS_INSTALL_SECONDS=0 AT=2.1.352 >/dev/null || true
+        grep -qx "install stable" "$home/calls" ||
+            { echo "warm-harness with AGENT_HARNESS_INSTALL_SECONDS=0 does not install from the channel (it no longer stops the warm job): $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        # The minimum (ADR new-harness-updates): where the channel is behind
+        # it, the warm image carries it, and a build of it stays, the agent
+        # image's own copy said where it is older; where the channel passes
+        # it, the channel's is built; the installer is given the minimum by
+        # name, and tried again; nothing of it where none is named.
+        echo '{"config":{"Labels":{"harness.version":"2.1.356","harness.base":"sha256:base"}}}' > "$home/config"
+        printf '#!/bin/sh\necho "2.1.323 (Claude Code)"\n' > "$home/own" && chmod +x "$home/own"
+        said="$(warm env AT=2.1.352 HARNESS_MINIMUM_VERSION=2.1.356 AGENT_HARNESS_IMAGE_COPY="$home/own")" &&
+            [[ "$said" =~ \ channel=stable\ minimum=2\.1\.356\ version=2\.1\.356\ had=2\.1\.356\ rebuilt=no\ seconds=[0-9]+\ fallback=2\.1\.323$ ]] && ! grep -q '^install' "$home/calls" ||
+            { echo "warm-harness does not keep a build of the minimum while the channel is behind it, or does not say the minimum or how far the pin is behind: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        said="$(warm env AT=2.1.360 HARNESS_MINIMUM_VERSION=2.1.356 WARM_INSTALL_WAITS=0)" || true
+        [[ "$said" =~ \ minimum=2\.1\.356\ version=2\.1\.360\ had=2\.1\.356\ rebuilt=failed ]] && [ "$(grep -c '^install stable$' "$home/calls")" = 2 ] ||
+            { echo "warm-harness does not build the channel's version once it passes the minimum, or does not try the installer again: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        echo '{"config":{"Labels":{"harness.version":"2.1.352","harness.base":"sha256:base"}}}' > "$home/config"
+        said="$(warm env AT=2.1.352 HARNESS_MINIMUM_VERSION=2.1.356)" || true
+        [[ "$said" =~ \ version=2\.1\.356\ had=2\.1\.352\ rebuilt=failed ]] && grep -qx "install 2.1.356" "$home/calls" ||
+            { echo "warm-harness does not give the installer the minimum where the channel is behind it: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        said="$(warm env AT=2.1.352 AGENT_HARNESS_IMAGE_COPY="$home/own")" && [[ "$said" =~ \ channel=stable\ version=2\.1\.352\ had=2\.1\.352\ rebuilt=no\ seconds=[0-9]+\ fallback=2\.1\.323$ ]] ||
+            { echo "warm-harness without a minimum does not follow the channel as before: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home"
     else
-        skip "warm-harness without an install (AGENT_HARNESS_INSTALL_SECONDS=0): no jq"
+        skip "warm-harness with a channel the installer refuses, and the minimum: no jq"
     fi
     # codex-fetch tries a download again whatever its error, a name that did
     # not resolve included (seen 2026-12-15: curl's --retry takes exit 6 for
@@ -727,11 +831,12 @@ CURL
             [[ "$said" == "agent: the harness's settings did not load, so it runs without their hooks and permission rules: $home/.claude/settings.json › autoUpdatesChannel: "* ]] ||
             { echo "agent_harness_check does not say, from the image's harness's doctor, the settings file it refuses: $said" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home" && home="$(mktemp -d)" && mkdir -p "$home/.claude" "$home/cwd"
-        for case in "image-copy|||" "stable|1||" "latest|memory|Artifact|" "rc|all|Artifact|{\"allow\":[\"Bash(ls *)\"],\"deny\":[\"WebFetch\"]}" "2.1.345||WebSearch,Artifact|"; do
-            IFS='|' read -r channel tools denied given <<<"$case"
+        for case in "image-copy|||||" "stable|1||||" "latest|memory|Artifact|||" "rc|all|Artifact|{\"allow\":[\"Bash(ls *)\"],\"deny\":[\"WebFetch\"]}||" "2.1.345||WebSearch,Artifact|||" "stable|1|||2.1.356|1" "stable||||2.1.356|1"; do
+            IFS='|' read -r channel tools denied given minimum image <<<"$case"
             interactive=""; [ "$tools" != 1 ] || { tools="" interactive=1; }
             HOME="$home" HARNESS_CHANNEL="$channel" CMEM_ROUTINE_TOOLS="$tools" AGENT_INTERACTIVE="$interactive" AGENT_DENIED_TOOLS="$denied" AGENT_PERMISSIONS="$given" \
-                AGENT_SKILLS_TREE=/tmp/agent-skills AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings && agent_harness_state' </dev/null >/dev/null 2>&1
+                HARNESS_MINIMUM_VERSION="$minimum" AGENT_FROM_IMAGE="$image" \
+                AGENT_SKILLS_TREE=/tmp/agent-skills AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings "$AGENT_FROM_IMAGE" && agent_harness_state' </dev/null >/dev/null 2>&1
             bad="$(doctor)"
             [ -z "$bad" ] || { echo "agent-env writes settings the image's harness ($(claude --version)) does not load (case $case): $bad" >&2; rm -rf "$home"; exit 1; }
         done
@@ -1652,6 +1757,23 @@ if command -v helm >/dev/null; then
     for said in "--set agent.env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=0" "--set-json agents[1].env={\"CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR\":\"0\"}"; do
         # shellcheck disable=SC2086
         if "${held[@]}" $said >/dev/null 2>&1; then echo "the chart lets an installation undo what every agent's harness is told ($said)" >&2; exit 1; fi
+    done
+    # ADR new-harness-updates: the installation's minimum version of the
+    # harness (agent.harness.minimumVersion) reaches every agent's pod (a
+    # job's, a lifecycle session's, a standing pod's, the platform's own
+    # jobs'), the dreamer's and the warm job's, as it is; nothing at all
+    # where it is not said; one that is not a version, or one an env says
+    # in its place, fails the render.
+    entries='agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]},{"name":"lead","lifecycle":"sessions","routines":["x"]}]'
+    starts="$("${held[@]}" --set agent.warm.enabled=true --set agent.warm.repository=reg:5000/w --set agent.harness.minimumVersion=2.1.356 --set-json "$entries")"
+    [ "$(grep -A1 'name: HARNESS_MINIMUM_VERSION$' <<<"$starts" | grep -c 'value: "2.1.356"')" = "$(( $(grep -c 'name: AGENT_NAME$' <<<"$starts") + 1 ))" ] &&
+        grep -A1 'name: HARNESS_MINIMUM_VERSION$' <<<"$("${held[@]}" --set agent.warm.enabled=true --set agent.warm.repository=reg:5000/w --set agent.harness.minimumVersion=2.1.356 --show-only templates/warm.yaml)" | grepq 'value: "2.1.356"' ||
+        { echo "not every agent's pod, the dreamer's and the warm job's are given the harness's minimum version (agent.harness.minimumVersion)" >&2; exit 1; }
+    ! "${held[@]}" --set agent.warm.enabled=true --set agent.warm.repository=reg:5000/w --set-json "$entries" | grepq HARNESS_MINIMUM_VERSION ||
+        { echo "the chart names a minimum version of the harness nobody said" >&2; exit 1; }
+    for said in "--set agent.harness.minimumVersion=2.1" "--set agent.harness.minimumVersion=stable" "--set agent.env.HARNESS_MINIMUM_VERSION=2.1.356" "--set-json agents[0].env={\"HARNESS_MINIMUM_VERSION\":\"2.1.356\"}"; do
+        # shellcheck disable=SC2086
+        if "${held[@]}" --set-json "$entries" $said >/dev/null 2>&1; then echo "the chart takes a minimum version of the harness that is not one, or one not said as agent.harness.minimumVersion ($said)" >&2; exit 1; fi
     done
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;

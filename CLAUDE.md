@@ -366,6 +366,13 @@ Built so far:
   (`agent.warm`, `deploy/agent/warm-harness`, `scripts/deploy.sh CONTEXT
   warm run|log`) and kept in the installation's registry. On the local
   cluster it waits on the node's registry being reachable from a pod.
+  Agents' harness version (ADR new-harness-updates, proposed): the
+  vendor's channel (`HARNESS_CHANNEL`, stable), held at
+  `agent.harness.minimumVersion` while the channel is behind it (the warm
+  job builds the higher, and every pod's settings say `minimumVersion`);
+  every pod runs the image's copy, the warm build's or the Dockerfile's
+  pin (2.1.356), linked into its home, and installs nothing at its start
+  where the image has one; a harness so linked does not update itself.
 
 - Services on the cluster (ADR 0037): agents reach the namespaces the
   installation names (`agent.namespaces`), and have a namespace of their

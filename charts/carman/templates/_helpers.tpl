@@ -207,6 +207,20 @@ account to compare. */ -}}
   value: "1"
 {{- end -}}
 
+{{- /* The installation's minimum version of the harness
+(agent.harness.minimumVersion, ADR new-harness-updates), for every
+agent's pod, the dreamer's and the warm job's: HARNESS_MINIMUM_VERSION,
+which agent_setup writes as the harness's minimumVersion setting and the
+warm job builds at least. Nothing where it is empty. */ -}}
+{{- define "agent.harnessMinimum" -}}
+{{- with ((.Values.agent.harness | default dict).minimumVersion | default "" | toString) }}
+{{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" .) }}{{ fail (printf "agent.harness.minimumVersion: %q is not a version of the harness (such as 2.1.356)" .) }}{{ end }}
+# The harness's version is held at this at least (ADR new-harness-updates).
+- name: HARNESS_MINIMUM_VERSION
+  value: {{ . | quote }}
+{{- end }}
+{{- end -}}
+
 {{- /* The tiers (ADR 0106), checked, as JSON for the pods
 (AGENT_TIERS) and the dispatcher (DISPATCHER_TIERS); nothing where there
 are none. A tier names its harness (ADR 0148, decision 1): claude where

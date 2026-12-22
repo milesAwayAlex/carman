@@ -3133,8 +3133,27 @@ which are the weakest parts. Three things are meant to keep that manageable:
   private registry. The job checks the harness's channel twice a day and
   rebuilds only when its version or the agent image changed; pods name a
   tag it moves. Its start links that copy where the installer would have put
-  it, and installs as before when the copy is missing or does not run. An
-  interactive agent keeps its own copy.
+  it, and installs as before when the copy is missing or does not run.
+- The harness's version has one source, the image (ADR
+  new-harness-updates, proposed). The warm job builds the vendor's
+  channel (stable) or the installation's minimum
+  (`agent.harness.minimumVersion`) where the channel is behind it, and
+  rebuilds when the channel passes it. Every pod, a job, a task's
+  session, a standing or attended agent, links the image's copy (the warm
+  build, else the image's own, the Dockerfile's pin, 2.1.356) and
+  installs nothing where the image has one, so no start waits on the
+  line out and `AGENT_HARNESS_INSTALL_SECONDS` no longer holds the warm
+  job back. Its settings say the channel and the minimum, and a harness
+  linked from the image does not update itself
+  (`DISABLE_AUTOUPDATER`): a standing home that kept its own copy is
+  pointed at the image's at its own next start. Measured on 2.1.356: the
+  updater moved a native 2.1.356 on stable down to 2.1.352 at an
+  interactive start, and with `minimumVersion` stayed; the installer
+  given the channel with a minimum above it in the home's settings
+  installs nothing and exits 0, so the minimum is named to it as a
+  version. The warm job's line says how far the image's own copy has
+  fallen behind (`fallback=`). Vetting a new version before pods get it
+  is the next slice.
 - A finished Job's pod keeps its image on the node for as long as the
   Job is kept, so every Job the platform makes is kept no longer than
   `agent.keepFinishedSeconds` after it ends: each template the chart

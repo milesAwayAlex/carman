@@ -3,14 +3,14 @@
 #
 #   . agent-env        the environment: trust in the proxy, where tools are
 #   agent_setup        what takes a moment: the cloud identity, the harness
-#                      (linked from a warm image, or installed), the plugins
-#                      the agent was given
+#                      (linked from the image, or installed where it has
+#                      none), the plugins the agent was given
 #   agent_skills       the installation's skills, laid out for the harness
 
 # The harness's own memory is off: there is one memory, and the hook that
 # agent_setup puts in the harness's settings is how it reaches the agent.
-# The harness keeps itself up to date, as its vendor's installer sets it up
-# to; what it would otherwise send about its use is off.
+# The harness is the image's (ADR new-harness-updates), which does not
+# update itself; what it would otherwise send about its use is off.
 # AGENT_BUILTIN_MEMORY=DIR is for comparing the two (the task-stream
 # benchmark's arm): the harness's own memory on, kept in DIR.
 [ -n "${AGENT_BUILTIN_MEMORY:-}" ] || export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
@@ -154,7 +154,7 @@ agent_harness_check() {
 # beside what the user has set. ARG: the harness was linked from the image.
 agent_harness_settings() {  # [FROM-IMAGE]
     AGENT_HARNESS_FROM_IMAGE="${1:-}" python3 - <<'PY' || echo "agent: the harness's settings could not be written; it starts without the memory hook" >&2
-import json, os, sys
+import json, os, re, sys
 # A harness linked from the image: what its installer records about how it
 # was installed, which the installer would have written here.
 if os.environ.get("AGENT_HARNESS_FROM_IMAGE"):
@@ -185,6 +185,53 @@ if channel not in ("stable", "latest"):
     channel = "stable"
 settings["autoUpdatesChannel"] = channel
 settings.setdefault("env", {}).update(ours.get("env", {}))
+# The version the harness's updater takes nothing below (ADR
+# new-harness-updates): the installation's minimum
+# (HARNESS_MINIMUM_VERSION, agent.harness.minimumVersion), the harness's
+# own minimumVersion. Measured on 2.1.356 (2026-12-22): an interactive
+# start of a native 2.1.356 on the stable channel at 2.1.352 moved itself
+# down to 2.1.352 within seconds; with the setting it logged "Skipping
+# update to 2.1.352: below your minimumVersion setting" and stayed. It
+# never moves a harness up to it. A harness linked from the image does
+# not update itself at all (DISABLE_AUTOUPDATER in the settings' env,
+# measured the same way: no check made): the image is its one source,
+# and a home that had a copy of its own does not move off the image's.
+# Ours are replaced at each start, by the record of what was put here
+# last time; one the user set and this did not stays.
+harness_record = os.path.expanduser("~/.claude/agent-harness-given")
+try:
+    harness_had = json.load(open(harness_record))
+    if not isinstance(harness_had, dict):
+        harness_had = {}
+except Exception:
+    harness_had = {}
+harness_given = {}
+minimum = os.environ.get("HARNESS_MINIMUM_VERSION") or ""
+if minimum and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", minimum):
+    print("agent: HARNESS_MINIMUM_VERSION=%s is not a version (such as 2.1.356); the settings name no minimum" % minimum, file=sys.stderr)
+    minimum = ""
+if minimum:
+    if settings.get("minimumVersion") != minimum or harness_had.get("minimumVersion"):
+        harness_given["minimumVersion"] = minimum
+    settings["minimumVersion"] = minimum
+elif harness_had.get("minimumVersion") and settings.get("minimumVersion") == harness_had["minimumVersion"]:
+    del settings["minimumVersion"]
+if os.environ.get("AGENT_HARNESS_FROM_IMAGE"):
+    if settings["env"].get("DISABLE_AUTOUPDATER") != "1" or harness_had.get("DISABLE_AUTOUPDATER"):
+        harness_given["DISABLE_AUTOUPDATER"] = "1"
+    settings["env"]["DISABLE_AUTOUPDATER"] = "1"
+elif harness_had.get("DISABLE_AUTOUPDATER") and settings["env"].get("DISABLE_AUTOUPDATER") == "1":
+    del settings["env"]["DISABLE_AUTOUPDATER"]
+def record_harness(rec):
+    if rec:
+        with open(harness_record + ".agent", "w") as f:
+            json.dump(rec, f, indent=2)
+        os.replace(harness_record + ".agent", harness_record)
+    elif os.path.exists(harness_record):
+        os.remove(harness_record)
+# As for the rules below: until the settings are written, the record
+# holds what the last start put there too.
+record_harness({**harness_had, **harness_given})
 # The installation's permission rules (AGENT_PERMISSIONS, JSON: allow and
 # deny, each a list of the harness's rules; ADR 0126), beside
 # the home's own. Ours are replaced at each start, by the record of what was
@@ -285,6 +332,7 @@ if os.path.exists(path):
     os.chmod(path + ".agent", os.stat(path).st_mode & 0o777)
 os.replace(path + ".agent", path)
 record_given({"allow": given_allow, "deny": given_deny})
+record_harness(harness_given)
 PY
 }
 
@@ -451,27 +499,119 @@ agent_codex_home() {
         { echo "agent: Codex's home could not be laid out; a start on Codex goes without its configuration" >&2; return 1; }
 }
 
-# Whether the harness's installer is not to be tried, and why, said on
-# stdout (exit 0); exit 1 where it is. Not with AGENT_HARNESS_INSTALL_SECONDS=0,
-# the way to say the line out is too slow, nor with a channel the
-# installer refuses (it takes stable, latest or a version, and refuses
-# anything else at once, before any download). One answer for a pod's
-# start (agent_harness_install) and the warm image's job (warm-harness),
-# so that one value in the installation's agent.env holds both to the
-# image's copy (the warm job does not see an agent's own env).
-agent_harness_uninstalled() {
-    if [ "${AGENT_HARNESS_INSTALL_SECONDS:-}" = 0 ]; then
-        echo "AGENT_HARNESS_INSTALL_SECONDS=0"
-        return 0
-    fi
+# Whether the channel is one the harness's installer refuses (it takes
+# stable, latest or a version, and refuses anything else at once, before
+# any download), and why, said on stdout (exit 0); exit 1 where it takes
+# it. Where it is refused, the warm image's job (warm-harness) builds
+# nothing and pods start on the image's own copy.
+agent_harness_channel_refused() {
     case "${HARNESS_CHANNEL:-stable}" in stable | latest) return 1 ;; esac
     printf '%s\n' "$HARNESS_CHANNEL" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[^[:space:]]+)?' && return 1
     echo "HARNESS_CHANNEL=$HARNESS_CHANNEL, a channel the installer does not take"
 }
 
-# The harness installed in the home by its vendor's installer, where there
-# is none there yet (agent_setup says why it is installed so). Where the
-# image carries a copy to fall back on, the install is bounded
+# Whether a pod's start is not to try the installer, and why, said on
+# stdout (exit 0); exit 1 where it is. Asked only where the image's copy
+# could not be linked (agent_setup): not with AGENT_HARNESS_INSTALL_SECONDS=0,
+# nor with a channel the installer refuses.
+agent_harness_uninstalled() {
+    if [ "${AGENT_HARNESS_INSTALL_SECONDS:-}" = 0 ]; then
+        echo "AGENT_HARNESS_INSTALL_SECONDS=0"
+        return 0
+    fi
+    agent_harness_channel_refused
+}
+
+# Whether version $1 is below version $2 (both MAJOR.MINOR.PATCH).
+agent_harness_below() {
+    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$1" ]
+}
+
+# What the installer is to be given (ADR new-harness-updates): the channel
+# (HARNESS_CHANNEL, stable unless said), or the installation's minimum
+# (HARNESS_MINIMUM_VERSION) where the channel's version is below it or
+# cannot be read. Said on stdout. A version named as the channel is taken
+# as it is. The minimum is named to the installer as a version: with a
+# home's settings naming it, the installer given the channel installs
+# nothing at all below it and says it succeeded (2.1.356, measured
+# 2026-12-22: "install.sh stable", exit 0, no harness left).
+agent_harness_target() {
+    harness_target_channel="${HARNESS_CHANNEL:-stable}"
+    case "$harness_target_channel" in stable | latest) ;; *) echo "$harness_target_channel"; return 0 ;; esac
+    if ! printf '%s\n' "${HARNESS_MINIMUM_VERSION:-}" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+        echo "$harness_target_channel"
+        return 0
+    fi
+    harness_target_at="$(curl -fsS --max-time 30 --retry 7 --retry-all-errors --retry-max-time 150 \
+        "${HARNESS_RELEASES:-https://downloads.claude.ai/claude-code-releases}/$harness_target_channel" 2>/dev/null)" || harness_target_at=""
+    if printf '%s\n' "$harness_target_at" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' && ! agent_harness_below "$harness_target_at" "$HARNESS_MINIMUM_VERSION"; then
+        echo "$harness_target_channel"
+    else
+        echo "$HARNESS_MINIMUM_VERSION"
+    fi
+}
+
+# The harness in the image, linked into the home where its vendor's
+# installer would put it (~/.local/bin/claude, a link to
+# ~/.local/share/claude/versions/VERSION): the warm image's
+# (/usr/local/lib/agent-harness, ADR 0041), else the image's own
+# (AGENT_HARNESS_IMAGE_COPY, /usr/local/bin/claude: the Dockerfile's pin).
+# The same for every kind of pod (a job, a task's session, a standing or
+# attended agent): no start waits on the line out, and a home that kept
+# a copy of its own (one its updater moved along a channel) is pointed at
+# the image's, its own left unused. Exit 1, the home as it was, where the
+# image has none, or none that runs, or the home's ~/.local/bin/claude is
+# not a link (not the installer's: left to whoever put it there).
+agent_harness_link() {
+    harness_link_dir=/usr/local/lib/agent-harness
+    if [ -x "$harness_link_dir/claude" ] && [ -r "$harness_link_dir/version" ]; then
+        harness_link_copy="$harness_link_dir/claude"
+        harness_link_v="$(cat "$harness_link_dir/version")"
+        harness_link_from="$(cat "$harness_link_dir/channel" 2>/dev/null || echo "${HARNESS_CHANNEL:-stable}") channel, from the image"
+    elif [ -x "${AGENT_HARNESS_IMAGE_COPY:-/usr/local/bin/claude}" ]; then
+        harness_link_copy="$(readlink -f "${AGENT_HARNESS_IMAGE_COPY:-/usr/local/bin/claude}")"
+        harness_link_v="$("$harness_link_copy" --version 2>/dev/null | cut -d' ' -f1)"
+        harness_link_from="the image's own copy"
+    else
+        return 1
+    fi
+    printf '%s\n' "$harness_link_v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[^[:space:]/]+)?' ||
+        { echo "agent: the image's harness does not run or does not say its version; installing it" >&2; return 1; }
+    harness_link_bin="$HOME/.local/bin/claude"
+    harness_link_was=""
+    if [ -L "$harness_link_bin" ]; then
+        harness_link_was="$(readlink "$harness_link_bin")"
+    elif [ -e "$harness_link_bin" ]; then
+        echo "agent: $harness_link_bin is not the installer's link; it is left, and runs in place of the image's harness $harness_link_v" >&2
+        return 1
+    fi
+    harness_link_own=""
+    case "$harness_link_was" in
+    "" | "$HOME/.local/share/claude/versions/$harness_link_v") ;;
+    *) [ -L "$harness_link_was" ] || [ ! -e "$harness_link_was" ] || harness_link_own="${harness_link_was##*/}" ;;
+    esac
+    mkdir -p "$HOME/.local/bin" "$HOME/.local/share/claude/versions"
+    ln -sfn "$harness_link_copy" "$HOME/.local/share/claude/versions/$harness_link_v"
+    ln -sfn "$HOME/.local/share/claude/versions/$harness_link_v" "$harness_link_bin"
+    if [ "$("$harness_link_bin" --version 2>/dev/null | cut -d' ' -f1)" != "$harness_link_v" ]; then
+        rm -f "$HOME/.local/share/claude/versions/$harness_link_v"
+        if [ -n "$harness_link_was" ]; then ln -sfn "$harness_link_was" "$harness_link_bin"; else rm -f "$harness_link_bin"; fi
+        echo "agent: the image's harness $harness_link_v does not run; installing it" >&2
+        return 1
+    fi
+    harness_link_note=""
+    [ -z "$harness_link_own" ] || harness_link_note=" (the copy $harness_link_own the home kept of its own is no longer used)"
+    echo "agent: harness $harness_link_v, $harness_link_from$harness_link_note"
+    if printf '%s\n' "${HARNESS_MINIMUM_VERSION:-}" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' &&
+        agent_harness_below "${harness_link_v%%-*}" "$HARNESS_MINIMUM_VERSION"; then
+        echo "agent: the image's harness $harness_link_v is below the installation's minimum $HARNESS_MINIMUM_VERSION; it runs until an image has one at or above it (the warm job builds it)" >&2
+    fi
+}
+
+# The harness installed in the home by its vendor's installer, where the
+# image has no copy to link (agent_harness_link) and there is none in the
+# home yet. Where the image carries a copy to fall back on (one that did
+# not link), the install is bounded
 # (AGENT_HARNESS_INSTALL_SECONDS, 120 by default): on a line too slow
 # for it, the installer would hold the pod's start for as long as its
 # download takes, and a standing pod would open no session until then.
@@ -486,12 +626,17 @@ agent_harness_install() {
     harness_bound="" harness_why=""
     [ -z "$harness_copy" ] || harness_bound="${AGENT_HARNESS_INSTALL_SECONDS:-120}"
     [ -z "$harness_copy" ] || harness_why="$(agent_harness_uninstalled)" || harness_why=""
+    [ -n "$harness_why" ] || harness_channel="$(agent_harness_target)"
     # shellcheck disable=SC2016 # $1 is the inner shell's
     if [ -n "$harness_why" ]; then
         echo "agent: the harness is not installed here ($harness_why); using the image's copy, $("$harness_copy" --version | cut -d' ' -f1)" >&2
     elif ${harness_bound:+timeout -k 10 "$harness_bound"} sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s "$1"' sh "$harness_channel" >/tmp/harness-install.log 2>&1 &&
         harness_version="$("$HOME/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1)" && [ -n "$harness_version" ]; then
-        echo "agent: harness $harness_version, $harness_channel channel"
+        if [ "$harness_channel" = "${HARNESS_CHANNEL:-stable}" ]; then
+            echo "agent: harness $harness_version, $harness_channel channel"
+        else
+            echo "agent: harness $harness_version, ${HARNESS_CHANNEL:-stable} channel held at the installation's minimum"
+        fi
     elif [ -n "$harness_copy" ]; then
         # What an install cut short left, in a home that may outlive the
         # pod: its download, and a harness that does not run, which the
@@ -539,33 +684,24 @@ agent_setup() {
             echo "agent: the sandbox context could not be set up" >&2
         [ -n "$(kubectl config current-context 2>/dev/null)" ] || kubectl config use-context sandbox >/dev/null
     fi
-    # The harness is installed here by its vendor's own installer, from the
-    # channel named (stable unless HARNESS_CHANNEL says otherwise), so an
-    # agent has what a person who installed it today would have. A job's home
-    # is new each time, so a job gets the channel's current version; a home
-    # that outlives the pod keeps its copy, which updates itself. If the
-    # installer cannot be reached, an image that carries a copy uses that.
-    #
-    # A warm image (ADR 0041) carries what the installer left in a home when
-    # the image was made, outside the home, since the home is a volume over
-    # it: a job's home gets the links the installer makes, in a moment, if
-    # that copy runs. An interactive agent's home keeps the copy it has.
+    # The harness is the image's (ADR new-harness-updates), linked into the
+    # home where its vendor's installer would put it, in every kind of pod:
+    # a job, a task's session, a standing or attended agent. The warm image
+    # (ADR 0041) carries what the installer left when the image was made,
+    # from the channel named (stable unless HARNESS_CHANNEL says otherwise)
+    # or the installation's minimum where the channel is behind it, outside
+    # the home, since the home is a volume over it; an image with no warm
+    # build carries its own copy (the Dockerfile's pin). No start waits on
+    # the line out, and the version moves when the image does, at a pod's
+    # start: a standing pod's at its own next restart. Only an image with
+    # no copy at all has the harness installed here by its vendor's own
+    # installer, as a person who installed it today would have it.
     harness_from_image=""
-    warm=/usr/local/lib/agent-harness
-    if [ ! -x "$HOME/.local/bin/claude" ] && [ -z "${AGENT_INTERACTIVE:-}" ] && [ -x "$warm/claude" ] && [ -r "$warm/version" ]; then
-        v="$(cat "$warm/version")"
-        mkdir -p "$HOME/.local/bin" "$HOME/.local/share/claude/versions"
-        ln -sfn "$warm/claude" "$HOME/.local/share/claude/versions/$v"
-        ln -sfn "$HOME/.local/share/claude/versions/$v" "$HOME/.local/bin/claude"
-        if [ "$("$HOME/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1)" = "$v" ]; then
-            harness_from_image=1
-            echo "agent: harness $v, $(cat "$warm/channel" 2>/dev/null || echo "${HARNESS_CHANNEL:-stable}") channel, from the image"
-        else
-            rm -f "$HOME/.local/bin/claude" "$HOME/.local/share/claude/versions/$v"
-            echo "agent: the image's harness $v does not run; installing it" >&2
-        fi
+    if agent_harness_link; then
+        harness_from_image=1
+    else
+        agent_harness_install || return 1
     fi
-    agent_harness_install || return 1
     # The harness's settings for whoever starts it here: the memory hook (the
     # index when a session starts, a flashback where a memory is likely to
     # matter), and how it treats what it is about to do. They go in the user's

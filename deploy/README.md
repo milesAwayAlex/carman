@@ -137,11 +137,13 @@ setting in the values:
 - **Images.** `.github/workflows/images.yml` builds `cmem` and `cmem-agent`
   for amd64 and arm64 on every change to them and pushes both to the
   repository owner's registry; the run's summary prints the two references
-  by digest, ready for `memory.image` and `agent.image`. Every agent
-  installs the harness when it starts, with its vendor's installer and from
-  its stable channel (`HARNESS_CHANNEL` in an agent's `env` names another),
-  and the published agent image carries no copy of it, which is not this
-  project's to hand out. The harness's own settings are told the channel
+  by digest, ready for `memory.image` and `agent.image`. The published
+  agent image carries no copy of the harness, which is not this
+  project's to hand out: an agent then installs it when it starts, with
+  its vendor's installer and from its stable channel (`HARNESS_CHANNEL` in
+  an agent's `env` names another; held at `agent.harness.minimumVersion`
+  where the channel is behind it), unless the warm image (below) carries
+  it, which every pod then runs (ADR new-harness-updates). The harness's own settings are told the channel
   only where it is one they take (stable, latest; else stable): a settings
   file with any other does not load, and the harness then runs with none
   of its hooks or permission rules, saying so nowhere in a headless run
@@ -149,7 +151,8 @@ setting in the values:
   (`AGENT_HARNESS_INSTALL_SECONDS`, 120 by default) and falls back on the
   copy; 0 is no install tried, the copy at once, for a line out too slow
   to install on, and so is a channel the installer refuses (it takes
-  stable, latest or a version). The warm image's job takes the same answer. Each start asks the harness's doctor whether its settings
+  stable, latest or a version). The warm image's job stops only for a
+  channel the installer refuses. Each start asks the harness's doctor whether its settings
   loaded and says each file that did not (`agent: the harness's settings
   did not load ...`), which a session's pod puts on its record with what
   set-up could not install.
@@ -1012,8 +1015,11 @@ installation's own makes a warm image instead: the agent image with the
 harness added as one layer, outside the home, in the installation's own
 registry (ADR 0041). Agents' jobs, the dreamer and resumed conversations
 start from its tag, and link that copy where the installer would have put it
-in well under a second. A copy that is missing or does not run is installed
-as before; an interactive agent keeps the copy in its home.
+in well under a second. Every pod runs the image's copy (ADR
+new-harness-updates): the warm build's, else the agent image's own; a
+standing agent's home that kept a copy of its own is pointed at the
+image's at its next start, and a harness linked so does not update
+itself. Only an image with no copy at all has it installed at the start.
 
     scripts/deploy.sh CONTEXT warm run     # make it now, if the channel or the agent image changed
     scripts/deploy.sh CONTEXT warm log     # one line from each kept run: when, the version, rebuilt or not, how long
@@ -1021,13 +1027,18 @@ as before; an interactive agent keeps the copy in its home.
 The job runs every twelve hours (`agent.warm.schedule`) and at the end of a
 deploy, which first points the tag at the agent image it built. A run
 asks the channel for its version (`HARNESS_CHANNEL`, stable by default) and
-rebuilds only when that or the agent image changed. Where agents do not
-install the harness (`AGENT_HARNESS_INSTALL_SECONDS` 0, or a channel the
-installer refuses: the same answer as a pod's start, agent-env's
-`agent_harness_uninstalled`; set in `agent.env`, since this job does not
-see an agent's own `env`), it installs nothing either and succeeds: a
-warm build on the current agent image stays, and a tag on another gives way
-to the agent image itself, whose copy pods then start on. It adds the layer with
+rebuilds only when that or the agent image changed. With
+`agent.harness.minimumVersion` set and the channel behind it, it builds the
+minimum instead (the installer given that version), until the channel
+passes it; its line then says `minimum=`, and `fallback=VERSION` where the
+agent image's own copy is older than what it built. A failed install is
+tried twice more, a while apart. With a channel the installer refuses
+(agent-env's `agent_harness_channel_refused`; set in `agent.env`, since
+this job does not see an agent's own `env`), it installs nothing and
+succeeds: a warm build on the current agent image stays, and a tag on
+another gives way to the agent image itself, whose copy pods then start
+on. `AGENT_HARNESS_INSTALL_SECONDS` no longer stops it (ADR
+new-harness-updates): no pod's start waits on its download. It adds the layer with
 `crane`, under the same pod security as every agent, and deletes builds
 beyond the newest three where the registry lets it.
 

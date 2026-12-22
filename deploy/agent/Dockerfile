@@ -13,10 +13,14 @@
 # own base wants the same.
 ARG BASE=node:22-trixie-slim
 FROM ${BASE}
-ARG CLAUDE_CODE_VERSION=2.1.323
-# An agent installs the harness when it starts, with its vendor's installer,
-# so it is never older than the vendor's stable channel (agent-env). The copy
-# here is what an agent falls back on when the installer cannot be reached.
+ARG CLAUDE_CODE_VERSION=2.1.356
+# Every pod runs the image's harness (ADR new-harness-updates): the warm
+# image's, which its job builds from the vendor's channel and the
+# installation's minimum (agent.harness.minimumVersion), or, where the warm
+# tag holds no build, this copy. It is kept at or above any minimum an
+# installation names; the warm job's line says fallback=VERSION when this
+# has fallen behind what the warm image carries. The npm package's binary
+# is the vendor's native release's, byte for byte.
 # The harness is its vendor's, under the vendor's terms, and not this
 # project's to hand out: "included" puts the copy in, for an image that
 # stays where it was built; "at-start" leaves it out, for one that is

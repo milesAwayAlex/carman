@@ -1,9 +1,10 @@
 {{- /*
 The warm image (ADR 0041): a job of the installation's own asks the
-harness's channel for its version on a schedule and, when that or
-agent.image has changed, adds the harness to agent.image as one layer in the
-registry (deploy/agent/warm-harness), and moves the tag agents' jobs start
-from. Under the same pod security as every agent; nothing is built on the
+harness's channel for its version on a schedule and, when that (or the
+installation's minimum where the channel is behind it, ADR
+new-harness-updates) or agent.image has changed, adds the harness to
+agent.image as one layer in the registry (deploy/agent/warm-harness), and
+moves the tag agents' pods start from. Under the same pod security as every agent; nothing is built on the
 node.
 */ -}}
 {{- with .Values.agent.warm }}
@@ -65,6 +66,9 @@ spec:
                 {{- range $name, $value := ($.Values.agent.env | default dict) }}
                 - name: {{ $name }}
                   value: {{ $value | quote }}
+                {{- end }}
+                {{- with (include "agent.harnessMinimum" $) }}
+                {{- . | trim | nindent 16 }}
                 {{- end }}
                 - name: WARM_BASE
                   value: {{ ternary (printf "%s/%s" $push (regexReplaceAll "^[^/]+/" $.Values.agent.image "")) $.Values.agent.image (ne $push "") | quote }}

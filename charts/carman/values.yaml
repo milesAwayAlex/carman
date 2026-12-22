@@ -574,6 +574,20 @@ trial: false
 agent:
   # The agent image: the harness, the memory client and the routines. Required.
   image: ""
+  # The harness's version (ADR new-harness-updates). It comes from its
+  # vendor's channel (HARNESS_CHANNEL in agent.env; stable unless said),
+  # built into the warm image (agent.warm) by its job, and every pod runs
+  # the image's copy. minimumVersion holds it at or above a version while
+  # the channel is behind it, as the harness's own setting of that name
+  # does on a person's machine ("stay on this version until stable
+  # catches up"): the warm job builds the higher of the two, and every
+  # pod's harness settings say it beside the channel, so that nothing
+  # moves the harness below it. Once the channel passes it, nothing more
+  # changes: the warm image follows the channel. A version, such as
+  # 2.1.356; empty, the channel alone. One the vendor has not published
+  # fails the warm job, not the render.
+  harness:
+    minimumVersion: ""
   # The effort every agent's harness is started with, for models that take
   # one: low, medium, high, xhigh or max. An agent's own entry (effort:
   # LEVEL) says otherwise for it, as its models do; the dreamer's is

@@ -28,6 +28,9 @@ names would take its place unchecked (ADR 0061, ADR 0084, ADR
 {{- range list "CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR" }}
 {{- if hasKey $env . }}{{ fail (printf "agent %s: env (its own or agent.env) sets %s, which the chart gives every agent's harness as it is (ADR 0156)" (toString $.agent.name) .) }}{{ end }}
 {{- end }}
+{{- /* Nor the harness's minimum version, which is one setting of the
+installation's (agent.harness.minimumVersion, ADR new-harness-updates). */ -}}
+{{- if hasKey $env "HARNESS_MINIMUM_VERSION" }}{{ fail (printf "agent %s: env (its own or agent.env) sets HARNESS_MINIMUM_VERSION; say it as agent.harness.minimumVersion, for every agent and the warm image alike" (toString $.agent.name)) }}{{ end }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}
 {{- /* The folder shared with the owner's machine (ADR 0098):
@@ -224,6 +227,9 @@ containers:
         value: {{ keys . | sortAlpha | join " " | quote }}
       {{- end }}
       {{- include "agent.harnessEnv" $root | nindent 6 }}
+      {{- with (include "agent.harnessMinimum" $root) }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       {{- with (include "agent.noModelFallback" $root) }}
       # The harness changes no session's model by itself: it says so and stops.
       {{- . | trim | nindent 6 }}
