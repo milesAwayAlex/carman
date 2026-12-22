@@ -581,7 +581,7 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
     put env HARNESS_MINIMUM_VERSION=2.1.356 AGENT_FROM_IMAGE=1
     [ "$(got)" = "stable 2.1.356 1" ] && [ ! -s "$home/err" ] ||
         { echo "agent_harness_settings does not name the minimum beside the channel, or let an image's harness update itself: $(got); $(cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
-    put env AGENT_FROM_IMAGE=
+    put env -u HARNESS_MINIMUM_VERSION AGENT_FROM_IMAGE=
     [ "$(got)" = "stable None None" ] && [ ! -e "$home/.claude/agent-harness-given" ] ||
         { echo "agent_harness_settings keeps a minimum or the updater's switch it put there once they are no longer said: $(got)" >&2; rm -rf "$home"; exit 1; }
     python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["minimumVersion"]="2.1.340"; s["env"]["DISABLE_AUTOUPDATER"]="1"; json.dump(s, open(p,"w"))' "$home/.claude/settings.json"
