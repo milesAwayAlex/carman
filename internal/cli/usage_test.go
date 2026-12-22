@@ -902,6 +902,19 @@ func TestR7ARoutineWhoseFirstRequestFillsTheWindowSaysSo(t *testing.T) {
 	dir := t.TempDir()
 	file, report := filepath.Join(dir, "tidy.md"), filepath.Join(dir, "report")
 	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	var recorded runUsage
+	dispatcher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Type string   `json:"type"`
+			Data runUsage `json:"data"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req); req.Type == "run.usage" {
+			recorded = req.Data
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer dispatcher.Close()
+	dreamer.env["DISPATCHER_URL"], dreamer.env["DISPATCHER_TOKEN"] = dispatcher.URL, "agent-token"
 	run := func(first int64, window string) (string, string) {
 		t.Helper()
 		// The harness keeps the session's conversation: the second attempt
@@ -933,6 +946,11 @@ func TestR7ARoutineWhoseFirstRequestFillsTheWindowSaysSo(t *testing.T) {
 	}
 	expectContains(t, said, thrash)
 	expectContains(t, stderr, "its first request already held 437k tokens of a window of 400k")
+	// Recorded as the attempt that began the conversation had it, not the
+	// one that went on in it.
+	if recorded.FirstPrompt != 437000 || recorded.Window != 400000 {
+		t.Errorf("recorded a first request of %d, a window of %d", recorded.FirstPrompt, recorded.Window)
+	}
 	for _, c := range []struct {
 		first  int64
 		window string
@@ -941,6 +959,19 @@ func TestR7ARoutineWhoseFirstRequestFillsTheWindowSaysSo(t *testing.T) {
 			t.Errorf("%d of %q: %s\n%s", c.first, c.window, said, stderr)
 		}
 	}
-	b, _ := json.Marshal(runUsage{FirstPrompt: 437000, Window: 400000})
-	expectContains(t, string(b), `"first_prompt":437000,"window":400000`)
+
+	// Each attempt of a job begins a conversation: what is said is the last
+	// one's, not an earlier one's.
+	delete(dreamer.env, "CMEM_ROUTINE_SESSION")
+	dreamer.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = "400000"
+	runHarness = func(c *command, model, prompt string) attempt {
+		if model == "small" {
+			return attempt{report: thrash, failed: true, first: 437000}
+		}
+		return attempt{report: "network down", failed: true, first: 30000}
+	}
+	_, stderr, _ = dreamer.run("", "routine", "--models", "small,large", file)
+	if b, _ := os.ReadFile(report); !strings.HasPrefix(string(b), "network down") || strings.Contains(string(b)+stderr, "first request") || recorded.FirstPrompt != 30000 {
+		t.Errorf("after a later attempt with room: %s\n%s\n%+v", b, stderr, recorded)
+	}
 }

@@ -607,14 +607,14 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
         '- /h/.claude/settings.json › autoUpdatesChannel: Invalid value. Expected one of: "latest", "stable", "rc"' \
         '  Suggested fix: Valid values: "latest", "stable", "rc"' '- /w/.claude/settings.json › hooks: Expected object' '' \
         'Remote Control' '- Not signed in to claude.ai' > "$home/doctor"
-    said="$(PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)"
+    said="$(HOME="$home" PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)"
     bad="agent: the harness's settings did not load, so it runs without their hooks and permission rules:"
     [ "$said" = "$bad /h/.claude/settings.json › autoUpdatesChannel: Invalid value. Expected one of: \"latest\", \"stable\", \"rc\"
 $bad /w/.claude/settings.json › hooks: Expected object" ] ||
         { echo "agent_harness_check does not say each settings file the harness's doctor says did not load: $said" >&2; rm -rf "$home"; exit 1; }
     printf '%s\n' 'Claude Code doctor' '' 'Remote Control' '- Not signed in to claude.ai' > "$home/doctor"
-    [ -z "$(PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ] &&
-        { PATH="/usr/bin:/bin" command -v claude >/dev/null || [ -z "$(PATH="/usr/bin:/bin" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ]; } ||
+    [ -z "$(HOME="$home" PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ] &&
+        { PATH="/usr/bin:/bin" command -v claude >/dev/null || [ -z "$(HOME="$home" PATH="/usr/bin:/bin" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ]; } ||
         { echo "agent_harness_check speaks where the doctor names no settings file, or where there is no harness" >&2; rm -rf "$home"; exit 1; }
     [ "$(grep -n -e '^    agent_harness_settings ' -e '^    agent_harness_check$' deploy/agent/agent-env | cut -d: -f2 | tr -d ' \n')" = 'agent_harness_settings"$harness_from_image"agent_harness_check' ] ||
         { echo "agent_setup does not ask whether the harness loads its settings once they are written" >&2; rm -rf "$home"; exit 1; }

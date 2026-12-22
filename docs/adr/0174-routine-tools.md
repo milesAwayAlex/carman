@@ -6,12 +6,12 @@ check matrix of ADR 0148.
 
 ## Context
 
-In one installation the dreamer's consolidation failed four nights
-running, and distilling on three of them, each with the harness's words
+In one installation both of the dreamer's routines came to fail night
+after night, each with the harness's words
 "Autocompact is thrashing: the context refilled to the limit within 3
 turns of the previous compact, 3 times in a row". The first reading was
-that the library had outgrown the window (400,000 tokens there,
-`agent.autoCompactWindow`). The records say otherwise:
+that the library had outgrown the window (`agent.autoCompactWindow`, 400,000
+tokens). The records say otherwise:
 
 - Each failed consolidation made eight requests, and by the meter
   (`model.usage`) they wrote about 474,000 tokens to the prompt cache
@@ -31,7 +31,7 @@ until they are asked for only where its `ToolSearch` tool is there, which
 the list left out. So every definition of every tool of every server went
 in front of each request, whatever `mcpTools` allows. Two hosted servers
 listed 183 and 166 tools, 1.02 million characters of definitions, of which
-the routine may call seven. A server lists what its vendor likes, and by
+the routine may call a handful. A server lists what its vendor likes, and by
 the size of the runs' prompts the lists grew overnight.
 
 Measured on Claude Code 2.1.356 with those flags and servers and a
@@ -58,12 +58,18 @@ words about it name files and outputs, not this.
    `scripts/check-routine-tools.sh` holds the harness to all three, with
    no model: the real harness, a stand-in for the API that asks for each
    call, and a server that records what reaches it.
+   In a trial (2026-12-22) restricted jobs on two real models, the
+   cheapest and the work tier's, loaded and called the tool they were
+   allowed from a server of 200, with prompts of some 13,000 tokens; the
+   second then asked for one it was not allowed, and was refused.
 3. **A run says how much of its window it began with.** `run.usage` holds
    `first_prompt`, the tokens of the first request of the run's (last new)
    conversation, and `window`, the size its harness compacts at, where
    each is known. A run that fails having begun at three quarters of its
-   window or more says so first in its report and in its error, and so in
-   the owner's notice, before the harness's own words.
+   window or more says so first in its report and in its error, before
+   the harness's own words; the notice of a lifecycle session's failure
+   quotes that line. A run for a message, and one on Codex, record
+   neither.
 
 ## Not chosen
 

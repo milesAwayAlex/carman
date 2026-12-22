@@ -415,7 +415,8 @@ a tool's definition when it wants it, with the harness's `ToolSearch`,
 which lets it call nothing the list does not name (ADR 0174,
 proposed; `scripts/check-routine-tools.sh`). A run's record
 (`run.usage`) says how many tokens its first request held
-(`first_prompt`) and the window it compacts at (`window`).
+(`first_prompt`) and the window it compacts at (`window`), where each is
+known.
 
 Since 2026-11-25 it can also be given commands that only read, by prefix,
 each run with any arguments (ADR 0046, proposed):

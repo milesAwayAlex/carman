@@ -752,9 +752,8 @@ func (c *command) harnessFlags() []string {
 		// when it is asked for: with no ToolSearch among its tools the harness
 		// puts every definition of every server in front of each request,
 		// whatever the entry's mcpTools allow, and a server lists what it
-		// likes. Seen on 2.1.356: two servers' 349 definitions, over a million
-		// characters, filled a window of 400,000 tokens before the routine's
-		// first word. ToolSearch loads definitions and runs nothing: what may
+		// likes. Seen on 2.1.356 with two hosted servers: 349 definitions, over
+		// a million characters. ToolSearch loads definitions and runs nothing: what may
 		// be called is --allowedTools' to say, as before
 		// (scripts/check-routine-tools.sh).
 		if c.getenv("CMEM_ROUTINE_MCP_CONFIG") != "" {
@@ -1375,7 +1374,7 @@ func (c *command) routine(args []string) (err error) {
 	// full says that the conversation's first request already took most of
 	// its window.
 	full := ""
-	used.Window, _ = strconv.ParseInt(c.getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), 10, 64)
+	window, _ := strconv.ParseInt(c.getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), 10, 64)
 	for rung := 0; rung < len(ladder); rung++ {
 		model := ladder[rung].model
 		c.rung = ladder[rung]
@@ -1406,14 +1405,16 @@ func (c *command) routine(args []string) (err error) {
 		}
 		a := runHarness(c, model, prompt)
 		last = a.report
-		if !c.resume && a.first > 0 {
-			// A new conversation's: one gone on in holds what came before.
-			used.FirstPrompt = a.first
-		}
+		refused = ""
 		if !c.resume {
-			// An attempt that goes on in the conversation has what the
-			// one that began it had.
-			full = fullAtStart(a.first, used.Window)
+			// A new conversation's: an attempt that goes on in one has what
+			// the attempt that began it had. The window is the first
+			// harness's.
+			used.FirstPrompt, used.Window = a.first, window
+			if c.rung.kind == harness.Codex {
+				used.Window = 0
+			}
+			full = fullAtStart(used.FirstPrompt, used.Window)
 		}
 		if a.failed && full != "" {
 			// First, so that it is what a notice says.
@@ -1844,7 +1845,7 @@ func fullAtStart(first, window int64) string {
 		return ""
 	}
 	return fmt.Sprintf("first request already held %dk tokens of a window of %dk, before it had read anything: "+
-		"its tools' and MCP servers' definitions and its instructions leave it no room to work", first/1000, window/1000)
+		"its tools' and MCP servers' definitions and its instructions leave it little or no room to work", first/1000, window/1000)
 }
 
 // switchRefused says a failed attempt ended on the harness's own word that
