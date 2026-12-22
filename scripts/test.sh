@@ -3654,7 +3654,8 @@ CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.PermitFile=/nonexist
 # in .local).
 codex_pin="$(awk '$1 == "tag" { sub(/^rust-v/, "", $2); print $2 }' deploy/agent/codex-release)"
 codex_bin=""
-if command -v codex >/dev/null && [ "$(codex --version 2>/dev/null)" = "codex-cli $codex_pin" ]; then
+mkdir -p "$child/version-home"
+if command -v codex >/dev/null && [ "$(CODEX_HOME="$child/version-home" codex --version 2>/dev/null)" = "codex-cli $codex_pin" ]; then
     codex_bin="$(command -v codex)"
 elif command -v curl >/dev/null; then
     codex_bin="$(CODEX_RELEASE=deploy/agent/codex-release CODEX_FETCH_CACHE="$PWD/.local/trial/cache" deploy/agent/codex-fetch "$PWD/.local/codex" 2>/dev/null)" || codex_bin=""
