@@ -588,6 +588,43 @@ agent:
   # fails the warm job, not the render.
   harness:
     minimumVersion: ""
+    # The model the harness uses for its own background requests (its
+    # "haiku" class: titles, summaries), given to every agent's harness as
+    # ANTHROPIC_DEFAULT_HAIKU_MODEL (ADR new-harness-vetting). 2.1.356 asks
+    # claude-haiku-4-5-20251001, which a meter that lists other models
+    # refuses. Empty: the harness's own.
+    smallModel: ""
+    # A new version is vetted before pods get it (ADR new-harness-vetting).
+    # The warm job keeps the warm tag on the version promoted and builds
+    # another the channel (or minimumVersion) names onto candidateTag; the
+    # dispatcher gives it to a task of `agent` (a lifecycle agent, whose
+    # sessions check out `repository` at the deployed commit and run the
+    # rows in trials on the candidate's image, `parallel` at once, with
+    # the meter for trials) and promotes it where every row passed, or
+    # holds it and tells the owner once with what failed. dispatcher
+    # status and carman top show the versions; pods behind the channel for
+    # longer than behindAfter with no candidate in vetting are told once.
+    # By hand: dispatcher harness promote|hold VERSION 'WHY'. With it,
+    # standing and attended agents start from the warm tag too. Off: the
+    # warm job builds the channel's version straight to warm (ADR 0173).
+    # Needs agent.warm and the dispatcher.
+    vetting:
+      enabled: false
+      agent: ""
+      tier: check
+      # The vetting task's budget (weighted tokens) and how long it has.
+      budget: 3000000
+      deadline: 6h
+      parallel: 2
+      behindAfter: 168h
+      candidateTag: candidate
+      # The platform's repository, which the vetting session checks out.
+      repository: ""
+      # The rows of scripts/check-parity.sh run on a candidate; empty: those
+      # that exercise the harness's own behaviour (ADR new-harness-vetting).
+      # "smoke" (its harness says its version and answers one turn, no
+      # trial) is for a trial of this path.
+      rows: []
   # The effort every agent's harness is started with, for models that take
   # one: low, medium, high, xhigh or max. An agent's own entry (effort:
   # LEVEL) says otherwise for it, as its models do; the dreamer's is

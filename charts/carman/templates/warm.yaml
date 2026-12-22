@@ -12,6 +12,7 @@ node.
 {{- $repository := include "warm.repository" $ }}
 {{- $push := .pushRegistry }}
 {{- $google := and .google $.Values.cloud.google.audience $.Values.cloud.google.serviceAccount }}
+{{- $vetting := include "harness.vetting" $ }}
 {{ include "pod.account" (dict "name" "agent-warm" "root" $ "annotations" .serviceAccountAnnotations) }}
 ---
 apiVersion: batch/v1
@@ -78,6 +79,21 @@ spec:
                   value: {{ .tag | quote }}
                 - name: WARM_KEEP
                   value: {{ .keep | quote }}
+                {{- if $vetting }}
+                # The vetting (ADR new-harness-vetting): a new version is
+                # built onto the candidate tag and reported, by this pod's
+                # own token for the dispatcher, as the warm job.
+                - name: WARM_VETTING
+                  value: "1"
+                - name: WARM_CANDIDATE_TAG
+                  value: {{ $.Values.agent.harness.vetting.candidateTag | default "candidate" | quote }}
+                - name: WARM_PULL_REPOSITORY
+                  value: {{ $repository | quote }}
+                - name: AGENT_NAME
+                  value: agent-warm
+                - name: DISPATCHER_URL
+                  value: http://dispatcher.{{ $.Release.Namespace }}.svc:{{ $.Values.dispatcher.service.port }}
+                {{- end }}
                 {{- if .insecure }}
                 - name: WARM_INSECURE
                   value: "1"
@@ -109,6 +125,11 @@ spec:
               volumeMounts:
                 - name: home
                   mountPath: /home/agent
+                {{- if $vetting }}
+                - name: dispatcher-identity
+                  mountPath: /var/run/secrets/dispatcher
+                  readOnly: true
+                {{- end }}
                 - name: tmp
                   mountPath: /tmp
                 {{- if $.Values.egress.enabled }}
@@ -133,6 +154,15 @@ spec:
           volumes:
             - name: home
               emptyDir: {}
+            {{- if $vetting }}
+            - name: dispatcher-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: dispatcher
+                      expirationSeconds: 3600
+                      path: token
+            {{- end }}
             # The harness twice over while the layer is made: the binary,
             # then the layer.
             - name: tmp

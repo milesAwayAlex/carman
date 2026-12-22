@@ -36,6 +36,49 @@ image: {{ include "agent.jobImageName" . }}
 imagePullPolicy: {{ ternary "Always" "IfNotPresent" (default false .Values.agent.warm.enabled) }}
 {{- end -}}
 
+{{- /* The image a standing or attended agent's pod runs: the warm image
+where the harness's versions are vetted (ADR new-harness-vetting), so
+that it takes the promoted version at its next start; agent.image
+otherwise. */ -}}
+{{- define "agent.standingImage" -}}
+{{- if (include "harness.vetting" .) -}}
+{{ include "agent.jobImage" . }}
+{{- else -}}
+image: {{ required "agent.image is required" .Values.agent.image }}
+imagePullPolicy: IfNotPresent
+{{- end }}
+{{- end -}}
+
+{{- /* "on" where the harness's versions are vetted before pods get them
+(agent.harness.vetting, ADR new-harness-vetting), checked; nothing
+otherwise. */ -}}
+{{- define "harness.vetting" -}}
+{{- $v := ((.Values.agent.harness | default dict).vetting | default dict) }}
+{{- if $v.enabled }}
+{{- if not .Values.agent.warm.enabled }}{{ fail "agent.harness.vetting needs the warm job (agent.warm.enabled), which builds the candidate" }}{{ end }}
+{{- if not .Values.dispatcher.enabled }}{{ fail "agent.harness.vetting needs the dispatcher, which vets the candidate" }}{{ end }}
+{{- $ok := false }}
+{{- range .Values.agents }}{{ if and (eq (toString .name) (toString $v.agent)) (eq (toString (.lifecycle | default "")) "sessions") }}{{ $ok = true }}{{ end }}{{ end }}
+{{- range .Values.agents }}{{ if eq (toString .name) "agent-warm" }}{{ fail "agent.harness.vetting: an agent is named agent-warm, the warm job's name to the dispatcher, which alone reports the harness's candidates" }}{{ end }}{{ end }}
+{{- if not $ok }}{{ fail (printf "agent.harness.vetting.agent: %q is not an agent with lifecycle: sessions, whose task runs the vetting" (toString $v.agent)) }}{{ end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString ($v.candidateTag | default "candidate"))) }}{{ fail "agent.harness.vetting.candidateTag is a tag's name" }}{{ end }}
+{{- if eq (toString ($v.candidateTag | default "candidate")) (toString .Values.agent.warm.tag) }}{{ fail "agent.harness.vetting.candidateTag is the tag pods start from (agent.warm.tag)" }}{{ end }}
+on
+{{- end }}
+{{- end -}}
+
+{{- /* The harness's vetting as the dispatcher reads it
+(DISPATCHER_HARNESS_VETTING). */ -}}
+{{- define "harness.vettingJson" -}}
+{{- $v := .Values.agent.harness.vetting }}
+{{- $trialModel := "" }}
+{{- if and .Values.egress.enabled .Values.egress.model.trials.enabled }}{{ $trialModel = printf "http://egress.%s.svc:%v" .Release.Namespace .Values.egress.model.trials.port }}{{ end }}
+{{- $out := dict "agent" (toString $v.agent) "tier" (toString ($v.tier | default "check")) "budget" (int64 ($v.budget | default 3000000)) "deadline" (toString ($v.deadline | default "6h"))
+    "parallel" (int ($v.parallel | default 2)) "behindAfter" (toString ($v.behindAfter | default "168h")) "repository" (toString ($v.repository | default ""))
+    "trialModel" $trialModel "warmClass" "agent-warm" "rows" ($v.rows | default list) }}
+{{- toJson $out }}
+{{- end -}}
+
 {{- define "agent.jobImageName" -}}
 {{- if .Values.agent.warm.enabled -}}
 {{ include "warm.repository" . }}:{{ .Values.agent.warm.tag }}
@@ -48,7 +91,7 @@ imagePullPolicy: {{ ternary "Always" "IfNotPresent" (default false .Values.agent
 the root and whether the pod is a standing one. */ -}}
 {{- define "agent.imageEnv" -}}
 - name: AGENT_IMAGE
-  value: {{ ternary (required "agent.image is required" .root.Values.agent.image) (include "agent.jobImageName" .root) .standing | quote }}
+  value: {{ ternary (required "agent.image is required" .root.Values.agent.image) (include "agent.jobImageName" .root) (and .standing (not (include "harness.vetting" .root))) | quote }}
 {{- end -}}
 
 {{- /* Tools of the harness no agent of this installation is given
@@ -205,6 +248,13 @@ account to compare. */ -}}
 # (tried on 2.1.348).
 - name: CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR
   value: "1"
+{{- with ((.Values.agent.harness | default dict).smallModel | default "" | toString) }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9.-]{2,63}$" .) }}{{ fail (printf "agent.harness.smallModel: %q is not a model's name" .) }}{{ end }}
+# The model the harness asks for its own background requests (ADR
+# new-harness-vetting): the installation's, not the harness's choice.
+- name: ANTHROPIC_DEFAULT_HAIKU_MODEL
+  value: {{ . | quote }}
+{{- end }}
 {{- end -}}
 
 {{- /* The installation's minimum version of the harness
