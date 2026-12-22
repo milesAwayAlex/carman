@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"carman/internal/dispatch/meter"
+	"carman/internal/modeltier"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,7 +85,7 @@ import (
 // classifier's: that system prompt, no tools, a model named in
 // STAND_IN_FORWARD_MODELS (a list, by commas) and max_tokens of at most
 // 16384 (its two stages ask 64 and 8192 of Sonnet 5, 64 and 10240 of
-// claude-haiku-5-5, on 2.1.323). Any other is answered here. What
+// Haiku 5.5, on 2.1.323). Any other is answered here. What
 // it sends on is passed back without the account's standing (the
 // anthropic-ratelimit- headers). The bound on what is sent is the
 // address's: the installation's meter for trials.
@@ -929,7 +930,20 @@ func standInCmd(ctx context.Context, args []string) error {
 // the environment for a credential. It prints what came back.
 func standInAsk(ctx context.Context, flags map[string][]string) error {
 	base := one(flags, "url", envOr("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
-	model := one(flags, "model", "claude-haiku-5-5")
+	model := one(flags, "model", "")
+	if model == "" {
+		// This is a direct API request. It needs a model ID even in
+		// a trial's hand-made caller, which has no tiers.
+		tiers, err := modeltier.Parse(os.Getenv("AGENT_TIERS"))
+		if err != nil {
+			return fmt.Errorf("AGENT_TIERS: %w", err)
+		}
+		check, ok := tiers["check"]
+		if !ok || check.Harness == "codex" {
+			return errors.New("stand-in ask: give --model when there is no Claude check tier")
+		}
+		model = check.Model
+	}
 	_, stream := flags["stream"]
 	// As a harness's requests differ: the most to answer with (its check
 	// of its quota asks for one token), the session it is of, and whether

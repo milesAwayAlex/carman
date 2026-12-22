@@ -1823,7 +1823,7 @@ if command -v helm >/dev/null; then
     all=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
     eff="$("${all[@]}" --set agent.effort=medium --set-json 'agents=[{"name":"a","routines":["x"],"effort":"xhigh"},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]' | grep -A1 'name: AGENT_EFFORT' | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
     case "$eff" in ' '[3-9]' "medium" 1 "xhigh" ') ;; *) echo "the chart does not give each agent its effort (a's own, the others' and the dreamer's the default): $eff" >&2; exit 1 ;; esac
-    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grepq AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
+    ! "${all[@]}" --set tiers.scoped.effort= --set-json 'agents=[{"name":"a","routines":["x"]}]' | grepq AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
     # The size at which a harness compacts by itself (ADR 0088): the
     # installation's for every agent and the dreamer, an agent's own where
     # it has one, nothing where nobody said, and no size the harness refuses.
@@ -1831,7 +1831,7 @@ if command -v helm >/dev/null; then
     [ "$win" = ' 1 "250000" 5 "400000" ' ] || { echo "the chart does not give each harness its window for compacting by itself (a: 250000; b, c, the dreamer, the usage reading and the notices: 400000): $win" >&2; exit 1; }
     ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grepq CLAUDE_CODE_AUTO_COMPACT_WINDOW || { echo "the chart sets a window for compacting that nobody said" >&2; exit 1; }
     if "${all[@]}" --set agent.autoCompactWindow=50000 --set-json 'agents=[{"name":"a","routines":["x"]}]' >/dev/null 2>&1; then echo "the chart takes a window for compacting the harness refuses (under 100000)" >&2; exit 1; fi
-    if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
+    if "${all[@]}" --set tiers.scoped.effort= --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
     # Tiers (ADR 0106, R7): a tier's name where a model is named
     # gives the tier's model and, unless the entry says one, its effort,
     # and the pod the tier asked; a model named directly is as before;
@@ -1843,7 +1843,7 @@ if command -v helm >/dev/null; then
     pairs="$(grep -A1 -E 'name: (CMEM_ROUTINE_MODELS[A-Z_]*|AGENT_SESSION_MODEL|AGENT_EFFORT|AGENT_TIER)$' <<<"$out" | sed -n 's/.*name: //p; s/.*value: //p' | paste -d= - - | sort | uniq -c | tr -s ' \n' ' ')"
     # a, c and the dreamer ask for work; b for scoped at its own effort; d
     # names its model; the usage reading and the notices keep their default.
-    want=' 3 AGENT_EFFORT="high" 1 AGENT_EFFORT="low" 1 AGENT_SESSION_MODEL="claude-opus-5-5" 1 AGENT_TIER="scoped" 3 AGENT_TIER="work" 2 CMEM_ROUTINE_MODELS="claude-opus-5-5" 1 CMEM_ROUTINE_MODELS="claude-opus-5-5,claude-fable-5-2" 3 CMEM_ROUTINE_MODELS="claude-sonnet-5-5" 1 CMEM_ROUTINE_MODELS_DISTILL="claude-opus-5-5,claude-fable-5-2" '
+    want=' 3 AGENT_EFFORT="high" 1 AGENT_EFFORT="low" 2 AGENT_EFFORT="medium" 1 AGENT_SESSION_MODEL="claude-opus-5-5" 3 AGENT_TIER="scoped" 3 AGENT_TIER="work" 2 CMEM_ROUTINE_MODELS="claude-opus-5-5" 1 CMEM_ROUTINE_MODELS="claude-opus-5-5,claude-fable-5-2" 3 CMEM_ROUTINE_MODELS="claude-sonnet-5-5" 1 CMEM_ROUTINE_MODELS_DISTILL="claude-opus-5-5,claude-fable-5-2" '
     [ "$pairs" = "$want" ] || { echo "the chart does not resolve tiers where models are named: $pairs" >&2; exit 1; }
     # (Read from a variable, whole: grep -q ending a pipe early fails it.)
     usage="$(grep -A1 'name: USAGE_MODELS$' <<<"$out")"
@@ -1863,8 +1863,21 @@ if command -v helm >/dev/null; then
     moved="$("${all[@]}" "${tiered[@]}" --set tiers.work.model=claude-opus-6 | grep -A1 -E 'name: (CMEM_ROUTINE_MODELS|AGENT_SESSION_MODEL)$' | sed -n 's/.*value: //p' | sort -u | tr '\n' ' ')"
     [ "$moved" = '"claude-opus-5-5" "claude-opus-6" "claude-opus-6,claude-fable-5-2" "claude-sonnet-5-5" ' ] ||
         { echo "moving the work tier is not one line (d names its model and stays): $moved" >&2; exit 1; }
-    named="$("${all[@]}" --set-json 'agents=[{"name":"d","routines":["x"],"models":["claude-opus-5-5"]}]')"
+    named="$("${all[@]}" --show-only templates/agents.yaml --set-json 'agents=[{"name":"d","routines":["x"],"models":["claude-opus-5-5"]}]')"
     ! grep -q 'name: AGENT_TIER$' <<<"$named" || { echo "the chart says a tier was asked where a model was named" >&2; exit 1; }
+    # With no ladder of their own the job, notices, usage and dreamer
+    # follow scoped. Read the resolved models, once each.
+    defaults="$("${all[@]}" --set tiers.check.model=claude-probe,tiers.scoped.model=claude-s,tiers.work.model=claude-w,tiers.hard.model=claude-h \
+        --set-json 'agents=[{"name":"j","routines":["x"],"env":{"ANTHROPIC_MODEL":"work","ANTHROPIC_DEFAULT_SONNET_MODEL":"claude-literal","OTHER":"work"}}]')"
+    [ "$(grep -A1 'name: CMEM_ROUTINE_MODELS$' <<<"$defaults" | grep -c 'value: "claude-s"$')" = 3 ] &&
+        grep -A1 'name: CMEM_ROUTINE_MODELS$' <<<"$defaults" | grepq 'value: "claude-s,claude-s,claude-w,claude-h"' &&
+        grep -A1 'name: USAGE_MODELS$' <<<"$defaults" | grepq 'value: "claude-probe=1,claude-s=6,claude-w=6,claude-h=6"' ||
+        { echo "the default ladders and usage reading did not follow the tiers" >&2; exit 1; }
+    [ "$(grep -c 'name: ANTHROPIC_MODEL$' <<<"$defaults")" = 1 ] &&
+        grep -A1 'name: ANTHROPIC_MODEL$' <<<"$defaults" | grepq 'value: "claude-w"' &&
+        grep -A1 'name: ANTHROPIC_DEFAULT_SONNET_MODEL$' <<<"$defaults" | grepq 'value: "claude-literal"' &&
+        grep -A1 'name: OTHER$' <<<"$defaults" | grepq 'value: "work"' ||
+        { echo "only Claude model variables naming a tier should change" >&2; exit 1; }
     "${all[@]}" --set dispatcher.queue.enabled=true --set dispatcher.queue.agent=a --set dispatcher.queue.model=work --set dispatcher.queue.strongest=hard \
         --set-json 'agents=[{"name":"a","takesMessages":true,"routines":[]}]' >/dev/null || { echo "the queue does not take tiers' names" >&2; exit 1; }
     if "${all[@]}" --set dispatcher.queue.enabled=true --set dispatcher.queue.agent=a --set dispatcher.queue.model=hard --set dispatcher.queue.strongest=claude-fable-5-2 \
@@ -1890,6 +1903,17 @@ if command -v helm >/dev/null; then
     grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$plain" | grepq 'value: "hard"' || { echo "the dispatcher is not told the strongest is the tier hard where the queue names none" >&2; exit 1; }
     "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" | grep -A1 'name: DISPATCHER_TIERS$' | grepq -F '\"work-codex\":{\"effort\":\"ultra\",\"harness\":\"codex\",\"model\":\"gpt-6.3-astra\"}' ||
         { echo "a Codex tier does not reach the dispatcher with its harness" >&2; exit 1; }
+    refused "ANTHROPIC_MODEL cannot use Codex tier work-codex" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"env":{"ANTHROPIC_MODEL":"work-codex"}}]'
+    scoped_cx="$("${all[@]}" "${cx[@]}" --set tiers.scoped.harness=codex,tiers.scoped.model=gpt-scoped --set-json 'agents=[{"name":"j","routines":["x"]}]')"
+    grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$scoped_cx" | grepq 'value: "scoped"' &&
+        ! grep -A1 'name: USAGE_MODELS$' <<<"$scoped_cx" | grepq gpt-scoped ||
+        { echo "a default Codex rung lost its tier or reached the Claude probe" >&2; exit 1; }
+    refused "usage.model cannot use Codex tier work-codex" "${cx[@]}" --set usage.model=work-codex
+    refused "egress.model.accounts.readModel cannot use Codex tier work-codex" "${cx[@]}" --set egress.model.accounts.enabled=true,egress.model.accounts.readModel=work-codex
+    refused "tiers.check is missing" --set tiers.check=null
+    refused "tiers.scoped is missing" --set tiers.scoped=null --set-json 'dreamer.models=["work"]'
+    refused "tiers.work is missing" --set tiers.work=null
+    refused "tiers.hard is missing" --set tiers.hard=null
     refused "no Codex account" --set-json 'tiers.work-codex={"model":"gpt-6.3-astra","harness":"codex"}'
     refused "none of claude-, gpt-, codex- first" --set tiers.gpt-work.model=m
     refused "none of claude-, gpt-, codex- first" "${cx[@]}" --set tiers.codex-work.model=m --set tiers.codex-work.harness=codex
@@ -2018,7 +2042,7 @@ if command -v helm >/dev/null; then
     refused 'dreamer.effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set dreamer.effort=ultra
     # The queue's model and the strongest on a Codex tier: its tasks'
     # sessions and jobs are built (B3b, B4).
-    for q in "--set dispatcher.queue.model=work-codex" "--set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra" "--set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra"; do
+    for q in "--set dispatcher.queue.model=work-codex" "--set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra" "--set tiers.hard=null --set dreamer.models[0]=work --set dispatcher.queue.strongest=gpt-6.3-astra"; do
         # shellcheck disable=SC2086 # the words of each, on purpose
         "${all[@]}" "${cx[@]}" $q >/dev/null || { echo "the queue on a Codex tier does not render ($q)" >&2; exit 1; }
     done
@@ -2033,10 +2057,10 @@ if command -v helm >/dev/null; then
     for same in 'claude-fable-5-2[1m]' claude-fable-5-2-20261201; do
         "${all[@]}" --set dispatcher.enabled=true --set "dispatcher.queue.strongest=$same" >/dev/null || { echo "a strongest that is a tier's model as the dispatcher compares models is refused: $same" >&2; exit 1; }
     done
-    refused "the installation names no strongest" --set tiers.hard=null --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","hardChildren":1}]'
+    refused "the installation names no strongest" --set tiers.hard=null --set dreamer.models[0]=work --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","hardChildren":1}]'
     strong="$("${all[@]}" --set dispatcher.enabled=true --set dispatcher.queue.strongest=claude-fable-5-2)" && grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$strong" | grepq 'value: "claude-fable-5-2"' ||
         { echo "a strongest that is a tier's model is not given to the dispatcher" >&2; exit 1; }
-    "${all[@]}" --set dispatcher.enabled=true --set tiers.hard=null | grepq 'name: DISPATCHER_STRONGEST$' && { echo "a strongest is said where there is no tier hard and the queue names none" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.enabled=true --set tiers.hard=null --set dreamer.models[0]=work | grepq 'name: DISPATCHER_STRONGEST$' && { echo "a strongest is said where there is no tier hard and the queue names none" >&2; exit 1; }
     # Tools withheld (ADR 0084): named once,
     # in every pod that starts a harness (a job with every tool, a restricted
     # one, a standing pod, the notice and usage jobs, the dreamer); none
@@ -2089,6 +2113,10 @@ if command -v helm >/dev/null; then
         --set-json 'dreamer.models=["m-a","m-b"]' --set-json 'dreamer.modelsFor={"x":["m-c"]}' \
         --set usage.model=m-0 --set-json 'usage.addModels=["m-e"]' --set-json 'usage.skipModels=["m-b"]' --set-json 'usage.everyHoursFor={"m-c":2}' |
         grep -F 'value: "m-0=1,m-a=6,m-d=6,m-c=2,m-e=6"' >/dev/null || { echo "the chart does not hand the usage reading the installation's models" >&2; exit 1; }
+    # A job without a ladder is the only entry that uses scoped here.
+    "${all[@]}" --set tiers.scoped.model=m-job --set-json 'agents=[{"name":"job","routines":["x"]}]' \
+        --set usage.model=m-0 --set-json 'dreamer.models=["m-d"]' |
+        grepq -F 'value: "m-0=1,m-job=6,m-d=6"' || { echo "usage missed the default job model" >&2; exit 1; }
     # An agent's pod is told the image it runs: a job the warm one, a
     # standing pod agent.image.
     out="$(helm template t charts/carman --set memory.image=m:0 --set agent.image=r.example/a:0 --set dispatcher.image=d:0 \
@@ -2218,9 +2246,12 @@ if command -v helm >/dev/null; then
     metered=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set agent.modelCredential=proxy
         --set agent.sandbox.namespace=sb --set-json 'agent.sandbox.api.addresses=["192.0.2.1/32"]' --set-json 'agents=[{"name":"a","routines":["x"]}]' --show-only templates/egress.yaml)
     ! "${metered[@]}" | grepq -i trial || { echo "the proxy is opened to trials nobody asked for" >&2; exit 1; }
-    opened="$("${metered[@]}" --set egress.model.trials.enabled=true)"
-    grep -A1 'name: METER_TRIAL_MODELS' <<<"$opened" | grepq -F "value: \"$(sed -n 's/^  model: \(claude-[a-z0-9-]*\)$/\1/p' charts/carman/values.yaml | head -1)\"" ||
-        { echo "trials are not kept to the cheapest model by default" >&2; exit 1; }
+    opened="$("${metered[@]}" --set egress.model.trials.enabled=true --set tiers.check.model=claude-probe)"
+    grep -A1 'name: METER_TRIAL_MODELS' <<<"$opened" | grepq -F 'value: "claude-probe"' ||
+        { echo "trials do not follow the check tier by default" >&2; exit 1; }
+    "${metered[@]}" --set egress.model.accounts.enabled=true,egress.model.accounts.readModel=check,tiers.check.model=claude-probe |
+        grep -A1 'name: METER_ACCOUNT_READ_MODEL' | grepq -F 'value: "claude-probe"' ||
+        { echo "a named account probe does not follow its tier" >&2; exit 1; }
     # A sandbox pod names its own trial: trials together are held to a
     # count of tokens (ADR 0113), written as a whole number.
     grep -A1 'name: METER_TRIAL_TOKENS' <<<"$opened" | grepq -F 'value: "4000000"' ||

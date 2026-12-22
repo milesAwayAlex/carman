@@ -121,7 +121,7 @@ $("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=20 2>&1)"
 }
 count() { would | grep -F "\"session\":\"$1\"" | grep -cF "\"kind\":\"$2\"" || true; }
 to() { sed -n 's/.*"to":"\([^"]*\)".*/\1/p' <<<"$1"; }
-message() { "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --hour --session "$@" 2>&1 || true; }
+message() { "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --model stand-in --hour --session "$@" 2>&1 || true; }
 standin() { "${kube[@]}" exec "${pre}caller" -- sh -c "wget -q -O - $* http://${pre}model:8080$path" 2>&1 || true; }
 seen() { path=/stand-in/seen standin; }
 standing() { path=/stand-in/standing standin "--header 'content-type: application/json' --post-data '$1'"; }
@@ -141,7 +141,7 @@ standing '{"account":"second","windows":{"5h":{"utilization":0.2,"reset_in":9000
 reading first "{\"five_hour\":{\"utilization\":0.1,\"resetsAt\":$((now + 9000))},\"seven_day\":{\"utilization\":0.4,\"resetsAt\":$((now + 86400))}}"
 
 # 1. The quota check binds nothing; the first message places the session.
-out="$("${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --session throwaway --max-tokens 1 2>&1 || true)"; has "$out" "status 200"
+out="$("${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --model stand-in --session throwaway --max-tokens 1 2>&1 || true)"; has "$out" "status 200"
 out="$(message one)"; has "$out" "status 200"
 placed="$(told one placed)"
 [ "$(to "$placed")" = first ] || die "a session was placed on $(to "$placed"), not on the account whose week ends soonest: $placed"
@@ -259,7 +259,7 @@ goes() {  # what to run
 [ "$(goes message fresh)" = first ] || die "a new session's request did not go out on the preferred account: $(would | cut -c1-300)"
 placed="$(told fresh placed)"; [ "$(to "$placed")" = first ] || die "placed: $placed"
 has "$placed" '"live":true'
-[ "$(goes "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask)" = second ] || die "a request with no session did not go out on the account held"
+[ "$(goes "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --model stand-in)" = second ] || die "a request with no session did not go out on the account held"
 has "$(would)" '"kind":"adopted"'
 step "live: the session at work stayed on the account held (second); a new session was placed on the preferred account (first) and its request went out there; one with no session went out on the account held"
 

@@ -183,7 +183,8 @@ containers:
       {{- end }}
       {{- end }}
       {{- /* The first model it names: a tier's name there is the tier it asks for. */}}
-      {{- $first := toString (ternary (.model | default "") (first (.models | default (list "claude-sonnet-5-5"))) (default false .interactive)) }}
+      {{- $models := .models | default (list "scoped") }}
+      {{- $first := toString (ternary (.model | default "") (first $models) (default false .interactive)) }}
       {{- with (include "tier.env" (dict "root" $root "first" $first)) }}
       # The tier it asks for, and the installation's tiers (ADR 0106).
       {{- . | trim | nindent 6 }}
@@ -273,14 +274,12 @@ containers:
       {{- end }}
       {{- else }}
       - name: CMEM_ROUTINE_MODELS
-        value: {{ include "tier.models" (dict "root" $root "names" (.models | default (list "claude-sonnet-5-5"))) | quote }}
-      {{- $codexRung := false }}
-      {{- range (.models | default list) }}{{ with (index ($root.Values.tiers | default dict) (toString .)) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $codexRung = true }}{{ end }}{{ end }}{{ end }}
-      {{- if $codexRung }}
+        value: {{ include "tier.models" (dict "root" $root "names" $models) | quote }}
+      {{- if include "tier.codexRung" (dict "root" $root "names" $models) }}
       # The ladder as written: a rung's tier names its harness (ADR 0148,
       # decision 1), which cmem routine starts it on.
       - name: CMEM_ROUTINE_LADDER
-        value: {{ join "," (.models | default list) | quote }}
+        value: {{ join "," $models | quote }}
       {{- end }}
       - name: CMEM_ROUTINE_BUDGET_USD
         value: {{ .budgetUSD | default 2 | quote }}
@@ -344,6 +343,9 @@ containers:
         value: /home/agent/work/.pnpm-store
       {{- end }}
       {{- range $name, $value := $env }}
+      {{- if has $name (list "ANTHROPIC_MODEL" "ANTHROPIC_DEFAULT_HAIKU_MODEL" "ANTHROPIC_DEFAULT_SONNET_MODEL" "ANTHROPIC_DEFAULT_OPUS_MODEL" "ANTHROPIC_DEFAULT_FABLE_MODEL" "CLAUDE_CODE_SUBAGENT_MODEL") }}
+      {{- $value = include "tier.claudeModel" (dict "root" $root "name" $value "where" (printf "agent %s: %s" $.agent.name $name)) }}
+      {{- end }}
       - name: {{ $name }}
         value: {{ $value | quote }}
       {{- end }}

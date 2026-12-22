@@ -320,3 +320,30 @@ func TestR10_TheStandInSendsTheClassifierOn(t *testing.T) {
 		t.Errorf("what the stand-in says it saw: %s", seen)
 	}
 }
+
+func TestStandInAskFollowsCheck(t *testing.T) {
+	stand := newStandIn("")
+	server := httptest.NewServer(stand)
+	defer server.Close()
+	flags := map[string][]string{"url": {server.URL}}
+	for _, tiers := range []string{"", `{"check":{"model":"gpt-test","harness":"codex"}}`} {
+		t.Setenv("AGENT_TIERS", tiers)
+		if err := standInAsk(context.Background(), flags); err == nil || !strings.Contains(err.Error(), "--model") {
+			t.Fatalf("tiers %q: expected a request for --model, got %v", tiers, err)
+		}
+	}
+	t.Setenv("AGENT_TIERS", `{"check":{"model":"claude-probe"}}`)
+	if err := standInAsk(context.Background(), flags); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENT_TIERS", "")
+	flags["model"] = []string{"stand-in"}
+	if err := standInAsk(context.Background(), flags); err != nil {
+		t.Fatal(err)
+	}
+	stand.mu.Lock()
+	defer stand.mu.Unlock()
+	if len(stand.byModel) != 2 || stand.byModel["claude-probe"] != 1 || stand.byModel["stand-in"] != 1 {
+		t.Fatalf("asked for %v", stand.byModel)
+	}
+}

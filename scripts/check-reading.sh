@@ -227,7 +227,7 @@ sleep 2   # the network knows a new pod a moment after it starts
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
 did() { owner log --type model.binding --last 200 2>/dev/null || true; }
 readings() { owner log --type usage.observed --last 200 2>/dev/null || true; }
-ask() { "${kube[@]}" exec "${pre}$1" -- dispatcher stand-in ask --hour "${@:2}" 2>&1 || true; }
+ask() { "${kube[@]}" exec "${pre}$1" -- dispatcher stand-in ask --model stand-in --hour "${@:2}" 2>&1 || true; }
 standin() { "${kube[@]}" exec "${pre}caller" -- sh -c "wget -q -O - $* http://${pre}model:8080$path" 2>&1 || true; }
 seen() { path=/stand-in/seen standin; }
 standing() { path=/stand-in/standing standin "--header 'content-type: application/json' --post-data '$1'"; }

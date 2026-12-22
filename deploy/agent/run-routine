@@ -57,7 +57,7 @@ for routine in "$@"; do
         } > "$prompt"
         file="$prompt"
     fi
-    echo "run-routine: $routine, models $(printenv "CMEM_ROUTINE_MODELS_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || echo "${CMEM_ROUTINE_MODELS:-claude-sonnet-5-5}"), budget \$${CMEM_ROUTINE_BUDGET_USD:-none} for this routine, memory at $CMEM_URL"
+    echo "run-routine: $routine, models $(printenv "CMEM_ROUTINE_MODELS_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || echo "${CMEM_ROUTINE_MODELS:-routine default}"), budget \$${CMEM_ROUTINE_BUDGET_USD:-none} for this routine, memory at $CMEM_URL"
     # `cmem routine` runs the harness, and runs it again up the ladder of
     # models for whatever memory refused and was not then done (ADR 0029).
     # One routine that does not finish does not stop the next.

@@ -105,7 +105,7 @@ spec:
                   value: "off"
                 - name: CMEM_ROUTINE_MODELS
                   value: {{ include "tier.models" (dict "root" . "names" .Values.dreamer.models) | quote }}
-                {{- if include "dreamer.codexRung" (dict "root" . "names" .Values.dreamer.models) }}
+                {{- if include "tier.codexRung" (dict "root" . "names" .Values.dreamer.models) }}
                 # The ladder as written: a rung's tier names its harness (ADR
                 # 0148, decision 1), which cmem routine starts it on.
                 - name: CMEM_ROUTINE_LADDER
@@ -156,7 +156,7 @@ spec:
                 {{- range $routine, $models := .Values.dreamer.modelsFor }}
                 - name: CMEM_ROUTINE_MODELS_{{ $routine | upper | replace "-" "_" }}
                   value: {{ include "tier.models" (dict "root" $ "names" $models) | quote }}
-                {{- if include "dreamer.codexRung" (dict "root" $ "names" $models) }}
+                {{- if include "tier.codexRung" (dict "root" $ "names" $models) }}
                 - name: CMEM_ROUTINE_LADDER_{{ $routine | upper | replace "-" "_" }}
                   value: {{ join "," $models | quote }}
                 {{- end }}

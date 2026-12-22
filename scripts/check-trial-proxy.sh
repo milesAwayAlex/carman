@@ -93,7 +93,7 @@ await() {  # TYPE WORDS [SECONDS]
     die "no $1 with \"$2\" came; the log has:
 $(owner log --last 30)"
 }
-ask() { "${kube[@]}" exec "${pre}$1" -- dispatcher stand-in ask "${@:2}" 2>&1 || true; }
+ask() { "${kube[@]}" exec "${pre}$1" -- dispatcher stand-in ask --model stand-in "${@:2}" 2>&1 || true; }
 standin() { "${kube[@]}" exec "${pre}caller" -- sh -c "wget -q -O - $* http://${pre}model:8080$path" 2>&1 || true; }
 seen() { path=/stand-in/seen standin; }
 standing() { path=/stand-in/standing standin "--header 'content-type: application/json' --post-data '$1'"; }

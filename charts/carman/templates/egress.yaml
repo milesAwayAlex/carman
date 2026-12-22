@@ -419,7 +419,7 @@ spec:
             - name: METER_ACCOUNTS
               value: {{ ternary "manual" "on" (eq (.mode | default "rules") "manual") | quote }}
             - name: METER_ACCOUNT_READ_MODEL
-              value: {{ .readModel | quote }}
+              value: {{ include "tier.claudeModel" (dict "root" $ "name" .readModel "where" "egress.model.accounts.readModel") | quote }}
             - name: METER_ACCOUNT_CEILING
               value: {{ .fiveHourCeiling | quote }}
             {{- with .weekFull }}

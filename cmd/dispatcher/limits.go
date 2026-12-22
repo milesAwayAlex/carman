@@ -16,6 +16,7 @@ import (
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/limits"
 	"carman/internal/dispatch/meter"
+	"carman/internal/modeltier"
 )
 
 // The measurement of each account's limits and the strongest model's pace
@@ -50,9 +51,19 @@ type limitsConfig struct {
 }
 
 // limitsSettings reads DISPATCHER_LIMITS_PACE (shadow), _PRICES and
-// _TARGET.
+// _TARGET. The shadow report uses the dispatcher's tiers on the server
+// and the agent's tiers when printed by the client.
 func limitsSettings() (limitsConfig, error) {
 	c := limitsConfig{cfg: limits.DefaultPace()}
+	key := "DISPATCHER_TIERS"
+	if os.Getenv(key) == "" {
+		key = "AGENT_TIERS"
+	}
+	tiers, err := modeltier.Parse(os.Getenv(key))
+	if err != nil {
+		return c, fmt.Errorf("%s: %w", key, err)
+	}
+	c.cfg.Fallback, _, _ = tiers.Resolve(c.cfg.Fallback)
 	switch v := os.Getenv("DISPATCHER_LIMITS_PACE"); v {
 	case "", "off":
 	case "shadow":

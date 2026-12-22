@@ -11,7 +11,7 @@ agents:
     routines: [improve]
     tools:
       run: [dispatcher improve]
-    models: [claude-haiku-5-5]
+    models: [check]
     budgetUSD: 0.5
     deadlineSeconds: 900
   # Two agents with no routine: a message to one starts a run of it, and one
@@ -19,14 +19,14 @@ agents:
   - name: asker
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: [check]
     budgetUSD: 0.3
     deadlineSeconds: 600
   - name: answerer
     takesMessages: true
     tools: all
     writtenBy: [asker]
-    models: [claude-haiku-5-5]
+    models: [check]
     budgetUSD: 0.3
     deadlineSeconds: 600
   # A job with every tool, under a rule of the installation that denies a
@@ -35,7 +35,7 @@ agents:
   - name: pusher
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: [check]
     budgetUSD: 0.3
     deadlineSeconds: 600
 dispatcher:

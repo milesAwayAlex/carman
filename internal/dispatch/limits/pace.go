@@ -22,7 +22,8 @@ var Uses = []string{
 type PaceConfig struct {
 	// Family is the paced model's family (fable).
 	Family string
-	// Fallback is the model its work goes to where no account has room.
+	// Fallback is the work tier's model, or the tier name when the
+	// installation's tiers are unavailable. This is a shadow report.
 	Fallback string
 	// Target is the utilization of its own window to reach by the reset.
 	Target float64
@@ -41,7 +42,7 @@ type PaceConfig struct {
 
 // DefaultPace is the record's pacing of the strongest model.
 func DefaultPace() PaceConfig {
-	return PaceConfig{Family: "fable", Fallback: "claude-opus-5-5", Target: 0.99, Steps: [3]float64{5, 15, 30}, Near: 1.25, Ahead: 10,
+	return PaceConfig{Family: "fable", Fallback: "work", Target: 0.99, Steps: [3]float64{5, 15, 30}, Near: 1.25, Ahead: 10,
 		RateSpan: 24 * time.Hour, OthersSpan: week}
 }
 

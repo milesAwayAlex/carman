@@ -103,7 +103,10 @@ $(owner log --last 30)
 the meter's log:
 $("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=20 2>&1)"
 }
-ask() { "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask "$@" 2>&1 || true; }
+ask() {
+    [ "$#" -gt 0 ] || set -- --model stand-in
+    "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask "$@" 2>&1 || true
+}
 standin() { "${kube[@]}" exec "${pre}caller" -- sh -c "wget -q -O - $* http://${pre}model:8080$path" 2>&1 || true; }
 seen() { path=/stand-in/seen standin; }
 standing() { path=/stand-in/standing standin "--header 'content-type: application/json' --post-data '$1'"; }

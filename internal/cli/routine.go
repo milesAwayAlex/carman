@@ -275,7 +275,12 @@ func (c *command) rungs(models string, given bool) ([]rung, error) {
 	}
 	names := split(models)
 	if len(names) == 0 {
-		names = []string{"claude-sonnet-5-5"}
+		// Outside an installation there may be no scoped tier.
+		if _, ok := set["scoped"]; ok {
+			names = []string{"scoped"}
+		} else {
+			names = []string{"sonnet"}
+		}
 	}
 	if written := split(c.getenv("CMEM_ROUTINE_LADDER")); !given && len(written) == len(names) {
 		same := true

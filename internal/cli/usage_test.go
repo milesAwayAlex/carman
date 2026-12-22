@@ -846,3 +846,21 @@ func TestM8ARoutineOnCodexInASessionIsTheSessionsConversation(t *testing.T) {
 		t.Fatalf("exit %d, calls %q: %s", code, calls, stderr)
 	}
 }
+
+func TestRoutineDefaultFollowsScoped(t *testing.T) {
+	for _, tt := range []struct {
+		tiers string
+		want  rung
+	}{
+		{`{"scoped":{"model":"claude-moved","effort":"medium"}}`, rung{name: "scoped", model: "claude-moved", tier: "scoped", kind: harness.Claude}},
+		{`{"scoped":{"model":"gpt-moved","effort":"high","harness":"codex"}}`, rung{name: "scoped", model: "gpt-moved", tier: "scoped", effort: "high", kind: harness.Codex}},
+		{"", rung{name: "sonnet", model: "sonnet", kind: harness.Claude}},
+	} {
+		env := map[string]string{"AGENT_TIERS": tt.tiers}
+		cmd := &command{getenv: func(k string) string { return env[k] }}
+		got, err := cmd.rungs("", false)
+		if err != nil || len(got) != 1 || got[0] != tt.want {
+			t.Errorf("tiers %s: got %+v, %v, want %+v", tt.tiers, got, err, tt.want)
+		}
+	}
+}

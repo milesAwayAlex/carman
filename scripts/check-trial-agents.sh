@@ -48,7 +48,7 @@ sed "s|http://source:|http://${pre}source:|" deploy/values/trial-agents.yaml > "
 printf 'agent:\n  permissions:\n    deny: ["Bash(git push *)"]\n' >> "$values"
 # The model the trial's agents ask the meter for trials: the
 # installation's to say, not this check's.
-written=claude-haiku-5-5 proxy=""
+written=check proxy=""
 model="$([ "$HARNESS" = codex ] && echo "${TRIAL_CODEX_MODEL:-}" || echo "${TRIAL_CLAUDE_MODEL:-}")"
 [ -n "$model" ] || { model="$(scripts/trial.sh "$context" allowance "$HARNESS")" && model="${model%%$'\n'*}"; } ||
     die "the installation's meter for trials did not say which model of $HARNESS's a trial may use (above)"

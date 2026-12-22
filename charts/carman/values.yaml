@@ -515,9 +515,9 @@ dispatcher:
 # dreamer's models and modelsFor, the queue's model and strongest,
 # egress.model.trials.models, `dispatcher task create --tier` and
 # `priority add --tier`. It gives the tier's model and, where nothing
-# else says the effort, its effort. Elsewhere (usage.model, agent-open
-# --model, child-harness) a model is named. A model named directly works
-# as before.
+# else says the effort, its effort. usage.model, egress.model.accounts.readModel
+# and the Claude model variables in env accept Claude tiers only. A model
+# named directly works as before.
 # Runs and tasks record the tier asked and the tier that answered.
 # A tier names its harness (ADR 0148, decision 1): `harness: claude`
 # where unset, or `harness: codex`, which needs the installation's Codex
@@ -540,9 +540,9 @@ dispatcher:
 # new work of it on the else while that lasts; each act is recorded and
 # the owner told in a line. An else is the owner's word for that tier:
 # nothing else makes the rule send work anywhere.
-#   work: {model: claude-opus-5-5, effort: high, else: work-codex}
+#   work: {model: MODEL, effort: high, else: work-codex}
 # A split (ADR 0172) shares only new tasks and queue items.
-#   work: {model: claude-opus-5-5, effort: high, split: {tier: work-codex, share: 0.4}}
+#   work: {model: MODEL, effort: high, split: {tier: work-codex, share: 0.4}}
 # The strongest is queue.strongest, else the tier hard: a tier, or a
 # tier's model; an item or a child is hard when it names its model.
 #   check   probes, plumbing checks, yes-or-no lookups
@@ -656,7 +656,9 @@ agent:
   # What every agent is given, beside what its own entry says: environment
   # variables (placeholders, never credentials), directories of the node
   # mounted at the same path, and groups of the node (see an agent's
-  # hostPaths and groups below).
+  # hostPaths and groups below). Here and in an entry's env, ANTHROPIC_MODEL,
+  # ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS,FABLE}_MODEL and CLAUDE_CODE_SUBAGENT_MODEL
+  # may name a Claude tier. Only its model is used.
   env: {}
   hostPaths: []
   groups: []
@@ -922,11 +924,11 @@ agent:
 usage:
   enabled: true
   schedule: "7 * * * *"
-  # The cheapest model, read every hour.
-  model: claude-haiku-5-5
+  # The cheapest Claude tier or model, read every hour.
+  model: check
   # How many hours apart every other model is read.
   everyHours: 6
-  # Hours for one model, by its name: {claude-opus-5-5: 3}.
+  # Hours for one model, by its name: {MODEL: 3}.
   everyHoursFor: {}
   # Models to read that no definition names, and models not to read.
   addModels: []
@@ -947,9 +949,9 @@ dreamer:
   # In this order: tidy what is there, then distil finished documents.
   routines: [consolidate, distill]
   # The ladder: one attempt each, in this order (ADR 0029).
-  models: [claude-sonnet-5-5, claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2]
+  models: [scoped, scoped, work, hard]
   # A ladder of its own for one routine, by the routine's name:
-  #   modelsFor: {consolidate: [claude-opus-5-5, claude-opus-5-5, claude-fable-5-2]}
+  #   modelsFor: {consolidate: [work, work, hard]}
   modelsFor: {}
   # No further attempt at a routine starts once it has cost this much tonight.
   budgetUSD: 3
@@ -1480,6 +1482,7 @@ egress:
       # standing on the answers, to see what a harness does with it. None
       # named: it cannot be armed.
       proofAgents: []
+      # A Claude tier or model, empty to omit the reading.
       readModel: ""
       fiveHourCeiling: 0.85
       # The lines at which an account has no room, by its last reading:
@@ -1683,7 +1686,7 @@ egress:
 #       afterWithin: 1h               # waiting at most this (that schedule's timeout unless said)
 #       catchUpSeconds: 172800        # how late a missed run may still start (a day, unless said)
 #       waitForLimitMinutes: 600      # wait this long for the plan's usage limit to reset; needs deadlineSeconds to match
-#       models: [claude-sonnet-5-5]   # the ladder; with lifecycle: sessions, all on one harness
+#       models: [scoped]              # the default ladder; with lifecycle: sessions, all on one harness
 #                                     # (each routine is a session's first turn, on its
 #                                     # harness: ADR 0148), or the render fails
 #       budgetUSD: 2
@@ -1774,7 +1777,7 @@ egress:
 #                                     # auto (Codex, until its sandbox starts in a pod: ADR
 #                                     # 0148, decision 9). Keyed by a tier; the only value;
 #                                     # the owner's to set, none as shipped. Any entry.
-#       model: claude-sonnet-5-5      # the model its sessions start on, unless a session was opened
+#       model: scoped                 # the model its sessions start on, unless a session was opened
 #                                     # with one of its own (agent-open --model). Given to the
 #                                     # harness at every start, so it stands above what the harness
 #                                     # has saved as its default in the home. Unset: the harness's

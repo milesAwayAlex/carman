@@ -126,3 +126,18 @@ func TestR7LimitsFromTheLog(t *testing.T) {
 		t.Fatalf("a step's change: %+v", e)
 	}
 }
+
+func TestPaceFallbackFollowsWork(t *testing.T) {
+	for _, tt := range []struct{ dispatcher, agent, want string }{
+		{"", "", "work"},
+		{"", `{"work":{"model":"agent-model"}}`, "agent-model"},
+		{`{"work":{"model":"dispatcher-model"}}`, `{"work":{"model":"agent-model"}}`, "dispatcher-model"},
+	} {
+		t.Setenv("DISPATCHER_TIERS", tt.dispatcher)
+		t.Setenv("AGENT_TIERS", tt.agent)
+		c, err := limitsSettings()
+		if err != nil || c.cfg.Fallback != tt.want {
+			t.Fatalf("pace fallback %q, %v, want %s", c.cfg.Fallback, err, tt.want)
+		}
+	}
+}

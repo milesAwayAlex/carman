@@ -240,14 +240,14 @@ func TestR7PaceFallsBackWhenRefused(t *testing.T) {
 	c := DefaultPace()
 	rs, rates := paced("x", 1.0, t0.Add(48*time.Hour), "rejected")
 	p := PaceOf(rs, nil, rates, t0, c)
-	if p.Step != -1 || p.Fallback != "claude-opus-5-5" || p.Room != 0 || !strings.Contains(p.Accounts[0].Why, "at once") || p.Why != "" {
+	if p.Step != -1 || p.Fallback != "work" || p.Room != 0 || !strings.Contains(p.Accounts[0].Why, "at once") || p.Why != "" {
 		t.Fatalf("refused: %+v", p)
 	}
 	// No reading at all is said apart from no room.
 	if q := PaceOf(nil, nil, nil, t0, c); q.Step != -1 || !strings.Contains(q.Why, "no reading") {
 		t.Fatalf("no reading: %+v", q)
 	}
-	if l := strings.Join(p.Lines(), "\n"); !strings.Contains(l, "its work goes to claude-opus-5-5") {
+	if l := strings.Join(p.Lines(), "\n"); !strings.Contains(l, "its work goes to work") {
 		t.Fatalf("lines: %s", l)
 	}
 	// Another account with room keeps use open.
@@ -307,7 +307,7 @@ func TestR7PaceCountsNoRoomItCannotSee(t *testing.T) {
 	stale := Reading{At: t0.Add(-20 * 24 * time.Hour), Account: "z", Window: "seven_day_overage_included", Model: "claude-fable-5-2",
 		Used: 0.5, Resets: t0.Add(-15 * 24 * time.Hour), Status: "allowed"}
 	p := PaceOf(append(rs, stale), nil, rates, t0, c)
-	if p.Step != -1 || p.Fallback != "claude-opus-5-5" || p.Room != 0 {
+	if p.Step != -1 || p.Fallback != "work" || p.Room != 0 {
 		t.Fatalf("x refused, z long unread: step %d, fallback %q, room %v", p.Step, p.Fallback, p.Room)
 	}
 	if z := p.Accounts[0]; z.Account != "z" || z.Step != -1 || !strings.Contains(z.Why, "not read") {

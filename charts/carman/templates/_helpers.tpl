@@ -303,7 +303,9 @@ holds false) tries any. */}}
 {{- if not (hasKey $tiers $tier) }}{{ fail (printf "%s: permissionModeFor names %q, which is no tier of the installation's (%s)" $who $tier (join ", " (keys $tiers | sortAlpha))) }}{{ end }}
 {{- if ne (toString $mode) "bypassPermissions" }}{{ fail (printf "%s: permissionModeFor.%s is %q; its only value is bypassPermissions (ADR 0148, decision 9)" $who $tier (toString $mode)) }}{{ end }}
 {{- end }}
-{{- $names := concat (compact (list (toString ($a.model | default "")))) ($a.models | default list) }}
+{{- $models := $a.models | default list }}
+{{- if and (not $a.interactive) (not $models) }}{{ $models = list "scoped" }}{{ end }}
+{{- $names := concat (compact (list (toString ($a.model | default "")))) $models }}
 {{- /* An entry whose work is sessions runs each routine as a session's
 first turn, whose conversation is on the session's harness alone, and a
 rung on another is refused at every run (cmem routine): its ladder is
@@ -491,9 +493,9 @@ that is not restricted. */ -}}
 {{- end -}}
 
 {{- /* "1" where a ladder (dict "root" $ "names" LIST) has a rung on a tier
-of harness codex: the dreamer is given its ladder as written then
-(CMEM_ROUTINE_LADDER), as an entry is. */ -}}
-{{- define "dreamer.codexRung" -}}
+of harness codex: give the pod its ladder as written then
+(CMEM_ROUTINE_LADDER). */ -}}
+{{- define "tier.codexRung" -}}
 {{- $tiers := .root.Values.tiers | default dict }}{{ $on := false }}
 {{- range .names }}{{ with index $tiers (toString .) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $on = true }}{{ end }}{{ end }}{{ end }}
 {{- if $on }}1{{ end }}
@@ -594,7 +596,19 @@ model's. */ -}}
 model of the tier of that name, or the name as it is. */ -}}
 {{- define "tier.model" -}}
 {{- $t := index (.root.Values.tiers | default dict) (toString .name) }}
-{{- if $t }}{{ $t.model }}{{ else }}{{ .name }}{{ end }}
+{{- if $t }}{{ $t.model }}
+{{- else if has (toString .name) (list "check" "scoped" "work" "hard") }}
+{{- fail (printf "tiers.%s is missing: restore the tier or replace it in the model defaults" .name) }}
+{{- else }}{{ .name }}{{ end }}
+{{- end -}}
+
+{{- /* Model settings used only by Claude, including the hourly probe.
+A Codex tier has a separate plan reading, with no model (ADR 0148). */ -}}
+{{- define "tier.claudeModel" -}}
+{{- if include "tier.codexRung" (dict "root" .root "names" (list .name)) }}
+{{- fail (printf "%s cannot use Codex tier %s" .where .name) }}
+{{- end }}
+{{- include "tier.model" . }}
 {{- end -}}
 
 {{- /* A ladder (dict "root" $ "names" LIST), each name resolved, joined
@@ -799,24 +813,30 @@ usage.skipModels. The reading's own model is read every hour, the others
 every usage.everyHours, unless usage.everyHoursFor says otherwise. */ -}}
 {{- define "usage.models" -}}
 {{- $u := .Values.usage }}
+{{- $probe := include "tier.claudeModel" (dict "root" $ "name" $u.model "where" "usage.model") }}
 {{- $ms := list $u.model }}
 {{- range .Values.agents }}
 {{- if .interactive }}
 {{- with .model }}{{ $ms = append $ms . }}{{ end }}
 {{- range .models }}{{ $ms = append $ms . }}{{ end }}
 {{- else }}
-{{- range (.models | default (list "claude-sonnet-5-5")) }}{{ $ms = append $ms . }}{{ end }}
+{{- range (.models | default (list "scoped")) }}{{ $ms = append $ms . }}{{ end }}
 {{- end }}
 {{- end }}
 {{- range .Values.dreamer.models }}{{ $ms = append $ms . }}{{ end }}
 {{- range $routine, $ladder := .Values.dreamer.modelsFor }}{{ range $ladder }}{{ $ms = append $ms . }}{{ end }}{{ end }}
 {{- range $u.addModels }}{{ $ms = append $ms . }}{{ end }}
 {{- $resolved := list }}
-{{- range $ms }}{{ $resolved = append $resolved (include "tier.model" (dict "root" $ "name" .)) }}{{ end }}
+{{- range $ms }}
+{{- /* Codex has a separate plan reading, with no model (ADR 0148). */}}
+{{- if not (include "tier.codexRung" (dict "root" $ "names" (list .))) }}
+{{- $resolved = append $resolved (include "tier.model" (dict "root" $ "name" .)) }}
+{{- end }}
+{{- end }}
 {{- $out := list }}
 {{- range uniq $resolved }}
 {{- if not (has . $u.skipModels) }}
-{{- $every := ternary 1 $u.everyHours (eq . $u.model) }}
+{{- $every := ternary 1 $u.everyHours (eq . $probe) }}
 {{- with index ($u.everyHoursFor | default dict) . }}{{ $every = . }}{{ end }}
 {{- $out = append $out (printf "%s=%d" . (int $every)) }}
 {{- end }}
