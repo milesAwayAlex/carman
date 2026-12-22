@@ -68,11 +68,14 @@ for cleaner in scripts/clean-env.sh scripts/harness.sh; do
     bash -euc '
         if type compgen >/dev/null 2>&1; then enable -n compgen; fi
         export DISPATCHER_TOKEN=fake CMEM_URL=http://memory.invalid CMEM_TOKEN=""
+        export CHECK_MULTILINE="line one
+declare -x CMEM_NOT_SET=example"
         . "$0"
         [ -z "${DISPATCHER_TOKEN+x}${CMEM_URL+x}${CMEM_TOKEN+x}" ] ||
             { echo "$0 left installation variables set without compgen" >&2; exit 1; }
         if [ "$0" = scripts/harness.sh ]; then
             harness_installation "test values"
+            [ -z "${CMEM_NOT_SET+x}" ] || { echo "$0 mistook a value for a name" >&2; exit 1; }
             [ "$DISPATCHER_TOKEN" = fake ] && [ "$CMEM_URL" = http://memory.invalid ] && [ -z "$CMEM_TOKEN" ] ||
                 { echo "$0 did not restore the installation" >&2; exit 1; }
         fi
@@ -80,11 +83,13 @@ for cleaner in scripts/clean-env.sh scripts/harness.sh; do
 done
 # A failed listing (even with output), or unset succeeding but leaving
 # a variable set, must stop the caller even when it does not set -e.
-for failure in list unset; do
+for failure in list empty read unset; do
     if error="$(bash -c '
         export CMEM_TOKEN=""
         case "$1" in
-            list) declare() { builtin declare "$@"; return 1; } ;;
+            list) awk() { command awk "$@"; return 1; } ;;
+            empty) awk() { :; } ;;
+            read) enable -n read ;;
             unset) unset() { :; } ;;
         esac
         . scripts/clean-env.sh
@@ -94,7 +99,9 @@ for failure in list unset; do
         exit 1
     fi
     case "$failure:$error" in
-        list:*"cannot list exported variable names"*|unset:*"cannot clear CMEM_TOKEN"*) ;;
+        list:*"cannot list exported variable names"*) ;;
+        empty:*"incomplete list"*|read:*"incomplete list"*) ;;
+        unset:*"cannot clear CMEM_TOKEN"*) ;;
         *) echo "clean-env.sh did not explain the failed $failure" >&2; exit 1 ;;
     esac
 done

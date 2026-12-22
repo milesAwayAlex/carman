@@ -9,37 +9,36 @@
 # CHECK_ do). The same list as internal/testenv, which does this for each
 # package's tests.
 
-# Bash's completion builtins are optional. Read only the names from
-# declare -x, which quotes values (including newlines). Require PATH in
-# the listing so even an empty but successful listing stops the check.
-cleared_names="$(
-    set -o pipefail
-    declare -x | LC_ALL=C awk '
-        /^declare -[a-zA-Z]+ [a-zA-Z_][a-zA-Z_0-9]*=/ {
-            sub(/^declare -[a-zA-Z]+ /, "")
-            sub(/=.*/, "")
-            if ($0 == "PATH") found = 1
-            print
+# Completion builtins are optional. Read the names directly from awk's
+# environment so even a multiline value can never be taken for a name.
+# A matching name that bash cannot unset is an error. Require the final
+# marker too, so an empty listing or a failed read cannot skip the loop.
+cleared_names="$(LC_ALL=C awk '
+    BEGIN {
+        if (!("PATH" in ENVIRON)) exit 1
+        for (name in ENVIRON) {
+            if (name ~ /^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|USAGE_|WATCH_|WORLD_|STAND_IN_|EGRESS_|BACKUP_|RESTIC_|CODEX_|CLAUDE_|ANTHROPIC_|KUBERNETES_|PG)/ ||
+                name ~ /^(CLAUDECODE|KUBECONFIG|GOOGLE_APPLICATION_CREDENTIALS|TOOL_CACHE|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|http_proxy|https_proxy|all_proxy|no_proxy)$/) {
+                if (name !~ /^[A-Za-z_][A-Za-z_0-9]*$/) exit 1
+                print name
+            }
         }
-        END { if (!found) exit 1 }
-    '
-)" || { echo "clean-env.sh: cannot list exported variable names" >&2; exit 1; }
+        print "."
+    }
+')" || { echo "clean-env.sh: cannot list exported variable names" >&2; exit 1; }
+cleared=""
 while IFS= read -r cleared; do
-    case "$cleared" in
-    DISPATCHER_* | CMEM_* | CARMAN_* | AGENT_* | TASK_* | METER_* | USAGE_* | WATCH_* | WORLD_* | STAND_IN_* | EGRESS_* | BACKUP_* | RESTIC_* | \
-        CODEX_* | CLAUDE_* | CLAUDECODE | ANTHROPIC_* | KUBERNETES_* | KUBECONFIG | GOOGLE_APPLICATION_CREDENTIALS | TOOL_CACHE | PG* | \
-        HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy)
-        if [ "${1:-}" = --keep-for-harness ]; then
-            harness_kept_names+=("$cleared")
-            harness_kept_values+=("${!cleared}")
-        fi
-        if ! unset -v "$cleared" || [ -n "${!cleared+x}" ]; then
-            echo "clean-env.sh: cannot clear $cleared" >&2
-            exit 1
-        fi
-        ;;
-    esac
+    [ -n "$cleared" ] && [ "$cleared" != . ] || break
+    if [ "${1:-}" = --keep-for-harness ]; then
+        harness_kept_names+=("$cleared")
+        harness_kept_values+=("${!cleared}")
+    fi
+    if ! unset -v "$cleared" || [ -n "${!cleared+x}" ]; then
+        echo "clean-env.sh: cannot clear $cleared" >&2
+        exit 1
+    fi
 done <<< "$cleared_names"
+[ "$cleared" = . ] || { echo "clean-env.sh: incomplete list of exported variable names" >&2; exit 1; }
 unset cleared cleared_names
 # Nothing a check runs writes to the owner: notify-owner is a stand-in,
 # first on PATH, that keeps its arguments in the file CHECK_NOTIFIED names
