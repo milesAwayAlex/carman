@@ -655,7 +655,7 @@ $bad /w/.claude/settings.json › hooks: Expected object" ] ||
     home="$(mktemp -d)" && mkdir -p "$home/img" "$home/bin"
     printf '#!/bin/sh\necho "2.1.356 (Claude Code)"\n' > "$home/img/claude.exe" && chmod +x "$home/img/claude.exe" && ln -s "$home/img/claude.exe" "$home/img/claude"
     printf '#!/bin/sh\necho tried >> "%s/tried"; exit 7\n' "$home" > "$home/bin/curl" && chmod +x "$home/bin/curl"
-    link() { HOME="$home/h" PATH="$home/bin:/usr/bin:/bin" AGENT_HARNESS_IMAGE_COPY="$home/img/claude" "$@" sh -c '. deploy/agent/agent-env && agent_harness_link' 2>&1; }
+    link() { HOME="$home/h" PATH="$home/bin:/usr/bin:/bin" AGENT_HARNESS_WARM_DIR="$home/no-warm" AGENT_HARNESS_IMAGE_COPY="$home/img/claude" "$@" sh -c '. deploy/agent/agent-env && agent_harness_link' 2>&1; }
     mkdir -p "$home/h"
     said="$(link env)" && [ "$said" = "agent: harness 2.1.356, the image's own copy" ] &&
         [ "$(readlink "$home/h/.local/bin/claude")" = "$home/h/.local/share/claude/versions/2.1.356" ] &&
