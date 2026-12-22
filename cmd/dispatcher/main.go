@@ -74,6 +74,7 @@ import (
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/disk"
+	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/runner"
@@ -943,15 +944,7 @@ func serve(ctx context.Context) error {
 			return errors.New("DISPATCHER_MESSAGE_WAIT_NOTICE is a duration, such as 10m, or off")
 		}
 	}
-	opts.RetentionByType = map[string]time.Duration{}
-	for _, t := range message.Types {
-		opts.RetentionByType[t] = messagesKept
-	}
-	opts.RetentionByType["message.task"] = messagesKept
-	// The list of improvements (ADR 0058) is kept as long as the log is.
-	for _, t := range improve.Types {
-		opts.RetentionByType[t] = 0
-	}
+	opts.RetentionByType = retentionByType(messagesKept)
 	improving, err := improve.ParseConfig(os.Getenv("DISPATCHER_IMPROVEMENT"))
 	if err != nil {
 		return fmt.Errorf("DISPATCHER_IMPROVEMENT: %w", err)
@@ -1690,4 +1683,20 @@ func withPlacement(s *api.Server, l *meter.Logged) {
 	if p, live := s.Placement(); live {
 		l.Placing, l.PlacingOf, l.Placeable, l.PlaceableOf, l.PlaceableNone = p.To, p.Of, p.May, p.MayOf, p.NoRoom
 	}
+}
+
+// retentionByType is how long the log keeps the types with a period of
+// their own: messages, their value's; the records a state is read from,
+// as long as the log is (0): the list of improvements (ADR 0058), and the
+// harness's versions (ADR new-harness-vetting), whose promotion, holds and
+// candidates' numbers would otherwise be lost with their records.
+func retentionByType(messagesKept time.Duration) map[string]time.Duration {
+	by := map[string]time.Duration{"message.task": messagesKept}
+	for _, t := range message.Types {
+		by[t] = messagesKept
+	}
+	for _, t := range slices.Concat(improve.Types, harnessvet.Types) {
+		by[t] = 0
+	}
+	return by
 }

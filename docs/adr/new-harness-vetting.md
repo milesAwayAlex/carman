@@ -33,7 +33,11 @@ channel nobody was told.
    dispatcher; pods keep starting from warm. Nothing is promoted yet the
    first time: what the warm tag holds, else the agent image's own copy
    (the Dockerfile's pin, which comes with a deploy), is taken as
-   promoted.
+   promoted. So with vetting on, `agent.harness.minimumVersion` and the
+   image's pin no longer move pods: each only names a candidate, or, the
+   first time, what is adopted, and pods stay on the promoted version,
+   though it is below the minimum or the pin, until a candidate passes or
+   the owner promotes one (ADR 0173 had both move them at once).
 2. **Who says what.** Only the warm job's pod, by its own token for the
    dispatcher (agent `agent-warm`), reports what it saw and built
    (`POST /v1/harness/report`); only a pod of the vetting task's own
@@ -55,7 +59,11 @@ channel nobody was told.
    carry all of that is a larger change than the vetting. The session's
    own model use is one short check-tier session; the rows' real model
    use is the trials' allowance, on the cheapest model the meter for
-   trials lists (ADR 0157).
+   trials lists (ADR 0157). A task that could not be made is tried again
+   each minute, five tries in all, before the candidate is held. Because
+   a candidate is a version on an agent image, a new agent image makes the
+   same version a new candidate, and ends the vetting of the one on the
+   image before.
 4. **The rows.** The rows of the matrix that exercise the harness's own
    behaviour and have caught version breaks: `check-lead-tasks.sh`
    (and `model`), `check-cut.sh`, `check-unheard.sh`,
@@ -72,23 +80,38 @@ channel nobody was told.
    dispatcher starts the warm job, which moves the warm tag to the
    candidate's build: pods started after that take it. Any row not
    passed holds it (`harness.held`), the warm tag left, and the owner is
-   told once, with the rows that did not pass and the end of each one's
-   output. A vetting task that ends with no verdict, or runs past its
-   deadline, holds it too, said so. A held candidate is not vetted again
-   until something changes: another version, or another agent image (a
-   deploy). A verdict for a candidate no longer current is recorded and
+   told once, with the rows that did not pass and the end of the output of
+   as many of the first four as the notice has room for, saying how many
+   more there are. A vetting task that ends
+   with no verdict, is escalated, or runs 15 minutes past its deadline,
+   holds it too, said so, and is ended. A session that finishes its task
+   before its verdict lands is ordinary: a pass then still promotes the
+   candidate, unless the task was cancelled or failed, or the owner or the
+   channel has said otherwise since. A verdict recorded with no decision
+   (the dispatcher stopped between the two) is decided from at the next
+   minute. A held candidate is not vetted again until something changes:
+   another version, or another agent image (a deploy). A verdict for a candidate no longer current is recorded and
    not acted on, and a newer candidate ends the older one's vetting
-   task. The owner's `promote` takes any version (the warm job builds it
-   where no candidate's build is at hand, and the channel's is then a
-   candidate again); his `hold` holds a version on every agent image,
-   ends its vetting, and is not told back to him; the promoted version
-   is not held: promote the one to go back to.
+   task; so does a channel that goes back to another version while one is
+   in vetting, so that a release taken back is not promoted by its pass.
+   Reports are ordered by when each run read the channel (`at`), and one
+   older than the latest is recorded and changes nothing. The owner's
+   `promote` takes any version (the warm job builds it where no
+   candidate's build is at hand), and sets aside the version it replaces:
+   that one is not taken again on the same agent image until the owner
+   promotes it, while a newer version, or a channel's version that was
+   never promoted, is a candidate as before (on another agent image it is
+   one again; `hold` keeps it out on every image). The owner's `hold`
+   holds a version on every agent image, ends its vetting, and is not told
+   back; the promoted version is not held: promote the one to go back to.
 6. **The gap.** Each warm run reports the channel's version. `dispatcher
    status` and `carman top` show the version promoted, the channel's,
    the candidate and its state, and since when pods have been behind
    the channel. Behind it for longer than `behindAfter` (7 days) with no
    candidate in vetting, the owner is told once for that gap
-   (`harness.behind`).
+   (`harness.behind`), with what stands in the way: a hold, a version set
+   aside, a promotion the warm job has not carried out, or no candidate
+   built.
 7. **Standing pods on the warm image.** With vetting on, standing and
    attended agents start from the warm tag too (ADR 0173's one line),
    so that they take the promoted version at their next start.
@@ -108,10 +131,20 @@ channel nobody was told.
 
 - With vetting on, a new release reaches pods a vetting run after the
   warm job first sees it (twice a day, then about an hour), and a broken
-  one does not reach them at all; the owner hears of it once.
+  one does not reach them at all; the owner hears of it once for each
+  agent image it is tried on.
 - The warm tag holds only a promoted version: a deploy builds the
   promoted version on the new agent image without vetting (the harness
   is the same), and a new agent image makes a held candidate a new one.
+- Where the agent image changes more often than a vetting run takes (about
+  an hour or more), each deploy ends the run under way and starts another,
+  and no candidate reaches a verdict until deploys pause for that long; the
+  gap is not told meanwhile, as a candidate is always in vetting. And a
+  version held for a real break is vetted, and told as held, again after
+  each such deploy, not once: the owner's `hold` stops both. An
+  installation that deploys several times a day should expect this.
+- The `harness.*` records are kept as long as the log is, not pruned: the
+  promotion, the holds and the candidates' numbers are read from them.
 - The vetting task is the installation's, made on the owner's behalf by
   the dispatcher; its session's model and budget are its tier's.
 - Reversible: `enabled: false` gives back ADR 0173's warm job; the warm

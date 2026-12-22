@@ -83,6 +83,10 @@ func topInstallation(t *testing.T, broken string) (config, func(context.Context,
 				{State: slots.Held, Agent: "lead", Session: "s-1", Pod: "p1", What: "pnpm run typecheck", Taken: at(3), Overheld: at(1)},
 				{State: slots.Waiting, Agent: "desk", Pod: "agent-desk-0", What: "go test ./...", Asked: at(1)},
 			}})
+		case "harness":
+			// The harness's vetting is off, as shipped.
+			w.WriteHeader(http.StatusBadRequest)
+			say(map[string]string{"error": harnessvet.ErrOff.Error()})
 		case "maintenance":
 			// "window": a maintenance window is open.
 			v := api.MaintenanceView{Now: topNow}
@@ -341,6 +345,10 @@ func TestR10_TopSaysTheHarnessVersionsAndTheGap(t *testing.T) {
 	}
 	if !strings.Contains(d.summary(), "harness 2.1.356") {
 		t.Fatalf("the summary does not say it: %s", d.summary())
+	}
+	v.Candidate.State = harnessvet.SetAside
+	if got := d.harnessWords(); !strings.HasSuffix(got, "candidate 2.1.360 set aside") {
+		t.Fatalf("%q", got)
 	}
 	if (topData{At: now}).harnessWords() != "" {
 		t.Fatal("said with the vetting off")

@@ -48,7 +48,7 @@ const (
 	// owner once where the owner did not hold it himself.
 	TypeHeld = "harness.held"
 	// TypeEnded is a candidate's vetting ended before its verdict: a newer
-	// candidate, or the owner's hand.
+	// candidate, or the channel no longer names it.
 	TypeEnded = "harness.ended"
 	// TypeBehind is a gap older than BehindAfter with no candidate in
 	// vetting: told to the owner once for each gap.
@@ -68,6 +68,22 @@ const (
 	Promoted = "promoted"
 	Held     = "held"
 	Ended    = "ended"
+	// SetAside is a promoted candidate the owner replaced by promoting
+	// another version: it is not taken again on the same agent image.
+	SetAside = "set-aside"
+)
+
+// Stale is what a report is answered of its candidate where a run that
+// read the channel later has reported already: it is not taken.
+const Stale = "stale"
+
+// makeTries is how often a candidate's vetting task is tried to be made
+// (at its report, then by Tick each minute) before the candidate is held,
+// and overdueGrace how long past its deadline a vetting may be before it
+// is held.
+const (
+	makeTries    = 5
+	overdueGrace = 15 * time.Minute
 )
 
 // By says who decided: the vetting run's verdict, the dispatcher (a
@@ -217,8 +233,19 @@ type Report struct {
 	// Candidate is the candidate it built or found on the candidate tag.
 	Candidate *Build `json:"candidate,omitempty"`
 	// Line is the run's last line.
-	Line string    `json:"line,omitempty"`
-	At   time.Time `json:"at"`
+	Line string `json:"line,omitempty"`
+	// At is when the run read the channel, as the run says it; the
+	// report's arrival where it says none (or one that is yet to come).
+	At time.Time `json:"at"`
+}
+
+// withdraws says whether the report no longer names a version in vetting:
+// the warm job would build another (the version promoted, or one it could
+// not build). One that did not read the channel, or that failed to build
+// the same version again, withdraws nothing.
+func (r *Report) withdraws(version string) bool {
+	return r != nil && versionShape.MatchString(r.Target) && r.Target != version &&
+		(r.Candidate == nil || r.Candidate.Version != version)
 }
 
 // Candidate is a candidate taken for vetting (harness.candidate).
@@ -280,6 +307,18 @@ type End struct {
 	At    time.Time `json:"at"`
 }
 
+// Aside is a version the owner replaced by promoting another by hand: it
+// is not taken for vetting again on the agent images it was on, until the
+// owner promotes it.
+type Aside struct {
+	Version string   `json:"version"`
+	Bases   []string `json:"bases,omitempty"`
+	// For is the version promoted over it.
+	For string    `json:"for"`
+	Why string    `json:"why"`
+	At  time.Time `json:"at"`
+}
+
 // Behind is a gap told (harness.behind).
 type Behind struct {
 	Promoted string    `json:"promoted"`
@@ -287,8 +326,13 @@ type Behind struct {
 	Version  string    `json:"version"` // the channel's
 	Since    time.Time `json:"since"`
 	After    string    `json:"after"`
-	Held     string    `json:"held,omitempty"` // a held candidate's version, if one is
-	At       time.Time `json:"at"`
+	// Held is the version held, by its vetting or the owner; Aside the
+	// channel's version where the owner set it aside; Unmoved the version
+	// promoted where the warm tag does not hold it yet. At most one is said.
+	Held    string    `json:"held,omitempty"`
+	Aside   string    `json:"aside,omitempty"`
+	Unmoved string    `json:"unmoved,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 // CandidateState is a candidate and where it is.
@@ -313,6 +357,9 @@ type State struct {
 	// Holds in force: by the owner on a version (no key), or of a
 	// candidate (its key). A promotion of a version lifts its holds.
 	Holds []Decision `json:"holds,omitempty"`
+	// Asides are the versions the owner replaced by hand. A promotion of
+	// one lifts it.
+	Asides []Aside `json:"set_aside,omitempty"`
 	// BehindSince is since when every report has had the channel ahead
 	// of what pods start from; zero where the latest has not.
 	BehindSince time.Time `json:"behind_since,omitzero"`
@@ -350,6 +397,37 @@ func (s State) HeldFor(b Build) *Decision {
 	return nil
 }
 
+// AsideFor is what set a build aside, if anything did.
+func (s State) AsideFor(b Build) *Aside {
+	for i := range s.Asides {
+		if a := &s.Asides[i]; a.Version == b.Version && slices.Contains(a.Bases, b.Base) {
+			return a
+		}
+	}
+	return nil
+}
+
+// actable says whether a verdict may still decide the latest candidate:
+// it is in vetting, or the dispatcher held it for want of a verdict and
+// nothing has been said of it since (the owner's word, a channel that no
+// longer names it).
+func (s State) actable() bool {
+	c := s.Candidate
+	if c == nil || s.Report.withdraws(c.Version) {
+		return false
+	}
+	if c.State == Vetting {
+		return true
+	}
+	if c.State != Held || c.Decision == nil || c.Decision.By != ByDispatcher {
+		return false
+	}
+	if s.Promoted != nil && s.Promoted.At.After(c.Decision.At) {
+		return false
+	}
+	return !slices.ContainsFunc(s.Holds, func(h Decision) bool { return h.Key == "" && h.Version == c.Version })
+}
+
 // apply reads one record into the state.
 func (s *State) apply(r dispatch.Record) {
 	s.seq = r.Seq
@@ -357,6 +435,11 @@ func (s *State) apply(r dispatch.Record) {
 	case TypeReport:
 		var rep Report
 		if json.Unmarshal(r.Data, &rep) != nil {
+			return
+		}
+		if s.staleReport(rep) {
+			// A run that read the channel before the latest one did, and
+			// reported after it: recorded, and nothing is read from it.
 			return
 		}
 		if s.Promoted == nil && s.Adopted == "" {
@@ -393,11 +476,37 @@ func (s *State) apply(r dispatch.Record) {
 		if json.Unmarshal(r.Data, &d) != nil {
 			return
 		}
+		was, base := s.PromotedVersion(), ""
+		if s.Promoted != nil {
+			base = s.Promoted.Base
+		}
 		s.Promoted = &d
+		s.Asides = slices.DeleteFunc(s.Asides, func(a Aside) bool { return a.Version == d.Version })
 		s.Holds = slices.DeleteFunc(s.Holds, func(h Decision) bool { return h.Version == d.Version })
 		if c := s.Candidate; c != nil && (c.Event == d.Event && d.Event != "" || c.State == Vetting && c.Version == d.Version) {
 			c.State, c.Decision = Promoted, &d
 		}
+		if d.By != ByOwner || was == "" || was == d.Version {
+			return
+		}
+		// The owner's word over the version promoted sets that one aside,
+		// on the agent images it was on: his promotion is not undone by
+		// vetting the same build once more.
+		a := Aside{Version: was, For: d.Version, Why: d.Why, At: d.At}
+		add := func(b string) {
+			if b != "" && !slices.Contains(a.Bases, b) {
+				a.Bases = append(a.Bases, b)
+			}
+		}
+		add(base)
+		if s.Report != nil {
+			add(s.Report.Base)
+		}
+		if c := s.Candidate; c != nil && c.Version == was && c.State == Promoted {
+			add(c.Base)
+			c.State, c.Decision = SetAside, &d
+		}
+		s.Asides = append(s.Asides, a)
 	case TypeHeld:
 		var d Decision
 		if json.Unmarshal(r.Data, &d) != nil {
@@ -423,6 +532,10 @@ func (s *State) apply(r dispatch.Record) {
 	}
 }
 
+// staleReport says whether a report's run read the channel before the
+// latest report's did.
+func (s *State) staleReport(rep Report) bool { return s.Report != nil && rep.At.Before(s.Report.At) }
+
 // Log is what the vetting needs of the dispatcher's log.
 type Log interface {
 	Emit(ctx context.Context, e dispatch.Event) error
@@ -434,7 +547,8 @@ type Tasks interface {
 	// Make makes the vetting task once (by its ID), on the owner's
 	// behalf, and starts its session.
 	Make(ctx context.Context, t Task) error
-	// State is a task's state and its result's first line.
+	// State is a task's state, with its result's first line where it has
+	// finished or what it waits on where it has not.
 	State(ctx context.Context, id string) (state, first string, ok bool, err error)
 	// End cancels a task that has not finished, saying why.
 	End(ctx context.Context, id, why string) error
@@ -466,6 +580,8 @@ type Service struct {
 
 	mu    sync.Mutex
 	state State
+	// tries counts, by candidate, the failures to make its vetting task.
+	tries map[string]int
 }
 
 func (s *Service) now() time.Time {
@@ -523,6 +639,7 @@ func (s *Service) State(ctx context.Context) (State, error) {
 func (s *Service) copyState() State {
 	st := s.state
 	st.Holds = slices.Clone(st.Holds)
+	st.Asides = slices.Clone(st.Asides)
 	if st.Candidate != nil {
 		c := *st.Candidate
 		st.Candidate = &c
@@ -559,7 +676,10 @@ var digestShape = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 var imageShape = regexp.MustCompile(`^[A-Za-z0-9.:/_-]+@sha256:[0-9a-f]{64}$`)
 
 // Reported takes a warm run's report: recorded, and a candidate in it
-// that is new (not promoted, held or in vetting) is taken for vetting.
+// that is new (not promoted, held, set aside or in vetting) is taken for
+// vetting. One that no longer names the version in vetting ends that
+// vetting. A run that read the channel before the latest one that
+// reported (one that took long) is recorded and changes nothing.
 func (s *Service) Reported(ctx context.Context, rep Report) (Answer, error) {
 	if rep.Warm.Version != "" && !versionShape.MatchString(rep.Warm.Version) || rep.ChannelVersion != "" && !versionShape.MatchString(rep.ChannelVersion) {
 		return Answer{}, fmt.Errorf("%w: a report's versions are versions (2.1.356)", ErrInvalid)
@@ -569,19 +689,33 @@ func (s *Service) Reported(ctx context.Context, rep Report) (Answer, error) {
 			return Answer{}, fmt.Errorf("%w: a candidate is a version, an image by digest and its agent image's digest", ErrInvalid)
 		}
 	}
-	rep.At = s.now()
+	now := s.now()
+	if rep.At = rep.At.UTC(); rep.At.IsZero() || rep.At.After(now) {
+		rep.At = now
+	}
 	rep.Line = tail(rep.Line, 600)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.read(ctx); err != nil {
 		return Answer{}, err
 	}
-	if err := s.emit(ctx, TypeReport+"/"+rep.At.Format(time.RFC3339Nano)+"/"+nonce(), TypeReport, rep.Target, rep); err != nil {
+	stale := s.state.staleReport(rep)
+	if err := s.emit(ctx, TypeReport+"/"+now.Format(time.RFC3339Nano)+"/"+nonce(), TypeReport, rep.Target, rep); err != nil {
 		return Answer{}, err
 	}
 	a := Answer{}
-	if c := rep.Candidate; c != nil {
-		a.Candidate, a.Why = s.take(ctx, rep, *c)
+	switch c := rep.Candidate; {
+	case stale && c != nil:
+		a.Candidate, a.Why = Stale, "a run that read the channel later has reported already"
+	case stale:
+	default:
+		if c != nil {
+			a.Candidate, a.Why = s.take(ctx, rep, *c)
+		}
+		if err := s.withdrawn(ctx); err != nil {
+			// Tick ends it.
+			s.log().Error("a withdrawn candidate's vetting was not ended", "error", err)
+		}
 	}
 	if s.state.Promoted != nil {
 		a.Promoted = s.state.Promoted.Build
@@ -599,6 +733,9 @@ func (s *Service) take(ctx context.Context, rep Report, b Build) (string, string
 	}
 	if h := st.HeldFor(b); h != nil {
 		return Held, "held by " + h.By + ": " + h.Why
+	}
+	if a := st.AsideFor(b); a != nil {
+		return SetAside, "set aside by the owner, who promoted " + a.For + " over it: " + a.Why
 	}
 	if c := st.Candidate; c != nil && c.Key == b.Key() && (c.State == Vetting || c.State == Promoted) {
 		return c.State, "taken already, as task " + c.Task
@@ -622,11 +759,35 @@ func (s *Service) take(ctx context.Context, rep Report, b Build) (string, string
 		return "", "not recorded: " + err.Error()
 	}
 	if err := s.Tasks.Make(ctx, s.task(c)); err != nil {
-		s.log().Error("a candidate's vetting task was not made", "candidate", c.Key, "task", c.Task, "error", err)
-		_ = s.hold(ctx, c.Candidate(), ByDispatcher, "its vetting task could not be made: "+err.Error(), nil)
-		return Held, "its vetting task could not be made"
+		s.failedToMake(c, err)
+		return Vetting, "taken for vetting; its task " + c.Task + " could not be made yet, and is tried again: " + err.Error()
 	}
 	return Vetting, "taken for vetting, as task " + c.Task
+}
+
+// failedToMake counts a failure to make a candidate's vetting task.
+func (s *Service) failedToMake(c Candidate, err error) int {
+	if s.tries == nil {
+		s.tries = map[string]int{}
+	}
+	s.tries[c.Event]++
+	s.log().Error("a candidate's vetting task was not made", "candidate", c.Key, "task", c.Task, "try", s.tries[c.Event], "of", makeTries, "error", err)
+	return s.tries[c.Event]
+}
+
+// withdrawn ends the vetting of a candidate the latest report no longer
+// names, so that its pass does not promote a release the channel took
+// back; s.mu is held.
+func (s *Service) withdrawn(ctx context.Context) error {
+	c, rep := s.state.Vetting(), s.state.Report
+	if c == nil || !rep.withdraws(c.Version) {
+		return nil
+	}
+	what := "another version"
+	if rep.Target == s.state.PromotedVersion() {
+		what = "the version promoted"
+	}
+	return s.endVetting(ctx, c, fmt.Sprintf("the %s channel no longer names it: the warm job is to build %s, %s", rep.Channel, rep.Target, what))
 }
 
 // Candidate gives the decision's view of a candidate.
@@ -681,7 +842,7 @@ func (s *Service) task(c Candidate) Task {
 	b.WriteString("Run no row yourself, change nothing of what is run, and give no verdict any other way: the verdict is harness-vet's. A task that ends with none holds the candidate, and the owner is told.")
 	return Task{ID: c.Task, Title: "Vet the harness candidate " + c.Version, Brief: b.String(),
 		Done:  "harness-vet has given the dispatcher its verdict on " + c.Key + " (dispatcher harness show says it passed or is held), and the task is finished with its last line.",
-		Agent: cfg.Agent, Tier: cfg.Tier, Budget: cfg.Budget, Deadline: s.now().Add(cfg.deadline())}
+		Agent: cfg.Agent, Tier: cfg.Tier, Budget: cfg.Budget, Deadline: c.At.Add(cfg.deadline())}
 }
 
 func or(a, b string) string {
@@ -700,8 +861,12 @@ type Given struct {
 // Vetted takes a verdict from a pod of a session: only the session of the
 // candidate's own vetting task gives one, once, with every row asked. A
 // verdict on the candidate in vetting promotes it where every row passed
-// and holds it otherwise; one on a candidate no longer current is
-// recorded and not acted on.
+// and holds it otherwise. A session that finished its task before its
+// verdict landed is ordinary: a pass then still promotes, though the
+// dispatcher held the candidate for want of it. One on a candidate no
+// longer current, or from a task cancelled or failed, is recorded and not
+// acted on. One given again where the first was recorded and not decided
+// on (the dispatcher stopped between the two) decides from the first.
 func (s *Service) Vetted(ctx context.Context, session string, g Given) (Verdict, error) {
 	if session == "" {
 		return Verdict{}, fmt.Errorf("%w: a verdict is given by a pod of the vetting task's own session", ErrForbidden)
@@ -738,14 +903,23 @@ func (s *Service) Vetted(ctx context.Context, session string, g Given) (Verdict,
 	if err != nil {
 		return Verdict{}, err
 	}
+	state, _, ok, err := s.Tasks.State(ctx, task)
+	if err != nil {
+		return Verdict{}, err
+	}
+	live := ok && state != "cancelled" && state != "failed"
 	v := Verdict{Candidate: cand.Key, Rows: rows, Pass: pass, Session: session, Task: task, Event: cand.Event,
-		Current: current && c.State == Vetting, At: s.now()}
+		Current: current && live && s.state.actable() && (pass || c.State == Vetting), At: s.now()}
 	id := TypeVetted + "/" + cand.Event
 	had, err := s.has(ctx, TypeVetted, id)
 	if err != nil {
 		return Verdict{}, err
 	}
 	if had {
+		if current && s.undecided() {
+			v = *c.Verdict
+			return v, s.decide(ctx, cand, v)
+		}
 		return Verdict{}, fmt.Errorf("%w: candidate %s has its verdict already", ErrInvalid, cand.Key)
 	}
 	if err := s.emit(ctx, id, TypeVetted, cand.Key, v); err != nil {
@@ -754,26 +928,41 @@ func (s *Service) Vetted(ctx context.Context, session string, g Given) (Verdict,
 	if !v.Current {
 		return v, nil
 	}
-	if pass {
+	return v, s.decide(ctx, cand, v)
+}
+
+// undecided says whether the latest candidate has a verdict to act on
+// with no promotion or hold from it.
+func (s *Service) undecided() bool {
+	c := s.state.Candidate
+	return c != nil && c.Verdict != nil && c.Verdict.Current && s.state.actable()
+}
+
+// decide promotes or holds a candidate by its verdict; s.mu is held. The
+// records' IDs are the candidate's, so that deciding again records nothing
+// twice.
+func (s *Service) decide(ctx context.Context, cand Candidate, v Verdict) error {
+	if v.Pass {
 		d := cand.Candidate()
 		d.By, d.Why, d.At = ByVetting, fmt.Sprintf("every row passed: %s", strings.Join(cand.Rows, ", ")), s.now()
+		if s.state.Candidate.State == Held {
+			d.Why += " (its verdict came after its task had ended, and it had been held for want of one)"
+		}
 		if err := s.emit(ctx, TypePromoted+"/"+cand.Event, TypePromoted, cand.Key, d); err != nil {
-			return v, err
+			return err
 		}
 		s.startWarm(ctx, cand.Event)
-		return v, nil
+		return nil
 	}
 	var failed []Row
-	for _, r := range rows {
+	var names []string
+	for _, r := range v.Rows {
 		if r.Result != "pass" {
 			failed = append(failed, r)
+			names = append(names, r.Row+" ("+r.Result+")")
 		}
 	}
-	names := make([]string, len(failed))
-	for i, r := range failed {
-		names[i] = r.Row + " (" + r.Result + ")"
-	}
-	return v, s.hold(ctx, cand.Candidate(), ByVetting, "not every row passed: "+strings.Join(names, ", "), failed)
+	return s.hold(ctx, cand.Candidate(), ByVetting, "not every row passed: "+strings.Join(names, ", "), failed)
 }
 
 // judge holds a verdict's rows to the rows asked: each once, a result
@@ -939,44 +1128,127 @@ func (s *Service) Hold(ctx context.Context, version, why string) (Decision, erro
 	return s.state.Holds[len(s.state.Holds)-1], nil
 }
 
-// Tick holds a candidate whose vetting task ended with no verdict, and
-// tells the owner of a gap older than BehindAfter with no candidate in
-// vetting, once for each gap.
+// Tick keeps the candidate in vetting (keep), and tells the owner of a
+// gap older than BehindAfter with no candidate in vetting, once for each
+// gap.
 func (s *Service) Tick(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.read(ctx); err != nil {
 		return err
 	}
-	if c := s.state.Vetting(); c != nil {
-		state, first, ok, err := s.Tasks.State(ctx, c.Task)
-		if err != nil {
-			return err
-		}
-		if ok && finished(state) && c.Verdict == nil {
-			why := fmt.Sprintf("its vetting task %s ended %s with no verdict", c.Task, state)
-			if first != "" {
-				why += ": " + first
-			}
-			if err := s.hold(ctx, c.Candidate.Candidate(), ByDispatcher, why, nil); err != nil {
-				return err
-			}
-		}
+	if err := s.keep(ctx); err != nil {
+		return err
 	}
 	st := s.state
 	if st.BehindSince.IsZero() || st.Vetting() != nil || st.Report == nil {
+		return nil
+	}
+	if st.Told != nil && st.Told.Since.Equal(st.BehindSince) {
 		return nil
 	}
 	after := s.Config.behindAfter()
 	if s.now().Sub(st.BehindSince) < after {
 		return nil
 	}
-	b := Behind{Promoted: st.Report.Warm.Version, Channel: st.Report.Channel, Version: st.Report.ChannelVersion,
-		Since: st.BehindSince, After: after.String(), At: s.now()}
-	if c := st.Candidate; c != nil && c.State == Held {
+	return s.emit(ctx, fmt.Sprintf("%s/%d", TypeBehind, st.BehindSince.Unix()), TypeBehind, st.Report.ChannelVersion, st.behind(after, s.now()))
+}
+
+// behind is the gap to tell, with what stands in the way where that is
+// known: a hold, the owner's having set the version aside, or a promotion
+// the warm job has not carried out.
+func (s State) behind(after time.Duration, now time.Time) Behind {
+	r := s.Report
+	b := Behind{Promoted: r.Warm.Version, Channel: r.Channel, Version: r.ChannelVersion, Since: s.BehindSince, After: after.String(), At: now}
+	names := []Build{{Version: r.ChannelVersion, Base: r.Base}}
+	if r.Target != "" && r.Target != r.ChannelVersion {
+		names = append(names, Build{Version: r.Target, Base: r.Base})
+	}
+	for _, n := range names {
+		switch {
+		case s.HeldFor(n) != nil:
+			b.Held = n.Version
+			return b
+		case s.AsideFor(n) != nil:
+			b.Aside = n.Version
+			return b
+		case n.Version == s.PromotedVersion():
+			b.Unmoved = n.Version
+			return b
+		}
+	}
+	if c := s.Candidate; c != nil && c.State == Held {
 		b.Held = c.Version
 	}
-	return s.emit(ctx, fmt.Sprintf("%s/%d", TypeBehind, st.BehindSince.Unix()), TypeBehind, b.Version, b)
+	return b
+}
+
+// keep carries the latest candidate on where nothing else will: it
+// decides from a verdict recorded with no decision; ends the vetting of a
+// version the channel no longer names; makes the vetting task again where
+// there is none; and holds a candidate whose task ended with no verdict,
+// waits for the owner (escalated), or ran past its deadline. s.mu is held.
+func (s *Service) keep(ctx context.Context) error {
+	if s.undecided() {
+		c := s.state.Candidate
+		return s.decide(ctx, c.Candidate, *c.Verdict)
+	}
+	if err := s.withdrawn(ctx); err != nil {
+		return err
+	}
+	c := s.state.Vetting()
+	if c == nil {
+		return nil
+	}
+	state, words, ok, err := s.Tasks.State(ctx, c.Task)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return s.makeAgain(ctx, c)
+	}
+	var why string
+	switch {
+	case finished(state) && c.Verdict != nil:
+		why = fmt.Sprintf("its vetting task %s ended %s, and the verdict that came after is recorded only", c.Task, state)
+	case finished(state):
+		why = fmt.Sprintf("its vetting task %s ended %s with no verdict", c.Task, state)
+	case state == "escalated":
+		why = fmt.Sprintf("its vetting task %s was escalated with no verdict", c.Task)
+	case s.now().After(c.At.Add(s.Config.deadline() + overdueGrace)):
+		why = fmt.Sprintf("its vetting task %s ran past its deadline (%s) with no verdict", c.Task, s.Config.Deadline)
+	default:
+		return nil
+	}
+	if words != "" {
+		why += ": " + words
+	}
+	if !finished(state) {
+		if err := s.Tasks.End(ctx, c.Task, "the candidate is held: "+why); err != nil {
+			s.log().Warn("a vetting task was not ended", "task", c.Task, "error", err)
+		}
+	}
+	return s.hold(ctx, c.Candidate.Candidate(), ByDispatcher, why, nil)
+}
+
+// makeAgain makes the task of a candidate that has none (the dispatcher
+// stopped before it was made, or making it failed), a few times before the
+// candidate is held. Where much of its time went by meanwhile (the
+// dispatcher was away), its vetting is ended instead, and the warm job's
+// next report takes it anew: nothing was found wrong with it.
+func (s *Service) makeAgain(ctx context.Context, c *CandidateState) error {
+	if s.now().After(c.At.Add(s.Config.deadline() / 2)) {
+		return s.endVetting(ctx, c, "its vetting task was not made in time; the warm job's next report takes it again")
+	}
+	err := s.Tasks.Make(ctx, s.task(c.Candidate))
+	if err == nil {
+		delete(s.tries, c.Event)
+		return nil
+	}
+	if n := s.failedToMake(c.Candidate, err); n < makeTries {
+		return nil
+	}
+	return s.hold(ctx, c.Candidate.Candidate(), ByDispatcher, fmt.Sprintf("its vetting task could not be made in %d tries: %v", makeTries, err), nil)
 }
 
 func finished(state string) bool { return state == "done" || state == "failed" || state == "cancelled" }

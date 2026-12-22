@@ -1142,7 +1142,7 @@ func (d topData) harnessWords() string {
 		out += " (behind " + span(d.At.Sub(h.BehindSince)) + ")"
 	}
 	if c := h.Candidate; c != nil && c.Version != h.Promoted {
-		out += ", candidate " + c.Version + " " + c.State
+		out += ", candidate " + c.Version + " " + strings.ReplaceAll(c.State, "-", " ")
 	}
 	return out
 }

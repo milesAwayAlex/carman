@@ -72,11 +72,11 @@ func (v vetTasks) State(ctx context.Context, id string) (string, string, bool, e
 	if err != nil || !ok {
 		return "", "", ok, err
 	}
-	first := ""
+	words := t.Waits
 	if t.Result != nil {
-		first = t.Result.First
+		words = t.Result.First
 	}
-	return t.State, first, true, nil
+	return t.State, words, true, nil
 }
 
 func (v vetTasks) End(ctx context.Context, id, why string) error {
@@ -202,6 +202,8 @@ func harnessLines(v api.HarnessView) []string {
 	if c := v.Candidate; c != nil {
 		l := fmt.Sprintf("  candidate %s on agent image %s: %s", c.Version, shortDigest(c.Base), c.State)
 		switch {
+		case c.State == harnessvet.SetAside && c.Decision != nil:
+			l = fmt.Sprintf("  candidate %s on agent image %s: promoted, then set aside by the owner at %s, on promoting %s: %s", c.Version, shortDigest(c.Base), clockOf(c.Decision.At), c.Decision.Version, c.Decision.Why)
 		case c.State == harnessvet.Vetting:
 			l += fmt.Sprintf(" (task %s, since %s, %d rows)", c.Task, clockOf(c.At), len(c.Rows))
 		case c.Decision != nil:
@@ -210,6 +212,12 @@ func harnessLines(v api.HarnessView) []string {
 			l += fmt.Sprintf(" at %s: %s", clockOf(c.Ended.At), c.Ended.Why)
 		}
 		out = append(out, l)
+	}
+	for _, a := range v.Asides {
+		if c := v.Candidate; c != nil && c.State == harnessvet.SetAside && c.Version == a.Version {
+			continue // said above
+		}
+		out = append(out, fmt.Sprintf("  %s set aside by the owner at %s, on promoting %s: %s", a.Version, clockOf(a.At), a.For, a.Why))
 	}
 	for _, h := range v.Holds {
 		if h.Key == "" {
