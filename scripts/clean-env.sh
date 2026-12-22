@@ -8,16 +8,39 @@
 # (DISPATCH_TEST_DATABASE_URL and the like begin otherwise, as TRIAL_ and
 # CHECK_ do). The same list as internal/testenv, which does this for each
 # package's tests.
-for cleared in $(compgen -e); do
+
+# Bash's completion builtins are optional. Read only the names from
+# declare -x, which quotes values (including newlines). Require PATH in
+# the listing so even an empty but successful listing stops the check.
+cleared_names="$(
+    set -o pipefail
+    declare -x | LC_ALL=C awk '
+        /^declare -[a-zA-Z]+ [a-zA-Z_][a-zA-Z_0-9]*=/ {
+            sub(/^declare -[a-zA-Z]+ /, "")
+            sub(/=.*/, "")
+            if ($0 == "PATH") found = 1
+            print
+        }
+        END { if (!found) exit 1 }
+    '
+)" || { echo "clean-env.sh: cannot list exported variable names" >&2; exit 1; }
+while IFS= read -r cleared; do
     case "$cleared" in
     DISPATCHER_* | CMEM_* | CARMAN_* | AGENT_* | TASK_* | METER_* | USAGE_* | WATCH_* | WORLD_* | STAND_IN_* | EGRESS_* | BACKUP_* | RESTIC_* | \
         CODEX_* | CLAUDE_* | CLAUDECODE | ANTHROPIC_* | KUBERNETES_* | KUBECONFIG | GOOGLE_APPLICATION_CREDENTIALS | TOOL_CACHE | PG* | \
         HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy)
-        unset "$cleared"
+        if [ "${1:-}" = --keep-for-harness ]; then
+            harness_kept_names+=("$cleared")
+            harness_kept_values+=("${!cleared}")
+        fi
+        if ! unset -v "$cleared" || [ -n "${!cleared+x}" ]; then
+            echo "clean-env.sh: cannot clear $cleared" >&2
+            exit 1
+        fi
         ;;
     esac
-done
-unset cleared
+done <<< "$cleared_names"
+unset cleared cleared_names
 # Nothing a check runs writes to the owner: notify-owner is a stand-in,
 # first on PATH, that keeps its arguments in the file CHECK_NOTIFIED names
 # (a check that expects a notice reads it). Made once, for the checks a

@@ -38,9 +38,8 @@ cd "$(dirname "$0")/.."
 go mod download >/dev/null 2>&1 || true
 go -C charts/celcheck mod download >/dev/null 2>&1 || true
 export CODEX_THREAD_ID=check-clean-env
-. scripts/clean-env.sh
-left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|CODEX_|AGENT_|TASK_|METER_|KUBERNETES_|KUBECONFIG$|HTTPS?_PROXY$|PG)' || true)"
-[ -z "$left" ] || { echo "scripts/clean-env.sh left these in the environment: $left" >&2; exit 1; }
+. scripts/clean-env.sh --clear
+[ -z "${CODEX_THREAD_ID+x}" ] || { echo "scripts/clean-env.sh left CODEX_THREAD_ID set" >&2; exit 1; }
 [ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] ||
     { echo "notify-owner is not the checks' stand-in: $(command -v notify-owner)" >&2; exit 1; }
 # The harness a check tries (scripts/harness.sh) is the first, for the
@@ -62,6 +61,43 @@ skip() { skipped+=("$1"); echo "skipped: $1" >&2; }
 # grepq: grep -q. first_with_next PATTERN: the first line matching it, and the next.
 grepq() { grep "$@" >/dev/null; }
 first_with_next() { awk -v p="$1" '!done && $0 ~ p { print; if ((getline line) > 0) print line; done = 1 }'; }
+
+# R10 (ADR 0153): the non-interactive Nix bash has no completion builtins.
+# Check presence even for an empty value, independently of the listing.
+for cleaner in scripts/clean-env.sh scripts/harness.sh; do
+    bash -euc '
+        if type compgen >/dev/null 2>&1; then enable -n compgen; fi
+        export DISPATCHER_TOKEN=fake CMEM_URL=http://memory.invalid CMEM_TOKEN=""
+        . "$0"
+        [ -z "${DISPATCHER_TOKEN+x}${CMEM_URL+x}${CMEM_TOKEN+x}" ] ||
+            { echo "$0 left installation variables set without compgen" >&2; exit 1; }
+        if [ "$0" = scripts/harness.sh ]; then
+            harness_installation "test values"
+            [ "$DISPATCHER_TOKEN" = fake ] && [ "$CMEM_URL" = http://memory.invalid ] && [ -z "$CMEM_TOKEN" ] ||
+                { echo "$0 did not restore the installation" >&2; exit 1; }
+        fi
+    ' "$cleaner"
+done
+# A failed listing (even with output), or unset succeeding but leaving
+# a variable set, must stop the caller even when it does not set -e.
+for failure in list unset; do
+    if error="$(bash -c '
+        export CMEM_TOKEN=""
+        case "$1" in
+            list) declare() { builtin declare "$@"; return 1; } ;;
+            unset) unset() { :; } ;;
+        esac
+        . scripts/clean-env.sh
+        exit 0
+    ' bash "$failure" 2>&1)"; then
+        echo "clean-env.sh continued after a failed $failure" >&2
+        exit 1
+    fi
+    case "$failure:$error" in
+        list:*"cannot list exported variable names"*|unset:*"cannot clear CMEM_TOKEN"*) ;;
+        *) echo "clean-env.sh did not explain the failed $failure" >&2; exit 1 ;;
+    esac
+done
 
 unformatted="$(gofmt -l .)"
 if [ -n "$unformatted" ]; then
