@@ -886,6 +886,14 @@ DISPATCHER
         echo '{"config":{"Labels":{"harness.version":"2.1.360","harness.base":"sha256:oldbase"}}}' > "$home/configs/sha256:other"
         said="$(vet env AT=2.1.360)" && [[ "$said" =~ rebuilt=yes ]] && grep -qx "install 2.1.360" "$home/calls" && [ "$(cat "$home/tags/warm")" != sha256:w1 ] ||
             fail_vet "a promoted version whose build is on another agent image is not built by name"
+        # Nothing promoted, no warm build, the agent image's own copy
+        # older: the tag points at the agent image (pods run its copy) and
+        # the channel's version is a candidate.
+        rm -f "$home/tags/warm" "$home/tags/candidate"; echo '{}' > "$home/promotion"
+        printf '#!/bin/sh\necho "2.1.356 (Claude Code)"\n' > "$home/own" && chmod +x "$home/own"
+        said="$(vet env AT=2.1.360 AGENT_HARNESS_IMAGE_COPY="$home/own")" && [ "$(cat "$home/tags/warm")" = sha256:base ] &&
+            [[ "$said" =~ rebuilt=base\ .*promoted=2\.1\.356\ candidate=2\.1\.360 ]] && [ -e "$home/tags/candidate" ] ||
+            fail_vet "with nothing promoted the tag does not point at the agent image, or the channel's version is not a candidate"
         rm "$home/promotion"; before="$(cat "$home/tags/warm")"
         said="$(vet env AT=2.1.361)" && fail_vet "it succeeds with no answer from the dispatcher"
         [ "$(cat "$home/tags/warm")" = "$before" ] && ! grep -q -e '^install' -e '^tag' "$home/calls" && grep -q "nothing is changed" "$home/err" ||

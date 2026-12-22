@@ -456,6 +456,12 @@ def refs(v):
                 if where.get("template") in classes:
                     where["template"] = pre + where["template"]
             v["value"] = json.dumps(s)
+        elif n == "DISPATCHER_HARNESS_VETTING":
+            # The warm job's class, which a promotion starts.
+            s = json.loads(val)
+            if s.get("warmClass") in classes:
+                s["warmClass"] = pre + s["warmClass"]
+            v["value"] = json.dumps(s)
         elif n in ("DISPATCHER_NOTICE_CLASS", "DISPATCHER_SESSION_TIER_TEMPLATE", "DISPATCHER_SESSION_REDUCE_TEMPLATE") and val in classes:
             v["value"] = pre + val
         elif n == "DISPATCHER_SESSION_CACHE_CLAIM" and val:

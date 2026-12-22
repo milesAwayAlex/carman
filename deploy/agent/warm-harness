@@ -314,10 +314,15 @@ if [ "${WARM_VETTING:-}" = 1 ]; then
     rebuilt=no said="" cand_json=null cand_note=""
 
     # 1. The warm tag on the promoted version, on this agent image: moved
-    # to the promoted build where it is on this agent image, else built.
-    # The image's own copy, promoted, with no build in the tag, is what
-    # pods run already.
-    if [ -n "$promoted" ] && { [ "$had" != "$promoted" ] || [ "$had_base" != "$base_digest" ]; } && ! { [ "$promoted" = "$own" ] && [ -z "$had" ]; }; then
+    # to the promoted build where it is on this agent image, else built;
+    # where the promoted version is the agent image's own copy, the tag
+    # points at the agent image itself, as pods run that copy.
+    if [ -n "$promoted" ] && [ "$promoted" = "$own" ] && [ "$had" != "$promoted" -o "$had_base" != "$base_digest" ]; then
+        if [ "$current" != "$base_digest" ]; then
+            "${crane[@]}" copy "$base" "$repo:$tag" >/dev/null 2>&1 || fail "could not point $repo:$tag at $base"
+            rebuilt=base
+        fi
+    elif [ -n "$promoted" ] && { [ "$had" != "$promoted" ] || [ "$had_base" != "$base_digest" ]; }; then
         moved=""
         if [ -n "$promoted_image" ]; then
             pconfig="$("${crane[@]}" config "$promoted_image" 2>/dev/null)" || pconfig='{}'
