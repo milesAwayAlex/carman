@@ -814,6 +814,86 @@ CURL
     else
         skip "warm-harness with a channel the installer refuses, and the minimum: no jq"
     fi
+    # The vetting (ADR new-harness-vetting): the warm tag holds what the
+    # dispatcher says is promoted, and a newer version of the channel is
+    # built onto the candidate tag and reported, not given to pods; the
+    # same candidate is not built again; a promoted candidate's build is
+    # moved to warm, and one on another agent image is built by name; with
+    # no answer from the dispatcher nothing is changed.
+    if command -v jq >/dev/null; then
+        home="$(mktemp -d)" && mkdir "$home/bin" "$home/tags" "$home/configs"
+        cat > "$home/bin/crane" <<CRANE
+#!/bin/bash
+while [ "\${1#-}" != "\$1" ]; do case "\$1" in --platform) shift 2 ;; *) shift ;; esac; done
+echo "\$*" >> "$home/calls"
+d="$home"
+dig() { case "\$1" in base:1|base@*) echo sha256:base ;; *@*) echo "\${1##*@}" ;; repo:*) cat "\$d/tags/\${1#repo:}" 2>/dev/null || { echo "MANIFEST_UNKNOWN" >&2; return 1; } ;; *) return 1 ;; esac; }
+case "\$1" in
+digest) dig "\$2" ;;
+config) x="\$(dig "\$2")" && cat "\$d/configs/\$x" 2>/dev/null || echo '{}' ;;
+append) shift; while [ \$# -gt 0 ]; do [ "\$1" = -t ] && t="\$2"; shift; done
+    n=\$(ls "\$d/configs" | wc -l); x="sha256:built\$n"; echo '{"config":{"Labels":{}}}' > "\$d/configs/\$x"; echo "\$x" > "\$d/tags/\${t#repo:}" ;;
+mutate) x="\$(dig "\$2")"; shift 2; while [ \$# -gt 0 ]; do [ "\$1" = -l ] && { k="\${2%%=*}"; v="\${2#*=}"; jq --arg k "\$k" --arg v "\$v" '.config.Labels[\$k]=\$v' "\$d/configs/\$x" > "\$d/c" && mv "\$d/c" "\$d/configs/\$x"; }; shift; done ;;
+tag) x="\$(dig "\$2")" && echo "\$x" > "\$d/tags/\$3" ;;
+copy) echo sha256:base > "\$d/tags/\${3#repo:}" ;;
+ls) ls "\$d/tags" ;;
+delete) ;;
+*) exit 1 ;;
+esac
+CRANE
+        cat > "$home/bin/curl" <<CURL
+#!/bin/sh
+out=""; last=""
+while [ \$# -gt 0 ]; do [ "\$1" = -o ] && { out="\$2"; shift; }; last="\$1"; shift; done
+case "\$last" in
+*/install.sh) cat > "\$out" <<'INSTALLER'
+#!/bin/sh
+v="\$1"; [ "\$v" = stable ] && v="\$AT"
+mkdir -p "\$HOME/.local/bin" && printf '#!/bin/sh\necho "%s (Claude Code)"\n' "\$v" > "\$HOME/.local/bin/claude" && chmod +x "\$HOME/.local/bin/claude"
+echo "install \$1" >> "\$CALLS"
+INSTALLER
+;;
+*) echo "\$AT" ;;
+esac
+CURL
+        cat > "$home/bin/dispatcher" <<DISPATCHER
+#!/bin/sh
+case "\$1 \$2" in
+"harness promotion") [ -e "$home/promotion" ] && cat "$home/promotion" ;;
+"harness report") cp "\$3" "$home/reported" && echo '{"candidate":"vetting"}' ;;
+ready*) ;;
+*) exit 1 ;;
+esac
+DISPATCHER
+        chmod +x "$home/bin/crane" "$home/bin/curl" "$home/bin/dispatcher"
+        vet() { : > "$home/calls"; rm -f "$home/reported"; HOME="$home" PATH="$home/bin:$(dirname "$(command -v jq)"):/usr/bin:/bin" AGENT_ENV=deploy/agent/agent-env CALLS="$home/calls" \
+            AGENT_HARNESS_IMAGE_COPY="$home/none" WARM_INSTALL_WAITS="" WARM_BASE=base:1 WARM_REPOSITORY=repo WARM_PULL_REPOSITORY=node/repo WARM_VETTING=1 "$@" bash deploy/agent/warm-harness 2>"$home/err"; }
+        fail_vet() { echo "warm-harness with vetting: $1: $said; $(cat "$home/calls" "$home/err" "$home/reported" 2>/dev/null)" >&2; rm -rf "$home"; exit 1; }
+        echo sha256:w1 > "$home/tags/warm"; echo '{"config":{"Labels":{"harness.version":"2.1.356","harness.base":"sha256:base"}}}' > "$home/configs/sha256:w1"
+        echo '{"promoted":{"version":"2.1.356"}}' > "$home/promotion"
+        said="$(vet env AT=2.1.360)" && [[ "$said" =~ rebuilt=candidate\ .*promoted=2\.1\.356\ candidate=2\.1\.360\(vetting\) ]] &&
+            [ "$(cat "$home/tags/warm")" = sha256:w1 ] && grep -qx "install stable" "$home/calls" &&
+            [ "$(jq -r '.candidate.version + " " + .candidate.image + " " + .channel_version + " " + .warm.version' "$home/reported")" = "2.1.360 node/repo@$(cat "$home/tags/candidate") 2.1.360 2.1.356" ] ||
+            fail_vet "a newer version is not built onto the candidate tag and reported, warm left"
+        said="$(vet env AT=2.1.360)" && ! grep -q '^install' "$home/calls" && [[ "$said" =~ rebuilt=no\ .*candidate=2\.1\.360 ]] && [ -e "$home/reported" ] ||
+            fail_vet "the same candidate is built again"
+        printf '{"promoted":{"version":"2.1.360","image":"node/repo@%s"}}\n' "$(cat "$home/tags/candidate")" > "$home/promotion"
+        said="$(vet env AT=2.1.360)" && [[ "$said" =~ rebuilt=moved\ .*promoted=2\.1\.360$ ]] && [ "$(cat "$home/tags/warm")" = "$(cat "$home/tags/candidate")" ] &&
+            ! grep -q '^install' "$home/calls" && [ "$(jq -r '.warm.version + " " + (.candidate // "none")' "$home/reported")" = "2.1.360 none" ] ||
+            fail_vet "a promoted candidate's build is not moved to warm"
+        echo sha256:w1 > "$home/tags/warm"
+        printf '{"promoted":{"version":"2.1.360","image":"node/repo@sha256:other"}}\n' > "$home/promotion"
+        echo '{"config":{"Labels":{"harness.version":"2.1.360","harness.base":"sha256:oldbase"}}}' > "$home/configs/sha256:other"
+        said="$(vet env AT=2.1.360)" && [[ "$said" =~ rebuilt=yes ]] && grep -qx "install 2.1.360" "$home/calls" && [ "$(cat "$home/tags/warm")" != sha256:w1 ] ||
+            fail_vet "a promoted version whose build is on another agent image is not built by name"
+        rm "$home/promotion"; before="$(cat "$home/tags/warm")"
+        said="$(vet env AT=2.1.361)" && fail_vet "it succeeds with no answer from the dispatcher"
+        [ "$(cat "$home/tags/warm")" = "$before" ] && ! grep -q -e '^install' -e '^tag' "$home/calls" && grep -q "nothing is changed" "$home/err" ||
+            fail_vet "with no answer from the dispatcher something is changed"
+        rm -rf "$home"
+    else
+        skip "warm-harness with vetting: no jq"
+    fi
     # codex-fetch tries a download again whatever its error, a name that did
     # not resolve included (seen 2026-12-15: curl's --retry takes exit 6 for
     # final, and the image's build failed); the archives it fetched are kept
