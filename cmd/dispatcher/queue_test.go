@@ -410,3 +410,42 @@ func TestR7SplitItemKeepsTheSidesEffort(t *testing.T) {
 		t.Fatalf("an unsplit hard item took %s", got)
 	}
 }
+
+// An item assigned while Codex had room can still be waiting when the
+// sign-in fails. Check again on every pass, even without a split.
+func TestR7QueueWaitsForCodexSignIn(t *testing.T) {
+	ctx := t.Context()
+	l := &queueLog{now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
+	tiers := modeltier.Set{"work-codex": {Model: "gpt-example", Harness: "codex"}}
+	now := func() time.Time { return l.now }
+	list := &budget.Service{Store: l, Now: now, Tiers: tiers}
+	if _, err := list.Set(ctx, queueOwner, budget.Priority{Name: "work", Share: 1, Default: true}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := list.Change(ctx, queueOwner, budget.Change{Priority: "work", Title: "already queued", Tier: "work-codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal time.Time
+	refused := func(context.Context) (time.Time, error) { return refusal, nil }
+	second := func(context.Context) ([]dispatch.Record, error) { return nil, nil }
+	q := providerHolds(tiers, nil, nil, second, refused, paceConfig{target: .95}, .85, now)
+	q.cfg.Agent, q.cfg.Running = "worker", 1
+	q.list, q.store, q.now, q.log = list, l, now, slog.Default()
+	var sent []string
+	q.send = func(_ context.Context, _, _, _ string, o message.SendOptions) error {
+		sent = append(sent, o.Tier)
+		return nil
+	}
+	if q.Held(ctx, it) != "" {
+		t.Fatal("held before refusal")
+	}
+	refusal = l.now
+	if err := q.Pass(ctx); err != nil || len(sent) != 0 || !strings.Contains(q.Held(ctx, it), "sign-in") {
+		t.Fatalf("during refusal: sent %v, held %q, error %v", sent, q.Held(ctx, it), err)
+	}
+	refusal = time.Time{}
+	if err := q.Pass(ctx); err != nil || len(sent) != 1 || sent[0] != "work-codex" {
+		t.Fatalf("after renewal: sent %v, error %v", sent, err)
+	}
+}

@@ -54,9 +54,21 @@ commit and rebuilds counts from the log after a restart.
 
 Check each tier's model on its provider for a refusal or the five-hour
 ceiling, even where the queue is off. Weekly pacing still applies
-when the queue dispatches an item. A refused or unanswered Codex
-sign-in or failed renewal rules out that side until a passed refresh
-or a later successful turn. Use event times to handle late delivery. Check the entry's mode and releases from its
+when the queue dispatches an item. Both at assignment and again at
+dispatch, a refused Codex sign-in, an unanswered ask or a failed
+renewal holds that provider. The first ask alone does not hold it.
+ADR 0169 gives the renewal ten minutes to answer before the meter
+records `model.codex.unanswered`.
+
+The meter checks for a changed sign-in every ten seconds even without
+a turn. A replacement after the first read records `model.codex.refresh`
+with step `renewed`, lifting the hold without waiting for a request.
+A restart alone proves no renewal. A passed refresh or a later successful
+turn also lifts the hold. Use event times to handle late delivery.
+Only a passing request ends the meter's row of refusals for notices
+(ADR 0155).
+
+Check the entry's mode and releases from its
 job template, the harness's list of built starts and any explicit effort.
 If the job template cannot be read, log the skipped split and leave
 ordinary start checks in charge. Without a verified entry there is no

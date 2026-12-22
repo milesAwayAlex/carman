@@ -1435,15 +1435,13 @@ func serve(ctx context.Context) error {
 	// the tier hard; ADR 0148, decision 1), whether or not the queue runs.
 	priorities.Strongest = strongestOf(os.Getenv("DISPATCHER_STRONGEST"), tiers, qc)
 	holds := func(pace paceConfig) *queueRunner {
-		return providerHolds(tiers, readingsOn, modelAccounts, secondReadings, pace, planCeiling, time.Now)
+		return providerHolds(tiers, readingsOn, modelAccounts, secondReadings, d.CodexSignInRefused, pace, planCeiling, time.Now)
 	}
 	if kubeStarter != nil && slices.ContainsFunc(tiers.Names(), func(n string) bool { return tiers[n].Split != nil }) {
 		priorities.DefaultTier, priorities.HardTier = qc.modelTier, tiers.SplitForModel(priorities.Strongest)
 		room := holds(paceConfig{}) // no weekly pacing at assignment
 		priorities.Router = &modeltier.Router{Tiers: tiers, Counts: d.SplitCounts,
-			Held: func(ctx context.Context, name string) (bool, string) {
-				return room.splitHeld(ctx, name, d.CodexSignInRefused, secondReadings)
-			},
+			Held: room.splitHeld,
 			Entry: func(ctx context.Context, agent string) (env map[string]string, err error) {
 				defer func() {
 					if err != nil {

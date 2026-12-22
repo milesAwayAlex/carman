@@ -205,3 +205,40 @@ func TestR10M8TheMetersAskIsSetUp(t *testing.T) {
 		t.Error("a directory that is not there was taken")
 	}
 }
+
+// The renewal can succeed while every Codex item waits. A restart or
+// rereading the same sign-in must not report recovery.
+func TestR7CodexRenewalWithoutATurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "codex.yaml")
+	renewedFile(t, path, "Bearer old")
+	t.Setenv("METER_CODEX", "on")
+	t.Setenv("METER_CODEX_CREDENTIAL", path)
+	c, err := codexProvider(&meter.Proxy{}, nil, nil, nil, nil, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := make(chan string, 4)
+	c.Renew = &meter.CodexRenew{
+		Token: func() string { token, _, _ := c.Credential(); return token },
+		Emit: func(typ, _ string, _ time.Time, rec meter.CodexRefusal) {
+			steps <- typ + ":" + rec.Step
+		},
+	}
+	renewedFile(t, path, "Bearer old")
+	c.Renew.Token()
+	select {
+	case step := <-steps:
+		t.Fatalf("unchanged sign-in: %s", step)
+	default:
+	}
+	renewedFile(t, path, "Bearer replacement")
+	go c.Renew.WatchRenewals(t.Context(), time.Millisecond)
+	select {
+	case step := <-steps:
+		if step != "model.codex.refresh:renewed" {
+			t.Fatal(step)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("replacement not reported")
+	}
+}

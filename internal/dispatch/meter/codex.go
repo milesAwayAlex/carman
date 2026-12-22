@@ -880,6 +880,9 @@ func (s *CodexSessions) Name(id string, who message.Caller) bool {
 type CodexCredential struct {
 	TokenFile, AccountFile string
 	Log                    *slog.Logger
+	// Renewed records a replacement before a request can use it.
+	// The first read after a restart proves no change.
+	Renewed func()
 
 	mu                sync.Mutex
 	token, account    string
@@ -890,12 +893,16 @@ type CodexCredential struct {
 func (c *CodexCredential) Get() (string, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	old := c.token
 	c.token, c.tokenSig = c.reread(c.TokenFile, c.token, c.tokenSig)
 	if c.AccountFile != "" {
 		c.account, c.acctSig = c.reread(c.AccountFile, c.account, c.acctSig)
 	}
 	if c.token == "" || strings.Contains(c.token, notRenewed) {
 		return "", "", errNoSignIn
+	}
+	if c.Renewed != nil && old != "" && !strings.Contains(old, notRenewed) && old != c.token {
+		c.Renewed()
 	}
 	if strings.Contains(c.account, notRenewed) {
 		return c.token, "", nil

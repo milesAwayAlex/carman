@@ -485,22 +485,20 @@ func (q *queueRunner) provider(it budget.Item) string {
 
 // A split asks both providers about refusal and ceiling only. The
 // queue checks again at dispatch with its weekly pacing policy.
-func providerHolds(tiers modeltier.Set, first func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), second func(context.Context) ([]dispatch.Record, error), pace paceConfig, ceiling float64, now func() time.Time) *queueRunner {
-	return &queueRunner{cfg: queueConfig{tiers: tiers}, hold: queueHoldOf(first, accounts, pace, ceiling, now, false),
-		holdSecond: queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return second(ctx) },
-			func(ctx context.Context) (meter.Logged, error) {
-				rs, err := second(ctx)
-				if err != nil {
-					return meter.Logged{}, err
-				}
-				return secondLogged(secondPlanOf(rs, now(), defaultPlan(), false)), nil
-			}, pace, ceiling, now, true),
-	}
-}
+func providerHolds(tiers modeltier.Set, first func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), second func(context.Context) ([]dispatch.Record, error), refused func(context.Context) (time.Time, error), pace paceConfig, ceiling float64, now func() time.Time) *queueRunner {
+	firstHold := queueHoldOf(first, accounts, pace, ceiling, now, false)
+	secondHold := queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return second(ctx) },
+		func(ctx context.Context) (meter.Logged, error) {
+			rs, err := second(ctx)
+			if err != nil {
+				return meter.Logged{}, err
+			}
+			return secondLogged(secondPlanOf(rs, now(), defaultPlan(), false)), nil
+		}, pace, ceiling, now, true)
 
-func (q *queueRunner) splitHeld(ctx context.Context, name string, refused func(context.Context) (time.Time, error), readings func(context.Context) ([]dispatch.Record, error)) (bool, string) {
-	it := budget.Item{Tier: name, Model: q.cfg.tiers[name].Model}
-	if q.provider(it) == meter.ProviderCodex {
+	// Check the sign-in both when drawing and when starting an item.
+	// It may have failed while the item waited.
+	return &queueRunner{cfg: queueConfig{tiers: tiers}, hold: firstHold, holdSecond: func(ctx context.Context, model string) (bool, string) {
 		at, err := refused(ctx)
 		if err != nil {
 			return true, "could not read the Codex sign-in state"
@@ -508,17 +506,20 @@ func (q *queueRunner) splitHeld(ctx context.Context, name string, refused func(c
 		if !at.IsZero() {
 			// A meter restarted during a refusal may have no refresh
 			// to mark passed. A later successful turn also proves recovery.
-			rs, _ := readings(ctx)
-			passed := slices.ContainsFunc(rs, func(r dispatch.Record) bool {
+			rs, err := second(ctx)
+			if err != nil || !slices.ContainsFunc(rs, func(r dispatch.Record) bool {
 				var rd meter.Reading
 				return json.Unmarshal(r.Data, &rd) == nil && rd.Model != "" && rd.Code >= 200 && rd.Code < 300 && rd.Seen.After(at)
-			})
-			if !passed {
+			}) {
 				return true, "Codex sign-in refused or renewal unanswered"
 			}
 		}
-	}
-	return q.held(ctx, it)
+		return secondHold(ctx, model)
+	}}
+}
+
+func (q *queueRunner) splitHeld(ctx context.Context, name string) (bool, string) {
+	return q.held(ctx, budget.Item{Tier: name, Model: q.cfg.tiers[name].Model})
 }
 
 // held says whether an item waits for usage, and why: on its own

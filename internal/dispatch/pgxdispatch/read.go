@@ -108,14 +108,14 @@ func (d *Dispatcher) SplitCounts(ctx context.Context, asked, other string, limit
 }
 
 // CodexSignInRefused returns the most recent unresolved refusal. The
-// meter can retry delivery after the sign-in passed, so compare event
+// meter can retry delivery after the sign-in changed, so compare event
 // times. Asking for another renewal does not end a refusal.
 func (d *Dispatcher) CodexSignInRefused(ctx context.Context) (time.Time, error) {
 	var at time.Time
 	err := d.pool.QueryRow(ctx, `SELECT time FROM (
  SELECT type,time FROM events WHERE subject='codex' AND
  (type IN ('model.codex.refused','model.codex.unanswered','renewal.failed')
- OR (type='model.codex.refresh' AND data->>'step'='passed'))
+ OR (type='model.codex.refresh' AND data->>'step' IN ('passed','renewed')))
  ORDER BY time DESC,seq DESC LIMIT 1) last WHERE type <> 'model.codex.refresh'`).Scan(&at)
 	if err == pgx.ErrNoRows {
 		return time.Time{}, nil

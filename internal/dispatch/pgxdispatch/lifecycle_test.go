@@ -509,6 +509,11 @@ func TestR7SplitSignInRefusedUntilPassed(t *testing.T) {
 		{meter.TypeCodexRefresh, "passed", 7, 0},
 		{meter.TypeCodexRefused, "refused", 6, 0}, // late delivery
 		{"renewal.failed", "", 8, 8},
+		{meter.TypeCodexRefresh, "renewed", 10, 0},      // no turn needed
+		{meter.TypeCodexUnanswered, "unanswered", 9, 0}, // late delivery
+		{meter.TypeCodexRefused, "refused", 12, 12},
+		{meter.TypeCodexRefresh, "renewed", 11, 12}, // a newer refusal stands
+		{meter.TypeCodexRefresh, "renewed", 13, 0},
 	} {
 		data, _ := json.Marshal(map[string]string{"step": step.step})
 		if err := d.Emit(ctx, dispatch.Event{ID: fmt.Sprint(i), Type: step.typ, Subject: meter.ProviderCodex, Source: "meter/proxy", Data: data, Time: at.Add(time.Duration(step.offset) * time.Second)}); err != nil {

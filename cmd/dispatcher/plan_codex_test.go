@@ -348,7 +348,7 @@ func TestR7SplitRoom(t *testing.T) {
 	var refusal time.Time
 	refused := func(context.Context) (time.Time, error) { return refusal, nil }
 	holds := func(p paceConfig) *queueRunner {
-		return providerHolds(tiers, func(context.Context, string) ([]dispatch.Record, error) { return nil, nil }, func(context.Context) (meter.Logged, error) { return first, nil }, secondRead, p, .85, func() time.Time { return at })
+		return providerHolds(tiers, func(context.Context, string) ([]dispatch.Record, error) { return nil, nil }, func(context.Context) (meter.Logged, error) { return first, nil }, secondRead, refused, p, .85, func() time.Time { return at })
 	}
 	room := holds(paceConfig{})
 	paced := holds(paceConfig{target: .95, soon: time.Hour})
@@ -356,7 +356,7 @@ func TestR7SplitRoom(t *testing.T) {
 	r := modeltier.Router{Tiers: tiers, Entry: func(context.Context, string) (map[string]string, error) {
 		return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
 	},
-		Held:   func(ctx context.Context, n string) (bool, string) { return room.splitHeld(ctx, n, refused, secondRead) },
+		Held:   room.splitHeld,
 		Counts: func(context.Context, string, string, int) (int, int, error) { return own, away, nil }}
 	if held, _ := paced.held(ctx, budget.Item{Tier: "hard", Model: "strong"}); !held {
 		t.Fatal("queue no longer paces")

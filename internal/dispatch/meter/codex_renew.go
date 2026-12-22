@@ -16,6 +16,7 @@ package meter
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -31,9 +32,10 @@ import (
 	"time"
 )
 
-// TypeCodexRefresh records a step of a refusal of the plan's sign-in
-// (asked: the renewal was asked to renew; passed: a request passed again,
-// with the renewed token or the same), and TypeCodexRefused the host's
+// TypeCodexRefresh records a change or a step of a sign-in refusal
+// (asked: the renewal was asked to renew; renewed: the sign-in changed;
+// passed: a request passed again with the renewed token or the same),
+// and TypeCodexRefused the host's
 // refusal of a token the renewal gave after the meter's ask: the one the
 // owner is told of (the notices' TypeCodexRefused); TypeCodexUnanswered
 // an ask after which the token stayed the one refused (the notices'
@@ -59,11 +61,11 @@ const CodexRefreshEvery = 30 * time.Minute
 // row of refusals began, when the renewal was asked; nothing of the token
 // or the account.
 type CodexRefusal struct {
-	Step    string    `json:"step"` // asked, passed (TypeCodexRefresh); refused (TypeCodexRefused); unanswered (TypeCodexUnanswered)
+	Step    string    `json:"step"` // asked, renewed, passed (TypeCodexRefresh); refused (TypeCodexRefused); unanswered (TypeCodexUnanswered)
 	Status  int       `json:"status,omitempty"`
 	Code    string    `json:"code,omitempty"`
 	Path    string    `json:"path,omitempty"`
-	Since   time.Time `json:"since"`
+	Since   time.Time `json:"since,omitzero"`
 	Asked   time.Time `json:"asked,omitzero"`
 	Renewed bool      `json:"renewed,omitempty"` // passed: with a token other than the one refused at the ask
 	Unasked string    `json:"unasked,omitempty"` // asked, unanswered: why the ask could not be written
@@ -239,6 +241,34 @@ func (r *CodexRenew) after(d time.Duration, f func()) {
 		return
 	}
 	time.AfterFunc(d, f)
+}
+
+// Renewed lifts a queue hold without claiming the host has accepted the
+// new sign-in. Only Passed ends a row for the meter's notices (ADR 0155).
+func (r *CodexRenew) Renewed() {
+	if r == nil {
+		return
+	}
+	now := r.now()
+	r.emit(TypeCodexRefresh, "codex/renewed/"+now.UTC().Format(time.RFC3339Nano), now, CodexRefusal{Step: "renewed"})
+}
+
+// WatchRenewals reads the sign-in even while the queue and split are
+// sending no requests. The credential reader reports changes on any read.
+func (r *CodexRenew) WatchRenewals(ctx context.Context, every time.Duration) {
+	if r == nil || r.Token == nil || r.Emit == nil {
+		return
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			r.Token()
+		}
+	}
 }
 
 // Passed is a request the host answered with the sign-in taken, on path:

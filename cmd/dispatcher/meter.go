@@ -479,6 +479,8 @@ func meterCmd(ctx context.Context) error {
 			// Said, and the plan's host metered as before: the renewal
 			// renews inside its margin alone.
 			log.Error("the renewal is not asked to renew a sign-in the plan's host refuses", "error", err)
+		} else {
+			go codex.Renew.WatchRenewals(ctx, 10*time.Second)
 		}
 	}
 	ln, loopback, err := meter.ListenAt(listen)
@@ -1265,8 +1267,10 @@ func codexProvider(proxy *meter.Proxy, observer *meter.Observer, budget *meter.B
 	if _, _, err := cred.Get(); err != nil {
 		log.Warn("no sign-in for the plan yet: the plan's backend is refused until the renewal has one", "error", err)
 	}
-	return &meter.Codex{Upstream: up, Transport: proxy.Transport, Credential: cred.Get, Account: os.Getenv("METER_CODEX_ACCOUNT"),
+	c := &meter.Codex{Upstream: up, Transport: proxy.Transport, Credential: cred.Get, Account: os.Getenv("METER_CODEX_ACCOUNT"),
 		Identify: proxy.Identify, CallerHeader: proxy.CallerHeader, Ledger: ledger, Log: log, Shapes: proxy.Shapes,
 		Observer: observer, Budget: budget, ReadingAgent: proxy.ReadingAgent, Sure: addrs.Sure, Sessions: &meter.CodexSessions{},
-		Heads: &meter.CodexHeads{}}, nil
+		Heads: &meter.CodexHeads{}}
+	cred.Renewed = func() { c.Renew.Renewed() }
+	return c, nil
 }
