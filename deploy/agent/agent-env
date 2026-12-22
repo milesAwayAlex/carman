@@ -210,8 +210,14 @@ minimum = os.environ.get("HARNESS_MINIMUM_VERSION") or ""
 if minimum and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", minimum):
     print("agent: HARNESS_MINIMUM_VERSION=%s is not a version (such as 2.1.356); the settings name no minimum" % minimum, file=sys.stderr)
     minimum = ""
-if minimum:
-    if settings.get("minimumVersion") != minimum or harness_had.get("minimumVersion"):
+def version_of(v):
+    return tuple(int(x) for x in v.split(".")) if isinstance(v, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) else None
+present = settings.get("minimumVersion")
+if minimum and present != harness_had.get("minimumVersion") and version_of(present) and version_of(present) >= version_of(minimum):
+    # The user's own, at or above the installation's: left, and not ours.
+    pass
+elif minimum:
+    if present != minimum or harness_had.get("minimumVersion"):
         harness_given["minimumVersion"] = minimum
     settings["minimumVersion"] = minimum
 elif harness_had.get("minimumVersion") and settings.get("minimumVersion") == harness_had["minimumVersion"]:
@@ -563,10 +569,13 @@ agent_harness_target() {
 # image has none, or none that runs, or the home's ~/.local/bin/claude is
 # not a link (not the installer's: left to whoever put it there).
 agent_harness_link() {
-    harness_link_dir=/usr/local/lib/agent-harness
+    harness_link_dir="${AGENT_HARNESS_WARM_DIR:-/usr/local/lib/agent-harness}"
     if [ -x "$harness_link_dir/claude" ] && [ -r "$harness_link_dir/version" ]; then
         harness_link_copy="$harness_link_dir/claude"
         harness_link_v="$(cat "$harness_link_dir/version")"
+        # Asked before the home is touched: a copy that does not run, or
+        # is not the version it says, leaves the home as it was.
+        [ "$("$harness_link_copy" --version 2>/dev/null | cut -d' ' -f1)" = "$harness_link_v" ] || harness_link_v=""
         harness_link_from="$(cat "$harness_link_dir/channel" 2>/dev/null || echo "${HARNESS_CHANNEL:-stable}") channel, from the image"
     elif [ -x "${AGENT_HARNESS_IMAGE_COPY:-/usr/local/bin/claude}" ]; then
         harness_link_copy="$(readlink -f "${AGENT_HARNESS_IMAGE_COPY:-/usr/local/bin/claude}")"
@@ -591,10 +600,18 @@ agent_harness_link() {
     *) [ -L "$harness_link_was" ] || [ ! -e "$harness_link_was" ] || harness_link_own="${harness_link_was##*/}" ;;
     esac
     mkdir -p "$HOME/.local/bin" "$HOME/.local/share/claude/versions"
-    ln -sfn "$harness_link_copy" "$HOME/.local/share/claude/versions/$harness_link_v"
-    ln -sfn "$HOME/.local/share/claude/versions/$harness_link_v" "$harness_link_bin"
+    # The home's own copy of the same version, where it has one, is kept
+    # aside until the image's is seen to run in its place.
+    harness_link_at="$HOME/.local/share/claude/versions/$harness_link_v"
+    harness_link_kept=""
+    if [ -f "$harness_link_at" ] && [ ! -L "$harness_link_at" ]; then
+        mv -f "$harness_link_at" "$harness_link_at.own" && harness_link_kept=1
+    fi
+    ln -sfn "$harness_link_copy" "$harness_link_at"
+    ln -sfn "$harness_link_at" "$harness_link_bin"
     if [ "$("$harness_link_bin" --version 2>/dev/null | cut -d' ' -f1)" != "$harness_link_v" ]; then
-        rm -f "$HOME/.local/share/claude/versions/$harness_link_v"
+        rm -f "$harness_link_at"
+        [ -z "$harness_link_kept" ] || mv -f "$harness_link_at.own" "$harness_link_at"
         if [ -n "$harness_link_was" ]; then ln -sfn "$harness_link_was" "$harness_link_bin"; else rm -f "$harness_link_bin"; fi
         echo "agent: the image's harness $harness_link_v does not run; installing it" >&2
         return 1

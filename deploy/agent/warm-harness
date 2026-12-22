@@ -211,6 +211,14 @@ for wait in 0 ${WARM_INSTALL_WAITS-30 120}; do
     if curl -fsSL --max-time 120 "${retry[@]}" -o "$work/install.sh" https://claude.ai/install.sh 2>>"$work/install.log" &&
         HOME="$work/home" bash "$work/install.sh" "$target" </dev/null >>"$work/install.log" 2>&1 &&
         [ -x "$work/home/.local/bin/claude" ]; then
+        # A channel that moved back below the minimum between the question
+        # and the install is not built: tried again, then failed, the tag
+        # left as it is.
+        left="$(HOME="$work/home" "$work/home/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1)"
+        if [ -n "$minimum" ] && [ "$target" = "$channel" ] && [[ "$left" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && agent_harness_below "${left%%-*}" "$minimum"; then
+            echo "the $channel channel installed $left, below the minimum $minimum" >>"$work/install.log"
+            continue
+        fi
         installed=1
         break
     fi

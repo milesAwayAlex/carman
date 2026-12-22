@@ -588,6 +588,11 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
     put env AGENT_FROM_IMAGE=1 && put env AGENT_FROM_IMAGE=
     [ "$(got)" = "stable 2.1.340 1" ] ||
         { echo "agent_harness_settings removes a minimum or an updater's switch the user set: $(got)" >&2; rm -rf "$home"; exit 1; }
+    python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["minimumVersion"]="2.1.400"; json.dump(s, open(p,"w"))' "$home/.claude/settings.json"
+    put env HARNESS_MINIMUM_VERSION=2.1.356 AGENT_FROM_IMAGE= && put env AGENT_FROM_IMAGE=
+    [ "$(got)" = "stable 2.1.400 1" ] ||
+        { echo "agent_harness_settings lowers, or later removes, a minimum the user set above the installation's: $(got)" >&2; rm -rf "$home"; exit 1; }
+    python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["minimumVersion"]="2.1.340"; json.dump(s, open(p,"w"))' "$home/.claude/settings.json"
     put env HARNESS_MINIMUM_VERSION=2.1 AGENT_FROM_IMAGE=
     [ "$(got)" = "stable 2.1.340 1" ] && [ "$(cat "$home/err")" = "agent: HARNESS_MINIMUM_VERSION=2.1 is not a version (such as 2.1.356); the settings name no minimum" ] ||
         { echo "agent_harness_settings takes a minimum that is not a version, or does not say so: $(got); $(cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
@@ -673,6 +678,20 @@ $bad /w/.claude/settings.json › hooks: Expected object" ] ||
     rm "$home/h/.local/bin/claude" && cp "$home/h/.local/share/claude/versions/2.1.352" "$home/h/.local/bin/claude"
     said="$(link env)" && { echo "agent_harness_link replaces a ~/.local/bin/claude that is not the installer's link: $said" >&2; rm -rf "$home"; exit 1; }
     [ "$("$home/h/.local/bin/claude" --version)" = "2.1.352 (Claude Code)" ] || { echo "agent_harness_link changed a ~/.local/bin/claude that is not a link" >&2; rm -rf "$home"; exit 1; }
+    # A warm build's copy is asked before the home is touched: one that does
+    # not run leaves a home's own copy of the same version as it was; one
+    # that runs puts that copy aside (review of the slice).
+    rm -rf "$home/h" && mkdir -p "$home/h/.local/bin" "$home/h/.local/share/claude/versions" "$home/warm"
+    printf '#!/bin/sh\necho "2.1.356 (Claude Code)"\n' > "$home/h/.local/share/claude/versions/2.1.356" && chmod +x "$home/h/.local/share/claude/versions/2.1.356"
+    ln -s "$home/h/.local/share/claude/versions/2.1.356" "$home/h/.local/bin/claude"
+    echo 2.1.356 > "$home/warm/version" && printf '#!/bin/sh\nexit 1\n' > "$home/warm/claude" && chmod +x "$home/warm/claude"
+    ! link env AGENT_HARNESS_WARM_DIR="$home/warm" >/dev/null && [ -f "$home/h/.local/share/claude/versions/2.1.356" ] && [ ! -L "$home/h/.local/share/claude/versions/2.1.356" ] &&
+        [ "$("$home/h/.local/bin/claude" --version)" = "2.1.356 (Claude Code)" ] ||
+        { echo "agent_harness_link with a warm copy that does not run touches a home's own copy of the same version" >&2; rm -rf "$home"; exit 1; }
+    printf '#!/bin/sh\necho "2.1.356 (Claude Code)"\n' > "$home/warm/claude"
+    said="$(link env AGENT_HARNESS_WARM_DIR="$home/warm")" && [ "$said" = "agent: harness 2.1.356, stable channel, from the image" ] &&
+        [ "$(readlink "$home/h/.local/share/claude/versions/2.1.356")" = "$home/warm/claude" ] && [ -x "$home/h/.local/share/claude/versions/2.1.356.own" ] ||
+        { echo "agent_harness_link does not link a warm build's copy over a home's own of the same version, kept aside: $said" >&2; rm -rf "$home"; exit 1; }
     rm -rf "$home/h" && mkdir "$home/h"
     link env AGENT_HARNESS_IMAGE_COPY="$home/none" >/dev/null && { echo "agent_harness_link succeeds where the image has no harness" >&2; rm -rf "$home"; exit 1; }
     [ ! -e "$home/h/.local" ] || { echo "agent_harness_link where the image has no harness leaves something in the home" >&2; rm -rf "$home"; exit 1; }
@@ -762,6 +781,29 @@ CURL
         said="$(warm env AT=2.1.360 HARNESS_MINIMUM_VERSION=2.1.356 WARM_INSTALL_WAITS=0)" || true
         [[ "$said" =~ \ minimum=2\.1\.356\ version=2\.1\.360\ had=2\.1\.356\ rebuilt=failed ]] && [ "$(grep -c '^install stable$' "$home/calls")" = 2 ] ||
             { echo "warm-harness does not build the channel's version once it passes the minimum, or does not try the installer again: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        # The channel read above the minimum but installed below it (moved
+        # back between the two): not built, tried again, the tag left.
+        cat > "$home/low-installer" <<'INSTALLER'
+#!/bin/sh
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/sh\necho "2.1.352 (Claude Code)"\n' > "$HOME/.local/bin/claude" && chmod +x "$HOME/.local/bin/claude"
+echo "install $1" >> "$CALLS"
+INSTALLER
+        cp "$home/bin/curl" "$home/curl.failing"
+        cat > "$home/bin/curl" <<CURL
+#!/bin/sh
+echo curl >> "$home/calls"
+out=""; last=""
+while [ \$# -gt 0 ]; do [ "\$1" = -o ] && { out="\$2"; shift; }; last="\$1"; shift; done
+case "\$last" in
+*/install.sh) cp "$home/low-installer" "\$out" ;;
+*) [ -n "\$AT" ] && echo "\$AT" || exit 7 ;;
+esac
+CURL
+        said="$(warm env AT=2.1.360 HARNESS_MINIMUM_VERSION=2.1.356 WARM_INSTALL_WAITS=0 CALLS="$home/calls")" && { echo "warm-harness builds a harness below the minimum the channel moved back to: $said" >&2; rm -rf "$home"; exit 1; }
+        [ "$(grep -c '^install stable$' "$home/calls")" = 2 ] && ! grep -q -e '^append' -e '^tag' "$home/calls" && [[ "$said" =~ \ rebuilt=failed ]] ||
+            { echo "warm-harness does not try again, or moves the tag, where the channel installed below the minimum: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        cp "$home/curl.failing" "$home/bin/curl"
         echo '{"config":{"Labels":{"harness.version":"2.1.352","harness.base":"sha256:base"}}}' > "$home/config"
         said="$(warm env AT=2.1.352 HARNESS_MINIMUM_VERSION=2.1.356)" || true
         [[ "$said" =~ \ version=2\.1\.356\ had=2\.1\.352\ rebuilt=failed ]] && grep -qx "install 2.1.356" "$home/calls" ||
