@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -244,6 +245,8 @@ func compareStrings(a, b string) int {
 func clone(t Task) Task {
 	if t.Split != nil {
 		choice := *t.Split
+		choice.Weights = maps.Clone(choice.Weights)
+		choice.Prior = maps.Clone(choice.Prior)
 		t.Split = &choice
 	}
 	t.Sessions = slices.Clone(t.Sessions)
@@ -260,6 +263,8 @@ func clone(t Task) Task {
 func cloneSession(s Session) Session {
 	if s.Profile.Split != nil {
 		choice := *s.Profile.Split
+		choice.Weights = maps.Clone(choice.Weights)
+		choice.Prior = maps.Clone(choice.Prior)
 		s.Profile.Split = &choice
 	}
 	s.Wakes = slices.Clone(s.Wakes)

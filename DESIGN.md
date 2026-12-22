@@ -2505,10 +2505,14 @@ already, unless the owner names it. A task that ran on the strongest
 model keeps `ran_strong` when it goes below it, and the counts of work
 on that model count it still.
 
-A tier may share new tasks and items (ADR 0172, proposed).
-`tiers.NAME.split` names the other tier and its share. The dispatcher
-chooses at creation from the last 99 unforced draws and the room and
-permissions on each side. A queue item's task keeps its assignment.
+A tier shares new tasks and items across harnesses (ADR new-unified-tiers,
+proposed). Each harness has a config with model and optional effort,
+and a separate relative weight. The dispatcher checks each harness's
+permissions and room, then chooses the largest shortfall among those
+available. Fixed starts keep the same model across weight changes.
+Other choices retain qualified names such as `work-codex` for releases
+and pins. The earlier pair of tiers with `split` remains readable.
+A queue item's task keeps its assignment.
 The split includes the strongest tier and decision children. It leaves
 fixed requests (`--fixed-tier`), conversations, standing sessions,
 routine ladders and inherited harnesses alone. The task records the
@@ -2767,7 +2771,7 @@ give a session's task its root, top's where its cut does not reach.
   dreamer and benchmark runs are backlog jobs.
 - Per run: `maxBudgetUsd` and `maxTurns` are hard stops.
 - Tiers (ADR 0106, proposed): work is assigned by its kind to
-  one of four named tiers, each a model and an effort (`tiers:` in the
+  one of four named tiers, each with a model and optional effort per harness (`tiers:` in the
   values: `check`, `scoped`, `work`, the default for all work, and
   `hard`), so that moving a kind of work to another model is one line. A
   tier's name stands wherever a model is named (an agent's model or

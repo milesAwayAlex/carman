@@ -1437,7 +1437,7 @@ func serve(ctx context.Context) error {
 	holds := func(pace paceConfig) *queueRunner {
 		return providerHolds(tiers, readingsOn, modelAccounts, secondReadings, d.CodexSignInRefused, pace, planCeiling, time.Now)
 	}
-	if kubeStarter != nil && slices.ContainsFunc(tiers.Names(), func(n string) bool { return tiers[n].Split != nil }) {
+	if kubeStarter != nil && slices.ContainsFunc(tiers.Names(), func(n string) bool { return tiers[n].Routed() }) {
 		priorities.DefaultTier, priorities.HardTier = qc.modelTier, tiers.SplitForModel(priorities.Strongest)
 		room := holds(paceConfig{}) // no weekly pacing at assignment
 		priorities.Router = &modeltier.Router{Tiers: tiers, Counts: d.SplitCounts,

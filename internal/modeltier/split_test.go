@@ -18,7 +18,7 @@ func TestR7SplitWindowAndRoom(t *testing.T) {
 			r := Router{Tiers: Set{"work": {Model: "first", Split: &Split{"second", share}}, "second": {Model: "other", Harness: "codex"}},
 				Entry: func(context.Context, string) (map[string]string, error) { return env, nil },
 				Held:  func(_ context.Context, tier string) (bool, string) { return held == tier, "no room" },
-				Counts: func(_ context.Context, _, _ string, n int) (int, int, error) {
+				Counts: func(_ context.Context, _, _ string, n int) (map[string]int, error) {
 					window := history[max(0, len(history)-n):]
 					a := 0
 					for _, side := range window {
@@ -26,7 +26,7 @@ func TestR7SplitWindowAndRoom(t *testing.T) {
 							a++
 						}
 					}
-					return a, len(window) - a, nil
+					return map[string]int{"work": a, "second": len(window) - a}, nil
 				}}
 			choose := func() *Choice {
 				c, release, err := r.Choose(t.Context(), "worker", "", "", harness.TaskSession, "")

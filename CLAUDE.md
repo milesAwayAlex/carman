@@ -908,8 +908,9 @@ Built so far:
   conversation and types (or tells a person at the window) for a message
   that waits (`check-session-attach.sh`, `check-attended.sh`,
   `check-attended-director.sh` with `HARNESS=codex`).
-  A tier's optional `split: {tier: work-codex, share: 0.4}` shares new
-  tasks and queue items, once at creation (ADR 0172, proposed).
+  A tier can give each harness a config and a relative weight for new
+  tasks and queue items, chosen once at creation (ADR new-unified-tiers).
+  Legacy splits (ADR 0172) still work.
   `--fixed-tier` skips it. `dispatcher tiers split-report [--since 168h]`
   compares outcomes. `scripts/check-tier-split.sh CONTEXT` tries both
   harnesses with the stand-in under `HARNESS=codex`.

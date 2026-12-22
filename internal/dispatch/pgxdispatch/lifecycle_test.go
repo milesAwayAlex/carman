@@ -449,7 +449,7 @@ func TestR7SplitCountsCommittedCreationsOnce(t *testing.T) {
 	s, d := lifecycle(t)
 	ctx := t.Context()
 	owner := message.Caller{Owner: true}
-	tiers, err := modeltier.Parse(`{"work":{"model":"plain","split":{"tier":"other","share":0.5}},"other":{"model":"gpt-other","harness":"codex"}}`)
+	tiers, err := modeltier.Parse(`{"work":{"model":"plain","split":{"tier":"work-codex","share":0.5}},"work-codex":{"model":"gpt-other","harness":"codex"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,27 +469,33 @@ func TestR7SplitCountsCommittedCreationsOnce(t *testing.T) {
 			t.Fatal(a, err)
 		}
 	}
+	// Switch definitions between a committed task and a queued item.
+	tiers, err = modeltier.Parse(`{"work":{"claude":{"config":{"model":"plain"},"weight":1},"codex":{"config":{"model":"gpt-other","effort":"high"},"weight":1}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tiers, s.Router.Tiers, list.Tiers = tiers, tiers, tiers
 	item, err := list.Change(ctx, owner, budget.Change{Priority: "jobs", Title: "queued"})
-	if err != nil || item.Tier != "other" || item.TierAsked != "work" || item.HarnessName != "codex" || item.Split.Own != 1 {
+	if err != nil || item.Tier != "work-codex" || item.TierAsked != "work" || item.HarnessName != "codex" || item.Effort != "high" || item.Split.Own != 1 {
 		t.Fatal(item, err)
 	}
 	a, err := s.CreateAs(ctx, message.Owner, "", records.NewTask{Title: "from item", Agent: "worker", Tier: item.Tier, Model: item.Model, Split: item.Split, Resolved: true})
-	if err != nil || a.TierAsked != "work" || a.TierAnswered != "other" || a.Split == nil {
+	if err != nil || a.TierAsked != "work" || a.TierAnswered != "work-codex" || a.Split == nil {
 		t.Fatal(a, err)
 	}
 	// Forced assignments neither count as draws nor displace them.
-	s.Router.Held = func(_ context.Context, tier string) (bool, string) { return tier == "other", "no room" }
+	s.Router.Held = func(_ context.Context, tier string) (bool, string) { return tier == "work-codex", "no room" }
 	if _, err := list.Change(ctx, owner, budget.Change{Priority: "jobs", Title: "forced"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Create(ctx, owner, records.NewTask{Title: "forced", Agent: "worker", Done: "ok", Tier: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if x, y, err := d.SplitCounts(ctx, "work", "other", 99); err != nil || x != 1 || y != 1 {
-		t.Fatal(x, y, err)
+	if counts, err := d.SplitCounts(ctx, "work", "work-codex", 99); err != nil || counts["work"] != 1 || counts["work-codex"] != 1 {
+		t.Fatal(counts, err)
 	}
-	if x, y, err := d.SplitCounts(ctx, "work", "other", 1); err != nil || x != 0 || y != 1 {
-		t.Fatal(x, y, err)
+	if counts, err := d.SplitCounts(ctx, "work", "work-codex", 1); err != nil || counts["work"] != 0 || counts["work-codex"] != 1 {
+		t.Fatal(counts, err)
 	}
 }
 
@@ -526,5 +532,37 @@ func TestR7SplitSignInRefusedUntilPassed(t *testing.T) {
 		if got, err := d.CodexSignInRefused(ctx); err != nil || !got.Equal(want) {
 			t.Fatalf("after %v got %v %v, want %v", step, got, err, want)
 		}
+	}
+}
+
+// R7: the log separates partial availability from a full draw. Reports
+// group by the original assignment, even for a third candidate.
+func TestR7WeightedHistoryAndReport(t *testing.T) {
+	s, d := lifecycle(t)
+	s.Starter = nil
+	s.MaxLive = 20
+	owner := message.Caller{Owner: true}
+	ctx := t.Context()
+	s.Tiers = modeltier.Set{
+		"work": {Model: "a", Weights: map[string]int{"work": 1, "b": 1, "c": 1}},
+		"b":    {Model: "second"},
+		"c":    {Model: "third"},
+	}
+	held := ""
+	s.Router = &modeltier.Router{Tiers: s.Tiers, Counts: d.SplitCounts,
+		Entry: func(context.Context, string) (map[string]string, error) {
+			return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
+		},
+		Held: func(_ context.Context, name string) (bool, string) { return name == held, "no room" }}
+	for _, step := range []struct{ held, want string }{{"", "work"}, {"work", "b"}, {"work", "c"}, {"", "b"}, {"", "c"}} {
+		held = step.held
+		a, err := s.Create(ctx, owner, records.NewTask{Title: "draw", Done: "ok", Agent: "worker", Tier: "work"})
+		if err != nil || a.AssignedTier() != step.want {
+			t.Fatal(step, a, err)
+		}
+	}
+	rows, err := s.SplitReport(ctx, owner, time.Time{})
+	if err != nil || len(rows) != 3 || rows[0].Side != "b" || rows[0].Tasks != 2 || rows[1].Side != "c" || rows[1].Tasks != 2 || rows[2].Tasks != 1 {
+		t.Fatal(rows, err)
 	}
 }

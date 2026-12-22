@@ -234,13 +234,14 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- define "tiers.json" -}}
 {{- $seam := .Files.Get "files/harness.json" | fromJson }}
 {{- $out := dict }}
-{{- range $name, $t := (.Values.tiers | default dict) }}
+{{- $tiers := include "tiers.entries" . | fromJson }}
+{{- range $name, $t := $tiers }}
 {{- $prefixed := false }}{{ range $seam.modelPrefixes }}{{ if hasPrefix . $name }}{{ $prefixed = true }}{{ end }}{{ end }}
 {{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,31}$" $name)) $prefixed }}{{ fail (printf "tiers: %q is not a tier's name (a short lowercase word, not a model's: none of %s first)" $name (join ", " $seam.modelPrefixes)) }}{{ end }}
 {{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL, harness: claude|codex, else: TIER}" $name) }}{{ end }}
 {{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort" "harness" "else" "split")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model, an effort, a harness and the tier that takes its work when its provider refuses (else)" $name $k) }}{{ end }}{{ end }}
 {{- if not (regexMatch "^[A-Za-z0-9][][A-Za-z0-9._:-]*$" (toString ($t.model | default ""))) }}{{ fail (printf "tiers.%s: model %q is not a model's name" $name (toString ($t.model | default ""))) }}{{ end }}
-{{- if hasKey $.Values.tiers (toString $t.model) }}{{ fail (printf "tiers.%s: model %q is a tier's name; a tier names a model" $name (toString $t.model)) }}{{ end }}
+{{- if hasKey $tiers (toString $t.model) }}{{ fail (printf "tiers.%s: model %q is a tier's name; a tier names a model" $name (toString $t.model)) }}{{ end }}
 {{- $h := toString ($t.harness | default "claude") }}
 {{- if not (hasKey $seam.efforts $h) }}{{ fail (printf "tiers.%s: harness %q is not one of %s" $name $h (join ", " (keys $seam.efforts | sortAlpha))) }}{{ end }}
 {{- with $t.effort }}{{ if not (has (toString .) (index $seam.efforts $h)) }}{{ fail (printf "tiers.%s: effort %q is not one the %s harness takes: %s" $name (toString .) $h (join ", " (index $seam.efforts $h))) }}{{ end }}{{ end }}
@@ -248,14 +249,14 @@ name a tier are checked for its harness first (harness.check). */ -}}
 {{- $entry := dict "model" (toString $t.model) "effort" ($t.effort | default "") }}
 {{- if $t.harness }}{{ $_ := set $entry "harness" $h }}{{ end }}
 {{- with $t.else }}
-{{- $e := index $.Values.tiers (toString .) }}
+{{- $e := index $tiers (toString .) }}
 {{- if not (kindIs "map" $e) }}{{ fail (printf "tiers.%s: else %q is no tier of the installation's" $name (toString .)) }}{{ end }}
 {{- if eq (toString ($e.harness | default "claude")) $h }}{{ fail (printf "tiers.%s: else %s is on the %s harness too; the tier that takes its work when its provider refuses is on the other (ADR 0148, decision 12)" $name (toString .) $h) }}{{ end }}
 {{- $_ := set $entry "else" (toString .) }}
 {{- end }}
 {{- if hasKey $t "split" }}
 {{- $p := $t.split }}
-{{- if not (and (kindIs "map" $p) (eq (len $p) 2) (kindIs "string" $p.tier) (hasKey $.Values.tiers $p.tier) (ne $name $p.tier)) }}{{ fail (printf "tiers.%s: split needs another tier of the installation and a share" $name) }}{{ end }}
+{{- if not (and (kindIs "map" $p) (eq (len $p) 2) (kindIs "string" $p.tier) (hasKey $tiers $p.tier) (ne $name $p.tier)) }}{{ fail (printf "tiers.%s: split needs another tier of the installation and a share" $name) }}{{ end }}
 {{- $share := float64 $p.share }}
 {{- if not (and (gt $share 0.0) (lt $share 1.0)) }}{{ fail (printf "tiers.%s: split share must be strictly between 0 and 1" $name) }}{{ end }}
 {{- $_ := set $entry "split" (dict "tier" $p.tier "share" $share) }}
@@ -289,7 +290,7 @@ holds false) tries any. */}}
 {{- range $seam.notBuilt }}{{ $starts = append $starts .start }}{{ end }}
 {{- range $trying }}{{ if not (has (toString .) $starts) }}{{ fail (printf "harness.trying: %q is no kind of start the harness seam's list refuses (%s)" (toString .) (join ", " ($starts | uniq))) }}{{ end }}{{ end }}
 {{- $_ := set $seam "trying" $trying }}
-{{- $tiers := .Values.tiers | default dict }}
+{{- $tiers := include "tiers.entries" . | fromJson }}
 {{- $codex := list }}
 {{- range $name, $t := $tiers }}{{ if and (kindIs "map" $t) (eq (toString ($t.harness | default "")) "codex") }}{{ $codex = append $codex $name }}{{ end }}{{ end }}
 {{- $deny := .Values.agent.deniedTools | default list }}
@@ -496,7 +497,7 @@ that is not restricted. */ -}}
 of harness codex: give the pod its ladder as written then
 (CMEM_ROUTINE_LADDER). */ -}}
 {{- define "tier.codexRung" -}}
-{{- $tiers := .root.Values.tiers | default dict }}{{ $on := false }}
+{{- $tiers := include "tiers.entries" .root | fromJson }}{{ $on := false }}
 {{- range .names }}{{ with index $tiers (toString .) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $on = true }}{{ end }}{{ end }}{{ end }}
 {{- if $on }}1{{ end }}
 {{- end -}}
@@ -589,13 +590,13 @@ else the tier hard where there is one, else nothing. A tier's name or a
 model's. */ -}}
 {{- define "tier.strongest" -}}
 {{- $q := .Values.dispatcher.queue | default dict }}
-{{- if $q.strongest }}{{ $q.strongest }}{{ else if hasKey (.Values.tiers | default dict) "hard" }}hard{{ end }}
+{{- if $q.strongest }}{{ $q.strongest }}{{ else if hasKey (include "tiers.entries" . | fromJson) "hard" }}hard{{ end }}
 {{- end -}}
 
 {{- /* A name given where a model is named (dict "root" $ "name" NAME): the
 model of the tier of that name, or the name as it is. */ -}}
 {{- define "tier.model" -}}
-{{- $t := index (.root.Values.tiers | default dict) (toString .name) }}
+{{- $t := index (include "tiers.entries" .root | fromJson) (toString .name) }}
 {{- if $t }}{{ $t.model }}
 {{- else if has (toString .name) (list "check" "scoped" "work" "hard") }}
 {{- fail (printf "tiers.%s is missing: restore the tier or replace it in the model defaults" .name) }}
@@ -622,13 +623,13 @@ with commas. */ -}}
 {{- /* The tier a name is (dict "root" $ "name" NAME): the name where it is
 a tier's, else nothing. */ -}}
 {{- define "tier.name" -}}
-{{- if hasKey (.root.Values.tiers | default dict) (toString .name) }}{{ .name }}{{ end }}
+{{- if hasKey (include "tiers.entries" .root | fromJson) (toString .name) }}{{ .name }}{{ end }}
 {{- end -}}
 
 {{- /* The effort of the tier a name is (dict "root" $ "name" NAME), or
 nothing. */ -}}
 {{- define "tier.effort" -}}
-{{- with index (.root.Values.tiers | default dict) (toString .name) }}{{ .effort | default "" }}{{ end }}
+{{- with index (include "tiers.entries" .root | fromJson) (toString .name) }}{{ .effort | default "" }}{{ end }}
 {{- end -}}
 
 {{- /* The tier env of a pod (dict "root" $ "first" NAME): the tier its

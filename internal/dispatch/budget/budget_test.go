@@ -882,8 +882,10 @@ func TestR7QueueSplitHardAndFixed(t *testing.T) {
 		Entry: func(context.Context, string) (map[string]string, error) {
 			return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
 		},
-		Held:   func(context.Context, string) (bool, string) { return false, "" },
-		Counts: func(context.Context, string, string, int) (int, int, error) { return 1, 0, nil }}
+		Held: func(context.Context, string) (bool, string) { return false, "" },
+		Counts: func(_ context.Context, asked, _ string, _ int) (map[string]int, error) {
+			return map[string]int{asked: 1}, nil
+		}}
 	if _, err := s.Set(t.Context(), owner, Priority{Name: "jobs", Share: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -907,7 +909,9 @@ func TestR7QueueSplitHardAndFixed(t *testing.T) {
 	s.Adders = map[string]Grant{agent.Agent: {Items: 4, Hard: 1}}
 	s.DefaultTier = "hard"
 	for _, own := range []int{0, 1} {
-		s.Router.Counts = func(context.Context, string, string, int) (int, int, error) { return own, 0, nil }
+		s.Router.Counts = func(_ context.Context, asked, _ string, _ int) (map[string]int, error) {
+			return map[string]int{asked: own}, nil
+		}
 		if it, err := s.Change(t.Context(), agent, Change{Title: "default", Priority: "jobs"}); err != nil || it.Split == nil || it.Split.Hard || it.Hard {
 			t.Errorf("default item: %+v %v", it, err)
 		}

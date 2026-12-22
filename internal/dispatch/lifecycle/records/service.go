@@ -925,7 +925,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	}
 	// A queue decision is already durable. For a direct task choose
 	// before taking the store lock (the entry and readings may need I/O).
-	if s.Router != nil && !in.FixedTier && !in.Resolved && (tierAsked == "" || in.Decide && s.Tiers[tierAsked].Split == nil) && strong(t.Model) {
+	if s.Router != nil && !in.FixedTier && !in.Resolved && (tierAsked == "" || in.Decide && !s.Tiers[tierAsked].Routed()) && strong(t.Model) {
 		tierAsked = s.Tiers.SplitForModel(t.Model)
 	}
 	if in.Split != nil {

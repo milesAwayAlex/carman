@@ -1,0 +1,4 @@
+check: {model: claude-haiku-5-5, effort: medium}
+scoped: {model: claude-sonnet-5-5, effort: medium}
+work: {model: claude-opus-5-5, effort: high}
+hard: {model: claude-fable-5-2, effort: high}

@@ -413,7 +413,7 @@ spec:
             - name: DISPATCHER_HARNESS_TRYING
               value: {{ join "," . | quote }}
             {{- end }}
-            {{- with (include "tiers.json" .) }}
+            {{- with (include "tiers.dispatcher" .) }}
             # The tiers (ADR 0106): what a tier's name given for a
             # task, a child or an item stands for.
             - name: DISPATCHER_TIERS

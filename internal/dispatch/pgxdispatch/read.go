@@ -97,14 +97,28 @@ func (d *Dispatcher) Before(ctx context.Context, typ, subject string, before int
 
 // SplitCounts reads one window across both creation paths. A queue
 // item's task carries its choice but makes no second assignment.
-func (d *Dispatcher) SplitCounts(ctx context.Context, asked, other string, limit int) (own, away int, err error) {
-	err = d.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE side=$1), count(*) FILTER (WHERE side=$2)
+func (d *Dispatcher) SplitCounts(ctx context.Context, asked, pool string, limit int) (map[string]int, error) {
+	rows, err := d.pool.Query(ctx, `SELECT side, count(*)
  FROM (SELECT data->'split'->>'answered' AS side FROM events
  WHERE type IN ('budget.item','lifecycle.task.created') AND source='dispatcher'
  AND data->'split'->>'why'='share'
- AND data->'split'->>'asked'=$1 AND data->'split'->>'tier'=$2
- ORDER BY seq DESC LIMIT $3) recent`, asked, other, limit).Scan(&own, &away)
-	return
+ AND data->'split'->>'asked'=$1
+ AND COALESCE(data->'split'->>'pool',data->'split'->>'tier')=$2
+ ORDER BY seq DESC LIMIT $3) recent GROUP BY side`, asked, pool, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := make(map[string]int)
+	for rows.Next() {
+		var side string
+		var count int
+		if err := rows.Scan(&side, &count); err != nil {
+			return nil, err
+		}
+		counts[side] = count
+	}
+	return counts, rows.Err()
 }
 
 // CodexSignInRefused returns the most recent unresolved refusal. The

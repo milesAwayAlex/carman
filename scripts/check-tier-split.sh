@@ -43,10 +43,12 @@ sessions:
     limits: {memory: 768Mi}
   maxRunning: 4
 tiers:
-  work: {model: claude-haiku-5-5, effort: low, split: {tier: work-codex, share: 0.5}}
-  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
-  hard: {model: claude-fable-5-2, effort: high, split: {tier: hard-codex, share: 0.5}}
-  hard-codex: {model: gpt-5.6-luna, effort: high, harness: codex}
+  work:
+    claude: {config: {model: claude-haiku-5-5, effort: low}, weight: 1}
+    codex: {config: {model: gpt-5.6-luna, effort: low}, weight: 1}
+  hard:
+    claude: {config: {model: claude-fable-5-2, effort: high}, weight: 1}
+    codex: {config: {model: gpt-5.6-luna, effort: high}, weight: 1}
 EOF
 TRIAL_PROXY=1 TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 . scripts/tier-trial.sh
