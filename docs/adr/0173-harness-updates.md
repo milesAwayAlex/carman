@@ -153,7 +153,50 @@ base whose harness is the 2.1.356 release (the warm image with the
 binary laid over the image's copy), on main 8d11c47c; the last run of the
 matrix (2026-12-21, main ec7cef56) was on the image's 2.1.323.
 
-RESULTS
+Every row run passed on 2.1.356; none failed. The trials' real model
+use was claude-haiku-5-5 only (the classifier rows): 2.9k input, 13.1k
+output, 205k cache-write and 1.31M cache-read tokens, about 0.45M
+weighted, beside six one-turn calls of 5.6 and 5.5 models through the
+installation's meter for the model measurements (about $0.2 at list).
+
+| check | 2.1.356 (main 8d11c47c) | last run, 2.1.323 (main ec7cef56) |
+|---|---|---|
+| check-lead-tasks.sh | pass | pass |
+| check-lead-tasks.sh model | pass (classifier on claude-haiku-5-5; step 4 included) | fail x2 (check bug at step 4) |
+| check-cut.sh | pass (twice) | pass |
+| check-unheard.sh | pass | pass |
+| check-model-switch.sh | pass | pass |
+| check-session-model.sh | pass | pass |
+| check-skills.sh | pass | pass |
+| check-attended.sh | pass | pass |
+| check-attended.sh model | pass | pass |
+| check-attended-director.sh | pass | pass |
+| check-attended-director.sh model | pass | pass |
+| check-session-life.sh | pass | pass |
+| check-trial-messages.sh | pass | pass |
+| check-stand-in.sh | pass | pass |
+| check-trial-proxy.sh | pass | pass |
+| check-proxy-reach.sh | pass | pass |
+| check-session-runner.sh | pass | pass |
+| check-session-schedule.sh | pass | pass |
+| check-queue.sh | pass | pass |
+| check-run-report.sh | pass | pass |
+| check-trial-agents.sh | pass | pass |
+| check-timed.sh | pass | pass |
+| check-session-attach.sh | pass | pass |
+
+Not run on 2.1.356, as rows that do not exercise the harness's own
+behaviour: check-reading, check-improve, check-backup-copy,
+check-session-tier(-trial), check-account, check-switch, check-binding,
+check-proof, check-compact. A trial of this slice with the minimum set
+to 2.1.356 passed check-skills, and its job pods' settings said
+`autoUpdatesChannel: stable`, `minimumVersion: 2.1.356` and
+`DISABLE_AUTOUPDATER: 1`, their harness 2.1.356 linked from the image.
+
+Seen in the trials: a standing pod's 2.1.356 asks
+`claude-haiku-4-5-20251001` for work of its own in the background (two
+requests a pod), which the meter for trials refused, with no effect on
+any check.
 
 ## Consequences
 
@@ -170,6 +213,10 @@ RESULTS
 - A version reaches pods unvetted at the warm job's next run until the
   vetting slice is built: the same as before for jobs, new for standing
   homes, which until now updated themselves.
+- A standing session's 2.1.356 sends a few background requests to
+  `claude-haiku-4-5-20251001`, its own small model, which the meter
+  counts; naming the installation's own small model to the harness
+  (`ANTHROPIC_DEFAULT_HAIKU_MODEL`) is a later choice, not made here.
 - Reversible: remove `agent.harness.minimumVersion` (the settings lose
   what was put there at each pod's next start), and the agent-env and
   warm-harness changes revert as one.
