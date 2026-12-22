@@ -99,7 +99,13 @@ smoke() {
     echo "the candidate's harness says: $v"
     [ "${v%% *}" = "$version" ] || { echo "it is not $version"; return 1; }
     echo "one turn:"
-    timeout 300 "$h" -p 'Say ok.' --output-format text </dev/null || { echo "the turn failed (exit $?)"; return 1; }
+    # The pod's placeholder for the model's credential, as child-harness
+    # gives it (the harness keeps its own from its commands); the cheapest
+    # model by its alias.
+    (
+        [ -z "${AGENT_MODEL_PLACEHOLDER:-}" ] || export CLAUDE_CODE_OAUTH_TOKEN="$AGENT_MODEL_PLACEHOLDER"
+        exec timeout 300 "$h" -p 'Say ok.' --model "${HARNESS_VET_SMOKE_MODEL:-haiku}" --output-format text </dev/null
+    ) || { echo "the turn failed (exit $?)"; return 1; }
 }
 
 # run I: row I, its state in $out/I.state and its log in $out/I.log.

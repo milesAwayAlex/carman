@@ -393,8 +393,8 @@ if [ "${WARM_VETTING:-}" = 1 ]; then
     version="$target_version"
     fallback_behind
     jq -n --arg channel "$channel" --arg cv "$channel_version" --arg min "$minimum" --arg target "$target_version" --arg base "$base_digest" \
-        --arg wv "$warm_now" --argjson cand "$cand_json" \
-        '{channel: $channel, channel_version: $cv, minimum: $min, target: $target, base: $base, warm: {version: $wv, base: $base}}
+        --arg wv "$warm_now" --argjson cand "$cand_json" --arg at "$at" \
+        '{at: $at, channel: $channel, channel_version: $cv, minimum: $min, target: $target, base: $base, warm: {version: $wv, base: $base}}
          + (if $cand == null then {} else {candidate: $cand} end)' >"$work/report.json"
     reported=yes
     if answer="$(dispatcher harness report "$work/report.json" 2>"$work/ask.log")"; then
