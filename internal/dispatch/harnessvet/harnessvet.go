@@ -129,6 +129,11 @@ type Config struct {
 	Repository string `json:"repository"`
 	// TrialModel is the installation's meter for trials (TRIAL_MODEL).
 	TrialModel string `json:"trialModel"`
+	// Registry is the registry's host as a session's pod reaches it,
+	// where that is not the image's (agent.warm.pushRegistry), and
+	// Insecure that it speaks plain HTTP: for the row smoke.
+	Registry string `json:"registry"`
+	Insecure bool   `json:"insecure"`
 	// WarmClass is the warm job's class, which the dispatcher starts on a
 	// promotion.
 	WarmClass string `json:"warmClass"`
@@ -661,6 +666,12 @@ func (s *Service) task(c Candidate) Task {
 		cmd += " --checkout /session/work/carman"
 		if cfg.TrialModel != "" {
 			cmd += " --trial-model " + cfg.TrialModel
+		}
+	}
+	if slices.Contains(c.Rows, SmokeRow) && cfg.Registry != "" {
+		cmd += " --registry " + cfg.Registry
+		if cfg.Insecure {
+			cmd += " --insecure"
 		}
 	}
 	fmt.Fprintf(&b, "%d. Run, registered so that its end wakes you:\n\n    dispatcher run --detach --timeout %s -- %s\n\n", step, cfg.Deadline, cmd)

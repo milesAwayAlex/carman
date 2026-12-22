@@ -40,10 +40,10 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
-	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
@@ -202,7 +202,7 @@ type Server struct {
 	// Harness keeps the harness's versions and their vetting (ADR
 	// new-harness-vetting); nil where the vetting is off.
 	Harness *harnessvet.Service
-	Log         *slog.Logger
+	Log     *slog.Logger
 }
 
 // Reserved are the prefixes of the types only the dispatcher, its job

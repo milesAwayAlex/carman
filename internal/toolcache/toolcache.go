@@ -68,7 +68,7 @@ const (
 // chart refuses them too (toolCache.names).
 var Reserved = []string{"agent-attach", "agent-definition", "agent-env", "agent-open", "agent-resume", "agent-session",
 	"agent-share", "agent-tool", "agent-view", "agent-wake", "backup-state", "bash", "child-harness", "claude", "cmem",
-	"codex", "codex-check", "codex-credential", "codex-fetch", "dispatcher", "env", "node", "notify-owner", "oauth-credential", "renew-credential", "run-routine", "session-tier", "sh",
+	"codex", "codex-check", "harness-vet", "codex-credential", "codex-fetch", "dispatcher", "env", "node", "notify-owner", "oauth-credential", "renew-credential", "run-routine", "session-tier", "sh",
 	"usage-reading", "warm-harness"}
 
 // Tool is one tool as the values name it.
