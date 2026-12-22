@@ -1173,7 +1173,7 @@ func (t Task) hardRequest(strong func(string) bool) bool {
 	if t.Split != nil && t.AssignedTier() == t.Split.Answered {
 		return t.Split.Hard
 	}
-	return strong(t.Model) || t.Split != nil && t.Split.Hard
+	return strong(t.Model)
 }
 
 // hardMade counts a task's children on the strongest model made within

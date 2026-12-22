@@ -184,3 +184,39 @@ func TestR7SplitReportSeparatesForcedChoices(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+// A hard request still counts against its creator after hand-over to
+// work, but the task now has a work task's allowance and children.
+func TestProbeAHardTaskHandedDownCountsAsOnMain(t *testing.T) {
+	for _, side := range []string{"no split", "hard", "other"} {
+		t.Run(side, func(t *testing.T) {
+			for _, request := range []NewTask{{Tier: "hard"}, {Decide: true, Brief: "data"}} {
+				ctx := t.Context()
+				s, _, _, _ := newService(t)
+				splitService(s)
+				switch side {
+				case "no split":
+					s.Router = nil
+				case "hard":
+					s.Router.Counts = func(context.Context, string, string, int) (int, int, error) { return 0, 0, nil }
+				}
+				p := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "hard", Done: "d", Agent: "worker", Tier: "hard"}))
+				if side == "no split" && p.Split != nil || side != "no split" && (p.Split == nil || p.Split.Answered != side) {
+					t.Fatal(p.Split)
+				}
+				p = must[Task](t)(s.Handover(ctx, agent("worker"), p.Sessions[len(p.Sessions)-1], p.ID, "Done: a. Left: b.", "work"))
+				if !p.RanStrong || s.hardLimit(p) != 1 {
+					t.Errorf("ran strong %v, hard limit %d", p.RanStrong, s.hardLimit(p))
+				}
+				k := must[Task](t)(child(t, s, p, "names no tier", NewTask{}))
+				if k.TierAsked != "work" || k.Model != "plain" || k.HardGrant || k.hardRequest(s.strong) {
+					t.Errorf("did not inherit work: %+v", k)
+				}
+				must[Task](t)(child(t, s, p, "its one hard child", request))
+				if _, err := child(t, s, p, "past the grant", request); !errors.Is(err, ErrForbidden) {
+					t.Fatalf("second hard child: %v", err)
+				}
+			}
+		})
+	}
+}
