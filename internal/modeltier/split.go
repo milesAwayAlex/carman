@@ -3,6 +3,9 @@ package modeltier
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 
 	"carman/internal/harness"
@@ -18,16 +21,23 @@ type Split struct {
 // Own and Other are counts before this choice.
 type Choice struct {
 	Split
-	Asked    string `json:"asked"`
-	Answered string `json:"answered"`
-	Own      int    `json:"own"`
-	Other    int    `json:"other"`
+	Asked    string         `json:"asked"`
+	Answered string         `json:"answered"`
+	Own      int            `json:"own"`
+	Other    int            `json:"other"`
+	Weights  map[string]int `json:"weights,omitempty"`
+	Prior    map[string]int `json:"prior,omitempty"`
+	Pool     string         `json:"pool,omitempty"`
+	Excluded string         `json:"excluded,omitempty"`
 	// Hard preserves the grant charge for a strongest-model request.
 	Hard bool   `json:"hard,omitempty"`
 	Why  string `json:"why"`
 }
 
 func (c Choice) String() string {
+	if len(c.Weights) > 0 {
+		return fmt.Sprintf("split %s -> %s (weights %v, prior %v, %s)", c.Asked, c.Answered, c.Weights, c.Prior, strings.TrimSpace(c.Why+" "+c.Excluded))
+	}
 	why := ""
 	if c.Why != "share" && c.Why != "" {
 		why = ", " + c.Why
@@ -43,14 +53,14 @@ type Router struct {
 	Tiers  Set
 	Entry  func(context.Context, string) (map[string]string, error)
 	Held   func(context.Context, string) (bool, string)
-	Counts func(ctx context.Context, asked, other string, limit int) (int, int, error)
+	Counts func(ctx context.Context, asked, pool string, limit int) (map[string]int, error)
 }
 
 // Choose takes one step, never a split of a split. The caller defers
 // release until the creation has committed or failed.
 func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start harness.Start, forbidden string) (*Choice, func(), error) {
 	noop := func() {}
-	if r == nil || agent == "" || (asked != "" && r.Tiers[asked].Split == nil) {
+	if r == nil || agent == "" || (asked != "" && !r.Tiers[asked].Routed()) {
 		return nil, noop, nil
 	}
 	env, err := r.Entry(ctx, agent)
@@ -60,9 +70,9 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 	if asked == "" {
 		asked = env["AGENT_TIER"]
 	}
-	rule := r.Tiers[asked].Split
+	rule := r.Tiers[asked]
 	pod := harness.PodFromEnv(func(k string) string { return env[k] })
-	if rule == nil || pod.Restricted || env["AGENT_INTERACTIVE"] != "" {
+	if !rule.Routed() || pod.Restricted || env["AGENT_INTERACTIVE"] != "" {
 		return nil, noop, nil
 	}
 	pod.RulesElsewhere = true
@@ -81,33 +91,73 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 		_, err := harness.SessionMode(k, name, pod)
 		return err
 	}
-	other := rule.Tier
-	ownErr, otherErr := allowed(asked), allowed(other)
-	if forbidden != "" && SameModel(r.Tiers[other].Model, forbidden) {
-		otherErr = fmt.Errorf("the strongest model needs a grant")
+	names := []string{asked}
+	if rule.Split != nil {
+		names = append(names, rule.Split.Tier)
+	} else {
+		for _, n := range slices.Sorted(maps.Keys(rule.Weights)) {
+			if n != asked {
+				names = append(names, n)
+			}
+		}
 	}
-	ownHeld, ownWhy := r.Held(ctx, asked)
-	otherHeld, otherWhy := r.Held(ctx, other)
+	var eligible, excluded []string
+	for _, name := range names {
+		err := allowed(name)
+		if name != asked && forbidden != "" && SameModel(r.Tiers[name].Model, forbidden) {
+			err = fmt.Errorf("the strongest model needs a grant")
+		}
+		if err != nil {
+			excluded = append(excluded, name+" refused: "+err.Error())
+		} else if held, why := r.Held(ctx, name); held {
+			excluded = append(excluded, name+" held: "+why)
+		} else {
+			eligible = append(eligible, name)
+		}
+	}
+	c := &Choice{Asked: asked, Answered: asked, Why: "share"}
+	// Keep pair records readable by existing reports and reuse their history.
+	if len(names) == 2 {
+		if rule.Split != nil {
+			c.Split = *rule.Split
+		} else {
+			w := rule.Weights[names[1]]
+			c.Split = Split{Tier: names[1], Share: float64(w) / float64(w+rule.Weights[asked])}
+		}
+	} else {
+		c.Weights = maps.Clone(rule.Weights)
+	}
+	if len(eligible) < 2 {
+		if len(eligible) == 1 {
+			c.Answered = eligible[0]
+		}
+		c.Why = strings.Join(excluded, ", ")
+		return c, noop, nil
+	}
+	pool := c.Tier
+	if len(names) > 2 {
+		// A reduced set of available harnesses has its own history.
+		c.Pool = strings.Join(eligible, ",")
+		c.Excluded = strings.Join(excluded, ", ")
+		pool = c.Pool
+	}
 	r.mu.Lock()
-	// 99 preceding assignments plus the next give a 100-place window.
-	own, n, err := r.Counts(ctx, asked, other, 99)
+	counts, err := r.Counts(ctx, asked, pool, window(eligible, rule.Weights)-1)
 	if err != nil {
 		r.mu.Unlock()
 		return nil, noop, err
 	}
-	c := &Choice{Split: *rule, Asked: asked, Answered: asked, Own: own, Other: n, Why: "share"}
-	// At the next total, the deficits sum to one. Ties stay home.
-	switch {
-	case otherErr != nil:
-		c.Why = other + " refused: " + otherErr.Error()
-	case otherHeld:
-		c.Why = other + " held: " + otherWhy
-	case ownErr != nil:
-		c.Answered, c.Why = other, asked+" refused: "+ownErr.Error()
-	case ownHeld:
-		c.Answered, c.Why = other, asked+" held: "+ownWhy
-	case otherBehind(rule.Share, own, n):
-		c.Answered = other
+	if len(names) == 2 {
+		c.Own, c.Other = counts[asked], counts[c.Tier]
+	} else {
+		c.Prior = counts
+	}
+	if rule.Split != nil {
+		if otherBehind(c.Share, c.Own, c.Other) {
+			c.Answered = c.Tier
+		}
+	} else {
+		c.Answered = mostBehind(eligible, rule.Weights, counts)
 	}
 	return c, r.mu.Unlock, nil
 }
@@ -122,7 +172,7 @@ func otherBehind(share float64, own, other int) bool {
 // or --hard) even where the installation named the model directly.
 func (s Set) SplitForModel(model string) string {
 	for _, name := range s.Names() {
-		if s[name].Split != nil && SameModel(model, s[name].Model) {
+		if s[name].Routed() && SameModel(model, s[name].Model) {
 			return name
 		}
 	}

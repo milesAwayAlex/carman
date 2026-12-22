@@ -125,7 +125,7 @@ spec:
                 (ADR 0148, decision 1), as an entry's: the first harness's
                 where it names none. */}}
                 {{- $words := list "low" "medium" "high" "xhigh" "max" }}
-                {{- with (index (.Values.tiers | default dict) $first) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $words = index ($.Files.Get "files/harness.json" | fromJson).efforts "codex" }}{{ end }}{{ end }}
+                {{- with (index (include "tiers.entries" . | fromJson) $first) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $words = index ($.Files.Get "files/harness.json" | fromJson).efforts "codex" }}{{ end }}{{ end }}
                 {{- with (.Values.dreamer.effort | default (include "tier.effort" (dict "root" . "name" $first)) | default .Values.agent.effort) }}
                 {{- if not (has . $words) }}{{ fail (printf "dreamer.effort %q is not one of %s" . (join ", " $words)) }}{{ end }}
                 - name: AGENT_EFFORT

@@ -356,8 +356,10 @@ func TestR7SplitRoom(t *testing.T) {
 	r := modeltier.Router{Tiers: tiers, Entry: func(context.Context, string) (map[string]string, error) {
 		return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
 	},
-		Held:   room.splitHeld,
-		Counts: func(context.Context, string, string, int) (int, int, error) { return own, away, nil }}
+		Held: room.splitHeld,
+		Counts: func(_ context.Context, asked, other string, _ int) (map[string]int, error) {
+			return map[string]int{asked: own, other: away}, nil
+		}}
 	if held, _ := paced.held(ctx, budget.Item{Tier: "hard", Model: "strong"}); !held {
 		t.Fatal("queue no longer paces")
 	}

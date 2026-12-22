@@ -2047,6 +2047,27 @@ if command -v helm >/dev/null; then
         { echo "a tier's else does not reach the dispatcher" >&2; exit 1; }
     refused 'else "gone" is no tier' --set tiers.work.else=gone
     refused 'else check is on the claude harness too' --set tiers.work.else=check
+    # R7, M8. A weighted tier keeps its fixed model and qualified release.
+    both=(--set egress.codex.enabled=true --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]')
+    weighted='{"claude":{"config":{"model":"claude-a","effort":"low"},"weight":60},"codex":{"config":{"model":"gpt-b","effort":"ultra"},"weight":40}}'
+    resolved="$("${all[@]}" "${both[@]}" --set dispatcher.enabled=true --set-json "tiers.work=$weighted" \
+        --set-json 'agents=[{"name":"s","interactive":true,"model":"work-codex","permissionModeFor":{"work-codex":"bypassPermissions"}},{"name":"p","interactive":true,"model":"work"}]')"
+    grep -A1 'name: DISPATCHER_TIERS$' <<<"$resolved" | grepq -F '\"work\":{\"claude\":{\"config\":{\"effort\":\"low\",\"model\":\"claude-a\"},\"weight\":60}' &&
+        grep -A1 'name: AGENT_TIERS$' <<<"$resolved" | grepq -F '\"work-codex\":{\"effort\":\"ultra\",\"harness\":\"codex\",\"model\":\"gpt-b\"}' &&
+        ! grep -A1 'name: AGENT_TIERS$' <<<"$resolved" | grepq weight &&
+        grep -A1 'name: AGENT_SESSION_MODEL$' <<<"$resolved" | grepq 'value: "claude-a"' &&
+        grep -A1 'name: AGENT_SESSION_MODEL$' <<<"$resolved" | grepq 'value: "gpt-b"' &&
+        grep -A1 'name: AGENT_EFFORT$' <<<"$resolved" | grepq 'value: "ultra"' ||
+        { echo "a weighted tier lost its config, release, or fixed model" >&2; exit 1; }
+    refused "no Codex account" --set-json "tiers.work=$weighted"
+    refused "already defined" "${cx[@]}" --set-json "tiers.work=$weighted"
+    refused "keep only harness names" "${both[@]}" --set-json "tiers.work=$weighted" --set tiers.work.model=plain
+    refused "unknown harness" --set-json 'tiers.work={"other":{"config":{"model":"m"},"weight":1}}'
+    refused "config takes model" --set-json 'tiers.work={"claude":{"config":{"model":"m","weight":1},"weight":1}}'
+    refused "needs config and weight" --set-json 'tiers.work={"claude":{"config":{"model":"m"}}}'
+    for weight in -1 0 0.5 '"1"' true; do
+        refused "positive integer" --set-json "tiers.work={\"claude\":{\"config\":{\"model\":\"m\"},\"weight\":$weight}}"
+    done
     # R7: a split reaches the dispatcher only with a valid tier and fraction.
     "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work.split.tier=work-codex,tiers.work.split.share=0.5 | grep -A1 'name: DISPATCHER_TIERS$' | grepq -F '\"split\":{\"share\":0.5,\"tier\":\"work-codex\"}' ||
         { echo "a tier's split did not reach the dispatcher" >&2; exit 1; }

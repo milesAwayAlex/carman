@@ -509,9 +509,9 @@ dispatcher:
       requests: {cpu: 20m, memory: 64Mi}
       limits: {memory: 512Mi}
 
-# The tiers (ADR 0106): named pairs of a model and an effort,
-# so that moving a tier to another model is one line here. A tier's name
-# may stand for a model in these places: an agent's model or ladder, the
+# Tiers (ADR 0106, ADR new-unified-tiers) name a fixed model or a set
+# of weighted harness configurations. A tier's name can stand for a
+# model in an agent's model or ladder, the
 # dreamer's models and modelsFor, the queue's model and strongest,
 # egress.model.trials.models, `dispatcher task create --tier` and
 # `priority add --tier`. It gives the tier's model and, where nothing
@@ -519,7 +519,7 @@ dispatcher:
 # and the Claude model variables in env accept Claude tiers only. A model
 # named directly works as before.
 # Runs and tasks record the tier asked and the tier that answered.
-# A tier names its harness (ADR 0148, decision 1): `harness: claude`
+# A flat tier names its harness (ADR 0148, decision 1) with `harness: claude`
 # where unset, or `harness: codex`, which needs the installation's Codex
 # account (egress.codex.enabled); nothing else names a harness, and a
 # model named directly runs on the first harness. Its effort is a word its
@@ -541,7 +541,7 @@ dispatcher:
 # the owner told in a line. An else is the owner's word for that tier:
 # nothing else makes the rule send work anywhere.
 #   work: {model: MODEL, effort: high, else: work-codex}
-# A split (ADR 0172) shares only new tasks and queue items.
+# A legacy split (ADR 0172) shares only new tasks and queue items.
 #   work: {model: MODEL, effort: high, split: {tier: work-codex, share: 0.4}}
 # The strongest is queue.strongest, else the tier hard: a tier, or a
 # tier's model; an item or a child is hard when it names its model.
@@ -550,11 +550,20 @@ dispatcher:
 #   work    all work, scheduled or not, unless its kind says otherwise
 #   hard    a decision the work tier did not settle, before the owner;
 #           a further review before a costly switch-on
+# The single-model defaults in files/default-tiers.yaml apply only to
+# flat entries. A harness map supplies the whole tier (ADR new-unified-tiers).
+# Example for installations with both harnesses enabled
+#   work:
+#     claude: {config: {model: MODEL_A, effort: high}, weight: 60}
+#     codex:  {config: {model: MODEL_B, effort: high}, weight: 40}
+# Use positive integer weights totaling at most 10000. Fixed starts use
+# Claude when present, otherwise the first harness alphabetically. Other
+# harnesses retain their qualified names (work-codex) for releases and pins.
 tiers:
-  check: {model: claude-haiku-5-5, effort: medium}
-  scoped: {model: claude-sonnet-5-5, effort: medium}
-  work: {model: claude-opus-5-5, effort: high}
-  hard: {model: claude-fable-5-2, effort: high}
+  check: {}
+  scoped: {}
+  work: {}
+  hard: {}
 
 # Kinds of start the list in files/harness.json refuses that a trial
 # starts anyway, by their names in that list (standing, ...): for a

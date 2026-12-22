@@ -21,9 +21,11 @@ func splitService(s *Service) map[string]string {
 	}
 	env := map[string]string{"AGENT_TIER": "work", "AGENT_EFFECTIVE_MODE": "bypassPermissions"}
 	s.Router = &modeltier.Router{Tiers: s.Tiers,
-		Entry:  func(context.Context, string) (map[string]string, error) { return env, nil },
-		Held:   func(context.Context, string) (bool, string) { return false, "" },
-		Counts: func(context.Context, string, string, int) (int, int, error) { return 1, 0, nil },
+		Entry: func(context.Context, string) (map[string]string, error) { return env, nil },
+		Held:  func(context.Context, string) (bool, string) { return false, "" },
+		Counts: func(_ context.Context, asked, _ string, _ int) (map[string]int, error) {
+			return map[string]int{asked: 1}, nil
+		},
 	}
 	return env
 }
@@ -146,7 +148,9 @@ func TestR7SplitDefaultHardEntry(t *testing.T) {
 		env := splitService(s)
 		env["AGENT_TIER"] = "hard"
 		s.MaxLive = 100
-		s.Router.Counts = func(context.Context, string, string, int) (int, int, error) { return own, 0, nil }
+		s.Router.Counts = func(_ context.Context, asked, _ string, _ int) (map[string]int, error) {
+			return map[string]int{asked: own}, nil
+		}
 		s.Creators = map[string]budget.Grant{"platform": {Items: 10}}
 		s.Writers = map[string][]string{"thinker": {"platform"}}
 		top := must[Task](t)(s.Create(t.Context(), agent("platform"), NewTask{Title: "default", Done: "d", Agent: "thinker", Top: true}))
@@ -198,7 +202,9 @@ func TestProbeAHardTaskHandedDownCountsAsOnMain(t *testing.T) {
 				case "no split":
 					s.Router = nil
 				case "hard":
-					s.Router.Counts = func(context.Context, string, string, int) (int, int, error) { return 0, 0, nil }
+					s.Router.Counts = func(_ context.Context, asked, _ string, _ int) (map[string]int, error) {
+						return map[string]int{asked: 0}, nil
+					}
 				}
 				p := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "hard", Done: "d", Agent: "worker", Tier: "hard"}))
 				if side == "no split" && p.Split != nil || side != "no split" && (p.Split == nil || p.Split.Answered != side) {

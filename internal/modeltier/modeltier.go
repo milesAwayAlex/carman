@@ -1,7 +1,5 @@
-// Package modeltier is the installation's named tiers of model and
-// effort (ADR 0106): check, scoped, work and hard, each a
-// model and an effort, so that a model changes in one line of the values.
-// Wherever a model is named, a tier's name may stand instead.
+// Package modeltier resolves names to fixed harness configurations
+// and routes eligible new work by the installation's weights.
 package modeltier
 
 import (
@@ -14,18 +12,15 @@ import (
 	"carman/internal/harness"
 )
 
-// Tier is one tier: the model its work runs on, the effort its harness
-// is started with (empty: the harness's own), and the harness (ADR 0148,
-// decision 1): claude where it names none. Else names the tier that takes
-// its work when its provider refuses (decision 12, slice C8): a tier of
-// the set on another harness, written in the installation's definition
-// and the owner's word for that tier; none where empty.
+// Tier is a fixed start. Weights names the choices for new work only.
+// Legacy tiers can still specify a split or an explicit fallback (Else).
 type Tier struct {
-	Model   string `json:"model"`
-	Effort  string `json:"effort,omitempty"`
-	Harness string `json:"harness,omitempty"`
-	Split   *Split `json:"split,omitempty"`
-	Else    string `json:"else,omitempty"`
+	Model   string         `json:"model"`
+	Effort  string         `json:"effort,omitempty"`
+	Harness string         `json:"harness,omitempty"`
+	Weights map[string]int `json:"-"`
+	Split   *Split         `json:"split,omitempty"`
+	Else    string         `json:"else,omitempty"`
 }
 
 // Set is the installation's tiers by name.
@@ -41,16 +36,20 @@ var (
 )
 
 // Parse reads the tiers as the chart gives them (AGENT_TIERS,
-// DISPATCHER_TIERS): a JSON object of name to {model, effort, harness,
-// else, split}. Empty is no tiers. A tier's name starts with no vendor's model
+// DISPATCHER_TIERS): a JSON object of name to harness entries or a
+// legacy flat tier. Empty is no tiers. A tier's name starts with no vendor's model
 // prefix, its effort is one its harness takes, and its else is another
 // tier of the set, on another harness.
 func Parse(raw string) (Set, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
-	var s Set
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+	var defs map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &defs); err != nil {
+		return nil, fmt.Errorf("tiers: %w", err)
+	}
+	s, err := expand(defs)
+	if err != nil {
 		return nil, fmt.Errorf("tiers: %w", err)
 	}
 	for name, t := range s {
@@ -64,6 +63,8 @@ func Parse(raw string) (Set, error) {
 		switch {
 		case strings.TrimSpace(t.Model) == "":
 			return nil, fmt.Errorf("tiers: %s names no model", name)
+		case s[t.Model].Model != "":
+			return nil, fmt.Errorf("tiers: %s names a tier as its model", name)
 		case !k.TakesEffort(t.Effort):
 			return nil, fmt.Errorf("tiers: %s: effort %q is not one the %s harness takes: %s", name, t.Effort, k, strings.Join(harness.Efforts[k], ", "))
 		}

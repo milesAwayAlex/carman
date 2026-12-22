@@ -218,8 +218,10 @@ func TestR7SplitCLIShowsReasonAndSkipsFixed(t *testing.T) {
 		Entry: func(context.Context, string) (map[string]string, error) {
 			return map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions"}, nil
 		},
-		Held:   func(context.Context, string) (bool, string) { return false, "" },
-		Counts: func(context.Context, string, string, int) (int, int, error) { return 1, 0, nil }}}
+		Held: func(context.Context, string) (bool, string) { return false, "" },
+		Counts: func(_ context.Context, asked, _ string, _ int) (map[string]int, error) {
+			return map[string]int{asked: 1}, nil
+		}}}
 	srv := httptest.NewServer((&api.Server{Tokens: map[string]api.Role{"o": api.RoleOwner}, Lifecycle: l, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
 	defer srv.Close()
 	c := &api.Client{URL: srv.URL, Token: "o"}

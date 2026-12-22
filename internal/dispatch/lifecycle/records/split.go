@@ -3,6 +3,7 @@ package records
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -70,7 +71,11 @@ func (s *Service) SplitReport(ctx context.Context, c message.Caller, since time.
 		if p.Why != "share" {
 			selection = "forced"
 		}
-		for _, side := range []string{p.Asked, p.Tier} {
+		sides := []string{p.Asked, p.Tier}
+		if len(p.Weights) > 0 {
+			sides = slices.Collect(maps.Keys(p.Weights))
+		}
+		for _, side := range sides {
 			key := [3]string{p.Asked, side, selection}
 			if groups[key] == nil {
 				groups[key] = &group{SplitRow: SplitRow{Tier: p.Asked, Side: side, Selection: selection}}
