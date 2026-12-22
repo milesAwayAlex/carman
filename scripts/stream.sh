@@ -16,8 +16,12 @@
 # sessions), tidied (notes, and the dreamer's routines between one day and
 # the next).
 # It calls a model: a task is ten to fifteen requests. The model is the
-# cheapest unless --model says otherwise, and trials may use only what the
-# installation lets them (ADR 0065).
+# first one the meter lists for the harness (its cheapest, ADR 0157)
+# unless --model says otherwise. The all runner names its own model.
+#
+# HARNESS=codex runs the matrix's none arm (ADR 0148, A5 and B4)
+# on a Codex tier behind the trial's proxy. It records tokens, with no
+# dollar price for the plan. Codex's built-in memory is disabled.
 #
 # Needs TRIAL_MODEL (the installation's listener for trials) and
 # TRIAL_AGENT_BASE (an image with the harness), as scripts/trial.sh does for
@@ -41,8 +45,7 @@
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation "the cluster CONTEXT names, and the owner's model account, by design"
-harness_side claude \
-    'an arm on a Codex tier of its trial (A5: the meter for trials knowing Codex, deployed; B4'\''s runs are in)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "stream: $*" >&2; exit 1; }
@@ -54,6 +57,11 @@ if [ "$action" = report ]; then
     exec python3 bench/stream/report.py "$@"
 fi
 
+case "$HARNESS-$action-${3:-}" in
+codex-all-*|codex-run-builtin|codex-run-notes|codex-run-tidied)
+    harness_not_yet "memory arms on Codex (the parity row runs none)" ;;
+esac
+
 if [ "$action" = all ]; then
     shift 2
     exec python3 bench/stream/all.py "$context" "$@"
@@ -62,7 +70,7 @@ fi
 [ "$action" = run ] || die "say: run ARM, all, or report DIR..."
 arm="${3:-}"
 case "$arm" in none | builtin | notes | tidied) ;; *) die "an arm is none, builtin, notes or tidied" ;; esac
-world=pilot model=claude-haiku-5-5 keep="" resume="" stop_after=""
+world=pilot model="" keep="" resume="" stop_after=""
 shift 3
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -81,6 +89,7 @@ if [ -n "$resume" ]; then
     # shellcheck disable=SC1091
     . "$resume/resume.env"
     [ "$resume_arm" = "$arm" ] || die "$resume is a run of the arm $resume_arm, not $arm"
+    [ "${resume_harness:-claude}" = "$HARNESS" ] || die "resume this run with HARNESS=${resume_harness:-claude}"
     world="$resume_world" model="$resume_model"
 fi
 tasks="bench/stream/$world.json"
@@ -98,14 +107,25 @@ say() { echo "stream[$arm]: $*"; }
 
 world_do() { "${kube[@]}" exec "${pre}world" -- /stream admin "$@"; }
 if [ -z "$resume" ]; then
+if [ -z "$model" ]; then
+    model="$(scripts/trial.sh "$context" allowance "$HARNESS")" || die "the meter did not name a model for $HARNESS"
+    model="${model%%$'\n'*}"
+fi
 # The arm's agent: the same in every arm but for memory. It is held to the
 # world's commands (ADR 0061), and to the memory command where the arm has
 # memory; with none, the hook that shows memory is off too.
 memory=false hook=off builtin="" storage="" effort=""
 # STREAM_EFFORT: the harness's effort for the task sessions (low, medium,
 # high, xhigh, max), which it reads from its environment.
-[ -z "${STREAM_EFFORT:-}" ] || effort="
+tier="$model" proxy="" tiers=""
+if [ "$HARNESS" = codex ]; then
+    tier=work-codex proxy=1
+    tiers="tiers:
+  work-codex: {model: $model, effort: ${STREAM_EFFORT:-low}, harness: codex}"
+elif [ -n "${STREAM_EFFORT:-}" ]; then
+    effort="
       CLAUDE_CODE_EFFORT_LEVEL: \"$STREAM_EFFORT\""
+fi
 case "$arm" in
 notes | tidied) memory=true hook=on ;;
 builtin)
@@ -120,13 +140,14 @@ agent:
 esac
 values="$(mktemp)"
 cat > "$values" <<YAML
+$tiers
 agents:
   - name: worker
     takesMessages: true
     tools:
       memory: $memory
       run: [ops help, ops stages, ops status, ops owner, ops service, ops change, ops registry, ops deploy, ops config, ops attach]
-    models: [$model]
+    models: [$tier]
     budgetUSD: 0.5
     deadlineSeconds: 600
     # Every ticket is about the one world: its notes --here are shared by
@@ -136,11 +157,11 @@ agents:
       WORLD_URL: http://${pre}world:8080
       CMEM_HOOK: "$hook"$effort$builtin$storage
 dreamer:
-  models: [$model]
+  models: [$tier]
 dispatcher:
   maxRunning: 1
 YAML
-TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+TRIAL_PROXY="$proxy" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 
 # The world: one more pod of the trial, an image that is this program and
@@ -269,8 +290,8 @@ day=0 began_all="${resume_began:-$(date -u +%s)}"
 touch "$out/nights"
 # Stops the run where it is, to be gone on with: the trial stays up.
 stop_here() {  # TASK WHY
-    printf 'resume_arm=%s\nresume_world=%s\nresume_model=%s\nresume_next=%s\nresume_began=%s\n' "$arm" "$world" "$model" "$1" "$began_all" > "$out/resume.env"
-    say "stopped at $1: $2. The trial $name stays up; go on with: scripts/stream.sh $context run $arm --resume $out"
+    printf 'resume_harness=%s\nresume_arm=%s\nresume_world=%s\nresume_model=%s\nresume_next=%s\nresume_began=%s\n' "$HARNESS" "$arm" "$world" "$model" "$1" "$began_all" > "$out/resume.env"
+    say "stopped at $1: $2. The trial $name stays up; go on with: HARNESS=$HARNESS scripts/stream.sh $context run $arm --resume $out"
     exit 3
 }
 skipping="${resume_next:-}"
@@ -330,7 +351,7 @@ Ticket: $ticket")"
     done
     # What the memory service gave and took in that time, and the run's own count.
     "${kube[@]}" logs "${pre}cmem-0" --since-time="$began" 2>/dev/null | grep -E ' msg=(index|recall|read|note|flashback) ' > "$out/$id.memory.log" || true
-    row="$(python3 - "$id" "$how" "$usage" "$attempts" <<'PY'
+    row="$(python3 - "$id" "$how" "$usage" "$attempts" "$HARNESS" "$model" <<'PY'
 import json, re, sys
 tid, how, usage, attempts = sys.argv[1:5]
 row = {"task": tid, "ended": how}
@@ -340,6 +361,10 @@ m = re.search(r'\{.*\}', usage)
 if m:
     try:
         u = json.loads(m.group(0))
+        if sys.argv[5] == "codex":
+            if u.get("harness_name") != "codex" or sys.argv[6] not in u.get("models", []):
+                sys.exit("stream: %s did not run on the requested Codex tier: %s" % (tid, usage))
+            row["harness_name"] = "codex"
         row["cost_usd"] = u.get("cost_usd", 0)
         row["tokens"] = u.get("tokens", {})
     except ValueError:
@@ -354,7 +379,12 @@ PY
         echo "$row" >> "$out/tasks.jsonl"
         next="$(awk -v id="$id" 'found {print $1; exit} $1 == id {found = 1}' "$out/order")"
         [ -z "$next" ] || stop_here "$next" "asked to, after $id (--stop-after)"
-    elif grep -q '"cost_usd": 0[,}]' <<<"$row" || ! grep -q cost_usd <<<"$row"; then
+    elif ! python3 -c 'import json, sys
+r = json.loads(sys.argv[1])
+# On the plan a Codex run has no dollar cost. Its token count
+# says whether the model answered.
+used = any(r.get("tokens", {}).values()) if r.get("harness_name") == "codex" else r.get("cost_usd")
+sys.exit(0 if used else 1)' "$row"; then
         stop_here "$id" "its session used nothing of the model, and the dispatcher does not say the plan's limit stopped it (the installation's limit for trials, egress.model.trials.requests, ADR 0065?)"
     fi
     [ "$stop_after" = "$id" ] || echo "$row" >> "$out/tasks.jsonl"
@@ -374,7 +404,7 @@ if [ "$arm" = builtin ]; then
 fi
 mkdir -p "$out/memory" && tar -C "$out/memory" -xf "$out/library.tar" 2>/dev/null || true
 owner log --type run.usage --last 100 > "$out/run-usage.log" 2>/dev/null || true
-python3 bench/stream/collect.py "$out" "$arm" "$world" "$model" "$began_all" "$tasks"
+HARNESS="$HARNESS" python3 bench/stream/collect.py "$out" "$arm" "$world" "$model" "$began_all" "$tasks"
 owner log --last 400 > "$out/dispatcher.log" 2>/dev/null || true
 "${kube[@]}" logs "${pre}cmem-0" > "$out/memory.log" 2>/dev/null || true
 rm -f "$out/resume.env"

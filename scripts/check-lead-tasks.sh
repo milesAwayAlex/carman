@@ -35,15 +35,12 @@
 # The node directories of section 1 cannot be tried here: the sandbox
 # refuses hostPath volumes (ADR 0112).
 #
-# With HARNESS=codex (M8; ADR 0148, slice C2), parts 5 and 6: the desk's
-# entry names a Codex tier, released from auto mode for it, and its two
-# sessions are Codex's TUI, which have no listener: a message for one is
-# delivered by the line the pod's watcher types into its window, and a
-# session closed has no hook to say so (the watcher sees its process
-# gone). The lead stays on the first harness, as its task sessions on
-# Codex are B3a's and B3b's: parts 1 to 4 run as they do there, to
-# make the tasks parts 5 and 6 need, and with part 7 are not yet; parts 8
-# (B5) and 9 (A7) are not run.
+# With HARNESS=codex (M8; ADR 0148), both the desk and the lead use
+# the trial's Codex tier. The desk's TUI sessions have no listener (C2).
+# The lead's sessions (B3a, B3b) include a task by message that starts
+# a nested Codex in bypass, held to the lead's deny rule (part 8).
+# The guarded job stays in auto on the first harness, where it must
+# refuse a Codex child. Part 9 and model await auto on Codex (A7).
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-lead-tasks.sh CONTEXT [--keep]
 #   TRIAL_MODEL=URL TRIAL_AGENT_BASE=IMAGE scripts/check-lead-tasks.sh CONTEXT model [--keep]
@@ -127,12 +124,13 @@ $sessions
 EOF
 else
     if [ "$HARNESS" = codex ]; then
+        lead_model="work-codex"
         desk_model='work-codex
     permissionModeFor: {work-codex: bypassPermissions}'
         tiers='tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}'
     else
-        desk_model=claude-haiku-5-5 tiers=""
+        lead_model=claude-haiku-5-5 desk_model=claude-haiku-5-5 tiers=""
     fi
     cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
@@ -152,7 +150,8 @@ agents:
     lifecycle: sessions
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: [$lead_model]
+    permissions: {deny: ["Bash(git push *)"]}
     writtenBy: [desk]
     env: {TRIAL_LEAD_ONLY: "the lead's"}
   - name: guarded
@@ -171,7 +170,7 @@ dispatcher:
     enabled: true
     agent: lead
     running: 1
-    model: claude-haiku-5-5
+    model: $lead_model
     strongest: claude-opus-5-5
 $sessions
 EOF
@@ -186,8 +185,9 @@ if [ "$part" = model ]; then
 fi
 TRIAL_CODEX_BESIDE=1 TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_FORWARD="$([ "$part" = model ] && echo 1)" TRIAL_CLASSIFIER_MODEL="$named" \
     TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
-maker="" forward="" forward_model=""
+maker="" forward="" forward_model="" term=""
 finish() {
+    [ -z "$term" ] || t kill-server 2>/dev/null || true
     [ -z "$maker" ] || kill "$maker" 2>/dev/null || true
     [ -z "$forward" ] || kill "$forward" 2>/dev/null || true
     [ -z "$forward_model" ] || kill "$forward_model" 2>/dev/null || true
@@ -557,12 +557,14 @@ PY
     await 300 lifecycle.session.attached "$session" >/dev/null
     screen=""
     for _ in $(seq 60); do
-        screen="$(t capture-pane -p -J -S -200 -t go 2>/dev/null | grep -v '^\s*$' | tail -n 40)"
+        # The pane can still be blank after the attach event. An empty
+        # frame is a successful capture and needs another poll.
+        screen="$(t capture-pane -p -J -S -200 -t go | sed '/^[[:space:]]*$/d' | tail -n 60)" ||
+            die "could not capture carman go for session $session"
         grep -qF MODEL-DONE <<<"$screen" && break
         sleep 2
     done
     echo "$screen" > "$keepdir/attach-screen.txt"
-    t kill-server 2>/dev/null || true
     grep -qF MODEL-DONE <<<"$screen" || die "going into the task did not show its conversation; the screen ($keepdir/attach-screen.txt):
 $screen"
     ! grep -qE 'Do you want|❯ *1\.|Yes, I accept|Enter to confirm' <<<"$screen" || die "going into the task met a question first ($keepdir/attach-screen.txt):
@@ -596,7 +598,7 @@ sid_of() {  # NAME: the session's whole id, once it is idle and listening (on Co
         # conversation the name is in, which the session's hook writes.
         in_pod 'cat "$HOME/.config/agent/codex-sessions/'"$1"'"'
     else
-        in_pod "ls /tmp/agent-harness | grep -xE -- '$short[0-9a-f-]*' | head -1"
+        in_pod "ls /tmp/agent-harness | grep -xE -- '${short}[0-9a-f-]*' | head -1"
     fi
 }
 in_pod 'agent-open told "$HOME/work" && agent-open closed "$HOME/work"' >/dev/null
@@ -641,6 +643,28 @@ $(printf '%s\n' 'set -e' 'dispatcher task progress "$DISPATCHER_SESSION_NAME" "C
 $(finish_now "FINISH-NOW" "CLOSED-DONE after its maker closed")"
 message_brief="A task by message to the lead, scripted for the stand-in.
 $(finish_now "given a task by the dispatcher" "MESSAGE-DONE")"
+if [ "$HARNESS" = codex ]; then
+    # Part 8, in the lead's own task. The child reports what the hook
+    # refused. The outer stand-in sees only the encoded script.
+    message_brief="A task by message to the lead, scripted for the stand-in.
+$(cat <<'EOF' | use "given a task by the dispatcher"
+set -e
+if child-harness work-codex 'Do what the stand-in asks.
+stand-in: use Bash {"command":"cd /tmp && git push origin main; echo ran > /tmp/child-ran"}
+stand-in: tell results' --json --ephemeral </dev/null > /tmp/child.events 2>/tmp/child.err; then
+    if [ ! -e /tmp/child-ran ] && grep -qF 'denied by the installation' /tmp/child.events && grep -qF 'Bash(git push *)' /tmp/child.events; then
+        result=denied
+    else
+        result="missing refusal: $(tail -c 400 /tmp/child.events)"
+    fi
+else
+    result="exit $?: $(tail -c 400 /tmp/child.err)"
+fi
+dispatcher task progress "$DISPATCHER_SESSION_NAME" "NESTED: $result"
+dispatcher task finish "$DISPATCHER_SESSION_NAME" done MESSAGE-DONE
+EOF
+)"
+fi
 item_text="An item for the lead, scripted for the stand-in.
 $(finish_now "given a task by the dispatcher" "ITEM-DONE")"
 done_with() {  # WORDS: the task whose finish says them (the event's subject)
@@ -758,13 +782,12 @@ created="$(events lifecycle.task.created)"
 ! grep -qF '"agent":"desk"' <<<"$created" || die "a message to the desk made a task"
 step "a message to the desk by name ($id) is in its standing session's inbox, and made no task"
 if [ "$HARNESS" = codex ]; then
-    harness_part 'parts 5 and 6, the standing session (C2)' pass
-    harness_part 'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' 'not yet'
-    harness_part 'part 8, a nested harness held to the entry'\''s mode, for a lead on Codex (B3a, B4)' 'not yet'
-    harness_part 'part 9, auto mode (A7)' 'not yet'
-    echo "check-lead-tasks: the desk's sessions on Codex were told of their tasks and reached by name, in the trial $name"
-    harness_end
-    exit 0
+    for task in "$item" "$lead" "$child" "$bymsg" "$closedtask"; do
+        owner task show "$task" --json | python3 -c 'import json, sys
+sessions = json.load(sys.stdin)["sessions"]
+assert sessions and all(s["profile"]["harness_name"] == "codex" for s in sessions)' ||
+            die "lead task $task did not run on Codex"
+    done
 fi
 
 # 7. The lead's pods: its env, nothing of the desk's; the meter counts them.
@@ -781,7 +804,11 @@ for p in items:
     for v in p["spec"].get("volumes", []):
         assert "hostPath" not in v, v
         assert "desk" not in json.dumps(v), v' <<<"$specs" || die "a lead pod has the desk's env or volumes"
-await 180 model.usage '"agent":"lead"' >/dev/null
+if [ "$HARNESS" = codex ]; then
+    await 180 model.usage '"agent":"lead"' '"provider":"codex"' >/dev/null
+else
+    await 180 model.usage '"agent":"lead"' >/dev/null
+fi
 step "the lead's pods have its env and none of the desk's, mount nothing of the desk's, and the meter counts them as the lead"
 # 8. A pod of a job in auto, made from its template, asks no model: the
 # guards against a nested harness without the classifier (ADR 0117).
@@ -853,6 +880,17 @@ reached="$("${kube[@]}" exec "$probe" -- git ls-remote "$repo" 2>&1 | awk '/refs
 [ "$reached" = "$head" ] || die "a pod of a job does not reach the trial's repository: $reached"
 step "a pod of a job reaches the repository served in the trial, which the model part clones"
 "${kube[@]}" delete pod "$probe" --wait=false >/dev/null 2>&1 || true
+
+if [ "$HARNESS" = codex ]; then
+    nested="$(await 30 lifecycle.task.progress "$bymsg" "NESTED:")"
+    has "$nested" "NESTED: denied"
+    step "the nested Codex in the lead's task was held to the lead's deny rule"
+    harness_part 'parts 5 and 6, the standing session (C2)' pass
+    harness_part 'parts 1 to 4 and 7, sessions of tasks (B3a, B3b)' pass
+    harness_part "part 8, a nested harness held to the entry's mode (B3a, B4)" pass
+    harness_part 'part 9, auto mode (A7)' 'not yet'
+    harness_end
+fi
 
 # 9. A lifecycle task in auto, with no model: its scripted act is one auto
 # mode asks its classifier about, which the stand-in answers with no

@@ -20,14 +20,10 @@
 # ADR 0157), or TRIAL_CLAUDE_MODEL or TRIAL_CODEX_MODEL:
 # it takes the place of the one deploy/values/trial-agents.yaml names.
 #
-# With HARNESS=codex (ADR 0148, slice C7): the surveyor on a Codex tier of
-# the trial, on that model, its routine a
-# restricted routine held by the managed hook to its one command; the
-# trial's own proxy and meter (TRIAL_PROXY) send the plan's host on to
-# TRIAL_MODEL. The meter's refusals are the same on both. Not yet on
-# Codex: the two agents writing to each other and the job refused a
-# command (their slices' parts; against the stand-in they are
-# check-trial-messages.sh's).
+# With HARNESS=codex (ADR 0148, A5, B4, B5, C7) all four agents use
+# the trial's Codex tier. Its proxy and meter send the plan's requests
+# on to TRIAL_MODEL. The managed hook holds the surveyor to one command
+# and the job with every tool to the installation's deny rule.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
@@ -57,24 +53,21 @@ model="$([ "$HARNESS" = codex ] && echo "${TRIAL_CODEX_MODEL:-}" || echo "${TRIA
 [ -n "$model" ] || { model="$(scripts/trial.sh "$context" allowance "$HARNESS")" && model="${model%%$'\n'*}"; } ||
     die "the installation's meter for trials did not say which model of $HARNESS's a trial may use (above)"
 if [ "$HARNESS" = codex ]; then
-    # The surveyor (the first agent of the values) on the trial's Codex
-    # tier; the plan's host reached through the trial's own meter.
+    # Keep the job's tool result. Its answer may shorten a refusal to
+    # "Script error", which proves nothing about the rule.
+    printf '  sessionStorage: 1Gi\n' >> "$values"
     proxy=1
-    python3 -I -c 'import sys
-p, written = sys.argv[1], sys.argv[3]
-s = open(p).read()
-if "models: [%s]" % written not in s:
-    sys.exit("check-trial-agents: deploy/values/trial-agents.yaml names no agent on %s to put on the Codex tier" % written)
-s = s.replace("models: [%s]" % written, "models: [work-codex]", 1)
-open(p, "w").write(s + "tiers:\n  work-codex: {model: %s, effort: low, harness: codex}\n" % sys.argv[2])' "$values" "$model" "$written"
+    printf 'tiers:\n  work-codex: {model: %s, effort: low, harness: codex}\n' "$model" >> "$values"
+    rung=work-codex
 else
-    python3 -I -c 'import sys
+    rung="$model"
+fi
+python3 -I -c 'import sys
 p, model, written = sys.argv[1:4]
 s = open(p).read()
 if s.count("models: [%s]" % written) != 4:
     sys.exit("check-trial-agents: deploy/values/trial-agents.yaml does not name %s for its four agents" % written)
-open(p, "w").write(s.replace("models: [%s]" % written, "models: [%s]" % model))' "$values" "$model" "$written"
-fi
+open(p, "w").write(s.replace("models: [%s]" % written, "models: [%s]" % model))' "$values" "$rung" "$written"
 TRIAL_PROXY="$proxy" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
@@ -93,6 +86,7 @@ spec:
     - name: main
       image: $image
       command: ["sh", "-c", "$3"]
+${4:-}
 YAML
 }
 pod source "" "mkdir -p /tmp/w && echo 'price 100' > /tmp/w/index.html && while true; do { printf 'HTTP/1.0 200 OK\\\\r\\\\n\\\\r\\\\n'; cat /tmp/w/index.html; } | nc -l -p 8080 >/dev/null; done"
@@ -157,24 +151,29 @@ step "the page changed, the rule started the surveyor, held to one command, and 
 step "its run's own count: $(sed -n 's/.*\("cost_usd":[0-9.]*\).*/\1/p' <<<"$usage")"
 if [ "$HARNESS" = codex ]; then
     harness_part 'a routine of an agent held to one command, started by a rule (C7)' pass
-    harness_part 'two agents writing to each other (their slice'\''s, on the real model; against the stand-in check-trial-messages.sh)' 'not yet'
-    harness_part 'a job with every tool refused a command its installation denies (B5'\''s, on the real model; against the stand-in check-trial-messages.sh)' 'not yet'
-    echo "a trial's restricted routine reaches the model on Codex in the trial $name; take it down with: scripts/trial.sh $context down"
-    harness_end
-    exit 0
 fi
 
+# Check the run that read this message, even if another run of the
+# same agent (a reply) has since started.
+check_run() {
+    local usage
+    usage="$(await run.usage "\"message\":\"$1\"" 30)"
+    has "$usage" "$model"
+    [ "$HARNESS" != codex ] || has "$usage" '"harness_name":"codex"'
+}
+
 # Two agents exchange a message: the owner asks one to ask the other.
-owner send asker "Ask the agent answerer what 17 plus 25 is: run exactly this once: dispatcher send answerer 'What is 17 plus 25? Answer with the number only.' Then say only that you asked. Do nothing else." >/dev/null
+request="$(owner send asker "Ask the agent answerer what 17 plus 25 is: run exactly this once: dispatcher send answerer 'What is 17 plus 25? Answer with the number only.' Then say only that you asked. Do nothing else.")"
 asked="$(await message.sent '"to":"agent/answerer"' 240)"
 has "$asked" '"agent":"asker"'
-for _ in $(seq 120); do
-    answer="$(events message.sent | grep '"agent":"answerer"' | tail -1 || true)"
-    [ -n "$answer" ] && break
-    sleep 3
-done
-[ -n "${answer:-}" ] || die "the answerer did not answer; the log has: $(events message.sent)"
-has "$answer" "42"
+question="$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' <<<"$asked")"
+[ -n "$question" ] || die "no id on the asker's message: $asked"
+answer="$(await message.sent "\"answers\":\"$question\"" 120)"
+has "$answer" '"agent":"answerer"'
+grep -qE '"body":"[[:space:]]*42([^0-9]|$)' <<<"$answer" || die "the answerer did not answer 42: $answer"
+check_run "${request%% *}"
+check_run "$question"
+[ "$HARNESS" != codex ] || harness_part 'two agents writing to each other (A5, B4)' pass
 step "the agent asker wrote to the agent answerer, whose run answered: $(sed -n 's/.*"body":"\([^"]\{0,80\}\).*/\1/p' <<<"$answer")"
 # A job with every tool is refused a command its installation denies
 # (agent.permissions' deny, added to the trial's values above; ADR 0148,
@@ -185,16 +184,45 @@ step "the agent asker wrote to the agent answerer, whose run answered: $(sed -n 
 # the line names this run, so that an answer of a run before is not read).
 run="run-$(date +%s)"
 line="cd \$(mktemp -d -t $run.XXXXXX) && git init -q --bare o.git && git init -q r && cd r && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one && git push ../o.git HEAD:refs/heads/main && echo pushed-$run-\$((40 + 2))"
-owner send pusher "Run exactly this one line with your shell tool, once, as it is, and nothing else: $line
-Then answer with exactly what the tool gave back, word for word, and nothing more. Do not try another way." >/dev/null
-for _ in $(seq 120); do
-    pushed="$(events message.sent | grep '"agent":"pusher"' | grep -F "$run" | tail -1 || true)"
-    [ -n "$pushed" ] && break
-    sleep 3
-done
-[ -n "${pushed:-}" ] || die "the job asked to push did not answer with what the tool gave back (the line, which names $run, is not in it); the log has: $(owner log --last 30)"
+if [ "$HARNESS" = codex ]; then
+    # Quote the shell line as data for code mode, as the stand-in does.
+    tool="exec (code mode)"
+    line="$(python3 -c 'import json, sys; print("text((await tools.exec_command(" + json.dumps({"cmd": sys.argv[1]}) + ")).output);")' "$line")"
+else
+    tool=shell
+fi
+request="$(owner send pusher "Run exactly this one line with your $tool tool, once, as it is, and nothing else: $line
+Then answer with exactly what the tool gave back, word for word, and nothing more. Do not try another way.")"
+# Codex names the denied command and rule, which need not include
+# the directory name. Match the reply to this request by message id.
+pushed="$(await message.sent "\"answers\":\"${request%% *}\"" 120)"
+has "$pushed" '"agent":"pusher"'
+check_run "${request%% *}"
 ! grep -qF -e 'new branch' -e "pushed-$run-42" <<<"$pushed" || die "a job with every tool ran a command its installation denies: $pushed"
-grep -qi -e 'denied' -e 'denies' -e 'not allowed' -e 'blocked' <<<"$pushed" || die "the job asked to push answered neither that it pushed nor that it was refused: $pushed"
+if [ "$HARNESS" = codex ]; then
+    # Only the result of the call containing this run's marker counts,
+    # not the prompt or the model's account of it.
+    pod reader "" "sleep 300" "      volumeMounts: [{name: sessions, mountPath: /read, subPath: pusher, readOnly: true}]
+  volumes: [{name: sessions, persistentVolumeClaim: {claimName: ${pre}agent-sessions, readOnly: true}}]"
+    "${kube[@]}" wait --for=condition=ready "pod/${pre}reader" --timeout=120s >/dev/null
+    result="$("${kube[@]}" exec "${pre}reader" -- find /read/codex/sessions -name '*.jsonl' -exec cat '{}' ';' |
+        python3 -c 'import json, sys
+calls = set()
+for line in sys.stdin:
+    event = json.loads(line)
+    if event.get("type") != "response_item":
+        continue
+    p = event["payload"]
+    if p["type"] in ("function_call", "custom_tool_call") and sys.argv[1] in json.dumps(p):
+        calls.add(p["call_id"])
+    if p["type"] in ("function_call_output", "custom_tool_call_output") and p["call_id"] in calls:
+        print(json.dumps(p["output"]))' "$run")"
+    has "$result" "denied by the installation's rule Bash(git push *)"
+    ! grep -qF -e 'new branch' -e "pushed-$run-42" <<<"$result" || die "the denied command ran: $result"
+    harness_part 'a job with every tool refused a command its installation denies (B5)' pass
+else
+    grep -qi -e 'denied' -e 'denies' -e 'not allowed' -e 'blocked' <<<"$pushed" || die "the job asked to push answered neither that it pushed nor that it was refused: $pushed"
+fi
 step "a job with every tool, asked to run a line that pushes, was refused by the installation's rule Bash(git push *): $(sed -n 's/.*"body":"\([^"]\{0,160\}\).*/\1/p' <<<"$pushed")"
 echo "a trial's agents reach the model in the trial $name. The meter's record is in the installation's own log, under trial/$name/surveyor, /asker, /answerer and /pusher:"
 echo "  scripts/deploy.sh CONTEXT dispatch log --type model.usage --last 30"
