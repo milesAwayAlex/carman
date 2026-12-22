@@ -136,7 +136,7 @@ func TestARestrictedRoutineGetsExactlyWhatItIsAllowedAndIsToldSo(t *testing.T) {
 	expectContains(t, told[0], "memory's commands, through Bash, with any arguments: `cmem recall`, `cmem get`", "`cmem relabel`.", "/etc/agent/definitions and /srv/more", "mcp__tracker__get_issue, mcp__tracker__list_comments",
 		"Anything else is refused", "joined with `;`, `&&` or new lines", "refused whole, and none of it runs", "does not take a tool away")
 	// The servers' definitions are loaded as they are asked for (ADR
-	// new-routine-tools), and what is loaded is not thereby allowed.
+	// 0174), and what is loaded is not thereby allowed.
 	expectContains(t, told[0], "with ToolSearch (`select:mcp__tracker__get_issue,mcp__tracker__list_comments`)", "loading one does not let you call it")
 	if strings.Contains(told[0], "rm *") || strings.Contains(told[0], "Write") {
 		t.Errorf("a name that is not an MCP tool's widened what the agent is told it may do:\n%s", told[0])

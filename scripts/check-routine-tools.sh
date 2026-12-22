@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What a restricted routine's MCP servers cost its first request, and that
 # loading a tool's definition does not let it be called (ADR 0044, ADR
-# new-routine-tools). The real harness is started with the flags `cmem
+# 0174). The real harness is started with the flags `cmem
 # routine --flags` prints for an entry with an MCP server of many tools, of
 # which it may call one, against stand-ins on this machine for the model's
 # API and for the server: no model, no cluster, no credential.

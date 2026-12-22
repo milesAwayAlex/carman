@@ -1,4 +1,4 @@
-# new-routine-tools: A restricted routine loads its MCP servers' definitions as it asks for them
+# 0174: A restricted routine loads its MCP servers' definitions as it asks for them
 
 Status: Proposed (2026-12-22). Adds to ADR 0044 (the MCP tools a routine
 may call) and ADR 0061 (any agent held to named tools); adds a row to the

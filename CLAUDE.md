@@ -87,7 +87,7 @@ Built so far:
   does not replace (ADR 0114, proposed). A restricted routine with MCP
   servers loads their tools' definitions with `ToolSearch` as it needs
   them, and one that fails having begun with its window three quarters
-  full says so (ADR new-routine-tools, proposed;
+  full says so (ADR 0174, proposed;
   `scripts/check-routine-tools.sh`). Its end-of-attempt check of
   memory and its records at the dispatcher outlast their restart (asked
   again, fifteen minutes at most), so a deploy as a routine ends does not

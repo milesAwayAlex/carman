@@ -412,7 +412,7 @@ dreamer. Name only tools that read.
 
 A server's other tools cost the dreamer their names and no more: it loads
 a tool's definition when it wants it, with the harness's `ToolSearch`,
-which lets it call nothing the list does not name (ADR new-routine-tools,
+which lets it call nothing the list does not name (ADR 0174,
 proposed; `scripts/check-routine-tools.sh`). A run's record
 (`run.usage`) says how many tokens its first request held
 (`first_prompt`) and the window it compacts at (`window`).
