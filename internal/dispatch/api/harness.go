@@ -92,14 +92,18 @@ func (s *Server) harnessVetted(_ http.ResponseWriter, r *http.Request, role Role
 		return nil, err
 	}
 	c := callerOf(r)
-	if role != RoleAgent || c.Pod == "" || c.Session == "" {
+	session := c.PodSession
+	if session == "" {
+		session = c.Session
+	}
+	if role != RoleAgent || c.Pod == "" || session == "" {
 		return nil, fmt.Errorf("%w: a verdict is given by a pod of the vetting task's own session, by its own token for the dispatcher", errForbidden)
 	}
 	var g harnessvet.Given
 	if err := decode(r, &g); err != nil {
 		return nil, err
 	}
-	v, err := svc.Vetted(r.Context(), c.Session, g)
+	v, err := svc.Vetted(r.Context(), session, g)
 	return v, harnessErr(err)
 }
 
