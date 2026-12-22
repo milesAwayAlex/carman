@@ -71,6 +71,20 @@ slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-*$//'; }
 crane_opts=()
 [ -z "$insecure" ] || crane_opts+=(--insecure)
 
+# The image is the candidate named: its labels, as the warm job wrote them,
+# say the version and the agent image of the key. A registry this pod does
+# not reach (one on the nodes' loopback) is said and not read: the trials
+# take the image by its digest.
+ref="$image"
+[ -z "$registry" ] || ref="$registry/${image#*/}"
+if labels="$(crane config "${crane_opts[@]}" "$ref" 2>/dev/null)"; then
+    [ "$(jq -r '.config.Labels["harness.version"] // empty' <<<"$labels")" = "$version" ] &&
+        [ "$(jq -r '.config.Labels["harness.base"] // empty' <<<"$labels")" = "${key#*@}" ] ||
+        die "$image is not the candidate $key (its labels say $(jq -c '.config.Labels // {}' <<<"$labels"))"
+else
+    say "the candidate's labels could not be read from here ($ref); the rows take it by its digest"
+fi
+
 # smoke DIR: the candidate's harness says its version and answers a turn.
 smoke() {
     local dir="$1" ref layer h v
@@ -147,9 +161,11 @@ report="$out/verdict.json"
 } | jq -s --arg c "$key" '{candidate: $c, rows: .}' >"$report" || die "the verdict could not be written"
 
 failed="$(jq -r '[.rows[] | select(.result != "pass") | .row] | join(", ")' "$report")"
+said="every row passed"
+[ -z "$failed" ] || said="not passed: $failed"
 if [ -z "$verdict" ]; then
-    echo "harness-vet: $key: ${failed:+not passed: $failed}${failed:-every row passed}; no verdict given (--no-verdict): $report"
+    echo "harness-vet: $key: $said; no verdict given (--no-verdict): $report"
     exit 0
 fi
 answer="$(dispatcher harness vetted "$report" 2>&1)" || die "the dispatcher did not take the verdict: $answer"
-echo "harness-vet: $key: ${failed:+not passed: $failed}${failed:-every row passed}; the dispatcher took the verdict ($(jq -r 'if .current then "acted on" else "recorded: the candidate is no longer the one in vetting" end' <<<"$answer" 2>/dev/null))"
+echo "harness-vet: $key: $said; the dispatcher took the verdict ($(jq -r 'if .current then "acted on" else "recorded: the candidate is no longer the one in vetting" end' <<<"$answer" 2>/dev/null))"

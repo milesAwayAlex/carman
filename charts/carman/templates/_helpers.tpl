@@ -63,6 +63,10 @@ otherwise. */ -}}
 {{- if not $ok }}{{ fail (printf "agent.harness.vetting.agent: %q is not an agent with lifecycle: sessions, whose task runs the vetting" (toString $v.agent)) }}{{ end }}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString ($v.candidateTag | default "candidate"))) }}{{ fail "agent.harness.vetting.candidateTag is a tag's name" }}{{ end }}
 {{- if eq (toString ($v.candidateTag | default "candidate")) (toString .Values.agent.warm.tag) }}{{ fail "agent.harness.vetting.candidateTag is the tag pods start from (agent.warm.tag)" }}{{ end }}
+{{- if hasSuffix (printf ":%s" (toString ($v.candidateTag | default "candidate"))) (toString .Values.agent.image) }}{{ fail "agent.harness.vetting.candidateTag is agent.image's own tag, which the candidate would overwrite" }}{{ end }}
+{{- $checkRows := false }}
+{{- range ($v.rows | default (list "check")) }}{{ if ne (toString .) "smoke" }}{{ $checkRows = true }}{{ end }}{{ end }}
+{{- if and $checkRows (not (and .Values.egress.enabled .Values.egress.model.trials.enabled)) }}{{ fail "agent.harness.vetting: its rows run trials, some with the model, through the meter for trials (egress.model.trials.enabled); without it every candidate would be held" }}{{ end }}
 on
 {{- end }}
 {{- end -}}

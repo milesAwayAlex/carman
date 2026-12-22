@@ -317,30 +317,42 @@ if [ "${WARM_VETTING:-}" = 1 ]; then
     # to the promoted build where it is on this agent image, else built;
     # where the promoted version is the agent image's own copy, the tag
     # points at the agent image itself, as pods run that copy.
+    # still_promoted: the version asked at the start is still the one
+    # promoted, asked again before the tag moves: a run started before a
+    # promotion (or the owner's next) does not put warm back on the old one.
+    still_promoted() {
+        local now
+        now="$(dispatcher harness promotion 2>/dev/null | jq -r '.promoted.version // empty')" || return 0
+        [ -z "$now" ] || [ "$now" = "$promoted" ] ||
+            fail "the promoted version changed from $promoted to $now during this run, and warm is left as it is: the run the promotion started moves it"
+    }
     if [ -n "$promoted" ] && [ "$promoted" = "$own" ] && { [ "$had" != "$promoted" ] || [ "$had_base" != "$base_digest" ]; }; then
         if [ "$current" != "$base_digest" ]; then
+            still_promoted
             "${crane[@]}" copy "$base" "$repo:$tag" >/dev/null 2>&1 || fail "could not point $repo:$tag at $base"
             rebuilt=base
         fi
     elif [ -n "$promoted" ] && { [ "$had" != "$promoted" ] || [ "$had_base" != "$base_digest" ]; }; then
         moved=""
         if [ -n "$promoted_image" ]; then
-            pconfig="$("${crane[@]}" config "$promoted_image" 2>/dev/null)" || pconfig='{}'
+            # By the name this job reaches the registry by, not the nodes'.
+            pconfig="$("${crane[@]}" config "$repo@${promoted_image##*@}" 2>/dev/null)" || pconfig='{}'
             if [ "$(jq -r '.config.Labels["harness.version"] // empty' <<<"$pconfig")" = "$promoted" ] &&
                 [ "$(jq -r '.config.Labels["harness.base"] // empty' <<<"$pconfig")" = "$base_digest" ]; then
+                still_promoted
                 move "$repo@${promoted_image##*@}" "$tag"
                 moved=1 rebuilt=moved
             fi
         fi
         if [ -z "$moved" ]; then
-            if [ "$current" != "$base_digest" ] && [ "$had_base" != "$base_digest" ]; then
-                "${crane[@]}" copy "$base" "$repo:$tag" >/dev/null 2>&1 || fail "could not point $repo:$tag at $base"
-                note="tag=base-until-built"
-            fi
+            # Warm stays where it is until the promoted version is built on
+            # this agent image: pods keep the promoted harness meanwhile,
+            # and keep it where the install fails.
             version="$promoted"
             install "$promoted" || fail "the harness's installer did not finish for the promoted $promoted: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
             [ "${got%%-*}" = "$promoted" ] || fail "the installer given $promoted left $got"
             push "$promoted"
+            still_promoted
             move "$build" "$tag"
             note="" rebuilt=yes
         fi

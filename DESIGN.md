@@ -3175,8 +3175,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   asked. All passed: promoted (`harness.promoted`) and the warm job
   started, which moves the tag; new pods take it. Otherwise held
   (`harness.held`), warm left, the owner told once with the rows that did
-  not pass and their output's end; a vetting task that ends with no
-  verdict holds it too. A held candidate is not vetted again until the
+  not pass and the output's end of the first four; a vetting task that
+  ends with no verdict, or runs past its deadline, holds it too. The
+  warm job asks again before it moves the tag, so a run started before a
+  promotion does not put warm back; a deploy leaves the tag on the
+  promoted build until the warm job builds it on the new agent image. A held candidate is not vetted again until the
   version or the agent image changes. The owner promotes or holds by hand
   (`dispatcher harness promote|hold VERSION 'WHY'`). Each warm run's
   report says the channel's version: `dispatcher status`, `dispatcher

@@ -15,7 +15,9 @@ import (
 func TestR1_TheHarnessVettingRendersOnlyWhenAsked(t *testing.T) {
 	base := []string{"--set", "agent.image=reg:5000/agent:1", "--set", "agent.warm.enabled=true", "--set", "agents[0].name=desk", "--set", "agents[0].interactive=true",
 		"--set", "agents[1].name=lead", "--set", "agents[1].lifecycle=sessions", "--set", "agents[1].tools=all"}
-	vet := append(append([]string{}, base...), "--set", "agent.harness.vetting.enabled=true", "--set", "agent.harness.vetting.agent=lead")
+	vet := append(append([]string{}, base...), "--set", "agent.harness.vetting.enabled=true", "--set", "agent.harness.vetting.agent=lead", "--set", "agent.harness.vetting.rows={smoke}")
+	// The default rows run trials through the meter for trials.
+	vetDefault := append(append([]string{}, base...), "--set", "agent.harness.vetting.enabled=true", "--set", "agent.harness.vetting.agent=lead")
 	for _, c := range []struct {
 		name string
 		args []string
@@ -72,6 +74,8 @@ func TestR1_TheHarnessVettingRendersOnlyWhenAsked(t *testing.T) {
 		{"--set", "agent.harness.vetting.enabled=true", "--set", "agent.harness.vetting.agent=lead"},
 		append(append([]string{}, base...), "--set", "agent.harness.vetting.enabled=true", "--set", "agent.harness.vetting.agent=desk"),
 		append(append([]string{}, vet...), "--set", "agent.harness.vetting.candidateTag=warm"),
+		append(append([]string{}, vet...), "--set", "agent.harness.vetting.candidateTag=1"),
+		vetDefault,
 		append(append([]string{}, base...), "--set", "agent.harness.smallModel=Not A Model"),
 	} {
 		if _, err := helmTemplate(t, bad...); err == nil {
