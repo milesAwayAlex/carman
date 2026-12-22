@@ -177,7 +177,7 @@ warm_run() {  # ID: a run of the warm job, to its end; its line
     owner submit "${pre}agent-warm" "$1" --timeout 30m >/dev/null
     local job=""
     for _ in $(seq 120); do
-        job="$("${kube[@]}" get jobs -l "app=${pre}agent-warm" -o json | python3 -c 'import json, sys
+        job="$("${kube[@]}" get jobs -l "trial=$name" -o json | python3 -c 'import json, sys
 for j in json.load(sys.stdin)["items"]:
     if j["metadata"]["name"].startswith(sys.argv[1]) and (j["status"].get("succeeded") or j["status"].get("failed")):
         print(j["metadata"]["name"]); break' "$1" 2>/dev/null || true)"

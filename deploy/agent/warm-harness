@@ -258,7 +258,7 @@ push() {
         fail "could not make the layer"
     rm -rf "${work:?}/layer"
     build="$repo:warm-$(date -u +%Y%m%d%H%M%S)-$v"
-    "${crane[@]}" append -b "$base@$base_digest" -f "$work/layer.tar" -t "$build" >/dev/null 2>"$work/push.log" ||
+    "${crane[@]}" append -b "${base%@*}@$base_digest" -f "$work/layer.tar" -t "$build" >/dev/null 2>"$work/push.log" ||
         fail "could not push $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
     "${crane[@]}" mutate "$build" -t "$build" \
         -l "harness.version=$v" -l "harness.channel=$channel" -l "harness.base=$base_digest" ${minimum:+-l "harness.minimum=$minimum"} \
