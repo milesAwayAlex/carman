@@ -18,7 +18,7 @@ cleared_names="$(LC_ALL=C awk '
         if (!("PATH" in ENVIRON)) exit 1
         for (name in ENVIRON) {
             if (name ~ /^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|USAGE_|WATCH_|WORLD_|STAND_IN_|EGRESS_|BACKUP_|RESTIC_|CODEX_|CLAUDE_|ANTHROPIC_|KUBERNETES_|PG)/ ||
-                name ~ /^(CLAUDECODE|KUBECONFIG|GOOGLE_APPLICATION_CREDENTIALS|TOOL_CACHE|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|http_proxy|https_proxy|all_proxy|no_proxy)$/) {
+                name ~ /^(CLAUDECODE|KUBECONFIG|GOOGLE_APPLICATION_CREDENTIALS|TOOL_CACHE|HARNESS_MINIMUM_VERSION|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|http_proxy|https_proxy|all_proxy|no_proxy)$/) {
                 if (name !~ /^[A-Za-z_][A-Za-z_0-9]*$/) exit 1
                 print name
             }
