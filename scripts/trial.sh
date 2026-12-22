@@ -456,6 +456,10 @@ def refs(v):
                 if where.get("template") in classes:
                     where["template"] = pre + where["template"]
             v["value"] = json.dumps(s)
+        elif n == "WARM_BASE" and os.environ.get("TRIAL_WARM_BASE"):
+            # A registry of the trial in place of the node, which the
+            # sandbox does not reach (check-harness-vetting.sh).
+            v["value"] = os.environ["TRIAL_WARM_BASE"]
         elif n == "DISPATCHER_HARNESS_VETTING":
             # The class of the warm job, which a promotion starts.
             s = json.loads(val)

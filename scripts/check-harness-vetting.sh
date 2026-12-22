@@ -2,7 +2,7 @@
 # A new version of the harness vetted before pods get it (ADR
 # new-harness-vetting), end to end in a trial on the stand-in for the
 # model, with no model: the trial's warm job, the dispatcher, a lifecycle
-# agent `lead` whose task runs harness-vet, the registry of the node.
+# agent `lead` whose task runs harness-vet, a registry of the trial's.
 # The vendor's channel and installer are stand-ins served in the trial
 # (WARM_RELEASES, WARM_INSTALLER): a release is the image's own harness
 # under a version made up (2.1.990, 2.1.991), or one that fails its turns.
@@ -29,9 +29,12 @@
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-harness-vetting.sh CONTEXT [--keep]
 #
-# IMAGE is an agent image with the harness. The registry is the node's
-# (localhost:5050 to the nodes), which the trial's pods reach at the node's
-# address in plain HTTP. Nothing is asked of a model and nothing is spent.
+# IMAGE is an agent image with the harness. The node's registry is out of
+# the sandbox pods' reach, so the warm job builds into a registry of the
+# trial's (crane registry serve, plain HTTP), on a small base image made
+# there (TRIAL_WARM_BASE), and the new pods are not started from what it
+# builds: what is tried is the path, from the warm job's report to the
+# promotion and the hold, and the candidate read and run by harness-vet. Nothing is asked of a model and nothing is spent.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
@@ -67,7 +70,7 @@ trap finish EXIT
 
 # The vendor's stand-in: the channel's file and the installer, served from
 # a directory this check writes, by the agent image's python3. Made first:
-# its node's address is the registry's for the trial's pods.
+# and the trial's registry beside them.
 cat > "$work/releases.yaml" <<EOF
 apiVersion: v1
 kind: Pod
@@ -80,21 +83,25 @@ spec:
       image: $TRIAL_AGENT_BASE
       imagePullPolicy: IfNotPresent
       workingDir: /tmp
-      command: ["sh", "-c", "mkdir -p /tmp/r && cd /tmp/r && exec python3 -m http.server 8080"]
+      command: ["sh", "-c", "mkdir -p /tmp/r /tmp/reg && (crane registry serve --address :5000 --disk /tmp/reg &) && cd /tmp/r && exec python3 -m http.server 8080"]
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 512Mi}}
 ---
 apiVersion: v1
 kind: Service
 metadata: {name: ${pre}releases, labels: {trial: "$name"}}
 spec:
   selector: {app: ${pre}releases}
-  ports: [{port: 8080}]
+  ports: [{name: http, port: 8080}, {name: registry, port: 5000}]
 EOF
 "${kube[@]}" apply -f "$work/releases.yaml" >/dev/null
 "${kube[@]}" wait --for=condition=ready "pod/${pre}releases" --timeout=300s >/dev/null
-node="$("${kube[@]}" get pod "${pre}releases" -o 'jsonpath={.status.hostIP}')"
-[ -n "$node" ] || die "the stand-in's pod has no node address"
+registry="${pre}releases:5000"
+# The base the warm job builds on: an image of one empty layer, in the
+# trial's registry. harness-vet's smoke takes the candidate's last layer
+# alone and runs it in the vetting session's pod.
+base="$("${kube[@]}" exec "${pre}releases" -- sh -c 'mkdir -p /tmp/e && tar -cf /tmp/e.tar -C /tmp/e . && for _ in 1 2 3 4 5; do crane append --insecure -f /tmp/e.tar -t localhost:5000/'"${pre}"'agent:base >/dev/null 2>&1 && break; sleep 1; done; crane digest --insecure localhost:5000/'"${pre}"'agent:base')" ||
+    die "the trial's registry did not take the base image"
 release() {  # VERSION [broken]: the channel says VERSION
     local broken="${2:-}"
     "${kube[@]}" exec -i "${pre}releases" -- sh -c 'cd /tmp/r && cat > install.sh && printf "%s\n" "$1" > stable && if [ -n "$2" ]; then : > "broken-$1"; fi' sh "$1" "$broken" <<EOF
@@ -114,7 +121,7 @@ echo "installed \$v"
 EOF
 }
 release 2.1.990
-step "the vendor's stand-in serves the stable channel at 2.1.990; the trial's registry is the node's, at $node:5050"
+step "the vendor's stand-in serves the stable channel at 2.1.990; the trial's registry is $registry, with a base image $base"
 
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
@@ -126,7 +133,7 @@ agent:
   warm:
     enabled: true
     dispatched: true
-    pushRegistry: "$node:5050"
+    pushRegistry: "$registry"
     insecure: true
     keep: 2
   harness:
@@ -151,7 +158,7 @@ sessions:
     limits: {memory: 1Gi}
   maxRunning: 2
 EOF
-TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
+TRIAL_WARM_BASE="$registry/${pre}agent@$base" TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
 events() { owner log --type "$1" --last 100 2>/dev/null || true; }
 await() {  # SECONDS TYPE WORDS...: the latest event of the type with all the words
@@ -195,7 +202,6 @@ for _ in $(seq 50); do
 done
 [ -n "$surl" ] || die "could not forward a port to the trial's stand-in"
 vet_script='set -e
-dispatcher task progress "$DISPATCHER_SESSION_NAME" "POD-HARNESS $(claude --version)"
 cmd="$(dispatcher task show "$DISPATCHER_SESSION_NAME" | grep -o "harness-vet --candidate .*" | head -1)"
 [ -n "$cmd" ] || { dispatcher task finish "$DISPATCHER_SESSION_NAME" failed "the brief gives no harness-vet command"; exit 0; }
 said="$(eval "HARNESS_VET_STAGGER=0 $cmd" 2>/tmp/vet.err | tail -1)" || true
@@ -240,9 +246,6 @@ line="$(warm_run warm-2)"
 has "$line" "promoted=2.1.990"
 has "$line" "candidate=2.1.991(vetting)"
 await 60 harness.candidate '"version":"2.1.991"' >/dev/null
-progress="$(await 900 lifecycle.task.progress 'POD-HARNESS')"
-has "$progress" "2.1.990 (Claude Code)"
-step "a new pod's harness is 2.1.990, the version promoted"
 held="$(await 900 harness.held '"version":"2.1.991"')"
 has "$held" '"by":"vetting"'
 has "$held" "this release is broken"
