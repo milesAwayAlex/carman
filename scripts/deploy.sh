@@ -1830,7 +1830,7 @@ dreamer)
     ;;
 dispatch)
     case "${3:-}" in
-    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | whoami | improve | lift | limit | limits | timed | plan | priority | tiers | task | account | maintenance | slots | usage)
+    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | whoami | improve | lift | limit | limits | timed | plan | priority | tiers | task | account | maintenance | slots | usage | harness)
         # Every command of the client's that the owner gives the dispatcher
         # (cmd/dispatcher's TestDeployPassesTheOwnersCommands keeps this
         # list whole): messages (ADR 0045) sent and read as the owner, the

@@ -3152,8 +3152,41 @@ which are the weakest parts. Three things are meant to keep that manageable:
   given the channel with a minimum above it in the home's settings
   installs nothing and exits 0, so the minimum is named to it as a
   version. The warm job's line says how far the image's own copy has
-  fallen behind (`fallback=`). Vetting a new version before pods get it
-  is the next slice.
+  fallen behind (`fallback=`).
+- A new version of the harness is vetted before pods get it (ADR
+  new-harness-vetting, proposed; `agent.harness.vetting`, off by
+  default). The warm job asks the dispatcher which version is promoted
+  and keeps the warm tag on it (moved to the promoted candidate's build,
+  or built again on a new agent image); a version the channel or the
+  minimum names that is not promoted is built onto the candidate tag and
+  reported by the job's pod alone (`harness.report`, agent
+  `agent-warm`). The dispatcher takes a candidate (a version on an agent
+  image's digest) that is neither promoted, held nor in vetting
+  (`harness.candidate`), ends an older one's vetting, and makes a task of
+  the named lifecycle agent on the check tier: its session checks out the
+  platform at the deployed commit and runs `harness-vet`, which runs the
+  matrix's rows that exercise the harness's own behaviour (lead-tasks and
+  its model part, cut, unheard, model-switch, session-model, skills,
+  trial-messages, attended and its model part, attended-director's model
+  part, session-life), each its own `check-parity.sh` run in a trial of
+  its own name, `parallel` at once, the model parts on the trials'
+  cheapest model, and gives the verdict (`harness.vetted`), taken only
+  from a pod of that task's own session and only naming every row
+  asked. All passed: promoted (`harness.promoted`) and the warm job
+  started, which moves the tag; new pods take it. Otherwise held
+  (`harness.held`), warm left, the owner told once with the rows that did
+  not pass and their output's end; a vetting task that ends with no
+  verdict holds it too. A held candidate is not vetted again until the
+  version or the agent image changes. The owner promotes or holds by hand
+  (`dispatcher harness promote|hold VERSION 'WHY'`). Each warm run's
+  report says the channel's version: `dispatcher status`, `dispatcher
+  harness show` and `carman top` show the version promoted, the
+  channel's, the candidate and its state, and since when pods have been
+  behind the channel; past `behindAfter` (7 days) with no candidate in
+  vetting, the owner is told once for that gap (`harness.behind`). With
+  it on, standing and attended agents start from the warm tag too.
+  `agent.harness.smallModel` names the model the harness uses for its
+  own background requests (`ANTHROPIC_DEFAULT_HAIKU_MODEL`).
 - A finished Job's pod keeps its image on the node for as long as the
   Job is kept, so every Job the platform makes is kept no longer than
   `agent.keepFinishedSeconds` after it ends: each template the chart
