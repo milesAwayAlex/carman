@@ -51,7 +51,7 @@ strict=""
 [ "${1:-}" != --strict ] || { strict=1; shift; }
 # What an agent's pod is given that says how its harness is installed is
 # not this run's: the tests of agent-env and warm-harness say it each time.
-unset HARNESS_CHANNEL AGENT_HARNESS_INSTALL_SECONDS
+unset HARNESS_CHANNEL HARNESS_MINIMUM_VERSION AGENT_HARNESS_INSTALL_SECONDS
 skipped=()
 skip() { skipped+=("$1"); echo "skipped: $1" >&2; }
 # A reader that stops at the first match (grep -q, grep -m1, head) closes its
@@ -607,7 +607,7 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
         '- /h/.claude/settings.json › autoUpdatesChannel: Invalid value. Expected one of: "latest", "stable", "rc"' \
         '  Suggested fix: Valid values: "latest", "stable", "rc"' '- /w/.claude/settings.json › hooks: Expected object' '' \
         'Remote Control' '- Not signed in to claude.ai' > "$home/doctor"
-    said="$(PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)"
+    said="$(HOME="$home" PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)"
     bad="agent: the harness's settings did not load, so it runs without their hooks and permission rules:"
     [ "$said" = "$bad /h/.claude/settings.json › autoUpdatesChannel: Invalid value. Expected one of: \"latest\", \"stable\", \"rc\"
 $bad /w/.claude/settings.json › hooks: Expected object" ] ||
@@ -655,7 +655,7 @@ $bad /w/.claude/settings.json › hooks: Expected object" ] ||
     home="$(mktemp -d)" && mkdir -p "$home/img" "$home/bin"
     printf '#!/bin/sh\necho "2.1.356 (Claude Code)"\n' > "$home/img/claude.exe" && chmod +x "$home/img/claude.exe" && ln -s "$home/img/claude.exe" "$home/img/claude"
     printf '#!/bin/sh\necho tried >> "%s/tried"; exit 7\n' "$home" > "$home/bin/curl" && chmod +x "$home/bin/curl"
-    link() { HOME="$home/h" PATH="$home/bin:/usr/bin:/bin" AGENT_HARNESS_IMAGE_COPY="$home/img/claude" "$@" sh -c '. deploy/agent/agent-env && agent_harness_link' 2>&1; }
+    link() { HOME="$home/h" PATH="$home/bin:/usr/bin:/bin" AGENT_HARNESS_WARM_DIR="$home/none" AGENT_HARNESS_IMAGE_COPY="$home/img/claude" "$@" sh -c '. deploy/agent/agent-env && agent_harness_link' 2>&1; }
     mkdir -p "$home/h"
     said="$(link env)" && [ "$said" = "agent: harness 2.1.356, the image's own copy" ] &&
         [ "$(readlink "$home/h/.local/bin/claude")" = "$home/h/.local/share/claude/versions/2.1.356" ] &&
