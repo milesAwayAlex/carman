@@ -1169,17 +1169,17 @@ func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), lo
 	}
 }
 
-// codexRenew is what asks the renewal beside the proxy to renew the plan's
-// sign-in when the plan's host refuses it (ADR 0155),
-// or nil where METER_CODEX_REFRESH_ASK names no file (a
-// credential no renewal keeps: a trial's stand-in, the meter for trials).
+// codexRenew watches the renewal beside the proxy. The chart gives the
+// meter the renewal's account file even with refreshOnRefusal off. Only
+// where METER_CODEX_REFRESH_ASK names a file does it ask for an immediate
+// renewal (ADR 0155). Trials without a renewal have neither file.
 // METER_CODEX_REFRESH_EVERY bounds the asks (a duration, 30m as shipped).
 // Each step is recorded in the dispatcher's log where there is one. held
 // is the sign-in as the meter holds it now: an ask after which it stays
 // the token refused is told (ADR 0169).
 func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), held func() (string, string, error), log *slog.Logger) (*meter.CodexRenew, error) {
 	file := os.Getenv("METER_CODEX_REFRESH_ASK")
-	if file == "" {
+	if file == "" && os.Getenv("METER_CODEX_ACCOUNT_ID") == "" {
 		return nil, nil
 	}
 	every := meter.CodexRefreshEvery
@@ -1190,8 +1190,10 @@ func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), hel
 		}
 		every = d
 	}
-	if fi, err := os.Stat(filepath.Dir(file)); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("METER_CODEX_REFRESH_ASK %s: its directory is not there", file)
+	if file != "" {
+		if fi, err := os.Stat(filepath.Dir(file)); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("METER_CODEX_REFRESH_ASK %s: its directory is not there", file)
+		}
 	}
 	r := &meter.CodexRenew{AskFile: file, Every: every, Log: log}
 	if held != nil {
@@ -1237,7 +1239,9 @@ func codexRenew(ctx context.Context, dispatcher func() (*api.Client, error), hel
 	if dispatcher == nil {
 		log.Warn("no dispatcher: a renewed sign-in the plan's host refuses too is said in this log alone, and the owner is not told")
 	}
-	log.Info("a sign-in the plan's host refuses is renewed at once", "ask", file, "at_most_every", every.String())
+	if file != "" {
+		log.Info("a sign-in the plan's host refuses is renewed at once", "ask", file, "at_most_every", every.String())
+	}
 	return r, nil
 }
 

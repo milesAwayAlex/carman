@@ -60,9 +60,10 @@ renewal holds that provider. The first ask alone does not hold it.
 ADR 0169 gives the renewal ten minutes to answer before the meter
 records `model.codex.unanswered`.
 
-The meter checks for a changed sign-in every ten seconds even without
-a turn. A replacement after the first read records `model.codex.refresh`
-with step `renewed`, lifting the hold without waiting for a request.
+The meter checks for a changed sign-in every ten seconds, even with
+no turns running or with `refreshOnRefusal` off. A replacement after
+the first read records `model.codex.refresh` with step `renewed`,
+lifting the hold without waiting for a request.
 A restart alone proves no renewal. A passed refresh or a later successful
 turn also lifts the hold. Use event times to handle late delivery.
 Only a passing request ends the meter's row of refusals for notices

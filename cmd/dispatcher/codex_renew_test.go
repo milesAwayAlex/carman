@@ -213,17 +213,22 @@ func TestR7CodexRenewalWithoutATurn(t *testing.T) {
 	renewedFile(t, path, "Bearer old")
 	t.Setenv("METER_CODEX", "on")
 	t.Setenv("METER_CODEX_CREDENTIAL", path)
+	t.Setenv("METER_CODEX_ACCOUNT_ID", filepath.Join(t.TempDir(), "account.yaml"))
 	c, err := codexProvider(&meter.Proxy{}, nil, nil, nil, nil, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
-	steps := make(chan string, 4)
-	c.Renew = &meter.CodexRenew{
-		Token: func() string { token, _, _ := c.Credential(); return token },
-		Emit: func(typ, _ string, _ time.Time, rec meter.CodexRefusal) {
-			steps <- typ + ":" + rec.Step
-		},
+	// The chart still supplies the renewal's files when the owner
+	// turns off refreshOnRefusal. Observe scheduled renewals then too.
+	c.Renew, err = codexRenew(t.Context(), nil, c.Credential, slog.Default())
+	if err != nil || c.Renew == nil {
+		t.Fatalf("scheduled renewal without asks: %v, %v", c.Renew, err)
 	}
+	steps := make(chan string, 4)
+	c.Renew.Emit = func(typ, _ string, _ time.Time, rec meter.CodexRefusal) {
+		steps <- typ + ":" + rec.Step
+	}
+	c.Renew.Refused("Bearer old", 401, "", meter.CodexTurnPath)
 	renewedFile(t, path, "Bearer old")
 	c.Renew.Token()
 	select {

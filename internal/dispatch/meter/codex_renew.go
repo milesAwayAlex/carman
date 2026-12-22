@@ -78,6 +78,7 @@ type CodexRefusal struct {
 type CodexRenew struct {
 	// AskFile is where the renewal reads the ask: written whole, its
 	// content the time asked and what the host said. Nothing of the token.
+	// Empty disables asks while still observing scheduled renewals.
 	AskFile string
 	// Every bounds the asks: at most one in so long (CodexRefreshEvery
 	// where 0).
@@ -143,7 +144,7 @@ func tokenSig(token string) string {
 // row, and asks no more; one refused later than that starts a row of its
 // own.
 func (r *CodexRenew) Refused(token string, status int, code, path string) {
-	if r == nil {
+	if r == nil || r.AskFile == "" {
 		return
 	}
 	now, sig := r.now(), tokenSig(token)
