@@ -136,6 +136,9 @@ agent:
     pushRegistry: "$registry"
     insecure: true
     keep: 2
+    # Pods start from this tag of the agent's repository: on the node, the
+    # trial's own image; the warm job moves it in the trial's registry.
+    tag: trial
   harness:
     vetting:
       enabled: true
