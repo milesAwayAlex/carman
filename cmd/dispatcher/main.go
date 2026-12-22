@@ -232,7 +232,15 @@ dispatcher harness codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE]
                                           lay a start on Codex's config.toml (MCP servers from the first harness's
                                           JSON), placeholder sign-in and instructions in its CODEX_HOME (decision 5),
                                           and of the plugins (AGENT_PLUGINS) their skills and MCP servers (decision 10)
-dispatcher stand-in                       a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
+dispatcher harness show [--json]          the harness's versions (ADR new-harness-vetting): the one promoted, the
+                                          channel's, the candidate and its state, since when pods are behind the channel
+dispatcher harness promote|hold VERSION 'WHY'
+                                          the owner's: promote a version (the warm tag is moved to it at once) or hold
+                                          it on every agent image
+dispatcher harness promotion|report FILE|vetted FILE
+                                          the warm job's and harness-vet's: the version promoted; a warm run's report;
+                                          a vetting's verdict (from a pod of its task's own session)
+dispatcher stand-in                     a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
                                           no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME] [--standing]" sends it one message through the proxy
 dispatcher ready [--for 20s] [-- COMMAND ARG...]   first in a pod: wait until the dispatcher, the memory and the proxy
                                           answer (a pod just made is not known to the network at once), then run COMMAND
@@ -391,6 +399,19 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "stand-in" {
 		return standInCmd(ctx, args[1:])
+	}
+	if args[0] == "harness" && len(args) > 1 && slices.Contains([]string{"show", "promote", "hold", "promotion", "report", "vetted"}, args[1]) {
+		// The harness's vetting (ADR new-harness-vetting): what the
+		// dispatcher keeps, by the caller's own token.
+		pos, flags, err := parse(args[2:])
+		if err != nil {
+			return err
+		}
+		mc, err := client()
+		if err != nil {
+			return err
+		}
+		return harnessVetCmd(ctx, mc, args[1], pos, flags, os.Stdout)
 	}
 	if args[0] == "harness" {
 		return harnessCmd(args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr)
@@ -741,6 +762,7 @@ func status(ctx context.Context, c *api.Client, pos []string) error {
 	}
 	slotsStatus(ctx, c, os.Stdout)
 	diskStatus(ctx, c, os.Stdout)
+	harnessStatus(ctx, c, os.Stdout)
 	for _, state := range []dispatch.State{dispatch.Running, dispatch.Pending, dispatch.Waiting} {
 		var ts []api.Task
 		if err := c.Do(ctx, http.MethodGet, "/v1/tasks", url.Values{"state": {string(state)}}, nil, &ts); err != nil {
@@ -1580,7 +1602,9 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, diskGate, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, NoticeReaders: noticeReaders, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d, Maintenance: windows,
+	// The harness's versions and their vetting (ADR new-harness-vetting).
+	harnessVet := harnessVetting(work, d, lifecycle, logger)
+	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, NoticeReaders: noticeReaders, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d, Maintenance: windows, Harness: harnessVet,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

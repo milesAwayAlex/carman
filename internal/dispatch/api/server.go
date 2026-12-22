@@ -43,6 +43,7 @@ import (
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
@@ -198,6 +199,9 @@ type Server struct {
 	// Maintenance keeps the maintenance windows (ADR
 	// 0135); nil where there are none.
 	Maintenance *maintenance.Service
+	// Harness keeps the harness's versions and their vetting (ADR
+	// new-harness-vetting); nil where the vetting is off.
+	Harness *harnessvet.Service
 	Log         *slog.Logger
 }
 
@@ -218,7 +222,7 @@ type Server struct {
 // usage.observed is the meter's, the reading job's (readingJob) and the
 // owner's.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
-	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix, maintenance.Prefix, meter.KeptPrefix}
+	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix, maintenance.Prefix, meter.KeptPrefix, harnessvet.Prefix}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
@@ -392,6 +396,11 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/slots/{id}/give", []Role{RoleAgent}, s.slotGive},
 		{http.MethodGet, "/v1/maintenance", messengers, s.maintenanceShown},
 		{http.MethodPost, "/v1/maintenance", []Role{RoleOwner, RoleHost}, s.maintenanceChange},
+		{http.MethodGet, "/v1/harness", messengers, s.harnessShown},
+		{http.MethodGet, "/v1/harness/promotion", []Role{RoleAgent}, s.harnessPromotion},
+		{http.MethodPost, "/v1/harness/report", []Role{RoleAgent}, s.harnessReported},
+		{http.MethodPost, "/v1/harness/vetted", []Role{RoleAgent}, s.harnessVetted},
+		{http.MethodPost, "/v1/harness/decide", owner, s.harnessDecided},
 	}
 }
 
@@ -573,6 +582,12 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	// by its rules (dispatcher maintenance), the owner's emit included.
 	if strings.HasPrefix(e.Type, maintenance.Prefix) {
 		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own: dispatcher maintenance open|close", errForbidden, maintenance.Prefix)
+	}
+	// The harness's versions move by their rules alone (ADR
+	// new-harness-vetting): the warm job's report, the vetting's
+	// verdict, the owner's promote or hold; the owner's emit included.
+	if strings.HasPrefix(e.Type, harnessvet.Prefix) {
+		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own: dispatcher harness promote|hold VERSION 'WHY'", errForbidden, harnessvet.Prefix)
 	}
 	// The lifecycle's records change only with their events, written by
 	// the dispatcher in one transaction: nobody emits those by hand.

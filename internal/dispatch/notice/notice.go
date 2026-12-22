@@ -33,6 +33,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
+	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/tiers"
@@ -55,7 +56,7 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
 	maintenance.TypeOpened, maintenance.TypeClosed,
 	disk.TypeHeld, disk.TypeHeldAfter, TypeColdFailed, TypeRenewalFailed, meter.TypeBinding, dispatch.TypeDone, TypeCodexRefused, TypeRoutineNotRun,
-	meter.TypeKeptEnded, TypeCodexUnanswered}
+	meter.TypeKeptEnded, TypeCodexUnanswered, harnessvet.TypeHeld, harnessvet.TypeBehind}
 
 // TypeRoutineNotRun is a schedule's routine whose session the platform
 // held from starting until its time to start was over (ADR
@@ -1391,6 +1392,40 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
+	case harnessvet.TypeHeld:
+		// A candidate held by its vetting, or by the dispatcher for a
+		// vetting that ended with no verdict; the owner's own hold is not
+		// told back to him (ADR new-harness-vetting).
+		var d harnessvet.Decision
+		if json.Unmarshal(r.Data, &d) != nil || d.By == harnessvet.ByOwner {
+			return no, false
+		}
+		no.Urgency, no.Importance = "today", "normal"
+		no.Title = fmt.Sprintf("The harness %s is held: pods stay on the version promoted", d.Version)
+		no.Text = fmt.Sprintf("The candidate %s (on agent image %s) was held at %s by %s: %s. It is not vetted again until another version or another agent image is built; "+
+			"to take it anyway: dispatcher harness promote %s 'WHY'. The verdict: %s.",
+			d.Version, shortDigest(d.Base), at(d.At), d.By, d.Why, d.Version, n.deploy("dispatch log --type "+harnessvet.TypeVetted))
+		for i, f := range d.Failed {
+			if i == 4 {
+				no.Text += fmt.Sprintf(" And %d more.", len(d.Failed)-i)
+				break
+			}
+			no.Text += fmt.Sprintf(" %s, %s; its output ends: %s", f.Row, f.Result, lastWords(f.Tail, 300))
+		}
+	case harnessvet.TypeBehind:
+		var b harnessvet.Behind
+		if json.Unmarshal(r.Data, &b) != nil {
+			return no, false
+		}
+		no.Urgency, no.Importance = "today", "normal"
+		no.Title = fmt.Sprintf("Pods have been behind the harness's %s channel for %s", b.Channel, waited(b.At.Sub(b.Since).Round(time.Hour).String()))
+		no.Text = fmt.Sprintf("Since %s the %s channel has been at a version above the one pods start from (now %s against %s), with no candidate in vetting, for longer than %s.",
+			at(b.Since), b.Channel, b.Version, b.Promoted, waited(b.After))
+		if b.Held != "" {
+			no.Text += fmt.Sprintf(" The candidate %s is held: dispatcher harness show says why.", b.Held)
+		} else {
+			no.Text += " No candidate was built: the warm job's runs say why (" + n.deploy("dispatch log --type "+harnessvet.TypeReport) + ")."
+		}
 	case disk.TypeHeld, disk.TypeHeldAfter:
 		var d disk.Held
 		// Told with the crossing of the same reading, where there was one;
@@ -2049,4 +2084,22 @@ func attemptNumber(name string) int {
 		n = 1
 	}
 	return n
+}
+
+func shortDigest(d string) string {
+	d = strings.TrimPrefix(d, "sha256:")
+	if len(d) > 12 {
+		return d[:12]
+	}
+	return d
+}
+
+// lastWords is the end of an output on one line, at most most characters:
+// what says why a check failed.
+func lastWords(s string, most int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > most {
+		s = "…" + string(r[len(r)-most:])
+	}
+	return s
 }
