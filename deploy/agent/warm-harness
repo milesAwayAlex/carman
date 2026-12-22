@@ -317,7 +317,7 @@ if [ "${WARM_VETTING:-}" = 1 ]; then
     # to the promoted build where it is on this agent image, else built;
     # where the promoted version is the agent image's own copy, the tag
     # points at the agent image itself, as pods run that copy.
-    if [ -n "$promoted" ] && [ "$promoted" = "$own" ] && [ "$had" != "$promoted" -o "$had_base" != "$base_digest" ]; then
+    if [ -n "$promoted" ] && [ "$promoted" = "$own" ] && { [ "$had" != "$promoted" ] || [ "$had_base" != "$base_digest" ]; }; then
         if [ "$current" != "$base_digest" ]; then
             "${crane[@]}" copy "$base" "$repo:$tag" >/dev/null 2>&1 || fail "could not point $repo:$tag at $base"
             rebuilt=base

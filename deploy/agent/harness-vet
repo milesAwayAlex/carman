@@ -90,7 +90,8 @@ smoke() {
 
 # run I: row I, its state in $out/I.state and its log in $out/I.log.
 run() {
-    local i="$1" r="${asked[$1]}" dir="$out/$(slug "${asked[$1]}")" line name code=0 state
+    local i="$1" r="${asked[$1]}" dir line name code=0 state
+    dir="$out/$(slug "$r")"
     mkdir -p "$dir"
     if [ "$r" = smoke ]; then
         smoke "$dir" >"$dir/log" 2>&1 && state=pass || state=fail
