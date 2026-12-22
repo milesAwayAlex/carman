@@ -29,7 +29,7 @@ names would take its place unchecked (ADR 0061, ADR 0084, ADR
 {{- if hasKey $env . }}{{ fail (printf "agent %s: env (its own or agent.env) sets %s, which the chart gives every agent's harness as it is (ADR 0156)" (toString $.agent.name) .) }}{{ end }}
 {{- end }}
 {{- /* Nor the harness's minimum version, which is one setting of the
-installation's (agent.harness.minimumVersion, ADR new-harness-updates). */ -}}
+installation's (agent.harness.minimumVersion, ADR 0173). */ -}}
 {{- if hasKey $env "HARNESS_MINIMUM_VERSION" }}{{ fail (printf "agent %s: env (its own or agent.env) sets HARNESS_MINIMUM_VERSION; say it as agent.harness.minimumVersion, for every agent and the warm image alike" (toString $.agent.name)) }}{{ end }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}

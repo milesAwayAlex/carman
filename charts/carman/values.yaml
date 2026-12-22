@@ -574,7 +574,7 @@ trial: false
 agent:
   # The agent image: the harness, the memory client and the routines. Required.
   image: ""
-  # The harness's version (ADR new-harness-updates). It comes from its
+  # The harness's version (ADR 0173). It comes from its
   # vendor's channel (HARNESS_CHANNEL in agent.env; stable unless said),
   # built into the warm image (agent.warm) by its job, and every pod runs
   # the image's copy. minimumVersion holds it at or above a version while

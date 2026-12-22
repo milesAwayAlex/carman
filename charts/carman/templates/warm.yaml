@@ -2,7 +2,7 @@
 The warm image (ADR 0041): a job of the installation's own asks the
 harness's channel for its version on a schedule and, when that (or the
 installation's minimum where the channel is behind it, ADR
-new-harness-updates) or agent.image has changed, adds the harness to
+0173) or agent.image has changed, adds the harness to
 agent.image as one layer in the registry (deploy/agent/warm-harness), and
 moves the tag agents' pods start from. Under the same pod security as every agent; nothing is built on the
 node.

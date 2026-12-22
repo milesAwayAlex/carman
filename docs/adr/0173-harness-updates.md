@@ -1,4 +1,4 @@
-# new-harness-updates: The harness's version has one source, the image, from the channel and a minimum
+# 0173: The harness's version has one source, the image, from the channel and a minimum
 
 Status: Proposed (2026-12-22). Adds to ADR 0041 (the warm image) and ADR
 0045 (the harness's settings); the vetting of a new version before pods

@@ -14,7 +14,7 @@
 ARG BASE=node:22-trixie-slim
 FROM ${BASE}
 ARG CLAUDE_CODE_VERSION=2.1.356
-# Every pod runs the image's harness (ADR new-harness-updates): the warm
+# Every pod runs the image's harness (ADR 0173): the warm
 # image's, which its job builds from the vendor's channel and the
 # installation's minimum (agent.harness.minimumVersion), or, where the warm
 # tag holds no build, this copy. It is kept at or above any minimum an

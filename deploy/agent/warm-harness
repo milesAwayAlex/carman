@@ -8,7 +8,7 @@
 # It asks the channel for its version first, which is one small request,
 # and rebuilds only when that or the agent image under the warm one has
 # changed. Where the installation names a minimum (HARNESS_MINIMUM_VERSION,
-# agent.harness.minimumVersion; ADR new-harness-updates) and the channel is
+# agent.harness.minimumVersion; ADR 0173) and the channel is
 # behind it, the warm image carries the minimum instead, until the
 # channel passes it: then the channel's, as without one. Each run ends
 # with one line, for collecting later:
@@ -138,7 +138,7 @@ fi
 # one on another agent image, or none, gives way to the agent image
 # itself, as until a build. Seen 2026-12-15: with HARNESS_CHANNEL=image-copy
 # this job failed at every run. AGENT_HARNESS_INSTALL_SECONDS=0 no longer
-# stops it (ADR new-harness-updates): pods do not install, so a slow line
+# stops it (ADR 0173): pods do not install, so a slow line
 # holds back only this job, which tries again.
 if why="$(agent_harness_channel_refused)"; then
     echo "warm: the harness is not installed ($why); pods start on the image's copy" >&2

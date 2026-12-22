@@ -143,7 +143,7 @@ setting in the values:
   its vendor's installer and from its stable channel (`HARNESS_CHANNEL` in
   an agent's `env` names another; held at `agent.harness.minimumVersion`
   where the channel is behind it), unless the warm image (below) carries
-  it, which every pod then runs (ADR new-harness-updates). The harness's own settings are told the channel
+  it, which every pod then runs (ADR 0173). The harness's own settings are told the channel
   only where it is one they take (stable, latest; else stable): a settings
   file with any other does not load, and the harness then runs with none
   of its hooks or permission rules, saying so nowhere in a headless run
@@ -1016,7 +1016,7 @@ harness added as one layer, outside the home, in the installation's own
 registry (ADR 0041). Agents' jobs, the dreamer and resumed conversations
 start from its tag, and link that copy where the installer would have put it
 in well under a second. Every pod runs the image's copy (ADR
-new-harness-updates): the warm build's, else the agent image's own; a
+0173): the warm build's, else the agent image's own; a
 standing agent's home that kept a copy of its own is pointed at the
 image's at its next start, and a harness linked so does not update
 itself. Only an image with no copy at all has it installed at the start.
@@ -1038,7 +1038,7 @@ this job does not see an agent's own `env`), it installs nothing and
 succeeds: a warm build on the current agent image stays, and a tag on
 another gives way to the agent image itself, whose copy pods then start
 on. `AGENT_HARNESS_INSTALL_SECONDS` no longer stops it (ADR
-new-harness-updates): no pod's start waits on its download. It adds the layer with
+0173): no pod's start waits on its download. It adds the layer with
 `crane`, under the same pod security as every agent, and deletes builds
 beyond the newest three where the registry lets it.
 

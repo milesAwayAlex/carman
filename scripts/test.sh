@@ -570,7 +570,7 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
             { echo "agent_harness_settings: with HARNESS_CHANNEL=$given the settings' channel is '$got', not '$want', and it said '$(cat "$home/err")'" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home"
     done
-    # ADR new-harness-updates: the settings name the installation's minimum
+    # ADR 0173: the settings name the installation's minimum
     # beside the channel (minimumVersion, below which the harness's updater
     # takes nothing), and a harness linked from the image does not update
     # itself (DISABLE_AUTOUPDATER in the settings' env); what a start put
@@ -647,7 +647,7 @@ $bad /w/.claude/settings.json › hooks: Expected object" ] ||
             { echo "agent_harness_uninstalled keeps the installer from the channel $channel, which it takes" >&2; rm -rf "$home"; exit 1; }
     done
     rm -rf "$home"
-    # ADR new-harness-updates: every kind of pod runs the image's harness,
+    # ADR 0173: every kind of pod runs the image's harness,
     # linked where the installer would put it, and no start installs where
     # the image has one. A home that kept a copy of its own is pointed at
     # the image's (its own left), one whose link is not the installer's is
@@ -714,7 +714,7 @@ $bad /w/.claude/settings.json › hooks: Expected object" ] ||
     # image kept, one on another given way to the agent image (pods start
     # on the image's copy). Seen 2026-12-15: with HARNESS_CHANNEL=image-copy
     # it failed at every run. AGENT_HARNESS_INSTALL_SECONDS=0 no longer
-    # stops it (ADR new-harness-updates): no pod's start waits on its
+    # stops it (ADR 0173): no pod's start waits on its
     # download. A channel the installer takes is still installed from.
     if command -v jq >/dev/null; then
         home="$(mktemp -d)" && mkdir "$home/bin"
@@ -768,7 +768,7 @@ CURL
         warm env AGENT_HARNESS_INSTALL_SECONDS=0 AT=2.1.352 >/dev/null || true
         grep -qx "install stable" "$home/calls" ||
             { echo "warm-harness with AGENT_HARNESS_INSTALL_SECONDS=0 does not install from the channel (it no longer stops the warm job): $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
-        # The minimum (ADR new-harness-updates): where the channel is behind
+        # The minimum (ADR 0173): where the channel is behind
         # it, the warm image carries it, and a build of it stays, the agent
         # image's own copy said where it is older; where the channel passes
         # it, the channel's is built; the installer is given the minimum by
@@ -1800,7 +1800,7 @@ if command -v helm >/dev/null; then
         # shellcheck disable=SC2086
         if "${held[@]}" $said >/dev/null 2>&1; then echo "the chart lets an installation undo what every agent's harness is told ($said)" >&2; exit 1; fi
     done
-    # ADR new-harness-updates: the installation's minimum version of the
+    # ADR 0173: the installation's minimum version of the
     # harness (agent.harness.minimumVersion) reaches every agent's pod (a
     # job's, a lifecycle session's, a standing pod's, the platform's own
     # jobs'), the dreamer's and the warm job's, as it is; nothing at all

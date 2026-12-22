@@ -9,7 +9,7 @@
 
 # The harness's own memory is off: there is one memory, and the hook that
 # agent_setup puts in the harness's settings is how it reaches the agent.
-# The harness is the image's (ADR new-harness-updates), which does not
+# The harness is the image's (ADR 0173), which does not
 # update itself; what it would otherwise send about its use is off.
 # AGENT_BUILTIN_MEMORY=DIR is for comparing the two (the task-stream
 # benchmark's arm): the harness's own memory on, kept in DIR.
@@ -186,7 +186,7 @@ if channel not in ("stable", "latest"):
 settings["autoUpdatesChannel"] = channel
 settings.setdefault("env", {}).update(ours.get("env", {}))
 # The version the harness's updater takes nothing below (ADR
-# new-harness-updates): the installation's minimum
+# 0173): the installation's minimum
 # (HARNESS_MINIMUM_VERSION, agent.harness.minimumVersion), the harness's
 # own minimumVersion. Measured on 2.1.356 (2026-12-22): an interactive
 # start of a native 2.1.356 on the stable channel at 2.1.352 moved itself
@@ -533,7 +533,7 @@ agent_harness_below() {
     [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$1" ]
 }
 
-# What the installer is to be given (ADR new-harness-updates): the channel
+# What the installer is to be given (ADR 0173): the channel
 # (HARNESS_CHANNEL, stable unless said), or the installation's minimum
 # (HARNESS_MINIMUM_VERSION) where the channel's version is below it or
 # cannot be read. Said on stdout. A version named as the channel is taken
@@ -701,7 +701,7 @@ agent_setup() {
             echo "agent: the sandbox context could not be set up" >&2
         [ -n "$(kubectl config current-context 2>/dev/null)" ] || kubectl config use-context sandbox >/dev/null
     fi
-    # The harness is the image's (ADR new-harness-updates), linked into the
+    # The harness is the image's (ADR 0173), linked into the
     # home where its vendor's installer would put it, in every kind of pod:
     # a job, a task's session, a standing or attended agent. The warm image
     # (ADR 0041) carries what the installer left when the image was made,

@@ -3135,7 +3135,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   tag it moves. Its start links that copy where the installer would have put
   it, and installs as before when the copy is missing or does not run.
 - The harness's version has one source, the image (ADR
-  new-harness-updates, proposed). The warm job builds the vendor's
+  0173, proposed). The warm job builds the vendor's
   channel (stable) or the installation's minimum
   (`agent.harness.minimumVersion`) where the channel is behind it, and
   rebuilds when the channel passes it. Every pod, a job, a task's

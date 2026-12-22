@@ -366,7 +366,7 @@ Built so far:
   (`agent.warm`, `deploy/agent/warm-harness`, `scripts/deploy.sh CONTEXT
   warm run|log`) and kept in the installation's registry. On the local
   cluster it waits on the node's registry being reachable from a pod.
-  Agents' harness version (ADR new-harness-updates, proposed): the
+  Agents' harness version (ADR 0173, proposed): the
   vendor's channel (`HARNESS_CHANNEL`, stable), held at
   `agent.harness.minimumVersion` while the channel is behind it (the warm
   job builds the higher, and every pod's settings say `minimumVersion`);
