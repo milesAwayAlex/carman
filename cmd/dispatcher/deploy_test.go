@@ -15,7 +15,7 @@ import (
 var notTheOwners = []string{
 	"serve", "supervise", "run", "attach", "meter", "stand-in", "ready", "caches", "source", "tool-cache",
 	"attend", "reopen", "hook", "reading", "notice", "slot", "opening", "closing", "dump",
-	"tree",    // a session's, in its pod on the shared work tree (ADR 0142)
+	"tree", // a session's, in its pod on the shared work tree (ADR 0142)
 	// harness: the owner's show, promote and hold (ADR new-harness-vetting) beside a pod's child-harness and entry (ADR 0148)
 }
 

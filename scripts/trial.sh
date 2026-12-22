@@ -457,7 +457,7 @@ def refs(v):
                     where["template"] = pre + where["template"]
             v["value"] = json.dumps(s)
         elif n == "DISPATCHER_HARNESS_VETTING":
-            # The warm job's class, which a promotion starts.
+            # The class of the warm job, which a promotion starts.
             s = json.loads(val)
             if s.get("warmClass") in classes:
                 s["warmClass"] = pre + s["warmClass"]
