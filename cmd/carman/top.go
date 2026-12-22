@@ -73,6 +73,11 @@ type topData struct {
 	// 0141), where one is in force.
 	DiskHold    *disk.Held
 	DiskHoldErr error
+
+	// Harness is the harness's versions and their vetting (ADR
+	// new-harness-vetting); nil where the vetting is off.
+	Harness    *api.HarnessView
+	HarnessErr error
 }
 
 // call is one pod's calls to the model as the proxy's meter recorded them
@@ -227,6 +232,23 @@ func gather(ctx context.Context, c config, now time.Time, run func(ctx context.C
 			d.MaintenanceErr = err
 		default:
 			d.Maintenance = v.Open
+		}
+	})
+	part(func() {
+		var v api.HarnessView
+		err := get("/v1/harness", nil, &v)
+		if err != nil && c.Token != "" {
+			cl := &api.Client{URL: c.URL, Token: c.Token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+			err = cl.Do(ctx, http.MethodGet, "/v1/harness", nil, nil, &v)
+		}
+		var refused *api.Refused
+		switch {
+		case errors.As(err, &refused) && (refused.Status == http.StatusNotFound || refused.Status == http.StatusBadRequest):
+			// The vetting is off, or the dispatcher is older.
+		case err != nil:
+			d.HarnessErr = err
+		default:
+			d.Harness = &v
 		}
 	})
 	part(func() {
@@ -1010,6 +1032,9 @@ func (d topData) summary() string {
 	if d.TasksErr == nil {
 		parts = append(parts, fmt.Sprintf("%d tasks", len(d.Tasks)))
 	}
+	if h := d.harnessWords(); h != "" {
+		parts = append(parts, h)
+	}
 	for _, a := range d.Accounts {
 		if a.Held && a.Known {
 			parts = append(parts, fmt.Sprintf("%s: 5h %.0f%% %s, 7d %.0f%% %s", or(a.Account, "account"), a.FiveHour.Utilization*100, span(a.FiveHour.ResetsAt.Sub(d.At)),
@@ -1094,6 +1119,30 @@ func wrapped(s, indent string, width int) []string {
 	}
 	if cur != "" {
 		out = append(out, cur)
+	}
+	return out
+}
+
+// harnessWords say the harness's versions in a few words (ADR
+// new-harness-vetting): the version promoted, the channel's where pods
+// are behind it and for how long, and a candidate and its state.
+func (d topData) harnessWords() string {
+	if d.HarnessErr != nil {
+		return "harness: " + d.HarnessErr.Error()
+	}
+	h := d.Harness
+	if h == nil {
+		return ""
+	}
+	out := "harness " + or(h.Promoted, "?")
+	if r := h.Report; r != nil && r.ChannelVersion != "" && r.ChannelVersion != h.Promoted {
+		out += ", " + r.Channel + " " + r.ChannelVersion
+	}
+	if !h.BehindSince.IsZero() {
+		out += " (behind " + span(d.At.Sub(h.BehindSince)) + ")"
+	}
+	if c := h.Candidate; c != nil && c.Version != h.Promoted {
+		out += ", candidate " + c.Version + " " + c.State
 	}
 	return out
 }

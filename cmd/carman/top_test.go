@@ -16,6 +16,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/slots"
@@ -324,5 +325,24 @@ func TestR10TopShowsSplitOnSessionsAndRuns(t *testing.T) {
 	s := session{Lifecycle: &message.LifecyclePeer{Task: "t1", Split: reason}}
 	if !strings.Contains(s.row(topNow), reason) || !strings.Contains(taskLabels(api.Task{Split: reason}), reason) {
 		t.Fatal(s.row(topNow))
+	}
+}
+
+// TestR10_TopSaysTheHarnessVersionsAndTheGap (ADR new-harness-vetting).
+func TestR10_TopSaysTheHarnessVersionsAndTheGap(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	v := &api.HarnessView{Promoted: "2.1.356"}
+	v.Report = &harnessvet.Report{Channel: "stable", ChannelVersion: "2.1.360"}
+	v.BehindSince = now.Add(-3 * 24 * time.Hour)
+	v.Candidate = &harnessvet.CandidateState{Candidate: harnessvet.Candidate{Build: harnessvet.Build{Version: "2.1.360"}}, State: harnessvet.Held}
+	d := topData{At: now, Harness: v}
+	if got := d.harnessWords(); got != "harness 2.1.356, stable 2.1.360 (behind 3d0h), candidate 2.1.360 held" {
+		t.Fatalf("%q", got)
+	}
+	if !strings.Contains(d.summary(), "harness 2.1.356") {
+		t.Fatalf("the summary does not say it: %s", d.summary())
+	}
+	if (topData{At: now}).harnessWords() != "" {
+		t.Fatal("said with the vetting off")
 	}
 }
