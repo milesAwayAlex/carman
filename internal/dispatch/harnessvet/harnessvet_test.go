@@ -149,7 +149,7 @@ func TestR1_ANewVersionIsACandidateVettedThenPromoted(t *testing.T) {
 	}
 	task := r.tasks.made[0]
 	if task.Agent != "lead" || task.Tier != "check" || !strings.Contains(task.Brief, "harness-vet --candidate 2.1.360@"+baseA) ||
-		!strings.Contains(task.Brief, "abc1234") || !strings.Contains(task.Brief, "--checkout /session/work/carman") {
+		!strings.Contains(task.Brief, "abc1234") || !strings.Contains(task.Brief, "--checkout /session/work/platform") {
 		t.Fatalf("the vetting task is not as it should be: %+v", task)
 	}
 	// The same candidate reported again is not taken twice.

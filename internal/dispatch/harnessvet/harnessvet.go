@@ -661,9 +661,9 @@ func (s *Service) task(c Candidate) Task {
 	step := 1
 	if checkRows {
 		at := or(c.Commit, "its default branch (no deploy is recorded)")
-		fmt.Fprintf(&b, "%d. Check out the platform's repository, %s, at %s, in /session/work/carman (a checkout there already, brought to that commit, will do).\n", step, or(cfg.Repository, "the one this installation is built from"), at)
+		fmt.Fprintf(&b, "%d. Check out the platform's repository, %s, at %s, in /session/work/platform (a checkout there already, brought to that commit, will do).\n", step, or(cfg.Repository, "the one this installation is built from"), at)
 		step++
-		cmd += " --checkout /session/work/carman"
+		cmd += " --checkout /session/work/platform"
 		if cfg.TrialModel != "" {
 			cmd += " --trial-model " + cfg.TrialModel
 		}

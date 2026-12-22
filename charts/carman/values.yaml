@@ -602,7 +602,7 @@ agent:
     # rows in trials on the candidate's image, `parallel` at once, with
     # the meter for trials) and promotes it where every row passed, or
     # holds it and tells the owner once with what failed. dispatcher
-    # status and carman top show the versions; pods behind the channel for
+    # status and the owner's top screen show the versions; pods behind the channel for
     # longer than behindAfter with no candidate in vetting are told once.
     # By hand: dispatcher harness promote|hold VERSION 'WHY'. With it,
     # standing and attended agents start from the warm tag too. Off: the
