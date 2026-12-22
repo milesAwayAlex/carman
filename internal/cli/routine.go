@@ -59,6 +59,9 @@ type attempt struct {
 	// first harness's words (Codex: harness.CodexLimit).
 	limit bool
 	reset time.Time
+	// first is how many tokens the main conversation's first request held,
+	// where the harness's stream says; 0 where it does not.
+	first int64
 }
 
 // noSwitch is how the harness says it would have changed a session's
@@ -439,7 +442,7 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		// Not the harness's own report: take what was printed as it is.
 		result.Result = strings.TrimSpace(string(out))
 	}
-	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit, ran: mainModels(out)}
+	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit, ran: mainModels(out), first: firstPrompt(out)}
 	a.held = a.failed && switchRefused(out, ok && result.IsError, result.Result, stderr.String())
 	if a.failed && a.report == "" {
 		a.report = strings.TrimSpace(stderr.String())
@@ -745,6 +748,18 @@ func (c *command) harnessFlags() []string {
 				allowed = append(allowed, "Read(/"+dir+"/**)")
 			}
 		}
+		// MCP servers' tools are loaded by name, and a tool's definition only
+		// when it is asked for: with no ToolSearch among its tools the harness
+		// puts every definition of every server in front of each request,
+		// whatever the entry's mcpTools allow, and a server lists what it
+		// likes. Seen on 2.1.356: two servers' 349 definitions, over a million
+		// characters, filled a window of 400,000 tokens before the routine's
+		// first word. ToolSearch loads definitions and runs nothing: what may
+		// be called is --allowedTools' to say, as before
+		// (scripts/check-routine-tools.sh).
+		if c.getenv("CMEM_ROUTINE_MCP_CONFIG") != "" {
+			tools += ",ToolSearch"
+		}
 		flags = []string{"--permission-mode", "dontAsk", "--tools", tools, "--allowedTools"}
 		flags = append(flags, append(allowed, l.tools...)...)
 		if dirs := append(append([]string{}, l.read...), l.write...); len(dirs) > 0 {
@@ -770,7 +785,8 @@ func (c *command) harnessFlags() []string {
 func (c *command) restrictedLimits() limits {
 	named := c.getenv("CMEM_ROUTINE_TOOLS") == "named"
 	l := limits{memory: !named || c.getenv("CMEM_ROUTINE_MEMORY") == "on",
-		read: routineReads(c.getenv("CMEM_ROUTINE_READ")), tools: routineMCPTools(c.getenv("CMEM_ROUTINE_MCP_TOOLS"))}
+		read: routineReads(c.getenv("CMEM_ROUTINE_READ")), tools: routineMCPTools(c.getenv("CMEM_ROUTINE_MCP_TOOLS")),
+		search: c.getenv("CMEM_ROUTINE_MCP_CONFIG") != ""}
 	var refused []string
 	l.commands, refused = routineCommands(c.getenv("CMEM_ROUTINE_COMMANDS"))
 	for _, r := range refused {
@@ -1034,6 +1050,9 @@ type limits struct {
 	// result: a routine's run, whose result is stated with cmem
 	// routine-result.
 	result bool
+	// search: it has MCP servers, whose tools' definitions the first
+	// harness loads as they are asked for, with ToolSearch.
+	search bool
 }
 
 // sendsMessages says the commands an agent may run include sending or
@@ -1086,6 +1105,9 @@ func limitsText(l limits) string {
 	}
 	if len(l.tools) > 0 {
 		fmt.Fprintf(&b, "- You may call these tools: %s.\n", strings.Join(l.tools, ", "))
+		if l.search {
+			fmt.Fprintf(&b, "  Load their definitions first, with ToolSearch (`select:%s`). It finds other tools of the same servers too: loading one does not let you call it.\n", strings.Join(l.tools, ","))
+		}
 	}
 	if len(l.skills) > 0 {
 		b.WriteString("- You may load the skills listed to you, with the Skill tool, and read the files beside a skill, with Read. A skill gives you no tool you do not have here.\n")
@@ -1348,8 +1370,12 @@ func (c *command) routine(args []string) (err error) {
 		}
 	}
 	// refused is why the last rung ended, where the harness would have
-	// changed the model there and may not.
+	// changed the model there and may not, or had no room from the start.
 	refused := ""
+	// full says that the conversation's first request already took most of
+	// its window.
+	full := ""
+	used.Window, _ = strconv.ParseInt(c.getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), 10, 64)
 	for rung := 0; rung < len(ladder); rung++ {
 		model := ladder[rung].model
 		c.rung = ladder[rung]
@@ -1380,6 +1406,19 @@ func (c *command) routine(args []string) (err error) {
 		}
 		a := runHarness(c, model, prompt)
 		last = a.report
+		if !c.resume && a.first > 0 {
+			// A new conversation's: one gone on in holds what came before.
+			used.FirstPrompt = a.first
+		}
+		if !c.resume {
+			// An attempt that goes on in the conversation has what the
+			// one that began it had.
+			full = fullAtStart(a.first, used.Window)
+		}
+		if a.failed && full != "" {
+			// First, so that it is what a notice says.
+			last = "Its " + full + ".\n\n" + a.report
+		}
 		spent += a.cost
 		used.add(model, a)
 		// The harness and effort of the attempt that answered last (ADR
@@ -1444,6 +1483,10 @@ func (c *command) routine(args []string) (err error) {
 		why := fmt.Sprintf("%d write(s) were refused and not made", len(open))
 		if a.failed {
 			why = "the attempt ended in an error"
+			if full != "" {
+				why += ": its " + full
+				refused = ": its " + full
+			}
 		}
 		if a.held {
 			// Not a failure of the routine: the harness would have gone on
@@ -1645,6 +1688,12 @@ type runUsage struct {
 	Held   []string         `json:"switch_refused,omitempty"`
 	Cost   float64          `json:"cost_usd"`
 	Tokens map[string]int64 `json:"tokens,omitempty"`
+	// FirstPrompt is how many tokens its (last new) conversation's first
+	// request held, before the routine had read anything, and Window the
+	// size its harness compacts at, where each is known: a first request
+	// near the window leaves no room to work, whatever the routine reads.
+	FirstPrompt int64 `json:"first_prompt,omitempty"`
+	Window      int64 `json:"window,omitempty"`
 	// How the tokens were counted: whole (the harness's count of every
 	// call its process made), results (its results' own counts, which
 	// leave a subagent's out) or stream (it ended with no result: less
@@ -1755,6 +1804,47 @@ func mainModels(out []byte) []string {
 		}
 	}
 	return ran
+}
+
+// firstPrompt is how many tokens the first request of the main
+// conversation held, read from what the harness's stream says of its
+// answer: in a new conversation, what is there before the routine has read
+// anything (the tools' definitions, the instructions, the routine). 0 where
+// the stream does not say.
+func firstPrompt(out []byte) int64 {
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var l struct {
+			Type    string  `json:"type"`
+			Parent  *string `json:"parent_tool_use_id"`
+			Message struct {
+				Model string `json:"model"`
+				Usage struct {
+					In         int64 `json:"input_tokens"`
+					CacheRead  int64 `json:"cache_read_input_tokens"`
+					CacheWrite int64 `json:"cache_creation_input_tokens"`
+				} `json:"usage"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &l) != nil || l.Type != "assistant" || (l.Parent != nil && *l.Parent != "") || strings.HasPrefix(l.Message.Model, "<") {
+			continue
+		}
+		u := l.Message.Usage
+		return u.In + u.CacheRead + u.CacheWrite
+	}
+	return 0
+}
+
+// fullAtStart says that a conversation's first request already took three
+// quarters or more of the window its harness compacts at: compacting
+// cannot make that smaller, and the harness then ends on words about
+// compacting that name no cause. Empty where it did not, or where the
+// window or the request's size is not known.
+func fullAtStart(first, window int64) string {
+	if window <= 0 || first*4 < window*3 {
+		return ""
+	}
+	return fmt.Sprintf("first request already held %dk tokens of a window of %dk, before it had read anything: "+
+		"its tools' and MCP servers' definitions and its instructions leave it no room to work", first/1000, window/1000)
 }
 
 // switchRefused says a failed attempt ended on the harness's own word that

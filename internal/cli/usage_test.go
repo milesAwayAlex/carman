@@ -864,3 +864,83 @@ func TestRoutineDefaultFollowsScoped(t *testing.T) {
 		}
 	}
 }
+
+// TestR7ARoutineWhoseFirstRequestFillsTheWindowSaysSo: where the first
+// request of a run's conversation already takes most of the window its
+// harness compacts at, a failed run says that, first, in what a notice is
+// made of, and not only the harness's words about compacting; the attempt
+// that goes on in the conversation keeps it. The record says the size and
+// the window of every run. The stream is as Claude Code 2.1.356 printed it.
+func TestR7ARoutineWhoseFirstRequestFillsTheWindowSaysSo(t *testing.T) {
+	const thrash = "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row."
+	stream := func(cached int) string {
+		return fmt.Sprintf(`{"type":"system","subtype":"init"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m0","model":"<synthetic>","usage":{"input_tokens":0}}}
+{"type":"assistant","parent_tool_use_id":"toolu_1","message":{"id":"m1","model":"a","usage":{"input_tokens":9}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","model":"a","usage":{"input_tokens":7000,"cache_creation_input_tokens":2000,"cache_read_input_tokens":%d}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","model":"a","usage":{"input_tokens":900000}}}
+{"type":"result","is_error":true,"result":%q}
+`, cached, thrash)
+	}
+	if got := firstPrompt([]byte(stream(428000))); got != 437000 {
+		t.Errorf("the first request held %d tokens, not 437000", got)
+	}
+	if got := firstPrompt([]byte("plain words")); got != 0 {
+		t.Errorf("plain words read as a request of %d tokens", got)
+	}
+	for _, c := range []struct {
+		first, window int64
+		full          bool
+	}{{437000, 400000, true}, {300000, 400000, true}, {299999, 400000, false}, {437000, 0, false}, {0, 400000, false}} {
+		if got := fullAtStart(c.first, c.window); (got != "") != c.full {
+			t.Errorf("%d of %d: %q", c.first, c.window, got)
+		}
+	}
+
+	_, _, dreamer := newService(t)
+	defer func(h func(*command, string, string) attempt) { runHarness = h }(runHarness)
+	dir := t.TempDir()
+	file, report := filepath.Join(dir, "tidy.md"), filepath.Join(dir, "report")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	run := func(first int64, window string) (string, string) {
+		t.Helper()
+		// The harness keeps the session's conversation: the second attempt
+		// goes on in it, its first request what the first left.
+		home := t.TempDir()
+		dreamer.env["CLAUDE_CONFIG_DIR"] = home
+		dreamer.env["CMEM_ROUTINE_SESSION"] = "s-1"
+		dreamer.env["CMEM_ROUTINE_REPORT"] = report
+		dreamer.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window
+		runHarness = func(c *command, model, prompt string) attempt {
+			a := attempt{report: thrash, cost: 1, failed: true, first: first}
+			if c.resume {
+				a.first = 5
+			}
+			os.MkdirAll(filepath.Join(home, "projects", "p"), 0o755)
+			os.WriteFile(filepath.Join(home, "projects", "p", "s-1.jsonl"), nil, 0o644)
+			return a
+		}
+		_, stderr, code := dreamer.run("", "routine", "--models", "small,large", file)
+		if code == 0 {
+			t.Fatal("a run whose attempts failed ended well")
+		}
+		b, _ := os.ReadFile(report)
+		return string(b), stderr
+	}
+	said, stderr := run(437000, "400000")
+	if !strings.HasPrefix(said, "Its first request already held 437k tokens of a window of 400k, before it had read anything") {
+		t.Errorf("the report begins: %s", said)
+	}
+	expectContains(t, said, thrash)
+	expectContains(t, stderr, "its first request already held 437k tokens of a window of 400k")
+	for _, c := range []struct {
+		first  int64
+		window string
+	}{{40000, "400000"}, {437000, ""}} {
+		if said, stderr := run(c.first, c.window); !strings.HasPrefix(said, thrash) || strings.Contains(said+stderr, "first request") {
+			t.Errorf("%d of %q: %s\n%s", c.first, c.window, said, stderr)
+		}
+	}
+	b, _ := json.Marshal(runUsage{FirstPrompt: 437000, Window: 400000})
+	expectContains(t, string(b), `"first_prompt":437000,"window":400000`)
+}

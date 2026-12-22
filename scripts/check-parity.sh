@@ -136,6 +136,7 @@ claude | check-binding.sh CONTEXT                 |                             
 claude | check-proof.sh CONTEXT                   | TRIAL_AGENT_BASE             | it forges the standing for sessions bound to accounts; its case of a pod naming another pod'"'"'s session is tried for Codex in check-trial-proxy.sh
 claude | check-compact.sh CONTEXT                 | TRIAL_AGENT_BASE             | it tries the typed /compact that moves a session between accounts; compaction as such is counted in check-session-life.sh
 claude | check-model-switch.sh CONTEXT            | TRIAL_AGENT_BASE             | a harness that changes its model by itself; Codex is not known to, and the model that answered is recorded by the meter (check-trial-proxy.sh)
+claude | check-routine-tools.sh                  |                              | a restricted routine'"'"'s MCP definitions loaded as they are asked for is the first harness'"'"'s ToolSearch; Codex has no such tool, and what its servers'"'"' definitions cost is not yet measured
 claude bench | bench-stream.sh smoke exploitable_poker none |                | its pilot was inconclusive; it is not carried to a second harness
 once  | check-egress-certs.sh                     |                              |
 once  | check-ingress.sh OWNER NAMESPACE          | PARITY_OWNER_CONTEXT PARITY_NAMESPACE |

@@ -115,7 +115,7 @@ func TestARestrictedRoutineGetsExactlyWhatItIsAllowedAndIsToldSo(t *testing.T) {
 	})
 	want := map[string][]string{
 		"--permission-mode": {"dontAsk"},
-		"--tools":           {"Bash,Read,Glob,Grep"},
+		"--tools":           {"Bash,Read,Glob,Grep,ToolSearch"},
 		"--allowedTools": append(memoryRules(), "Read(//etc/agent/definitions/**)", "Read(//srv/more/**)",
 			"mcp__tracker__get_issue", "mcp__tracker__list_comments"),
 		"--add-dir":    {"/etc/agent/definitions", "/srv/more"},
@@ -135,6 +135,9 @@ func TestARestrictedRoutineGetsExactlyWhatItIsAllowedAndIsToldSo(t *testing.T) {
 	}
 	expectContains(t, told[0], "memory's commands, through Bash, with any arguments: `cmem recall`, `cmem get`", "`cmem relabel`.", "/etc/agent/definitions and /srv/more", "mcp__tracker__get_issue, mcp__tracker__list_comments",
 		"Anything else is refused", "joined with `;`, `&&` or new lines", "refused whole, and none of it runs", "does not take a tool away")
+	// The servers' definitions are loaded as they are asked for (ADR
+	// new-routine-tools), and what is loaded is not thereby allowed.
+	expectContains(t, told[0], "with ToolSearch (`select:mcp__tracker__get_issue,mcp__tracker__list_comments`)", "loading one does not let you call it")
 	if strings.Contains(told[0], "rm *") || strings.Contains(told[0], "Write") {
 		t.Errorf("a name that is not an MCP tool's widened what the agent is told it may do:\n%s", told[0])
 	}
@@ -145,7 +148,10 @@ func TestARestrictedRoutineGetsExactlyWhatItIsAllowedAndIsToldSo(t *testing.T) {
 	if after(flags, "--add-dir") != nil || slices.Contains(flags, "--mcp-config") || !slices.Equal(after(flags, "--allowedTools"), memoryRules()) {
 		t.Errorf("a routine given nothing more got more: %q", flags)
 	}
-	if told := after(flags, "--append-system-prompt"); len(told) != 1 || strings.Contains(told[0], "read the files") {
+	if !slices.Equal(after(flags, "--tools"), []string{"Bash,Read,Glob,Grep"}) {
+		t.Errorf("a routine with no MCP server was given more tools: %q", flags)
+	}
+	if told := after(flags, "--append-system-prompt"); len(told) != 1 || strings.Contains(told[0], "read the files") || strings.Contains(told[0], "ToolSearch") {
 		t.Errorf("told %q", told)
 	}
 
@@ -308,6 +314,9 @@ func TestAnAgentCanBeHeldToNamedToolsAndCommands(t *testing.T) {
 	}
 	if !slices.Contains(flags, "--strict-mcp-config") {
 		t.Errorf("other MCP servers are not shut out: %q", flags)
+	}
+	if got := between(flags, "--tools", "--allowedTools"); !slices.Equal(got, []string{"Bash,Read,Glob,Grep,ToolSearch"}) {
+		t.Errorf("a named agent with an MCP server has the tools %q", got)
 	}
 	for _, bad := range []string{`CMEM_ROUTINE_RUN: "gh" is refused`, `CMEM_ROUTINE_RUN: "sh -c x" is refused`,
 		`CMEM_ROUTINE_RUN: "dispatcher improve --all" is refused`, `CMEM_ROUTINE_COMMANDS: "gh pr edit" is refused`} {

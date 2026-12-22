@@ -84,7 +84,11 @@ Built so far:
   (`deploy/agent`), through `cmem routine`, which retries what the memory
   refused up a ladder of models (ADRs 0027 to 0029). A routine states
   its result with `cmem routine-result`, which a later wake of its run
-  does not replace (ADR 0114, proposed). Its end-of-attempt check of
+  does not replace (ADR 0114, proposed). A restricted routine with MCP
+  servers loads their tools' definitions with `ToolSearch` as it needs
+  them, and one that fails having begun with its window three quarters
+  full says so (ADR new-routine-tools, proposed;
+  `scripts/check-routine-tools.sh`). Its end-of-attempt check of
   memory and its records at the dispatcher outlast their restart (asked
   again, fifteen minutes at most), so a deploy as a routine ends does not
   fail it.

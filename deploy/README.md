@@ -410,6 +410,13 @@ The proxy puts its credential on the dreamer's requests as on any agent's,
 and that credential may be able to write: the list is what stops the
 dreamer. Name only tools that read.
 
+A server's other tools cost the dreamer their names and no more: it loads
+a tool's definition when it wants it, with the harness's `ToolSearch`,
+which lets it call nothing the list does not name (ADR new-routine-tools,
+proposed; `scripts/check-routine-tools.sh`). A run's record
+(`run.usage`) says how many tokens its first request held
+(`first_prompt`) and the window it compacts at (`window`).
+
 Since 2026-11-25 it can also be given commands that only read, by prefix,
 each run with any arguments (ADR 0046, proposed):
 

@@ -3672,6 +3672,11 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    as a secret in the cluster (ADR 0028). It has run once on a real library.
    It reads the installation's definitions and may be given read-only MCP
    tools to check a claim; it is told its limits (ADR 0044). (2026-11-25)
+   It, and any restricted agent with MCP servers, loads their tools'
+   definitions as it asks for them, with the harness's `ToolSearch`,
+   which lets it call nothing more; a run that fails having begun with
+   its window three quarters full says so first, and `run.usage` holds
+   both sizes (`first_prompt`, `window`; ADR new-routine-tools, proposed).
    It reads the whole definition as last committed and deployed beside
    `agents.yaml`, laid out from the bundle by an init container at
    `/etc/agent/installation` (ADR 0121, proposed), as is
