@@ -227,20 +227,22 @@ if [ "$HARNESS" = codex ]; then
         for line in "$@"; do body="$body
 stand-in: when \"Case $name.\" use $line"; done
         idle="$(count lifecycle.session.idle "$s")"
-        refused_before="$(gated refused "$s")" ended_before="$(gated ended "$s")"
+        refused_before="$(gated refused "$s")" ended_before="$(gated ended "$s")" left_before="$(gated left "$s")"
         owner send "session/$s" "$body" >/dev/null
         for _ in $(seq 120); do [ "$(count lifecycle.session.idle "$s")" -gt "$idle" ] && break; sleep 2; done
         [ "$(count lifecycle.session.idle "$s")" -gt "$idle" ] || fail_part "case $name: its turn did not end"
     }
     # CASE HELD ENDED NAME: the gate refused the turn's end HELD times and
-    # gave up ENDED times, naming the subagent NAME.
+    # gave up ENDED times, naming NAME each time, and left nothing as it was.
     gate_said() {
-        local held ended
-        held=$(($(gated refused "$gs") - refused_before)) ended=$(($(gated ended "$gs") - ended_before))
-        [ "$held" = "$2" ] && [ "$ended" = "$3" ] ||
-            fail_part "case $1: the turn's end was refused $held times (want $2) and given up $ended (want $3): $(events lifecycle.session.gate.refused | grep -F "$gs" | tail -1)"
-        [ "$2" = 0 ] || events lifecycle.session.gate.refused | grep -F "$gs" | tail -1 | grepq -F "$4" ||
-            fail_part "case $1: the refusal does not name $4: $(events lifecycle.session.gate.refused | grep -F "$gs" | tail -1)"
+        local held ended left type
+        held=$(($(gated refused "$gs") - refused_before)) ended=$(($(gated ended "$gs") - ended_before)) left=$(($(gated left "$gs") - left_before))
+        [ "$held" = "$2" ] && [ "$ended" = "$3" ] && [ "$left" = 0 ] ||
+            fail_part "case $1: the turn's end was refused $held times (want $2), given up $ended (want $3) and let go $left (want 0): $(events lifecycle.session.gate.refused | grep -F "$gs" | tail -1)"
+        for type in $([ "$2" = 0 ] || echo refused) $([ "$3" = 0 ] || echo ended); do
+            events "lifecycle.session.gate.$type" | grep -F "$gs" | tail -1 | grepq -F "$4" ||
+                fail_part "case $1: the record gate.$type does not name $4: $(events "lifecycle.session.gate.$type" | grep -F "$gs" | tail -1)"
+        done
     }
     spawn() {  # NAME FORK LINES...: spawn_agent of v2's
         python3 -I -c 'import json, sys
@@ -250,37 +252,25 @@ print("collaboration__spawn_agent " + json.dumps({"task_name": sys.argv[1], "for
     # running: one a turn waits for is shorter.
     slow() { python3 -I -c 'import json, sys; print("use Bash " + json.dumps({"command": "sleep %s; echo done > /session/work/%s" % (sys.argv[1], sys.argv[2])}))' "$1" "$2"; }
     wait_agent='collaboration__wait_agent {"timeout_ms": 90000}'
-    # What happened is shown, not only that the turn ended unheld: CASE
-    # AGENT MARKS...: the turns of the subagent AGENT (its path, or - for
-    # the last one made) began and ended so, by its own file, and the
-    # session's own turn did not fail.
+    in_pod() {  # COMMAND...: in the pod of the session of the cases
+        "${kube[@]}" exec -i "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- "$@"
+    }
+    # What happened is shown too, not only what the gate said: CASE LINE...,
+    # what this very turn and its subagents did by Codex's own files, as
+    # scripts/codex-turn.py tells it; and the turn did not fail.
     showed() {
-        local case="$1" agent="$2" marks; shift 2
-        marks="$("${kube[@]}" exec -i "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- python3 -I - "$agent" <<'PY' 2>&1
-import glob, json, sys
-last, written = None, ""
-for f in sorted(glob.glob("/session/codex/sessions/*/*/*/rollout-*.jsonl")):
-    lines = [json.loads(l) for l in open(f) if l.endswith("\n")]
-    source = lines[0]["payload"].get("source")
-    if isinstance(source, dict) and sys.argv[1] in ("-", source["subagent"]["thread_spawn"].get("agent_path")):
-        last = lines
-    for l in lines:
-        item = l["payload"].get("item") or {}
-        if isinstance(item, dict) and item.get("kind") == "interacted" and item.get("agent_path") == sys.argv[1]:
-            written = "written-to"
-began = (last[0]["payload"].get("subagent_history_start_ordinal") or 0) if last else 0
-for l in last or []:
-    p = l["payload"]
-    if l.get("ordinal", 0) >= began and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
-        print(p["type"] + ("-error" if p.get("error") else ""))
-if written:
-    print(written)
-PY
-)"
-        [ "$(tr '\n' ' ' <<<"$marks" | sed 's/ *$//')" = "$*" ] || fail_part "case $case: the subagent's turns are not as the case has them ($*): $marks"
+        local case="$1" said; shift
+        said="$(in_pod python3 -I - /session/codex/sessions "$case" "$@" <scripts/codex-turn.py 2>&1)" ||
+            fail_part "case $case: what happened is not what the case is of: $said"
         events lifecycle.session.idle | grep -F "$gs" | tail -1 | grep -vqF '"failed":true' || fail_part "case $case: the session's own turn failed"
     }
-    is_done() { "${kube[@]}" exec "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- cat "/session/work/$1" 2>/dev/null | grepq done; }
+    # CASE STATE: the work the case's command leaves is done, or absent. A
+    # file that could not be looked for is neither.
+    work_is() {
+        local state
+        state="$(in_pod sh -c 'cd /session/work && if [ -e "$1" ]; then cat "$1"; else echo absent; fi' sh "$1" </dev/null 2>&1)" || true
+        [ "$state" = "$2" ] || fail_part "case $1: the subagent's work is not $2: $state"
+    }
 
     part='a subagent still working at the end of a turn refused, multi_agent v2 (ADR new-codex-subagents-v2)'
     before="$(events lifecycle.session.started | awk '{print $4}' | sort -u)"
@@ -293,38 +283,47 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     await lifecycle.session.idle "$gs" >/dev/null
     case_turn "$gs" kept "$(spawn kept none "$(slow 8 kept)")"
     gate_said kept 1 0 /root/kept
-    is_done kept || fail_part "case kept: the turn ended, and the subagent's work was not done"
+    showed kept 'root spawn_agent refused wait_agent complete' '/root/kept began exec complete'
+    work_is kept done
     step "v2: a turn whose subagent still worked was refused its end, waited for it, and ended with its work done"
     case_turn "$gs" finished "$(spawn finished none)" "$wait_agent"
     gate_said finished 0 0
-    showed finished /root/finished task_started task_complete
+    showed finished 'root spawn_agent wait_agent complete' '/root/finished began complete'
     case_turn "$gs" failed "$(spawn failed none fail)" "$wait_agent"
     gate_said failed 0 0
-    showed failed /root/failed task_started task_complete-error
+    showed failed 'root spawn_agent wait_agent complete' '/root/failed began failed'
     case_turn "$gs" interrupted "$(spawn interrupted none 'use clock__sleep {"duration_ms": 60000}')" 'Bash {"command": "sleep 3"}' 'collaboration__interrupt_agent {"target": "/root/interrupted"}'
     gate_said interrupted 0 0
-    showed interrupted /root/interrupted task_started turn_aborted
+    showed interrupted 'root spawn_agent exec interrupt_agent complete' '/root/interrupted began sleep-aborted aborted'
     case_turn "$gs" written "$(spawn written none)" "$wait_agent" 'collaboration__send_message {"target": "/root/written", "message": "x"}'
     gate_said written 0 0
-    showed written /root/written task_started task_complete written-to
+    showed written 'root spawn_agent wait_agent send_message complete' '/root/written began complete'
     step "v2: a turn whose subagent finished, failed, was interrupted, or was only written to once finished ended at once"
     case_turn "$gs" left "$(spawn left none "$(slow 60 left)")"
     gate_said left 1 1 /root/left
-    ! is_done left || fail_part "case left: the subagent's work was done, so nothing was left at the second Stop"
+    showed left 'root spawn_agent refused complete' '/root/left began ...'
+    work_is left absent
     case_turn "$gs" after 'Bash {"command": "true"}'
     gate_said after 0 0
+    showed after 'root exec complete'
     step "v2: one left working at the second Stop was given up, on record, and the next turn's end was not refused for it"
     case_turn "$gs" again "$(spawn again none)" "$wait_agent" \
         "$(python3 -I -c 'import json; print("collaboration__followup_task " + json.dumps({"target": "/root/again", "message": "More.\nstand-in: use Bash {\"command\": \"sleep 60\"}"}))')"
     gate_said again 1 1 /root/again
+    showed again 'root spawn_agent wait_agent followup_task refused complete' '/root/again began complete began ...'
     case_turn "$gs" outer "$(spawn outer none "use $(spawn inner none "$(slow 60 inner)")")" "$wait_agent"
     gate_said outer 1 1 /root/outer/inner
+    showed outer 'root spawn_agent wait_agent refused complete' '/root/outer began spawn_agent complete' '/root/outer/inner began ...'
+    work_is inner absent
     case_turn "$gs" forked "$(spawn forked all 'use clock__sleep {"duration_ms": 60000}')"
     gate_said forked 1 1 /root/forked
+    showed forked 'root spawn_agent refused complete' '/root/forked forked began ...'
     case_turn "$gs" shell "$(spawn shell none 'use exec_command {"cmd":"sleep 600","yield_time_ms":500}')" "$wait_agent"
     gate_said shell 1 1 'sleep 600'
+    showed shell 'root spawn_agent wait_agent refused complete' '/root/shell began exec complete'
     case_turn "$gs" slept 'clock__sleep {"duration_ms": 3000}'
     gate_said slept 0 0
+    showed slept 'root sleep complete'
     step "v2: refused for a finished subagent started again by followup_task, for a finished one's own, and for one forked with the conversation that waited on the clock, and for a command a finished one left running; clock.sleep ends within its turn"
     harness_part "$part" pass
 
@@ -332,9 +331,10 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gs="$session"
     case_turn "$gs" old 'multi_agent_v1__spawn_agent {"message": "Do it.\nstand-in: use Bash {\"command\": \"sleep 60\"}"}'
     gate_said old 1 1 'a subagent still working'
+    showed old 'root exec spawn_agent refused complete' '- began ...'
     case_turn "$gs" closed 'exec {"input": "const a = await tools.multi_agent_v1__spawn_agent({message: \"Do it.\\nstand-in: use Bash {\\\"command\\\": \\\"sleep 60\\\"}\"}); await new Promise((r) => setTimeout(r, 3000)); text(JSON.stringify(await tools.multi_agent_v1__close_agent({target: a.agent_id})));"}'
     gate_said closed 0 0
-    showed closed - task_started turn_aborted
+    showed closed 'root exec spawn_agent close_agent complete' '- began exec-aborted aborted'
     step "v1: a turn whose subagent still worked was refused its end, and given up at the second Stop; one closed at work was not said to run"
     harness_part "$part" pass
 
