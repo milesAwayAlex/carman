@@ -1370,6 +1370,7 @@ if command -v helm >/dev/null; then
     # on a person's sign-in whose secret is not there yet (trial.sh's render)
     # leaves no container mounting the volume it took out, and counts the
     # sidecars against the quota.
+    if command -v python3 >/dev/null; then
     sc="$(mktemp -d)"
     cat > "$sc/json.go" <<'GO'
 package main
@@ -1420,6 +1421,10 @@ GO
         render > "$sc/trial.json"
         eval "$(sed -n "/^quota_py='\$/,/^'\$/p" scripts/trial.sh)"
         python3 -I -c "$quota_py"'
+# An init container that asks more than what runs after it, with the sidecar before it.
+ask = lambda n, **more: dict(more, resources={"requests": {"memory": str(n)}})
+peak = pod_use({"containers": [ask(10)], "initContainers": [ask(5, restartPolicy="Always"), ask(100)]}, {})["requests.memory"]
+assert peak == 105, "an init container and the sidecar before it count %d, not 105" % peak
 items = json.load(sys.stdin)["items"]
 for o in items:
     spec = o.get("spec", {}).get("template", {}).get("spec")
@@ -1440,6 +1445,9 @@ if got != want:
 ' < "$sc/trial.json"
     ) || { echo "scripts/trial.sh does not handle the proxy's sidecars" >&2; rm -rf "$sc"; exit 1; }
     rm -rf "$sc"
+    else
+        skip "the egress proxy's sidecars, as scripts/check-codex.sh and scripts/trial.sh find them: no python3"
+    fi
     # The secret: one volume, optional, in the renewal's container alone.
     renew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$cx")"
     [ "$(grep -c 'secretName: codex-sign-in' <<<"$cx")" = 1 ] && grep -A2 'secretName: codex-sign-in' <<<"$cx" | grepq 'optional: true' &&
