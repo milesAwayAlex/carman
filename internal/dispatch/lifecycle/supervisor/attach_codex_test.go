@@ -360,6 +360,91 @@ func TestM8AMessageStartsATurnOfCodexAtTheTerminal(t *testing.T) {
 	wait(t, done, 5*time.Second)
 }
 
+// M8, R2 (ADR 0181 and 0182 together): a session at a person's terminal
+// whose turn ended over a subagent still at work (the gate's second Stop
+// left it) is idle: idle is of the session's own conversation. A message
+// then starts a turn at once, by a line queued in the session's
+// conversation and not the subagent's, and waits for no subagent; nothing
+// is typed and nobody told. That turn's end is held once for the subagent
+// as any turn's, and the one after the subagent ended is not. The files
+// are of a real Codex (multi_agent v2), the subagent's cut while it works.
+func TestM8AMessageStartsATurnWhileASubagentWorks(t *testing.T) {
+	quickAttach(t, time.Second, 5*time.Second)
+	quickQueue(t, time.Minute)
+	listProcs = func() map[int]Proc { return nil }
+	t.Cleanup(func() { listProcs = Procs })
+	s, d, h := codexTermSupervisor(t, runner.Attach)
+	s.cmds = newCommands(t.TempDir(), nil)
+	const root, sub = "01a2a152-5abb-7373-a157-4fae9b568fbb", "01a2a152-74b5-7183-909b-8c591ee54ad3"
+	const day = "codex-gate-v2/slow2/sessions/2026/12/23/rollout-2026-12-23T05-14-"
+	d.reply.HarnessConversation = root
+	transcript := putRollout(t, s, day+"18-"+root+".jsonl", root)
+	works := putRollout(t, s, day+"25-"+sub+".jsonl", sub)
+	whole, err := os.ReadFile(works)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _, cut := strings.Cut(string(whole), `"type":"turn_aborted"`)
+	if !cut {
+		t.Fatal("the recorded subagent's end is not where it was")
+	}
+	if err := os.WriteFile(works, []byte(before[:strings.LastIndex(before, "\n")+1]), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	h.set4(4, nil) // a person is at its window
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	// The process at work is the one that was recorded.
+	s.gate.mu.Lock()
+	s.gate.since = time.Date(2026, 12, 23, 5, 14, 0, 0, time.UTC)
+	s.gate.mu.Unlock()
+	turn := func(state string) {
+		t.Helper()
+		if r, err := Ask(s.Socket, Request{Op: "turn", Session: sid, State: state, Conversation: root}); err != nil || r.Error != "" {
+			t.Fatalf("%s: %v %s", state, err, r.Error)
+		}
+	}
+	stop := func() Response { return s.Handle(Request{Op: "gate", Session: sid, Transcript: transcript}) }
+	heldOnce := func(what string) {
+		t.Helper()
+		if first := stop(); !first.Block || !strings.Contains(first.Reason, "a subagent still working: /root/probe") {
+			t.Fatalf("%s: the first Stop = %+v", what, first)
+		}
+		if second := stop(); second.Block || !strings.Contains(second.Reason, "Left at work in this session") {
+			t.Fatalf("%s: the second Stop = %+v", what, second)
+		}
+	}
+	turn(message.Busy)
+	heldOnce("the turn that made it")
+	turn(message.Idle)
+	d.wait("m1")
+	until(t, "queued while the subagent works", 3*time.Second, func() bool { return len(h.queues()) > 0 })
+	turn(message.Busy)
+	d.wait()
+	heldOnce("the message's turn")
+	turn(message.Idle)
+	if q := h.queues(); len(q) != 1 || q[0] != root+" | "+message.WakeLine([]string{"lead/m1"}) {
+		t.Fatalf("queued %q", q)
+	}
+	if w := h.wakes(); len(w) != 0 {
+		t.Fatalf("typed, or a person told: %v", w)
+	}
+	// The subagent ends; the next message's turn ends at its first Stop.
+	appendLine(t, works, `{"timestamp":"2026-12-23T05:14:40.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"01a2a152-74b8-7990-8cf7-a40cd4227ee0"}}`)
+	time.Sleep(50 * time.Millisecond) // a look with nothing waiting
+	d.wait("m2")
+	until(t, "queued once it ended", 3*time.Second, func() bool { return len(h.queues()) == 2 })
+	turn(message.Busy)
+	d.wait()
+	if r := stop(); r.Block || r.Reason != "" {
+		t.Fatalf("held for a subagent that ended: %+v", r)
+	}
+	turn(message.Idle)
+	s.sessionEnded("test")
+	wait(t, done, 5*time.Second)
+}
+
 // M8, R2 (ADR 0181): where Codex starts no turn of its queue, it is as
 // before: a line is typed where nobody is at the window, and a person there
 // is told once for each message, whose it is and that their next line

@@ -135,6 +135,9 @@ fifth reason, `message_user.request_user_input`.
      left at work (`gate.left`), not as ended, and the next turn's end is
      refused for them again. A new turn there keeps the process's start, so
      what an earlier turn left is seen still.
+     The session is idle meanwhile, since a subagent's turns are not the
+     session's: a message starts a turn by the line queued in Codex (ADR
+     0181) and does not wait for the subagent.
 6. **Only the process at work counts.** Subagents run inside the codex
    process. What was written before the supervisor started that process, or
    before the last turn a `codex exec` began, is of one that is gone.

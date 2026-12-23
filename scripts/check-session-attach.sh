@@ -34,8 +34,11 @@
 # begins, so the start at his terminal is recorded (and checked) after the
 # line he types; the rest is as above. Before he leaves, idle with him at
 # its window: a message starts a turn by itself (ADR 0181), with a line of
-# his half typed and with a menu open, both left as they are; after a turn
-# he stopped he is told once, and his next line brings the message. The dreamer is on that tier too, its
+# his half typed and with a menu open, both left as they are; so too while
+# a subagent an earlier turn left still works (multi_agent v2; ADR 0182),
+# for which the message's turn is held once; after a turn he stopped he is
+# told once, and his next line brings the message. news is on a model with
+# the second form of subagents. The dreamer is on a Codex tier too, its
 # rung a restricted routine (C7: a `codex exec` in bypass under the managed
 # hook, held to its allowance); carman go opens its session in Codex's TUI
 # in bypass, and his line there, the first of its hooks, is what makes the
@@ -76,13 +79,14 @@ printf '%s\n' "The trial's distill, scripted for the stand-in: nothing to do." >
 (cd "$work/definition" && git init -q && git add -A && git -c user.name=trial -c user.email=trial@localhost commit -qm definition)
 
 # A grace of 20 s; the dreamer every fourth minute, its first tick soon.
-# On Codex news and the dreamer are on the trial's Codex tier, of the
-# stand-in's model: the dreamer's rung a restricted routine there (C7).
-models=claude-haiku-5-5 tiers=""
+# On Codex news and the dreamer are on the trial's Codex tiers, of the
+# stand-in's models: the dreamer's rung a restricted routine there (C7).
+models=claude-haiku-5-5 news_models=claude-haiku-5-5 tiers=""
 if [ "$HARNESS" = codex ]; then
-    models=work-codex
+    models=work-codex news_models=work-codex-v2
     tiers="tiers:
-  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}"
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+  work-codex-v2: {model: gpt-6.3-astra, effort: low, harness: codex}"
 fi
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
@@ -90,7 +94,7 @@ agents:
   - name: news
     lifecycle: sessions
     tools: all
-    models: [$models]
+    models: [$news_models]
 dreamer:
   lifecycle: sessions
   dispatched: true
@@ -220,10 +224,16 @@ else
     during='sleep 25'
 fi
 long='sleep 40'
+# On Codex: a turn whose subagent waits on the clock for two minutes, and
+# so is at work still at the turn's end and in the turn after.
+aside_lines=""
+[ "$HARNESS" != codex ] || aside_lines='
+stand-in: when "ASIDE-TURN" use collaboration__spawn_agent {"task_name": "aside", "fork_turns": "none", "message": "Do it.\nstand-in: use clock__sleep {\"duration_ms\": 120000}"}
+stand-in: when "ASIDE-TURN" use Bash {"command": "sleep 2"}'
 brief="The trial of going into a session, scripted for the stand-in.
 $(printf '%s\n' "$long" | use "STOPPED-TURN")
 $(printf '%s\n' 'set -e' 'echo "begun in $DISPATCHER_SESSION_KIND" > /session/work/mark' | use "given a task by the dispatcher")
-$(printf '%s\n' 'set -e' "$during" 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")"
+$(printf '%s\n' 'set -e' "$during" 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")$aside_lines"
 owner send news "$brief" >/dev/null
 started="$(await 120 lifecycle.session.started)"
 session="$(awk '{print $4}' <<<"$started")"
@@ -317,6 +327,34 @@ if [ "$HARNESS" = codex ]; then
     on_screen 10 "Select Model"
     t send-keys -t go Escape; sleep 1
     step "with Codex's menu of models open, the message $two started a turn ${waited}s after it was sent; the menu stayed"
+    # Idle, a subagent of the session's still at work: its turn's end was
+    # held once and it was left (ADR 0182). A message starts a turn all the
+    # same, whose end is held once for that subagent, which so was at work
+    # through it; the next one, after the subagent ended, is not held.
+    gated() { count "lifecycle.session.gate.$1" "$session" "a subagent still working: /root/aside"; }
+    aside_is() {  # what its own file says of its last turn
+        in_pod "$pod" 'f="$(grep -rl "\"agent_path\":\"/root/aside\"" "${CODEX_HOME:-$HOME/.codex}/sessions" | xargs grep -L ASIDE-TURN | head -1)"
+            [ -n "$f" ] || { echo "no file"; exit 0; }
+            grep -oE "\"type\":\"(task_started|task_complete|turn_aborted)\"" "$f" | tail -1 | cut -d\" -f4'
+    }
+    idles="$(count lifecycle.session.idle "$session")"
+    typed "ASIDE-TURN: a subagent that takes its time."
+    for _ in $(seq 40); do [ "$(gated left)" = 1 ] && [ "$(count lifecycle.session.idle "$session")" -gt "$idles" ] && break; sleep 1; done
+    [ "$(gated refused)" = 1 ] && [ "$(gated left)" = 1 ] || die "a turn's end over a subagent at work was refused $(gated refused) times and let go $(gated left): $(events lifecycle.session.gate.refused | tail -2)"
+    aside="$(to_him 'IDLE-ASIDE: written while a subagent works')"
+    waited="$(woken "$aside")"
+    state="$(aside_is)"
+    [ "$state" = task_started ] || die "the subagent was not at work when the message was taken: $state"
+    for _ in $(seq 30); do [ "$(gated left)" = 2 ] && break; sleep 1; done
+    [ "$(gated refused)" = 2 ] && [ "$(gated left)" = 2 ] || die "the message's turn, a subagent at work, was refused its end $(gated refused) times in all (want 2) and let go $(gated left) (want 2)"
+    for _ in $(seq 60); do state="$(aside_is)"; [ "$state" = task_started ] || break; sleep 3; done
+    [ "$state" = task_complete ] || die "the subagent left at work did not end its own work: $state"
+    after="$(to_him 'IDLE-AFTER: written once the subagent ended')"
+    woken "$after" >/dev/null
+    on_screen 30 "A message came for this session from the owner"
+    sleep 5
+    [ "$(gated refused)" = 2 ] || die "a turn's end was held for a subagent that had ended"
+    step "idle while a subagent still worked, the message $aside started a turn by itself ${waited}s after it was sent; that turn's end was held once for the subagent, which ended its work, and the next turn's was not"
     # After a turn he stopped, Codex starts none by itself: he is told on
     # the status line, once, whose message waits and what brings it; the
     # next line he sends brings it.
@@ -333,7 +371,7 @@ if [ "$HARNESS" = codex ]; then
     typed "GO-ON: the next line he sends."
     await 60 message.delivered "$three" '"how":"prompt"' >/dev/null
     on_screen 30 "GO-ON"
-    for m in "$one" "$two" "$three"; do
+    for m in "$one" "$two" "$aside" "$after" "$three"; do
         [ "$(events message.delivered | grep -cF "$m")" = 1 ] || die "message $m was not handed over once: $(events message.delivered | grep -F "$m")"
     done
     in_pod "$pod" '! grep -rhF "half a line of his" "${CODEX_HOME:-$HOME/.codex}/sessions"' || die "his half-typed line went into the conversation"
