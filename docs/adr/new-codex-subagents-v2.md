@@ -114,7 +114,7 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
 | a patch to a denied path in a subagent | the same | refused, told the rule |
 | an allowed command, an allowed patch in a subagent | a command runs (before this change) | run |
 | a denied command in a subagent's subagent | not tried | refused, told the rule |
-| a rule on `Agent` | AGENTV1 | AGENTV2 |
+| a rule on `Agent` | `spawn_agent` refused, no subagent began, the next call runs | all six refused, no subagent began, the next call runs |
 | a restricted entry (`tools: memory`; the map by unit tests) | refused (by unit tests) | the six, the clock, `web.run` and the three that speak to a person refused; no subagent began; the memory runs |
 | under no deny rule, the denied line in a subagent | not tried | runs |
 | a subagent working at the turn's Stop | refused once, given up at the second | refused once; the session waited, and the turn ended with the work done |
