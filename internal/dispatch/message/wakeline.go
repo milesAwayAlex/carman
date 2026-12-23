@@ -38,6 +38,11 @@ func IsWakeLine(prompt string) bool {
 // message was taken before the line came up.
 const WakeTaken = "The message this line was for has been given to the session already: nothing to do."
 
+// WakeHeadless is what is on record in place of a turn for a line left in
+// the queue that a headless turn's Codex came to: what waits for a headless
+// session is its supervisor's to take, for a turn that is run to its end.
+const WakeHeadless = "No window is open on this session now: what waits for it is given to it with a turn of its own. Nothing to do."
+
 // WakeTell is what a person at the window is told, once for a message,
 // where only a line of theirs brings it: whose it is, and what brings it.
 func WakeTell(from []string) string {

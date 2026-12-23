@@ -341,6 +341,10 @@ type Presence struct {
 	// its background shells and subagents, in words (ADR
 	// 0161).
 	Waiting []string `json:"waiting,omitempty"`
+	// AsOf, with idle: since when that is so, where a pod says it in the
+	// place of a hook its harness did not call (ADR 0180). A prompt taken
+	// or a turn begun since makes it old, and it changes nothing.
+	AsOf time.Time `json:"as_of,omitzero"`
 }
 
 // CompactStart is Presence.Compacted from the SessionStart hook that
@@ -371,6 +375,9 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	}
 	if state != Busy && state != Idle && state != Ended {
 		return fmt.Errorf("%w: a session is started, busy, idle or ended", ErrInvalid)
+	}
+	if state == Idle && !p.AsOf.IsZero() && found && known.PodUID == c.PodUID && known.notBefore(p.AsOf).After(p.AsOf) {
+		return nil // a turn has begun since: its hooks say what the session does
 	}
 	// A pod's session that becomes interactive: its prompts are then read
 	// as typed (ADR 0127), so the lifecycle is asked whether a

@@ -639,6 +639,7 @@ func TestR2TheCodexHookAtThePlatformsLine(t *testing.T) {
 	d := &codexDispatcher{hand: map[string]string{"wake": "THE-MESSAGE", message.TakeHarness: "ONE-MORE"}}
 	d.serve(t)
 	t.Setenv(codexHookSession, "sess-1")
+	t.Setenv("DISPATCHER_SESSION_KIND", "interactive")
 	out := runCodexHook(t, at(line))
 	if text := harness.Codex.HookText("UserPromptSubmit", []byte(out)); !strings.Contains(text, "THE-MESSAGE") || !strings.Contains(text, "ONE-MORE") || strings.Contains(out, "block") {
 		t.Errorf("the turn is given %q", out)
@@ -655,9 +656,18 @@ func TestR2TheCodexHookAtThePlatformsLine(t *testing.T) {
 	if json.Unmarshal([]byte(out), &said) != nil || said["decision"] != "block" || said["reason"] != message.WakeTaken {
 		t.Errorf("a line whose message was taken is not refused: %q", out)
 	}
-	if got := strings.Join(hows(d.since(n)), ", "); got != "wake" {
+	if got := strings.Join(hows(d.since(n)), ", "); got != "wake, says idle" {
 		t.Errorf("a refused line: %s", got)
 	}
+	// In a headless turn (a line left in the queue, come to as its Codex
+	// ends) it is refused with nothing taken.
+	n = d.count()
+	t.Setenv("DISPATCHER_SESSION_KIND", "headless")
+	out = runCodexHook(t, at(line))
+	if json.Unmarshal([]byte(out), &said) != nil || said["decision"] != "block" || said["reason"] != message.WakeHeadless || d.count() != n {
+		t.Errorf("in a headless turn: %q, asked %v", out, hows(d.since(n)))
+	}
+	t.Setenv("DISPATCHER_SESSION_KIND", "interactive")
 	// A person's words, the same line within them too.
 	n = d.count()
 	if out = runCodexHook(t, at("what is this: "+line)); strings.Contains(out, "block") {

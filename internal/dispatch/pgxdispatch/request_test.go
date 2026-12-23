@@ -355,6 +355,56 @@ func TestR9APlatformsLineAtHisTerminalIsTheMessages(t *testing.T) {
 	}
 }
 
+// TestR9AnIdleWordEndsNoTurnBegunSince (ADR 0127, ADR 0180): the word a
+// pod says in the place of a hook Codex did not call carries since when it
+// is so. The prompt his key confirmed, taken after that and before the word
+// came, is still his: its turn is not ended, and the session stays busy; so
+// is one taken into a turn he stopped, which the dispatcher has open. A
+// word of now ends the turn.
+func TestR9AnIdleWordEndsNoTurnBegunSince(t *testing.T) {
+	s, l, cl := rooted(t)
+	ctx := context.Background()
+	_, sess, err := l.Open(ctx, message.Caller{Owner: true}, records.NewConversation{Agent: "aide", Name: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := pod("aide", "pod-aide")
+	attach(t, l, sess.ID, message.Owner)
+	start(t, s, cl, a, sess.ID, "main", message.Idle)
+	word := func(asOf time.Time) string {
+		t.Helper()
+		if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "interactive", State: message.Idle, AsOf: asOf}); err != nil {
+			t.Fatal(err)
+		}
+		x, _, err := s.Store.GetSession(ctx, sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x.State
+	}
+	before := time.Now()
+	press(t, l, sess.ID, message.Owner)
+	take(t, s, a, sess.ID, "prompt")
+	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "interactive", State: message.Busy}); err != nil {
+		t.Fatal(err)
+	}
+	if got := word(before); got != message.Busy {
+		t.Errorf("an old word made the session %s", got)
+	}
+	take(t, s, a, sess.ID, "tool")
+	if r := child(t, l, a, sess.ID, "his").Request; r.Root != message.RootOwner || r.Cause != message.CauseTyped {
+		t.Errorf("a child of his turn after an old word: %+v", r)
+	}
+	stopped := time.Now()
+	take(t, s, a, sess.ID, "prompt")
+	if got := word(stopped); got != message.Busy {
+		t.Errorf("an old word, with a prompt taken since into the turn on record, made the session %s", got)
+	}
+	if got := word(time.Now()); got != message.Idle {
+		t.Errorf("a word of now left the session %s", got)
+	}
+}
+
 // TestR9AChildInheritsItsParentsRequest (ADR 0127): a task's
 // session works on its task: a child it makes in a turn the platform
 // began with nothing else (its first, on the brief) has its parent's

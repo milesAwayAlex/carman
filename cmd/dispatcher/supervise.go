@@ -328,10 +328,10 @@ func (p *podDispatcher) PresentCut(ctx context.Context, words string) error {
 // PresentIdle says the session is idle at a person's terminal, in the place
 // of a hook Codex does not call (supervisor.IdleTeller), as its hook there
 // says it.
-func (p *podDispatcher) PresentIdle(ctx context.Context, model string, resumed bool) error {
+func (p *podDispatcher) PresentIdle(ctx context.Context, model string, resumed bool, since time.Time) error {
 	return p.quick().Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: p.session, State: message.Idle,
 		Kind: "interactive", Attended: true, Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd,
-		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Model: model, Resumed: resumed}, nil)
+		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Model: model, Resumed: resumed, AsOf: since}, nil)
 }
 
 func (p *podDispatcher) Take(ctx context.Context, how string, ids []string, wait time.Duration) (message.Taken, error) {

@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,12 +83,19 @@ type attachState struct {
 	// queuedAt when the line for them was queued in Codex, until they are
 	// taken or a turn begins; typedAt when a line was last typed for them;
 	// told those a person at its window was told of; heldAt when it was
-	// last logged that nothing could be typed. idleTold: the dispatcher has
-	// the session as idle at a terminal, where no hook said so (idleAtTerminal).
+	// last logged that nothing could be typed. lines is how many turns in a
+	// row were queued for the messages lineFor, which still wait, and lineAt
+	// when the last was (queueAgain). idleTold: the dispatcher has the
+	// session as idle at a terminal, where no hook said so, since idleAsOf
+	// (idleAtTerminal). staleAt is when a busy session was first seen with
+	// no turn since the one last ended.
 	ended, said                         string
 	busyGen                             int
 	lookedAt, queuedAt, typedAt, heldAt time.Time
 	told                                map[string]bool
+	lineAt, idleAsOf, staleAt           time.Time
+	lineFor                             []string
+	lines                               int
 	idleTold                            bool
 	// missing are the plugins this pod's set-up could not install.
 	missing []string
@@ -198,6 +206,7 @@ func (s *Supervisor) turnSaid(state, conversation string) {
 			// turn's before.
 			s.attach.busyGen++
 			s.attach.idleTold = true // its hooks say it from here
+			s.attach.staleAt = time.Time{}
 			s.attach.ended = end
 			s.attach.queuedAt = time.Time{}
 		}
@@ -286,6 +295,7 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 	}
 	opened := s.now()
 	s.mu.Lock()
+	s.attach.idleAsOf = opened
 	s.harness = pid
 	s.attach.wanted, s.attach.open, s.attach.busy, s.attach.own = false, true, false, ih.Own()
 	s.mu.Unlock()
@@ -364,11 +374,13 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 // session are looked at; codexTell how long after a line was typed for
 // messages it is typed again, if they still wait; codexQueued how long a
 // line queued in Codex, which looks every ten seconds, is given to start
-// its turn before a line is typed or a person told.
+// its turn before a line is typed or a person told; codexStale how long a
+// busy session may have no turn before it is taken for idle.
 var (
 	codexLook   = 5 * time.Second
 	codexTell   = time.Minute
 	codexQueued = 30 * time.Second
+	codexStale  = 30 * time.Second
 )
 
 // Queuer puts a line into the queue Codex keeps for a conversation, which
@@ -403,7 +415,8 @@ type CutTeller interface {
 // IdleTeller tells the dispatcher that the session is idle at a person's
 // terminal, resumed or begun there on that model.
 type IdleTeller interface {
-	PresentIdle(ctx context.Context, model string, resumed bool) error
+	// since is since when it is so: a turn begun since makes it old.
+	PresentIdle(ctx context.Context, model string, resumed bool, since time.Time) error
 }
 
 // learnAtTerminal keeps the conversation Codex's hook named, where its
@@ -471,14 +484,32 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 			return
 		}
 		s.mu.Lock()
-		if !s.attach.busy || s.attach.busyGen != gen || key == s.attach.ended {
+		if !s.attach.busy || s.attach.busyGen != gen {
 			s.mu.Unlock()
 			return
+		}
+		stale := key == s.attach.ended
+		if stale {
+			// Busy with no turn since the one that ended: the hook of a
+			// command that outlived its turn said it, and no Stop follows;
+			// or a turn's record is not written yet.
+			if s.attach.staleAt.IsZero() {
+				s.attach.staleAt = now
+			}
+			if now.Sub(s.attach.staleAt) < codexStale {
+				s.mu.Unlock()
+				return
+			}
+			s.attach.idleAsOf, cut = s.attach.staleAt, ""
+		} else {
+			s.attach.idleAsOf = s.codexEndedAt(now)
 		}
 		s.attach.ended = key
 		s.attach.idleTold = cut != ""
 		s.mu.Unlock()
-		if cut == "" {
+		if stale {
+			s.logf("the session at the terminal was busy with no turn since %s ended: it is idle", key)
+		} else if cut == "" {
 			s.logf("the turn %s at the terminal ended with no Stop (interrupted): the session is idle", key)
 		} else {
 			s.logf("the turn %s at the terminal was cut by an error (%s): the session is idle, and the dispatcher is told", key, cut)
@@ -504,12 +535,12 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 func (s *Supervisor) idleAtTerminal(ctx context.Context) {
 	it, ok := s.D.(IdleTeller)
 	s.mu.Lock()
-	due := ok && !s.attach.idleTold && !s.attach.busy
+	due, since := ok && !s.attach.idleTold && !s.attach.busy, s.attach.idleAsOf
 	s.mu.Unlock()
 	if !due {
 		return
 	}
-	if err := it.PresentIdle(ctx, s.reply.Profile.Model, s.begun()); err != nil {
+	if err := it.PresentIdle(ctx, s.reply.Profile.Model, s.begun(), since); err != nil {
 		s.logf("the session's idling at the terminal could not be told: %v", err)
 		return
 	}
@@ -521,6 +552,22 @@ func (s *Supervisor) idleAtTerminal(ctx context.Context) {
 // taken forgets what was done for messages that wait: none do.
 func (a *attachState) taken() {
 	a.queuedAt, a.typedAt, a.heldAt, a.told = time.Time{}, time.Time{}, time.Time{}, nil
+	a.lineAt, a.lineFor, a.lines = time.Time{}, nil, 0
+}
+
+// queueAgain is how long after the last line queued for messages the next
+// may be, where the turns begun with lines did not take them (the hook out
+// of time, a dispatcher that answers its looks and not its takes): a
+// codexTell, twice as long for each line, an hour at most. A turn is a
+// model's work, and one that brings nothing is not repeated at every look.
+func (a *attachState) queueAgain(messages []string) time.Duration {
+	if !slices.ContainsFunc(messages, func(m string) bool { return slices.Contains(a.lineFor, m) }) {
+		a.lines = 0 // those the lines were for were taken
+	}
+	if a.lines == 0 {
+		return 0
+	}
+	return min(codexTell<<min(a.lines-1, 10), time.Hour)
 }
 
 // codexWaits starts a turn of the idle Codex at a person's terminal for the
@@ -562,6 +609,16 @@ func (s *Supervisor) codexWaits(ctx context.Context, ih Interactive, now time.Ti
 	}
 	line := message.WakeLine(waits.From)
 	if q, ok := ih.(Queuer); ok && id != "" && queuedAt.IsZero() && now.Sub(typedAt) >= codexTell && !s.codexInterrupted(id) {
+		s.mu.Lock()
+		early := now.Sub(s.attach.lineAt) < s.attach.queueAgain(waits.Messages)
+		if !early {
+			s.attach.lines++
+			s.attach.lineAt, s.attach.lineFor = now, waits.Messages
+		}
+		s.mu.Unlock()
+		if early {
+			return
+		}
 		err := q.Queue(ctx, id, line)
 		s.mu.Lock()
 		if s.attach.busyGen == gen { // else a turn began meanwhile
@@ -618,6 +675,17 @@ func (s *Supervisor) codexWaits(ctx context.Context, ih Interactive, now time.Ti
 			s.logf("a message waits for the session, idle at the terminal, and nothing was typed (%d): %s", code, out)
 		}
 	}
+}
+
+// codexEndedAt is when the last turn of the session's conversation ended,
+// by its record; else now.
+func (s *Supervisor) codexEndedAt(now time.Time) time.Time {
+	if f, err := harness.FindCodexConversation(s.codexHome(), s.conversation); err == nil && f.File != "" {
+		if at := harness.CodexTurnEndedAt(f.File); !at.IsZero() {
+			return at
+		}
+	}
+	return now
 }
 
 // codexInterrupted says the last turn of the session's conversation was

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // The conversation (ADR 0148, decision 4, "The conversation"; slice C2):
@@ -323,6 +324,17 @@ func CodexTurnEnd(file string) (key, cut string, ended bool) {
 		words += " (" + info + ")"
 	}
 	return key, words, true
+}
+
+// CodexTurnEndedAt is when a Codex conversation's last turn ended, by the
+// record that ended it; zero where a turn has begun since.
+func CodexTurnEndedAt(file string) time.Time {
+	r, ok := codexLastTurn(file)
+	if !ok {
+		return time.Time{}
+	}
+	at, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
+	return at
 }
 
 // CodexInterrupted says a person interrupted a Codex conversation's last

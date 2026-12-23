@@ -347,7 +347,7 @@ func (s *Service) hearing(ctx context.Context, x Session) (words, key string) {
 		return fmt.Sprintf("%s, idle %s but not listening: it gets it at its next turn. Its pod's watcher starts one (Codex: by a line it queues there, also with a person at the window; "+
 			"Claude Code: by typing a line into its window, when nobody is at it); if it cannot, it says why here", who, where), "not-listening"
 	case x.State == Idle && x.Kind == "interactive" && s.Lifecycle != nil && s.Lifecycle.Runs(x.Agent):
-		return fmt.Sprintf("%s, idle %s but not listening: it gets it at its next turn. On Codex its pod starts one, within a minute; on Claude Code somebody has to type in it", who, where), "not-listening"
+		return fmt.Sprintf("%s, idle %s but not listening: it gets it at its next turn. On Codex its pod starts one, within a minute, unless a person stopped its last turn: then, while they are at it, it comes with the next line they send; on Claude Code somebody has to type in it", who, where), "not-listening"
 	case x.State == Idle:
 		return fmt.Sprintf("%s, idle %s but not listening: it gets it at its next turn, and nothing there starts one: somebody has to type in it", who, where), "not-listening"
 	}
@@ -355,8 +355,8 @@ func (s *Service) hearing(ctx context.Context, x Session) (words, key string) {
 }
 
 // Unheard is a session that runs in the caller's pod, idle with no
-// listener, that messages wait for: nothing gives it a turn but a line in
-// its window.
+// listener, that messages wait for: nothing gives it a turn but a line the
+// pod queues in its harness or types into its window.
 type Unheard struct {
 	Session  string   `json:"session"`
 	Name     string   `json:"name,omitempty"`

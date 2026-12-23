@@ -938,8 +938,8 @@ Built so far:
   conversation on record in bypass (`harness.CodexTUI`; an attended
   entry needs its tier released), the hook tells it busy, idle and the
   conversation Codex chose, and the supervisor reads a cut turn from the
-  conversation and types (or tells a person at the window) for a message
-  that waits (`check-session-attach.sh`, `check-attended.sh`,
+  conversation, says an idle Codex idle where no hook does, and starts
+  its turn for a message that waits (ADR 0180) (`check-session-attach.sh`, `check-attended.sh`,
   `check-attended-director.sh` with `HARNESS=codex`).
   A tier's optional `split: {tier: work-codex, share: 0.4}` shares new
   tasks and queue items, once at creation (ADR 0172, proposed).

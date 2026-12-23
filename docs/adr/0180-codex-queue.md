@@ -64,7 +64,13 @@ stand-in, with the release the image pins (0.177.4) and no model:
    the dispatcher's one hand-over. A line that finds nothing waiting (the
    messages came with another turn first) is refused at the prompt's hook,
    and no turn runs. Where the dispatcher does not answer, the turn goes on
-   and its `Stop` asks again.
+   and its `Stop` asks again. A turn that did not take the messages is begun
+   again after a minute (in a standing pod two), then after twice as long
+   each time, an hour at most.
+   A line left in the queue (the person took the message with a line of
+   theirs and stopped that turn) is also run by a later headless turn's
+   Codex, as it ends, and cut there: in a headless turn the hook refuses
+   the line and takes nothing, since a message taken then would be lost.
 4. **Where Codex starts none, as before.** The conversation's last turn was
    interrupted by a person (`harness.CodexInterrupted`), the line could not
    be queued, or no turn began within 30 seconds: `agent-wake` types the
@@ -77,7 +83,11 @@ stand-in, with the release the image pins (0.177.4) and no model:
    hook in two cases. For a turn a person stops, the pod reads the end from
    the conversation, and the supervisor or the watcher (at its second look)
    tells the dispatcher the session is idle; until then a message was held
-   for a turn that did not run. For a window just opened on a session, whose
+   for a turn that did not run. A session said busy by the hook of a
+   command that outlived its turn is told as idle in the same way. The word
+   says since when it is so, and changes nothing where a prompt was taken
+   or a turn began after that, so that it does not end a turn just begun
+   (ADR 0127). For a window just opened on a session, whose
    first hook comes with its first turn, the supervisor says it is idle
    there; until then the message waited for the person's first line. (Every
    opening in a standing pod is a turn.)
@@ -110,4 +120,7 @@ stand-in, with the release the image pins (0.177.4) and no model:
   turn; a release that changes it falls back to decision 4.
 - The hook, the supervisor, the watcher and `agent-wake` are in the image:
   a pod that runs has it when it is replaced.
+- A left line cut in a headless turn may leave the conversation with an
+  interrupted turn at its end; the next message is then as in decision 4,
+  until a turn has ended.
 - On the owner's machine nothing changes: no watcher there wakes a session.

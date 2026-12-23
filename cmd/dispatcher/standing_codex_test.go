@@ -525,10 +525,39 @@ func TestR2TheWatcherQueuesALineInCodex(t *testing.T) {
 	// The last turn interrupted: nothing is queued.
 	waits()
 	pass()
+	waits("m7")
+	f.attend.Running = []message.Session{{ID: c2Conv, Name: "notes", State: message.Idle}}
+	turn := func() { // the session in a turn, then idle with m7 as before
+		f.mu.Lock()
+		f.attend.Running[0].State, f.attend.Unheard = message.Busy, nil
+		f.mu.Unlock()
+		pass()
+		f.mu.Lock()
+		f.attend.Running[0].State = message.Idle
+		f.mu.Unlock()
+		waits("m7")
+	}
+	// A turn begun with the line and not taking the message is not begun
+	// again at every pass: after a while, longer each time.
+	pass()
+	for i := 0; i < 5; i++ {
+		turn()
+		pass()
+	}
+	if q := queued(); len(q) != 4 {
+		t.Errorf("turns begun again and again: %q", q)
+	}
+	now = now.Add(firstBackoff)
+	pass()
+	if q := queued(); len(q) != 5 || len(tells()) != 0 {
+		t.Errorf("not begun again after a while: %q", q)
+	}
+	waits()
+	pass()
 	appendTo(t, harness.CodexFile(codexHome, c2Conv), `{"timestamp":"2026-12-23T05:34:37.538Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t-x"}}`)
 	waits("m6")
 	pass()
-	if q := queued(); len(q) != 3 || strings.Join(tells(), "|") != message.WakeTell([]string{"lead/m6"}) {
+	if q := queued(); len(q) != 5 || strings.Join(tells(), "|") != message.WakeTell([]string{"lead/m6"}) {
 		t.Errorf("after an interrupted turn: %q", q)
 	}
 }
@@ -592,9 +621,23 @@ func TestR2AStoppedCodexTurnIsToldIdle(t *testing.T) {
 		t.Fatalf("told %d times: a turn that runs is told as stopped", n)
 	}
 	event("turn_aborted", "t-2")
+	seen := now
 	pass()
+	now = now.Add(10 * time.Second)
 	if n := pass(); n != 2 {
 		t.Fatalf("told %d times: the next stopped turn is not", n)
+	}
+	f.mu.Lock()
+	if at := f.presences[1].AsOf; !at.Equal(seen) {
+		t.Errorf("told as of %s, not of the first look %s", at, seen)
+	}
+	f.mu.Unlock()
+	// Over by itself, and busy by the hook of a command that outlived it.
+	event("task_started", "t-3")
+	event("task_complete", "t-3")
+	pass()
+	if n := pass(); n != 3 {
+		t.Fatalf("told %d times: a session busy with its turn over stays so", n)
 	}
 }
 

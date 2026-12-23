@@ -230,7 +230,7 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		if kind == "interactive" && found {
 			// Which process is this session's harness, and that it is
 			// Codex's, for the pod's watcher (ADR 0053): to know when it
-			// has gone, that its only wake is a typed line, and to read
+			// has gone, that its only wake is the watcher's line, and to read
 			// its turns cut at a terminal.
 			if place != "" || os.Getenv("AGENT_INTERACTIVE") != "" {
 				writeHarnessRecord(session, proc)
@@ -292,11 +292,20 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 			// on the first harness, and the turn begun with it is the
 			// message's, not typing (ADR 0127). Where nothing waits any
 			// more (a turn before it took the message), the line is
-			// refused: no turn is run for it. Where the dispatcher did not
-			// answer, the turn goes on, and its Stop asks again.
+			// refused: no turn is run for it, and no Stop, so the session
+			// is said idle here (a SessionStart may have said it busy).
+			// Where the dispatcher did not answer, the turn goes on, and
+			// its Stop asks again. In a headless turn, whose Codex came to
+			// a line left in the queue as it ends, the line is refused and
+			// nothing taken: that turn would be cut, the message with it.
+			if kind != "interactive" {
+				stdout.Write(harness.CodexRefusePrompt(message.WakeHeadless))
+				return nil
+			}
 			t, err := take("wake")
 			if err == nil && len(t.Messages) == 0 {
 				stdout.Write(harness.CodexRefusePrompt(message.WakeTaken))
+				_ = present(message.Idle)
 				return nil
 			}
 			more, _ := take(message.TakeHarness)
