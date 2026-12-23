@@ -607,3 +607,68 @@ func TestR2ANestedCodexClaimsNoTask(t *testing.T) {
 		t.Errorf("a nested Codex claimed its parent's task: %v", reg)
 	}
 }
+
+// TestR2TheCodexHookAtThePlatformsLine: the line the platform queued or
+// typed for a message that waits (ADR 0180) is not typing (ADR 0127): the
+// hook takes what waits as a wake, then at the prompt as the harness's own,
+// and the turn goes on with both. Where nothing waits any more (a turn
+// before the line took the message) the line is refused, with why, and the
+// session is not said busy. Where the dispatcher does not answer, the turn
+// goes on. A person's words are taken as before.
+func TestR2TheCodexHookAtThePlatformsLine(t *testing.T) {
+	var in map[string]any
+	if err := json.Unmarshal(codexTurn(t)[1], &in); err != nil {
+		t.Fatal(err)
+	}
+	at := func(prompt string) []byte {
+		in["prompt"] = prompt
+		b, _ := json.Marshal(in)
+		return b
+	}
+	line := message.WakeLine([]string{"aide/plan"})
+	hows := func(calls []hookCall) (out []string) {
+		for _, c := range calls {
+			if c.Path == "/v1/inbox/take" {
+				out = append(out, c.Body["how"].(string))
+			} else {
+				out = append(out, "says "+c.Body["state"].(string))
+			}
+		}
+		return out
+	}
+	d := &codexDispatcher{hand: map[string]string{"wake": "THE-MESSAGE", message.TakeHarness: "ONE-MORE"}}
+	d.serve(t)
+	t.Setenv(codexHookSession, "sess-1")
+	out := runCodexHook(t, at(line))
+	if text := harness.Codex.HookText("UserPromptSubmit", []byte(out)); !strings.Contains(text, "THE-MESSAGE") || !strings.Contains(text, "ONE-MORE") || strings.Contains(out, "block") {
+		t.Errorf("the turn is given %q", out)
+	}
+	if got := strings.Join(hows(d.since(0)), ", "); got != "wake, harness, says busy" {
+		t.Errorf("taken as: %s", got)
+	}
+	// Nothing waits any more; the session's Stop had said it idle.
+	os.MkdirAll(harnessDir(), 0o700)
+	os.WriteFile(codexIdleFile("sess-1"), nil, 0o600)
+	n := d.count()
+	out = runCodexHook(t, at(line))
+	var said map[string]string
+	if json.Unmarshal([]byte(out), &said) != nil || said["decision"] != "block" || said["reason"] != message.WakeTaken {
+		t.Errorf("a line whose message was taken is not refused: %q", out)
+	}
+	if got := strings.Join(hows(d.since(n)), ", "); got != "wake" {
+		t.Errorf("a refused line: %s", got)
+	}
+	// A person's words, the same line within them too.
+	n = d.count()
+	if out = runCodexHook(t, at("what is this: "+line)); strings.Contains(out, "block") {
+		t.Errorf("a person's words are refused: %q", out)
+	}
+	if got := strings.Join(hows(d.since(n)), ", "); got != "prompt, says busy" {
+		t.Errorf("a person's words: %s", got)
+	}
+	// The dispatcher does not answer: the turn goes on, its Stop asks.
+	t.Setenv("DISPATCHER_URL", "http://127.0.0.1:9")
+	if out = runCodexHook(t, at(line)); strings.Contains(out, "block") {
+		t.Errorf("with no dispatcher the line is refused: %q", out)
+	}
+}

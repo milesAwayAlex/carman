@@ -19,7 +19,7 @@
 # tier, released from auto mode for it (permissionModeFor), and its
 # session is Codex's TUI: it has no listener, so peers shows it idle and
 # not listening, and the timed message wakes it by the line the pod's
-# watcher types into its window.
+# watcher queues in Codex.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
@@ -146,7 +146,7 @@ has "$out" '"how":"sent"'
 has "$out" "message.delivered"
 has "$out" "Sent at the time its sender asked for"
 grep -qE '"how":"(wake|prompt|stop)"' <<<"$out" || die "the message was not taken by the session's hooks: $out"
-[ "$HARNESS" != codex ] || has "$(in_pod 'cat /tmp/agent-attend.log')" "a line was typed into its window"
+[ "$HARNESS" != codex ] || has "$(in_pod 'cat /tmp/agent-attend.log')" "a line was queued there, which starts its turn"
 await_peer "idle" "$quiet" >/dev/null
 out="$(owner message "$oid")"
 has "$out" "(cancelled)"

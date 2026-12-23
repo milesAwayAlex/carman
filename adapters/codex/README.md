@@ -80,7 +80,8 @@ What differs on Codex:
   busy, for its next tool call or the end of its turn. `dispatcher attend`
   (step 5 of the Claude Code README) still says when a session's harness has
   gone and runs your notice command for a message that waits for a session
-  that is not running.
+  that is not running. (In a pod of the platform's the watcher starts the
+  turn, by `codex queue`: ADR 0180. Nothing does on your machine.)
 - **Whether it is at a terminal is told, not found.** Start Codex with
   `DISPATCHER_SESSION_KIND=interactive` in its environment (an alias or a
   wrapper for `codex`) and the session is registered at its first prompt

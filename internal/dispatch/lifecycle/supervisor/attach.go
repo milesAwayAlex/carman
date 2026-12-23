@@ -78,11 +78,15 @@ type attachState struct {
 	// began); busyGen counts the turns begun, so that an end read before
 	// one began does not end it; said is the conversation the hooks last
 	// named; lookedAt when its conversation, and what waits for it, were
-	// last looked at; toldAt when a person at its window was last told
-	// that a message waits, typedAt when a line was last typed for one.
-	ended, said               string
-	busyGen                   int
-	lookedAt, toldAt, typedAt time.Time
+	// last looked at. Of the messages that wait for it idle (ADR 0180):
+	// queuedAt when the line for them was queued in Codex, until they are
+	// taken or a turn begins; typedAt when a line was last typed for them;
+	// told those a person at its window was told of; heldAt when it was
+	// last logged that nothing could be typed.
+	ended, said                         string
+	busyGen                             int
+	lookedAt, queuedAt, typedAt, heldAt time.Time
+	told                                map[string]bool
 	// missing are the plugins this pod's set-up could not install.
 	missing []string
 }
@@ -192,6 +196,7 @@ func (s *Supervisor) turnSaid(state, conversation string) {
 			// turn's before.
 			s.attach.busyGen++
 			s.attach.ended = end
+			s.attach.queuedAt = time.Time{}
 		}
 	}
 	s.mu.Unlock()
@@ -259,7 +264,8 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 		// terminal's.
 		s.mu.Lock()
 		t.Harness, t.Conversation, t.Mode = harness.Codex, s.conversation, s.mode
-		s.attach.said, s.attach.lookedAt, s.attach.toldAt, s.attach.typedAt = "", time.Time{}, time.Time{}, time.Time{}
+		s.attach.said, s.attach.lookedAt = "", time.Time{}
+		s.attach.taken()
 		s.mu.Unlock()
 		end := s.codexEnd()
 		s.mu.Lock()
@@ -348,22 +354,26 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 // The supervisor at a person's terminal on Codex (ADR 0148, slice C3), as
 // a standing pod's watcher is for its sessions (C2): Codex calls no hook
 // for a turn an error cut, and none of its hooks waits for a message, so
-// that an idle Codex hears nothing until a line is typed.
+// that an idle Codex hears nothing until a turn is started for it (ADR
+// 0180).
 
 // codexLook is how often, at most, the conversation and what waits for the
-// session are looked at; codexTell how often a person at the window is
-// told again that a message waits.
+// session are looked at; codexTell how long after a line was typed for
+// messages it is typed again, if they still wait; codexQueued how long a
+// line queued in Codex, which looks every ten seconds, is given to start
+// its turn before a line is typed or a person told.
 var (
-	codexLook = 5 * time.Second
-	codexTell = time.Minute
+	codexLook   = 5 * time.Second
+	codexTell   = time.Minute
+	codexQueued = 30 * time.Second
 )
 
-// codexWakeLine is the line typed into Codex's window for a message that
-// waits, where nobody is at it.
-const codexWakeLine = "A message waits for this session and Codex has no listener, so this line was typed into its window by the session's pod (its supervisor), not by a person: the message comes with it."
-
-// codexWakeTell is what a person at the window is told instead.
-const codexWakeTell = "A message waits for this session: Codex has no listener, so it comes with the next line you type here."
+// Queuer puts a line into the queue Codex keeps for a conversation, which
+// an open, idle Codex starts a turn with by itself, a person at its window
+// or not (harness.CodexQueue).
+type Queuer interface {
+	Queue(ctx context.Context, conversation, line string) error
+}
 
 // Waker types a line into the harness's window where nobody is at it and
 // it is at an empty prompt (agent-wake), or tells a person who is there
@@ -373,11 +383,11 @@ type Waker interface {
 	Wake(line, tell string) (code int, said string)
 }
 
-// Unheard is the dispatcher's word that messages wait for the session,
-// which no listener of its harness takes (GET /v1/attend, as the pod's
-// watcher asks it).
+// Unheard is the dispatcher's word of the messages that wait for the
+// session, which no listener of its harness takes, and whose they are (GET
+// /v1/attend, as the pod's watcher asks it).
 type Unheard interface {
-	Unheard(ctx context.Context) (bool, error)
+	Unheard(ctx context.Context) (message.Unheard, error)
 }
 
 // CutTeller tells the dispatcher that a turn at the terminal was cut by
@@ -429,15 +439,14 @@ func (s *Supervisor) codexTurnEnd() (key, cut string, ended bool) {
 // a person's terminal: a busy turn whose end is in the conversation ended
 // with no Stop hook (an error cut it: told once; or he interrupted it), so
 // the session is idle; an idle one that messages wait for is given a turn
-// by a line typed into its window (at most once a codexTell), or the
-// person at it told.
+// (codexWaits).
 func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now time.Time) {
 	s.mu.Lock()
 	due := now.Sub(s.attach.lookedAt) >= codexLook
 	if due {
 		s.attach.lookedAt = now
 	}
-	busy, gen, said, toldAt, typedAt := s.attach.busy, s.attach.busyGen, s.attach.said, s.attach.toldAt, s.attach.typedAt
+	busy, gen, said := s.attach.busy, s.attach.busyGen, s.attach.said
 	s.mu.Unlock()
 	if !due {
 		return
@@ -472,25 +481,82 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 		}
 		return
 	}
+	s.codexWaits(ctx, ih, now)
+}
+
+// taken forgets what was done for messages that wait: none do.
+func (a *attachState) taken() {
+	a.queuedAt, a.typedAt, a.heldAt, a.told = time.Time{}, time.Time{}, time.Time{}, nil
+}
+
+// codexWaits starts a turn of the idle Codex at a person's terminal for the
+// messages that wait for the session (ADR 0180): by a line queued in Codex,
+// which its person need do nothing for and which changes nothing of what
+// they type. Where that starts none (a conversation Codex has not begun or
+// whose last turn was interrupted, a queue that failed, or a line not
+// started within codexQueued), as before it: a line typed into its window
+// where nobody is at it, at most once a codexTell, and a person at it told,
+// once for each message.
+func (s *Supervisor) codexWaits(ctx context.Context, ih Interactive, now time.Time) {
 	u, ok := s.D.(Unheard)
 	w, wok := ih.(Waker)
 	if !ok || !wok {
 		return
 	}
 	waits, err := u.Unheard(ctx)
-	if err != nil || !waits {
+	if err != nil {
 		return
+	}
+	s.mu.Lock()
+	if len(waits.Messages) == 0 {
+		s.attach.taken()
+	}
+	busy, gen, id := s.attach.busy, s.attach.busyGen, s.conversation
+	queuedAt, typedAt, heldAt := s.attach.queuedAt, s.attach.typedAt, s.attach.heldAt
+	fresh := message.Unheard{}
+	for i, m := range waits.Messages {
+		if !s.attach.told[m] {
+			fresh.Messages = append(fresh.Messages, m)
+			if i < len(waits.From) {
+				fresh.From = append(fresh.From, waits.From[i])
+			}
+		}
+	}
+	s.mu.Unlock()
+	if len(waits.Messages) == 0 || busy {
+		return
+	}
+	line := message.WakeLine(waits.From)
+	if q, ok := ih.(Queuer); ok && id != "" && queuedAt.IsZero() && now.Sub(typedAt) >= codexTell && !s.codexInterrupted(id) {
+		err := q.Queue(ctx, id, line)
+		s.mu.Lock()
+		if s.attach.busyGen == gen { // else a turn began meanwhile
+			s.attach.queuedAt = now
+			if err != nil {
+				s.attach.queuedAt = now.Add(-codexQueued)
+			}
+		}
+		s.mu.Unlock()
+		if err == nil {
+			s.logf("a message waits for the session, idle at the terminal: a line was queued in Codex, which starts a turn with it")
+			return
+		}
+		s.logf("a message waits for the session, idle at the terminal, and no line could be queued in Codex: %v", err)
+		queuedAt = now.Add(-codexQueued)
+	}
+	if !queuedAt.IsZero() && now.Sub(queuedAt) < codexQueued {
+		return // Codex starts it at its next look
 	}
 	if now.Sub(typedAt) < codexTell {
 		// A line typed lately whose turn did not take what waits (its
 		// hook out of time): not one every look.
 		return
 	}
-	tell := codexWakeTell
-	if now.Sub(toldAt) < codexTell {
-		tell = ""
+	tell := ""
+	if len(fresh.Messages) > 0 {
+		tell = message.WakeTell(fresh.From)
 	}
-	code, out := w.Wake(codexWakeLine, tell)
+	code, out := w.Wake(line, tell)
 	switch code {
 	case 0:
 		s.mu.Lock()
@@ -500,17 +566,29 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 	case 4:
 		if tell != "" {
 			s.mu.Lock()
-			s.attach.toldAt = now
+			if s.attach.told == nil {
+				s.attach.told = map[string]bool{}
+			}
+			for _, m := range fresh.Messages {
+				s.attach.told[m] = true
+			}
 			s.mu.Unlock()
-			s.logf("a message waits for the session, idle at the terminal, and a person is at its window: told there")
+			s.logf("a message waits for the session, idle at the terminal, and a person is at its window: told there, once")
 		}
 	default:
 		// Said once a while: it is looked at again every codexLook.
-		if tell != "" {
+		if now.Sub(heldAt) >= codexTell {
 			s.mu.Lock()
-			s.attach.toldAt = now
+			s.attach.heldAt = now
 			s.mu.Unlock()
 			s.logf("a message waits for the session, idle at the terminal, and nothing was typed (%d): %s", code, out)
 		}
 	}
+}
+
+// codexInterrupted says the last turn of the session's conversation was
+// interrupted (harness.CodexInterrupted).
+func (s *Supervisor) codexInterrupted(id string) bool {
+	f, err := harness.FindCodexConversation(s.codexHome(), id)
+	return err == nil && f.File != "" && harness.CodexInterrupted(f.File)
 }

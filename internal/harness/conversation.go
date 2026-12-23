@@ -299,9 +299,47 @@ func CodexCut(file string) (key, words string, ok bool) {
 // terminal. Only the end of a long file is read; a last line that does
 // not read whole may be a turn's start, and nothing is said.
 func CodexTurnEnd(file string) (key, cut string, ended bool) {
+	r, ok := codexLastTurn(file)
+	if !ok {
+		return "", "", false
+	}
+	key = r.Payload.TurnID
+	if key == "" {
+		key = r.Payload.Type + "@" + r.Timestamp
+	}
+	e := r.Payload.Error
+	if r.Payload.Type == "turn_aborted" || e == nil || r.Payload.TurnID == "" {
+		return key, "", true
+	}
+	info := errorKind(e.Info)
+	if info == "usage_limit_exceeded" {
+		return key, "", true
+	}
+	words := strings.TrimSpace(e.Message)
+	if words == "" {
+		words = "an error of the model's API"
+	}
+	if info != "" {
+		words += " (" + info + ")"
+	}
+	return key, words, true
+}
+
+// CodexInterrupted says a person interrupted a Codex conversation's last
+// turn, and none has begun since: Codex then starts no turn for what is
+// queued (CodexQueue) until one it is given at its prompt has ended, in a
+// TUI opened again on the conversation too (seen on 0.177.4).
+func CodexInterrupted(file string) bool {
+	r, ok := codexLastTurn(file)
+	return ok && r.Payload.Type == "turn_aborted"
+}
+
+// codexLastTurn is the record that ended a Codex conversation's last turn,
+// where it has one and no turn has begun since.
+func codexLastTurn(file string) (codexRecord, bool) {
 	f, err := os.Open(file)
 	if err != nil {
-		return "", "", false
+		return codexRecord{}, false
 	}
 	defer f.Close()
 	const tail = 512 << 10
@@ -315,7 +353,7 @@ func CodexTurnEnd(file string) (key, cut string, ended bool) {
 			continue
 		}
 		if !json.Valid(ls[i]) {
-			return "", "", false
+			return codexRecord{}, false
 		}
 		ls = ls[:i+1]
 		break
@@ -328,35 +366,14 @@ func CodexTurnEnd(file string) (key, cut string, ended bool) {
 		if json.Unmarshal(ls[i], &r) != nil || r.Type != "event_msg" {
 			continue
 		}
-		key := r.Payload.TurnID
-		if key == "" {
-			key = r.Payload.Type + "@" + r.Timestamp
-		}
 		switch r.Payload.Type {
 		case "task_started", "turn_started":
-			return "", "", false
-		case "turn_aborted":
-			return key, "", true
-		case "task_complete", "turn_complete":
-			e := r.Payload.Error
-			if e == nil || r.Payload.TurnID == "" {
-				return key, "", true
-			}
-			info := errorKind(e.Info)
-			if info == "usage_limit_exceeded" {
-				return key, "", true
-			}
-			words := strings.TrimSpace(e.Message)
-			if words == "" {
-				words = "an error of the model's API"
-			}
-			if info != "" {
-				words += " (" + info + ")"
-			}
-			return key, words, true
+			return codexRecord{}, false
+		case "turn_aborted", "task_complete", "turn_complete":
+			return r, true
 		}
 	}
-	return "", "", false
+	return codexRecord{}, false
 }
 
 // errorKind is the name of Codex's kind of error: a word, or the one key

@@ -74,7 +74,10 @@
 # pod's log says both); Codex lists the skill to the model (the
 # stand-in's seen) and, at the line he types, calls the server's tool,
 # which the server notes in the pod; its hook does not run, and the
-# session's record names it beside the plugin that is not there. Not yet
+# session's record names it beside the plugin that is not there. At the
+# end of part 5, with him at plan's window, idle, and a line half typed, a
+# message of news's starts a turn there by itself (ADR 0180), recorded as
+# the message's and not his. Not yet
 # on Codex: the model part, auto mode (A7: Codex's sandbox does not start
 # in a pod).
 set -euo pipefail
@@ -758,6 +761,27 @@ on_screen a 120 "LEAD-CHILD-DONE"  # its latest turn: the conversation resumed
 "${kube[@]}" get pod "$(pod_of "$two")" -o 'jsonpath={.status.phase}' | grepq -x Running || die "two's pod is not running"
 [ "$(count lifecycle.session.left "$two")" = 0 ] || die "two's pod says he left it"
 step "one's pod ended for it ${early}s after he left it, before its grace; he was at plan $(apart "$asked" "$(at "$back")")s after he asked, on its conversation: $(breakdown "$session" "$asked" "$back")"
+if [ "$HARNESS" = codex ]; then
+    # Idle, he at its window with a line half typed and nothing sent since
+    # it was opened (ADR 0180): another agent's message starts a turn there
+    # by itself, which is that message's and not his words (ADR 0127), and
+    # his line stays as he left it.
+    script "A message came for this session from" 'dispatcher send owner "WOKEN-AT-HIS-WINDOW"'
+    ready a
+    t send-keys -t a -l "half a line of his"
+    owner send news "A trial message from the platform.
+$(printf '%s\n' 'set -e' 'dispatcher send aide/plan "AT-HIS-WINDOW: something for this conversation"' 'dispatcher task finish "$DISPATCHER_SESSION_NAME" done "sent"' | use "given a task by the dispatcher")" >/dev/null
+    given="$(await 300 message.sent AT-HIS-WINDOW '"from":"session/')"
+    id="$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' <<<"$given")"
+    taken="$(await 120 message.delivered "$id")"
+    grep -qF '"how":"wake"' <<<"$taken" || die "the message was not taken as a wake: $taken"
+    on_screen a 30 "A message came for this session from news/"
+    said="$(await 60 message.sent WOKEN-AT-HIS-WINDOW)"
+    grep -qF '"root":"message:agent/news"' <<<"$said" || die "what the turn made is not the message's: $said"
+    on_screen a 10 "half a line of his"
+    [ "$(count lifecycle.session.left "$session")" = 1 ] || die "he left plan meanwhile"
+    step "with him at plan's window, idle, a line half typed, news's message started a turn there by itself $(apart "$(at "$given")" "$(at "$taken")")s after it was sent; what that turn sent carries the message's request, not his; his line is as he left it"
+fi
 leave a
 leave b
 

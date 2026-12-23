@@ -297,21 +297,23 @@ func (p *podDispatcher) Present(ctx context.Context, state string) error {
 		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT")}, nil)
 }
 
-// Unheard says whether messages wait for the pod's session that no
-// listener of its harness takes (the dispatcher's look for the pod, as a
-// standing pod's watcher asks it): for Codex at a person's terminal, which
-// has none (ADR 0148, slice C3; supervisor.Unheard).
-func (p *podDispatcher) Unheard(ctx context.Context) (bool, error) {
+// Unheard are the messages that wait for the pod's session and that no
+// listener of its harness takes, and whose they are (the dispatcher's look
+// for the pod, as a standing pod's watcher asks it): for Codex at a
+// person's terminal, which has none (ADR 0148, slice C3;
+// supervisor.Unheard).
+func (p *podDispatcher) Unheard(ctx context.Context) (message.Unheard, error) {
 	var at message.Attend
+	out := message.Unheard{Session: p.session}
 	if err := p.quick().Do(ctx, http.MethodGet, "/v1/attend", nil, nil, &at); err != nil {
-		return false, err
+		return out, err
 	}
 	for _, u := range append(at.Unheard, at.IfRunning...) {
-		if u.Session == p.session && len(u.Messages) > 0 {
-			return true, nil
+		if u.Session == p.session {
+			out.Messages, out.From = append(out.Messages, u.Messages...), append(out.From, u.From...)
 		}
 	}
-	return false, nil
+	return out, nil
 }
 
 // PresentCut says the session at a person's terminal is idle, its turn cut

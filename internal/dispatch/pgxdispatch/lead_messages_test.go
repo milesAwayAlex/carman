@@ -184,7 +184,7 @@ func TestR10AMessageThatNeverWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(at.Waiting) != 0 || len(at.Unheard) != 0 || len(at.IfRunning) != 1 || at.IfRunning[0].Session != "sess-d" ||
-		len(at.IfRunning[0].Messages) != 1 {
+		len(at.IfRunning[0].Messages) != 1 || len(at.IfRunning[0].From) != 1 || at.IfRunning[0].From[0] != "the dispatcher" {
 		t.Errorf("the pod is told to attend to messages that never wait, or not told of them apart: waiting %+v, unheard %+v, apart %+v", at.Waiting, at.Unheard, at.IfRunning)
 	}
 	// A watcher from before they were told apart (the image a pod started

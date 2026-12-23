@@ -2,7 +2,9 @@
 # Gives an open, idle harness session of a standing agent's pod a turn, by
 # typing one line into its window (ADR 0053's watcher, dispatcher attend):
 # for a session that a message waits for and that has no listener, since
-# only a turn's hooks take the message and start a listener again.
+# only a turn's hooks take the message and start a listener again. For a
+# session on Codex a line is queued in Codex itself first (ADR 0180), and
+# this is for where that starts no turn.
 #
 #   agent-wake PID 'LINE'    PID: the session's harness process
 #
@@ -54,7 +56,7 @@ if [ -n "$looking" ]; then
     if [ "${AGENT_WAKE_TELL:-}" = 1 ]; then
         for c in $looking; do
             # After "--": words that begin with "-" are no flags of tmux's.
-            t display-message -c "$c" -d "${AGENT_WAKE_TELL_MS:-10000}" -- "${AGENT_WAKE_TELL_TEXT:-A message waits for this session, which has no listener: it comes with the next line typed here.}" 2>/dev/null || true
+            t display-message -c "$c" -d "${AGENT_WAKE_TELL_MS:-10000}" -- "${AGENT_WAKE_TELL_TEXT:-A message waits for this session. It comes with the next line you send.}" 2>/dev/null || true
         done
     fi
     echo "agent-wake: a client is looking at the window" >&2

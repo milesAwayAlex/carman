@@ -309,6 +309,52 @@ func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 	}
 }
 
+// TestR9APlatformsLineAtHisTerminalIsTheMessages (ADR 0127, ADR 0180):
+// the turn a pod's queued line starts in a Codex idle at his terminal, a
+// key of his pressed as it does, is the message's that came: its hook takes
+// as a wake and then as at a prompt the harness submits of itself. The turn
+// is not typed, takes no key of his and contests no prompt of his: the
+// prompt he types right after its end is his. A line that finds nothing
+// waiting takes as a wake alone, and leaves nothing on the session's
+// record.
+func TestR9APlatformsLineAtHisTerminalIsTheMessages(t *testing.T) {
+	s, l, cl := rooted(t)
+	ctx := context.Background()
+	_, sess, err := l.Open(ctx, message.Caller{Owner: true}, records.NewConversation{Agent: "aide", Name: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, p := pod("aide", "pod-aide"), pod("platform", "pod-p")
+	start(t, s, cl, p, "sess-p", "lead", message.Idle)
+	attach(t, l, sess.ID, message.Owner)
+	start(t, s, cl, a, sess.ID, "main", message.Idle)
+	before := s.CarriedOf
+	if got := take(t, s, a, sess.ID, "wake"); len(got.Messages) != 0 {
+		t.Fatalf("taken: %+v", got)
+	}
+	if got, err := before(ctx, sess.ID, ""); err != nil || len(got) != 0 {
+		t.Errorf("a line with nothing waiting is on the session's record: %+v, %v", got, err)
+	}
+	if _, err := s.Send(ctx, p, "sess-p", "session/"+sess.ID, "merge PR 5", ""); err != nil {
+		t.Fatal(err)
+	}
+	press(t, l, sess.ID, message.Owner)
+	if got := take(t, s, a, sess.ID, "wake"); len(got.Messages) != 1 {
+		t.Fatalf("the message was not taken: %+v", got)
+	}
+	if got := take(t, s, a, sess.ID, message.TakeHarness); len(got.Messages) != 0 {
+		t.Fatalf("handed twice: %+v", got)
+	}
+	if r := child(t, l, a, sess.ID, "of the message").Request; r.Root != "message:agent/platform" || r.Cause != message.CauseMessage || r.From != "session/sess-p" {
+		t.Errorf("a child of the turn the line started: %+v", r)
+	}
+	idle(t, s, a, sess.ID, "interactive")
+	take(t, s, a, sess.ID, "prompt")
+	if r := child(t, l, a, sess.ID, "typed").Request; r.Root != message.RootOwner || r.Cause != message.CauseTyped {
+		t.Errorf("a child of the prompt he typed next: %+v", r)
+	}
+}
+
 // TestR9AChildInheritsItsParentsRequest (ADR 0127): a task's
 // session works on its task: a child it makes in a turn the platform
 // began with nothing else (its first, on the brief) has its parent's

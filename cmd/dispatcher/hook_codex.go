@@ -53,7 +53,7 @@ import (
 // it registers at SessionStart, which Codex runs at the first turn, takes
 // nothing there, and records the harness's process for the pod's watcher
 // and the conversation the named session is in for agent-open; its wake is
-// the watcher's typed line, and a turn cut by an error is read by the
+// the line the watcher queues in Codex or types (ADR 0180), and a turn cut by an error is read by the
 // watcher from the conversation (attend, cutCodex), since no hook runs
 // then. Nothing else is read from Codex's conversation file: the model that
 // answered is the meter's (decision 3), and the wakes a turn arms for
@@ -286,8 +286,25 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	case "UserPromptSubmit":
 		// The take first: what it hands is what must not run out of time.
 		// A busy not said (the time gone) is said at the first tool call.
-		t, _ := take("prompt")
-		say(t.Text)
+		if message.IsWakeLine(in.Prompt) {
+			// The platform's line for a message that waits (ADR 0180),
+			// queued or typed: taken as an idle session's listener takes
+			// on the first harness, and the turn begun with it is the
+			// message's, not typing (ADR 0127). Where nothing waits any
+			// more (a turn before it took the message), the line is
+			// refused: no turn is run for it. Where the dispatcher did not
+			// answer, the turn goes on, and its Stop asks again.
+			t, err := take("wake")
+			if err == nil && len(t.Messages) == 0 {
+				stdout.Write(harness.CodexRefusePrompt(message.WakeTaken))
+				return nil
+			}
+			more, _ := take(message.TakeHarness)
+			say(strings.TrimSpace(t.Text + "\n\n" + more.Text))
+		} else {
+			t, _ := take("prompt")
+			say(t.Text)
+		}
 		// At a person's terminal in a session's pod (slice C3): its
 		// supervisor keeps the pod while the turn runs, and learns the
 		// conversation Codex chose.

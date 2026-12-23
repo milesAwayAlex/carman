@@ -21,7 +21,7 @@
 #
 # With HARNESS=codex (M8; ADR 0148, decision 7, slice C2) the desk's entry
 # names a Codex tier, released from auto mode for it, and its session is
-# Codex's TUI, woken by the line the pod's watcher types (it has no
+# Codex's TUI, woken by the line the pod's watcher queues in Codex (it has no
 # listener). Codex calls no hook when a turn is cut, and gives a turn up
 # after six tries: the stand-in cuts eight answers, and the pod's watcher
 # reads the cut from the session's conversation (through the harness seam),
@@ -150,7 +150,7 @@ for _ in $(seq 30); do out="$(owner message "$id" 2>/dev/null || true)"; grep -q
 has "$out" "message.delivered"
 echo "waiting for the turn that follows: the stand-in cuts a few more answers first"
 if [ "$HARNESS" = codex ]; then
-    has "$out" '"how":"prompt"'
+    has "$out" '"how":"wake"'
     await_peer "idle" "" 60 >/dev/null
     # Two of the watcher's passes, for a cut it would see.
     sleep 25

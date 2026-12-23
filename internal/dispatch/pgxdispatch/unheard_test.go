@@ -240,7 +240,7 @@ func TestR2UnheardSessionIsTheWatchersToWake(t *testing.T) {
 	}
 	now.add(message.UnheardGrace + time.Second)
 	a, err := s.Attending(ctx, d)
-	if err != nil || len(a.Unheard) != 1 || a.Unheard[0].Session != "uh-1" || a.Unheard[0].Name != "notes" || len(a.Unheard[0].Messages) != 1 || a.Unheard[0].Messages[0] != res.ID {
+	if err != nil || len(a.Unheard) != 1 || a.Unheard[0].Session != "uh-1" || a.Unheard[0].Name != "notes" || len(a.Unheard[0].Messages) != 1 || a.Unheard[0].Messages[0] != res.ID || strings.Join(a.Unheard[0].From, ",") != "the owner" {
 		t.Fatalf("the pod is not told which session to wake: %+v, %v", a, err)
 	}
 	// Another agent's pod is told nothing of it.

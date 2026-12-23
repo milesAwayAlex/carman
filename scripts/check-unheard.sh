@@ -36,10 +36,12 @@
 # names a Codex tier, released from auto mode for it, and its session is
 # Codex's TUI. No hook of Codex's waits, so it never has a listener: peers
 # shows it idle and not listening from its first turn's end, and the line
-# the pod's watcher types is its only wake, at once (part 1, with no
-# listener to end). Parts 2 to 4 are as above: the client at its window,
-# and the half-typed line, which the watcher tells from Codex's empty
-# prompt by asking the harness seam.
+# the pod's watcher queues in Codex (ADR 0180) is its wake, at once (part
+# 1, with no listener to end), with a client at its window and a line half
+# typed there too, which stays. Parts 2 and 3 are then as above for where
+# Codex starts no turn by itself, after a turn that was stopped: the
+# client at its window, and the half-typed line, which the watcher tells
+# from Codex's empty prompt by asking the harness seam.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
@@ -219,13 +221,17 @@ if ! grep -qF " delivered" <<<"$sent"; then
     has "$sent" "not listening"
     has "$sent" "watcher"
 fi
-out="$(await_message "$id" '"how":"prompt"' 60)"
-has "$out" "not listening"
-has "$(in_pod 'cat /tmp/agent-attend.log')" "a line was typed into its window"
 if [ "$HARNESS" = codex ]; then
+    out="$(await_message "$id" '"how":"wake"' 60)"
+    has "$out" "not listening"
+    has "$(in_pod 'cat /tmp/agent-attend.log')" "a line was queued there, which starts its turn"
+    ! in_pod 'grep -q "a line was typed into its window" /tmp/agent-attend.log' || die "a line was typed too: $(in_pod 'tail -5 /tmp/agent-attend.log')"
     await_peer "idle, not listening" >/dev/null
-    step "a message for it says it does not listen; the pod's watcher typed a line into its window at once, its only wake, and the turn's hook took the message ($id)"
+    step "a message for it says it does not listen; the pod's watcher queued a line in Codex, which started its turn, whose hook took the message ($id)"
 else
+    out="$(await_message "$id" '"how":"prompt"' 60)"
+    has "$out" "not listening"
+    has "$(in_pod 'cat /tmp/agent-attend.log')" "a line was typed into its window"
     await_peer "idle" "not listening" >/dev/null
     [ -n "$(listeners "$sid" | tr -d ' ')" ] || die "the turn the line started left the session with no listener"
     step "a message for it says it does not listen; the pod's watcher typed a line into its window, the turn's hook took the message ($id), and the session listens again"
@@ -233,14 +239,39 @@ fi
 
 # 2. A client looks at the window: nothing is typed, the sender is told.
 tmux_pod='t() { "$(cat /tmp/agent-tmux)" -S "/tmp/tmux-$(id -u)/default" "$@"; }'
+by=prompt
 in_pod "$tmux_pod"'; t select-window -t main:=notes; "$(cat /tmp/agent-tmux)" -L person -f /dev/null new-session -d -x 120 -y 40 "$(cat /tmp/agent-tmux) -S /tmp/tmux-$(id -u)/default attach -t main"'
 for _ in $(seq 30); do [ -n "$(in_pod "$tmux_pod"'; t list-clients' 2>/dev/null)" ] && break; sleep 1; done
+window() { in_pod "$tmux_pod"'; t capture-pane -p -t main:=notes' 2>/dev/null | grep -v '^ *$' | tail -n "${1:-15}"; }
+if [ "$HARNESS" = codex ]; then
+    # On Codex a person at the window and a line half typed there hold
+    # nothing back (ADR 0180): the queued line starts the turn, and the
+    # half-typed one stays.
+    by=wake
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes -l "half a line a person left"'
+    sent="$(send 'Say ok with a person there.')"
+    id="${sent%% *}"
+    await_message "$id" '"how":"wake"' 60 >/dev/null
+    await_peer "idle" >/dev/null
+    has "$(window)" "half a line a person left"
+    [ "$(grep -cF "message.delivered" <<<"$(status_of "$id")")" = 1 ] || die "not handed over once: $(status_of "$id")"
+    step "with a client at its window and a line half typed there, the message started a turn by itself ($id); the line is as it was"
+    # What follows is for where Codex starts no turn by itself: after a
+    # turn a person stopped.
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes C-u; sleep 1; t send-keys -t main:=notes -l "stand-in: when \"stopped turn\" use Bash {\"command\":\"sleep 40\"} "; t send-keys -t main:=notes -l "a stopped turn"; sleep 1; t send-keys -t main:=notes Enter'
+    await_peer "busy" >/dev/null
+    sleep 3
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes Escape'
+    for _ in $(seq 15); do grepq -F "interrupted" <<<"$(window)" && break; sleep 1; done
+    has "$(window)" "interrupted"
+    await_peer "idle" >/dev/null
+fi
 deafen
 sent="$(send 'Say ok a third time.')"
 id="${sent%% *}"
 out="$(await_message "$id" "a person's terminal is at its window" 60)"
 ! grep -qF "message.delivered" <<<"$out" || die "a line was typed into a window a client looks at: $out"
-step "with a client at its window nothing is typed, and the message says why"
+step "with a client at its window nothing is typed$([ "$HARNESS" != codex ] || echo ', after a turn that was stopped'), and the message says why"
 for _ in $(seq 75); do
     inbox="$(owner inbox 2>/dev/null || true)"
     grep -qF "Your message $id" <<<"$inbox" && break
@@ -252,21 +283,31 @@ has "$inbox" "a person's terminal is at its window"
 has "$(status_of "$id")" "message.waited"
 step "after the time set its sender is told once that it waits, and why"
 in_pod '"$(cat /tmp/agent-tmux)" -L person kill-server'
-await_message "$id" '"how":"prompt"' 60 >/dev/null
+if [ "$HARNESS" = codex ]; then
+    # 3, on Codex, with 2's message: a line left half typed in the window
+    # of a session whose turn was stopped is not sent off with the
+    # watcher's.
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes -l "half a line a person left"'
+    await_message "$id" "not at an empty prompt" 60 >/dev/null
+    ! grep -qF "message.delivered" <<<"$(status_of "$id")" || die "a line was typed over one left half typed: $(status_of "$id")"
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes C-u'
+fi
+await_message "$id" "\"how\":\"$by\"" 60 >/dev/null
 await_peer "idle" "$quiet" >/dev/null
-step "once the client has gone, the line is typed and the message taken ($id)"
+step "once the client has gone$([ "$HARNESS" != codex ] || echo ', and the line left half typed there is cleared'), the line is typed and the message taken ($id)"
 
 # 3. A line left half typed: not sent off with the watcher's.
-deafen
-in_pod "$tmux_pod"'; t send-keys -t main:=notes -l "half a line a person left"'
-sent="$(send 'Say ok a fourth time.')"
-id="${sent%% *}"
-out="$(await_message "$id" "not at an empty prompt" 60)"
-! grep -qF "message.delivered" <<<"$out" || die "a line was typed over one left half typed: $out"
-in_pod "$tmux_pod"'; t send-keys -t main:=notes C-u'
-await_message "$id" '"how":"prompt"' 60 >/dev/null
-step "a line left half typed in its window is not sent off with the watcher's; cleared, the line is typed ($id)"
-
+if [ "$HARNESS" != codex ]; then
+    deafen
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes -l "half a line a person left"'
+    sent="$(send 'Say ok a fourth time.')"
+    id="${sent%% *}"
+    out="$(await_message "$id" "not at an empty prompt" 60)"
+    ! grep -qF "message.delivered" <<<"$out" || die "a line was typed over one left half typed: $out"
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes C-u'
+    await_message "$id" "\"how\":\"$by\"" 60 >/dev/null
+    step "a line left half typed in its window is not sent off with the watcher's; cleared, the line is typed ($id)"
+fi
 
 # 5. The pod goes with sessions at work (ADR 0161): one in a
 #    turn (an answer of the stand-in's that takes two minutes), one idle with a command in the background, one
@@ -403,7 +444,7 @@ has "$(await_peer "been refused by the dispatcher")" "idle, not listening"
 sent="$(send 'Say ok a fifth time.')"
 id="${sent%% *}"
 grep -qF " delivered" <<<"$sent" || has "$sent" "been refused by the dispatcher"
-await_message "$id" '"how":"prompt"' 60 >/dev/null
+await_message "$id" "\"how\":\"$by\"" 60 >/dev/null
 step "peers says of its session that does not listen that a client of its pod is refused, and so does a message to it; the pod's watcher, whose token is of now, still wakes it"
 in_pod 'kill "$(cat /tmp/old-client.pid)"'
 for _ in $(seq 120); do
