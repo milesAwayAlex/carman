@@ -108,4 +108,4 @@ A new record is written as `new-SLUG.md` and numbered when it is merged
 | [0172](0172-tier-split.md) | A tier can give another tier a share of new tasks and queue items while both providers have room | Proposed |
 | [0173](0173-harness-updates.md) | The harness's version has one source, the image: the warm job builds the vendor's channel held at `agent.harness.minimumVersion`, every pod links the image's copy and installs nothing at its start, and its settings say the minimum with the updater off | Proposed |
 | [0174](0174-routine-tools.md) | A restricted routine loads its MCP servers' definitions as it asks for them (`ToolSearch`), which lets it call nothing more; a run says how much of its window it began with | Proposed |
-| [new-refused-write-left](new-refused-write-left.md) | A write memory refused, whose run is full or whose night has spent its budget, is left for the next run and named in the report; the routine is done | Proposed |
+| [0175](0175-refused-write-left.md) | A write memory refused, whose run is full or whose night has spent its budget, is left for the next run and named in the report; the routine is done | Proposed |

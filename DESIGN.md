@@ -2927,7 +2927,7 @@ Rules the service enforces:
 - A write that was refused and not made again when an attempt ends is the
   next attempt's (ADR 0029). Where its run is full or the night's budget is
   spent it is left for the next run, named in the report and in `run.usage`
-  (`left`), and the routine is done (ADR new-refused-write-left).
+  (`left`), and the routine is done (ADR 0175).
 - The consolidation role cannot cite a person in a run. A rewritten or
   merged entry inherits the sources of the entries it names, copied by the
   service. Its one note is the owner's word, as above.

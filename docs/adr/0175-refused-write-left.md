@@ -1,4 +1,4 @@
-# new-refused-write-left: A refused write with no room to make it again is left for the next run
+# 0175: A refused write with no room to make it again is left for the next run
 
 Status: Proposed (2026-12-23). Changes ADR 0029, decision "what fails is
 retried with the reason, then escalated".
