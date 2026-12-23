@@ -706,7 +706,7 @@ func answerable(t message.Taken, session string) []string {
 
 // turn runs one turn of the harness and answers what it was given.
 func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (TurnResult, error) {
-	s.gate.reset()
+	s.gate.starts()
 	resume := s.begun()
 	told, waited := s.resumedTold, s.waitedTold
 	s.resumedTold, s.waitedTold = false, false
@@ -786,7 +786,7 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("this pod's harness runs no routine")
 	}
-	s.gate.reset()
+	s.gate.starts()
 	// A session that takes the task over goes on from the hand-over
 	// (ADR 0102), and is told how long its start waited, if it did.
 	var carry strings.Builder
@@ -803,6 +803,7 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	p := s.reply.Profile
 	s.logf("the routine %s runs, as the session's first turn", name)
 	s.turnRuns(true)
+	s.gate.starts()
 	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
 		Cwd: s.cwd(), Name: s.reply.Task.SessionName(), Harness: s.kind(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)

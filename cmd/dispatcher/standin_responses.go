@@ -19,11 +19,14 @@ package main
 // conversation's first message from the user, `stand-in: use TOOL {...}`
 // with the first harness's tools, which the stand-in turns into a call of
 // a tool the request offers (standInCodexCall), `tell results`, `when`,
-// `slow` and `cut`. Its standing is the same windows, its accounts the same
+// `slow` and `cut`; and `stand-in: fail`, this API's alone, refuses the
+// conversation's every request, a turn (a subagent's, say) that fails. A
+// tool of a namespace is named NAMESPACE__TOOL. Its standing is the same windows, its accounts the same
 // credentials: 5h is the primary window (300 minutes), 7d the secondary
 // (10080), a utilization of 0.4 a used percent of 40.
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -154,6 +157,9 @@ type codexItem struct {
 	// Of a compaction (the summary a conversation goes on from, which
 	// Codex sends back as the stand-in gave it).
 	Encrypted string `json:"encrypted_content"`
+	// Of additional_tools: the tools of a request to a model Codex sends
+	// them so, in its input and not beside it.
+	Tools []json.RawMessage `json:"tools"`
 }
 
 // codexConversation reads a request's input as the first API's messages:
@@ -182,6 +188,26 @@ func codexConversation(input []codexItem) []standInMsg {
 			}
 			m := add(role)
 			m.text += codexText(it.Content)
+		case "agent_message":
+			// Between a conversation and its subagents (multi_agent v2),
+			// its text partly in encrypted_content, which the stand-in
+			// wrote in the clear. A task given to a subagent (its header says
+			// so, not what is quoted after it) begins its
+			// script anew: a fork carries the conversation it was made
+			// from, script and all, and a follow-up comes after one done.
+			var parts []struct {
+				Text      string `json:"text"`
+				Encrypted string `json:"encrypted_content"`
+			}
+			_ = json.Unmarshal(it.Content, &parts)
+			var text string
+			for _, p := range parts {
+				text += p.Text + p.Encrypted + "\n"
+			}
+			if strings.HasPrefix(text, "Message Type: NEW_TASK\n") {
+				msgs = nil
+			}
+			add("user").text += text
 		case "function_call", "custom_tool_call", "local_shell_call", "tool_search_call":
 			add("assistant").uses++
 		case "function_call_output", "custom_tool_call_output", "tool_search_output":
@@ -215,6 +241,30 @@ func codexConversation(input []codexItem) []standInMsg {
 		}
 	}
 	return msgs
+}
+
+// codexAdditionalTools are the tools a request offers in its input, those
+// of the namespace functions (which is no part of their names) taken out
+// of it.
+func codexAdditionalTools(input []codexItem) []json.RawMessage {
+	var out []json.RawMessage
+	for _, it := range input {
+		if it.Type != "additional_tools" {
+			continue
+		}
+		for _, raw := range it.Tools {
+			var ns struct {
+				Type, Name string
+				Tools      []json.RawMessage
+			}
+			if json.Unmarshal(raw, &ns) == nil && ns.Type == "namespace" && ns.Name == "functions" {
+				out = append(out, ns.Tools...)
+			} else {
+				out = append(out, raw)
+			}
+		}
+	}
+	return out
 }
 
 // codexSkillLine is a skill as Codex lists it for the model, in its
@@ -300,6 +350,7 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 		codexError(w, http.StatusBadRequest, "invalid_request_error", "a request names its model", nil)
 		return
 	}
+	req.Tools = append(req.Tools, codexAdditionalTools(req.Input)...)
 	stream := req.Stream == nil || *req.Stream
 	s.mu.Lock()
 	s.requests++
@@ -366,6 +417,10 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 	s.mu.Unlock()
 	msgs := codexConversation(req.Input)
 	first := standInFirst(msgs)
+	if standInFail.MatchString(first) {
+		codexError(w, http.StatusBadRequest, "invalid_request_error", "refused, as the conversation's script says", nil)
+		return
+	}
 	said, use := standInNext(msgs, given, compaction, compaction)
 	stamp := strconv.FormatInt(s.now().UnixNano(), 36)
 	id := "resp_standin_" + stamp
@@ -384,8 +439,8 @@ func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account stri
 			ev("response.custom_tool_call_input.delta", fmt.Sprintf(`{"type":"response.custom_tool_call_input.delta","output_index":0,"item_id":"ctc_standin_%s","delta":%s}`, stamp, jsonString(call.input)))
 			ev("response.custom_tool_call_input.done", fmt.Sprintf(`{"type":"response.custom_tool_call_input.done","output_index":0,"item_id":"ctc_standin_%s","input":%s}`, stamp, jsonString(call.input)))
 		} else {
-			item = fmt.Sprintf(`{"type":"function_call","id":"fc_standin_%s","status":"completed","arguments":%s,"call_id":%q,"name":%q}`, stamp, jsonString(call.input), callID, call.name)
-			ev("response.output_item.added", fmt.Sprintf(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_standin_%s","status":"in_progress","arguments":"","call_id":%q,"name":%q}}`, stamp, callID, call.name))
+			item = fmt.Sprintf(`{"type":"function_call","id":"fc_standin_%s","status":"completed","arguments":%s,"call_id":%q,"name":%q%s}`, stamp, jsonString(call.input), callID, call.name, call.inNamespace())
+			ev("response.output_item.added", fmt.Sprintf(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_standin_%s","status":"in_progress","arguments":"","call_id":%q,"name":%q%s}}`, stamp, callID, call.name, call.inNamespace()))
 			ev("response.function_call_arguments.delta", fmt.Sprintf(`{"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_standin_%s","delta":%s}`, stamp, jsonString(call.input)))
 			ev("response.function_call_arguments.done", fmt.Sprintf(`{"type":"response.function_call_arguments.done","output_index":0,"item_id":"fc_standin_%s","arguments":%s}`, stamp, jsonString(call.input)))
 		}
@@ -531,6 +586,16 @@ func sse(w io.Writer, kind, data string) {
 type codexCall struct {
 	name, input string
 	custom      bool
+	// namespace is the one a function is of, where it is of one.
+	namespace string
+}
+
+// inNamespace is the call's namespace as a field of its item.
+func (c codexCall) inNamespace() string {
+	if c.namespace == "" {
+		return ""
+	}
+	return `,"namespace":` + jsonString(c.namespace)
 }
 
 // standInCodexCall turns a line of the script, written with the first
@@ -538,7 +603,8 @@ type codexCall struct {
 // a check keeps its script on either harness (ADR 0148, "The check
 // matrix"). A tool the request offers by the line's name is called as it
 // is: a function with the line's input as its arguments, a custom tool with
-// the input's "input" (or the whole input). Bash {"command": C} becomes C
+// the input's "input" (or the whole input); one of a namespace is named
+// NAMESPACE__TOOL (collaboration__spawn_agent). Bash {"command": C} becomes C
 // run by the shell tool Codex has: in code mode (a custom tool "exec",
 // which runs JavaScript that calls the other tools, as the models of
 // Codex's own catalogue have it) a script that runs exec_command and gives
@@ -552,9 +618,21 @@ func standInCodexCall(use *standInUse, tools []json.RawMessage) (codexCall, bool
 	}
 	offered := map[string]string{} // name: function or custom
 	for _, raw := range tools {
-		var t struct{ Type, Name string }
-		if json.Unmarshal(raw, &t) == nil && t.Name != "" {
+		var t struct {
+			Type, Name string
+			Tools      []struct{ Name string }
+		}
+		if json.Unmarshal(raw, &t) != nil || t.Name == "" {
+			continue
+		}
+		if t.Type != "namespace" {
 			offered[t.Name] = t.Type
+			continue
+		}
+		for _, in := range t.Tools {
+			if use.tool == t.Name+"__"+in.Name {
+				return codexCall{name: in.Name, namespace: t.Name, input: string(use.input)}, true
+			}
 		}
 	}
 	codeMode := offered["exec"] == "custom"
@@ -614,33 +692,59 @@ var standInToolName = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 // (stand-in compare --model).
 const standInCodexModel = "gpt-5.6-luna"
 
+// codexReleaseModels is the pinned release's own model list, the models it
+// lists, without their texts (harness.CodexModelsRecord): what each entry
+// says decides which tools Codex offers that model (multi_agent v1 or v2,
+// what else it is given, where in the request they are), so that a list
+// the stand-in made up showed the tools of no model a tier names.
+// scripts/test.sh holds it to the release.
+//
+//go:embed codex-release-models.json
+var codexReleaseModels []byte
+
 // codexModels is the model list as the backend gives it to Codex
-// (ModelsResponse of Codex's protocol): the models the stand-in has been
-// asked for, and the one it names unless said, each in code mode with the
-// shell and patch tools of Codex's own catalogue.
+// (ModelsResponse of Codex's protocol): the release's own, the one the
+// stand-in names unless said first, and any other the stand-in has been
+// asked for as an entry made up, in code mode with the shell and patch
+// tools of Codex's own catalogue.
 func (s *standIn) codexModels(w http.ResponseWriter, r *http.Request) {
+	const about, instructions = "a model of the stand-in's; it answers ok", "You are Codex, answered by a stand-in that knows nothing."
+	var models []map[string]any
+	if err := json.Unmarshal(codexReleaseModels, &models); err != nil {
+		codexError(w, http.StatusInternalServerError, "server_error", "the stand-in's record of the release's models does not read: "+err.Error(), nil)
+		return
+	}
+	sort.SliceStable(models, func(i, j int) bool {
+		return models[i]["slug"] == standInCodexModel && models[j]["slug"] != standInCodexModel
+	})
+	known := map[string]bool{}
+	for _, m := range models {
+		m["description"], m["base_instructions"] = about, instructions
+		if slug, ok := m["slug"].(string); ok {
+			known[slug] = true
+		}
+	}
 	s.mu.Lock()
 	s.count("models")
-	slugs := []string{standInCodexModel}
+	var slugs []string
 	for m := range s.byModel {
-		if !strings.HasPrefix(m, "claude-") && m != standInCodexModel {
+		if !strings.HasPrefix(m, "claude-") && !known[m] {
 			slugs = append(slugs, m)
 		}
 	}
 	s.mu.Unlock()
-	sort.Strings(slugs[1:])
-	var models []map[string]any
-	for i, slug := range slugs {
+	sort.Strings(slugs)
+	for _, slug := range slugs {
 		models = append(models, map[string]any{
-			"slug": slug, "display_name": slug, "description": "a model of the stand-in's; it answers ok",
+			"slug": slug, "display_name": slug, "description": about,
 			"default_reasoning_level": "low",
 			"supported_reasoning_levels": []map[string]string{{"effort": "low", "description": "low"}, {"effort": "medium", "description": "medium"},
 				{"effort": "high", "description": "high"}, {"effort": "xhigh", "description": "xhigh"}},
-			"shell_type": "shell_command", "visibility": "list", "supported_in_api": true, "priority": i + 1,
+			"shell_type": "shell_command", "visibility": "list", "supported_in_api": true, "priority": len(models) + 1,
 			"availability_nux": nil, "upgrade": nil, "support_verbosity": false, "default_verbosity": nil,
 			"apply_patch_tool_type": "freeform", "truncation_policy": map[string]any{"mode": "tokens", "limit": 10000},
 			"context_window": 272000, "experimental_supported_tools": []string{}, "tool_mode": "code_mode_only",
-			"base_instructions": "You are Codex, answered by a stand-in that knows nothing.",
+			"base_instructions": instructions,
 		})
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -41,11 +41,12 @@ tool_suggest = false
 # platform's.
 daemon_auto_start = false
 daemon_updates = false
-# Subagents of the first form (multi_agent v1), whose begin and end the
-# gate at a turn's Stop reads from the conversation's file (slice B3b):
-# the second form is not switched on by a home or a command line. A
-# model's catalog entry may still name it, which the gate does not read
-# (its second refusal lets the turn end).
+# Which form of subagents a new session has is said by its model's entry
+# in the model list (multi_agent_version; a resumed one keeps the form it
+# began with), and false here does not change that: it says only that the second form is not forced on a model whose
+# entry names none, whatever a home or a command line says. Both forms are
+# held to the deny rules and seen by the gate at a turn's Stop, which reads
+# each subagent's own conversation file (ADR 0182).
 multi_agent_v2 = false
 # Requests sent whole, not compressed with zstd, so that the proxy's meter
 # and the stand-in read them as they read the first API's.

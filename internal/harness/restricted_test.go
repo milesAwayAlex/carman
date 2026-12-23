@@ -266,8 +266,36 @@ func TestM8ARestrictedEntrysOtherToolsAreHeldToWhatItNames(t *testing.T) {
 			t.Errorf("%s %s from %s: allowed %v, said %q", c.tool, c.input, c.dir, c.allowed, why)
 		}
 	}
-	// With no directory to write, the patch tool is refused whole.
 	none := permitOf(t, `{"restricted":{"memory":true}}`)
+	// The tools of the release's newer models, by their names in the hook:
+	// subagents of the second form, web.run, the clock, and those that
+	// ask or tell a person. A restricted entry has none of them.
+	for _, tool := range []string{"collaborationspawn_agent", "collaborationsend_message", "collaborationfollowup_task", "collaborationwait_agent",
+		"collaborationinterrupt_agent", "collaborationlist_agents", "webrun", "clockcurr_time", "clocksleep", "request_user_input",
+		"request_user_input_async", "send_message_to_user_async"} {
+		for of, entry := range map[string]*Permit{"a map": p, "tools: memory": none} {
+			if why := entry.Decide(tool, json.RawMessage(`{}`), read, home); why == "" {
+				t.Errorf("%s was let through for an entry of %s", tool, of)
+			}
+		}
+	}
+	// The model is told what to use for a word to a person: the
+	// dispatcher where the entry may send, else its own result.
+	sends := permitOf(t, `{"restricted":{"memory":true,"messages":true}}`)
+	for _, tool := range []string{"request_user_input", "request_user_input_async", "send_message_to_user_async"} {
+		if why := sends.Decide(tool, json.RawMessage(`{}`), read, home); !strings.Contains(why, "`dispatcher send owner '") {
+			t.Errorf("%s, of an entry that may send: %q", tool, why)
+		}
+		if why := none.Decide(tool, json.RawMessage(`{}`), read, home); !strings.Contains(why, "in your result") || strings.Contains(why, "dispatcher send") {
+			t.Errorf("%s, of an entry that may not send: %q", tool, why)
+		}
+	}
+	for _, tool := range []string{"create_goal", "get_goal", "update_goal"} {
+		if why := none.Decide(tool, json.RawMessage(`{}`), read, home); why != "" {
+			t.Errorf("a goal of the conversation's own, %s: %q", tool, why)
+		}
+	}
+	// With no directory to write, the patch tool is refused whole.
 	if why := none.Decide("apply_patch", patch(read+"/x"), read, home); why == "" {
 		t.Error("a patch was let through for an entry that may write nothing")
 	}

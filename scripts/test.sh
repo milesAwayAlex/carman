@@ -4054,8 +4054,9 @@ done
 # Built to read no rules' file but one named (--rules): in an agent's pod
 # /etc/codex/permit.json is the pod's own, not the tests'.
 CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.PermitFile=/nonexistent/codex/permit.json" -o "$child/dispatcher" ./cmd/dispatcher
-# M8: decision 9, condition 2 (ADR 0148, slice B5): the pinned release of
-# Codex is asked for its tools, in a turn against the stand-in here, and one
+# M8: decision 9, condition 2 (ADR 0148, slice B5; ADR 0182):
+# the pinned release of Codex is asked for its tools, in a turn of a model
+# of each kind it lists against the stand-in here, and one
 # the seam's table does not name fails, so that a release that adds a tool
 # fails at the change of the pin. The release is the image's codex where
 # that is the pin, else fetched and held to its digests (codex-fetch, kept
@@ -4100,46 +4101,57 @@ if not doc.strip() or not any(doc + "\n</INSTRUCTIONS>" in text for text in text
     sys.exit(f"The pinned Codex did not receive all of CLAUDE.md ({len(doc.encode())} bytes). Check project_doc_max_bytes.")
 PY
     ) || { echo "the pinned Codex ($codex_pin) could not render the full project instructions" >&2; rm -rf "$child"; exit 1; }
-    tools="$child/tools" && mkdir -p "$tools/home" "$tools/work"
-    free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
-    stand="$(free_port)" door="$(free_port)"
-    STAND_IN_LISTEN="127.0.0.1:$stand" "$child/dispatcher" stand-in 2>"$tools/stand-in.log" &
-    stand_pid=$!
-    python3 -I scripts/keep-requests.py "$door" "$stand" "$tools/requests.jsonl" 2>"$tools/door.log" &
-    door_pid=$!
-    for _ in $(seq 50); do
-        python3 -I -c 'import socket,sys; socket.create_connection(("127.0.0.1",int(sys.argv[1])),1); socket.create_connection(("127.0.0.1",int(sys.argv[2])),1)' "$stand" "$door" 2>/dev/null && break
-        sleep 0.2
-    done
-    printf 'check_for_update_on_startup = false\ncli_auth_credentials_store = "file"\n[features]\nenable_request_compression = false\n[analytics]\nenabled = false\n' > "$tools/home/config.toml"
-    cp deploy/agent/codex-placeholder.json "$tools/home/auth.json"
-    (cd "$tools/work" && HOME="$tools" CODEX_HOME="$tools/home" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token \
-        timeout 120 "$codex_bin" exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna \
-        -c "openai_base_url=\"http://127.0.0.1:$door/backend-api/codex\"" -c "chatgpt_base_url=\"http://127.0.0.1:$door/backend-api\"" \
-        'Do what the stand-in asks.
-stand-in: tell results' >"$tools/events.jsonl" 2>"$tools/stderr.txt" </dev/null) || true
-    kill "$stand_pid" "$door_pid" 2>/dev/null || true
-    # The record of what the pinned release offers where root's
-    # requirements switch none of its tools off: held to the release
-    # where this turn ran. The tools vary by those requirements, and by
-    # nothing else a check here could set: a pod of an entry under a deny
-    # rule is given ones that switch off what passes no hook (the table's
-    # column off: features.unified_exec = false takes write_stdin, the
-    # disabled search web_search), which a home or a command line asking
-    # the same does not (seen). So the turn is held to the record less
-    # what the requirements it ran under switch off, and the table to the
-    # whole record, which holds every tool any of them offers. In a pod
-    # whose requirements (root's: decision 9, an entry not in bypass) let
-    # Codex start no session, the turn cannot be had, and the record
-    # stands for the release; a pin with no record of its own fails.
+    tools="$child/tools" && mkdir -p "$tools/version"
     record=internal/harness/testdata/codex-release-tools
     [ "$(awk '$1 == "tag" { sub(/^rust-v/, "", $2); print $2 }' "$record")" = "$codex_pin" ] ||
-        { echo "$record is not of the pinned Codex ($codex_pin): write it anew, from a turn where root's requirements switch none of its tools off (dispatcher harness codex-tools)" >&2; rm -rf "$child"; exit 1; }
-    recorded="$(grep -v -e '^#' -e '^tag ' "$record" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
-    python3 -I -c 'import json, sys
-print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/recorded.jsonl"
-    "$child/dispatcher" harness codex-tools "$tools/recorded.jsonl" >/dev/null 2>"$tools/unnamed" ||
-        { echo "the seam's table of Codex's tools and the record of the pinned release's ($record): $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1; }
+        { echo "$record is not of the pinned Codex ($codex_pin): write it anew, from turns where root's requirements switch none of its tools off (dispatcher harness codex-tools)" >&2; rm -rf "$child"; exit 1; }
+    # Which tools a model is offered is decided by its entry in the model
+    # list (multi_agent v1 or v2, what else it is given), and the stand-in
+    # gives the release's own list, from its record: held to the release.
+    models=cmd/dispatcher/codex-release-models.json
+    CODEX_HOME="$tools/version" "$codex_bin" debug models --bundled >"$tools/bundled.json" 2>"$tools/bundled.err" &&
+        "$child/dispatcher" harness codex-models "$tools/bundled.json" >"$tools/models.json" 2>>"$tools/bundled.err" ||
+        { echo "the pinned Codex's model list does not read: $(tail -c 500 "$tools/bundled.err")" >&2; rm -rf "$child"; exit 1; }
+    cmp -s "$models" "$tools/models.json" ||
+        { echo "$models, which the stand-in answers with, is not the pinned Codex's ($codex_pin) model list: write it anew (codex debug models --bundled > FILE; dispatcher harness codex-models FILE > $models), and see that $record asks a model of each kind it lists" >&2; rm -rf "$child"; exit 1; }
+    free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+    stand="$(free_port)"
+    STAND_IN_LISTEN="127.0.0.1:$stand" "$child/dispatcher" stand-in 2>"$tools/stand-in.log" &
+    stand_pid=$!
+    # A turn of each model the record has, side by side, each through a
+    # door of its own, whose one tool is a script of code mode's that names
+    # every tool a script may call (codex-ask-tools): exec's description
+    # leaves some out.
+    all_tools="$("$child/dispatcher" harness codex-ask-tools)"
+    ask_tools() {  # MODEL PORT: its requests in $tools/MODEL.requests, its standard error in $tools/MODEL.stderr
+        local home="$tools/$1.home" work="$tools/$1.work" door="$2" door_pid
+        mkdir -p "$home" "$work"
+        : > "$tools/$1.requests"
+        python3 -I scripts/keep-requests.py "$door" "$stand" "$tools/$1.requests" 2>"$tools/$1.door.log" &
+        door_pid=$!
+        for _ in $(seq 50); do
+            python3 -I -c 'import socket,sys; socket.create_connection(("127.0.0.1",int(sys.argv[1])),1); socket.create_connection(("127.0.0.1",int(sys.argv[2])),1)' "$stand" "$door" 2>/dev/null && break
+            sleep 0.2
+        done
+        printf 'check_for_update_on_startup = false\ncli_auth_credentials_store = "file"\n[features]\nenable_request_compression = false\n[analytics]\nenabled = false\n' > "$home/config.toml"
+        cp deploy/agent/codex-placeholder.json "$home/auth.json"
+        (cd "$work" && HOME="$home" CODEX_HOME="$home" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token \
+            timeout 120 "$codex_bin" exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m "$1" \
+            -c "openai_base_url=\"http://127.0.0.1:$door/backend-api/codex\"" -c "chatgpt_base_url=\"http://127.0.0.1:$door/backend-api\"" \
+            "Do what the stand-in asks.
+$all_tools
+stand-in: tell results" >"$tools/$1.events" 2>"$tools/$1.stderr" </dev/null) || true
+        kill "$door_pid" 2>/dev/null || true
+    }
+    # The record has a model of each kind the release lists
+    # (internal/harness, TestCodexRecordHoldsEachKindOfModelAndWhatIsSwitchedOff).
+    asked_models="$(awk '$1 == "model" { print $2 }' "$record")"
+    [ "$(wc -w <<<"$asked_models")" -ge 3 ] ||
+        { echo "$record names fewer than three models to ask for their tools: $asked_models" >&2; rm -rf "$child"; exit 1; }
+    ask_pids=()
+    for model in $asked_models; do ask_tools "$model" "$(free_port)" & ask_pids+=($!); done
+    for pid in "${ask_pids[@]}"; do wait "$pid" || true; done
+    kill "$stand_pid" 2>/dev/null || true
     # What root's requirements here switch off is read where the turn
     # could not be had too: a file that does not read fails either way.
     # The record holds every tool the table's column off names
@@ -4149,25 +4161,54 @@ print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "bod
         off="$("$child/dispatcher" harness codex-off /etc/codex/requirements.toml 2>&1)" ||
             { echo "root's requirements for Codex here (/etc/codex/requirements.toml) do not read: $off" >&2; rm -rf "$child"; exit 1; }
     fi
-    expected="$(tr ' ' '\n' <<<"$recorded" | grep -vxF -f <(tr ' ' '\n' <<<"$off" | grep .) | tr '\n' ' ' | sed 's/ $//')"
-    asked=1
-    if grep -q 'Local sessions are not allowed' "$tools/stderr.txt"; then
-        asked=""
-        cp "$tools/recorded.jsonl" "$tools/requests.jsonl"
-        echo "the pinned Codex starts no session in this pod (root's requirements): its tools are held by their record, $record" >&2
-    fi
-    offered="$("$child/dispatcher" harness codex-tools "$tools/requests.jsonl" 2>"$tools/unnamed")" ||
-        { echo "the pinned Codex ($codex_pin) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/stderr.txt" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
-    [ -z "$asked" ] || [ "$offered" = "$expected" ] ||
-        { echo "$record, less what root's requirements here switch off (${off:-nothing}), is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
-    for need in exec_command apply_patch; do
-        grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
+    for model in $asked_models; do
+        # The record of what the pinned release offers each model where
+        # root's requirements switch none of its tools off: held to the
+        # release where this turn ran. The tools vary by the model, by
+        # those requirements, and by nothing else a check here could set: a
+        # pod of an entry under a deny rule is given ones that switch off
+        # what passes no hook (the table's column off: features.unified_exec
+        # = false takes write_stdin, the disabled search web_search and web.run), which
+        # a home or a command line asking the same does not (seen). So the
+        # turn is held to the record less what the requirements it ran under
+        # switch off, and the table to the whole record, which holds every
+        # tool any of them offers. In a pod whose requirements (root's:
+        # decision 9, an entry not in bypass) let Codex start no session,
+        # the turn cannot be had, and the record stands for the release; a
+        # pin with no record of its own fails.
+        recorded="$(awk -v m="$model" '$1 == "model" { on = ($2 == m); next } on && NF && $1 !~ /^#/ { print $1 }' "$record" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+        python3 -I -c 'import json, sys
+print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/recorded.jsonl"
+        "$child/dispatcher" harness codex-tools "$tools/recorded.jsonl" >/dev/null 2>"$tools/unnamed" ||
+            { echo "the seam's table of Codex's tools and the record of the pinned release's ($record, $model): $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1; }
+        expected="$(tr ' ' '\n' <<<"$recorded" | grep -vxF -f <(tr ' ' '\n' <<<"$off" | grep .) | tr '\n' ' ' | sed 's/ $//')"
+        asked=1
+        if grep -q 'Local sessions are not allowed' "$tools/$model.stderr"; then
+            asked=""
+            cp "$tools/recorded.jsonl" "$tools/$model.requests"
+            echo "the pinned Codex starts no session in this pod (root's requirements): its tools for $model are held by their record, $record" >&2
+        fi
+        offered="$("$child/dispatcher" harness codex-tools "$tools/$model.requests" 2>"$tools/unnamed")" ||
+            { echo "the pinned Codex ($codex_pin, $model) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/$model.stderr" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
+        [ -z "$asked" ] || [ "$offered" = "$expected" ] ||
+            { echo "$record, less what root's requirements here switch off (${off:-nothing}), is not what the pinned Codex ($codex_pin) offers $model here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
+        # A model in code mode was asked what a script may call, too: the
+        # script's own output, not the line that asked for it.
+        if [ -n "$asked" ] && grep -qw exec <<<"$offered" && ! grep -q 'code-mode-tools: [a-z]' "$tools/$model.requests"; then
+            echo "the pinned Codex ($model) did not run the script that names what code mode may call: $(tail -c 300 "$tools/$model.stderr" | tr '\n' ' ')" >&2; rm -rf "$child"; exit 1
+        fi
+        for need in exec_command apply_patch; do
+            grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools ($model) and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
+        done
+        # And a tool it does not name is said, wherever in the request it
+        # is offered: the table is what is held to.
+        for known in exec_command $(tr ' ' '\n' <<<"$offered" | sed -n 's/^collaboration__//p' | head -1); do
+            sed "s/$known/made_up_tool/g" "$tools/$model.requests" > "$tools/more.jsonl"
+            if "$child/dispatcher" harness codex-tools "$tools/more.jsonl" >/dev/null 2>"$tools/unnamed" || ! grep -q 'made_up_tool' "$tools/unnamed"; then
+                echo "a tool of Codex's the seam's table does not name (in place of $known, $model) is not said: $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1
+            fi
+        done
     done
-    # And a tool it does not name is said: the table is what is held to.
-    sed 's/exec_command/made_up_tool/g' "$tools/requests.jsonl" > "$tools/more.jsonl"
-    if "$child/dispatcher" harness codex-tools "$tools/more.jsonl" >/dev/null 2>"$tools/unnamed" || ! grep -q 'made_up_tool' "$tools/unnamed"; then
-        echo "a tool of Codex's the seam's table does not name is not said: $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1
-    fi
 else
     skip "the pinned Codex asked for its project instructions and tools (ADR 0148, decision 9): no codex $codex_pin on PATH and none fetched, or no python3"
 fi

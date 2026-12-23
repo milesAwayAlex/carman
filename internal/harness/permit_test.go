@@ -2,8 +2,11 @@ package harness
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -502,7 +505,7 @@ func TestM8ARuleOnAToolIsHeldOnCodexsToolAndAnUnknownToolRefused(t *testing.T) {
 // holds, and one that does not run PreToolUse says why that is no way
 // round it.
 func TestM8TheTableOfCodexsToolsSaysHowEachIsHeld(t *testing.T) {
-	kinds := map[string]bool{"shell": true, "patch": true, "read": true, "mcp-resource": true, "agent": true, "plain": true, "none": true}
+	kinds := map[string]bool{"shell": true, "patch": true, "read": true, "mcp-resource": true, "agent": true, "fetch": true, "plain": true, "refused": true, "none": true}
 	seen := map[string]bool{}
 	for _, tool := range CodexTools() {
 		if !kinds[tool.Kind] || seen[tool.Name] || tool.Name == "" {
@@ -512,11 +515,14 @@ func TestM8TheTableOfCodexsToolsSaysHowEachIsHeld(t *testing.T) {
 		if tool.Kind == "none" && tool.Why == "" {
 			t.Errorf("%s does not run the hook and the table does not say why that is no way round it", tool.Name)
 		}
+		if tool.Kind == "refused" && !strings.Contains(tool.Why, "`dispatcher send owner '") {
+			t.Errorf("%s is refused and the table does not say what to use instead", tool.Name)
+		}
 		if tool.Kind != "none" && codexToolKind(tool.Name) != tool.Kind {
 			t.Errorf("%s: held as %q, the table says %s", tool.Name, codexToolKind(tool.Name), tool.Kind)
 		}
 	}
-	for _, need := range []string{"exec_command", "apply_patch", "write_stdin", "exec", "web_search"} {
+	for _, need := range []string{"exec_command", "apply_patch", "write_stdin", "exec", "web_search", "multi_agent_v1__spawn_agent", "collaboration__spawn_agent"} {
 		if !seen[need] {
 			t.Errorf("the table does not name %s", need)
 		}
@@ -526,6 +532,99 @@ func TestM8TheTableOfCodexsToolsSaysHowEachIsHeld(t *testing.T) {
 		case "shell", "read", "write", "fetch", "agent", "absent":
 		default:
 			t.Errorf("the rule's tool %s has the kind %q, which ReadPermit does not know", tool, kind)
+		}
+	}
+}
+
+// M8: the tools of the second form of Codex's subagents (multi_agent v2),
+// by the names its hook gives them, are held as the first form's: refused
+// under a rule on Agent, let through under any other; web.run is held as
+// fetching; the clock is let through; and the three that ask or tell a
+// person past the dispatcher are refused under any rule, in words that
+// say what to use instead.
+func TestM8TheToolsOfTheReleasesNewerModelsAreHeld(t *testing.T) {
+	agent, commands := permitOf(t, `{"deniedTools":["Agent"]}`), permitOf(t, `{"deny":["Bash(git push:*)"]}`)
+	for _, tool := range []string{"spawn_agent", "send_message", "followup_task", "wait_agent", "interrupt_agent", "list_agents"} {
+		for _, name := range []string{"collaboration" + tool, "collaboration__" + tool} {
+			if why := agent.Decide(name, json.RawMessage(`{}`), "/", "/"); !strings.Contains(why, "Agent") {
+				t.Errorf("%s under a rule on Agent: %q", name, why)
+			}
+			if why := commands.Decide(name, json.RawMessage(`{}`), "/", "/"); why != "" {
+				t.Errorf("%s under a rule on a command alone: %q", name, why)
+			}
+		}
+	}
+	for _, rule := range []string{"WebFetch", "WebSearch"} {
+		if why := permitOf(t, `{"deniedTools":["`+rule+`"]}`).Decide("webrun", json.RawMessage(`{}`), "/", "/"); why == "" {
+			t.Errorf("web.run is let through under a rule on %s", rule)
+		}
+	}
+	for _, tool := range []string{"webrun", "clockcurr_time", "clocksleep"} {
+		if why := commands.Decide(tool, json.RawMessage(`{}`), "/", "/"); why != "" {
+			t.Errorf("%s under a rule on a command alone: %q", tool, why)
+		}
+	}
+	// The hook's name to the letter: a tool of another namespace, or of
+	// none, that shares one's own name is one the table does not name.
+	for _, tool := range []string{"run", "sleep", "curr_time", "send_message", "followup_task", "list_agents", "interrupt_agent", "wait_agent", "close_agent",
+		"imagegen", "Run", "web_run", "WebRun", "clock_sleep", "agentsspawn_agent", ""} {
+		if why := commands.Decide(tool, json.RawMessage(`{}`), "/", "/"); !strings.Contains(why, "not in the table") {
+			t.Errorf("%q, which is no tool of the table's by the hook's name: %q", tool, why)
+		}
+	}
+	for _, tool := range []string{"create_goal", "get_goal", "update_goal", "spawn_agent"} {
+		if why := commands.Decide(tool, json.RawMessage(`{}`), "/", "/"); why != "" {
+			t.Errorf("%s, which Codex names so in the hook, under a rule on a command alone: %q", tool, why)
+		}
+	}
+	for _, tool := range []string{"request_user_input", "request_user_input_async", "send_message_to_user_async"} {
+		if why := commands.Decide(tool, json.RawMessage(`{}`), "/", "/"); !strings.Contains(why, "`dispatcher send owner '") {
+			t.Errorf("%s: %q; want it refused, and what to use instead", tool, why)
+		}
+	}
+}
+
+// M8: decision 9, condition 2: the tools a request offers are read
+// wherever the release puts them: beside the input, in it
+// (additional_tools), in a namespace, declared in code mode's exec, and,
+// for those that declaration leaves out, in what a script said it may
+// call. What offers a tool and does not read is an error or a name of its
+// own, never passed over.
+func TestM8TheToolsARequestOffersAreReadWhereverTheyAre(t *testing.T) {
+	exec := `{"type":"custom","name":"exec","description":"Run.\ndeclare const tools: { exec_command(args: {}): Promise<{}>; };\ndeclare const tools: { web__run(args: {}): Promise<{}>; };"}`
+	for _, c := range []struct{ what, request, want string }{
+		{"beside the input", `{"tools":[` + exec + `,{"type":"web_search"},{"type":"function","name":"wait"}]}`, "exec exec_command web__run web_search wait"},
+		{"in the input, in namespaces", `{"input":[{"type":"message","role":"user","content":"hi"},{"type":"additional_tools","role":"developer","tools":[{"type":"namespace","name":"functions","tools":[` + exec +
+			`]},{"type":"namespace","name":"collaboration","tools":[{"type":"function","name":"spawn_agent"},{"type":"function","name":"wait_agent"}]}]}]}`,
+			"exec exec_command web__run collaboration__spawn_agent collaboration__wait_agent"},
+		{"a namespace with nothing that reads", `{"tools":[{"type":"namespace","name":"new"}]}`, "new"},
+		{"what a script said", `{"tools":[{"type":"custom","name":"exec"}],"input":[{"type":"custom_tool_call","name":"exec","input":"code-mode-tools: no ;"},{"type":"custom_tool_call_output","call_id":"c","output":[{"type":"input_text","text":"Script completed\ncode-mode-tools: exec_command goals__get_goal ;\n"}]}]}`,
+			"exec exec_command goals__get_goal"},
+	} {
+		got, err := CodexOffered([]byte(c.request))
+		if err != nil || strings.Join(got, " ") != c.want {
+			t.Errorf("%s: %q, %v; want %q", c.what, got, err, c.want)
+		}
+	}
+	if got, err := CodexOffered([]byte(`{"input":[{"type":"additional_tools","tools":"other"}]}`)); err == nil {
+		t.Errorf("additional_tools that do not read are passed over: %q", got)
+	}
+	if !strings.Contains(CodexAllToolsScript, CodexAllToolsMark) || strings.ContainsAny(CodexAllToolsScript, "\n") {
+		t.Errorf("the script %q", CodexAllToolsScript)
+	}
+}
+
+// The stand-in's record of the release's model list keeps each listed
+// model's entry whole but for its texts, by name.
+func TestM8TheRecordOfTheReleasesModels(t *testing.T) {
+	got, err := CodexModelsRecord([]byte(`{"models":[{"slug":"b","visibility":"list","new_key":{"n":1.50},"base_instructions":"long","upgrade":{"to":"c"}},{"slug":"hidden","visibility":"hide"},{"slug":"a","visibility":"list","description":"d","multi_agent_version":"v2"}]}`))
+	want := "[\n" + `{"multi_agent_version":"v2","slug":"a","visibility":"list"},` + "\n" + `{"new_key":{"n":1.50},"slug":"b","upgrade":null,"visibility":"list"}` + "\n]\n"
+	if err != nil || string(got) != want {
+		t.Errorf("the record:\n%s%v\nwant\n%s", got, err, want)
+	}
+	for _, bad := range []string{`{}`, `{"models":[{"slug":"x","visibility":"hide"}]}`, `no`} {
+		if _, err := CodexModelsRecord([]byte(bad)); err == nil {
+			t.Errorf("%s is a model list", bad)
 		}
 	}
 }
@@ -587,7 +686,7 @@ prefix_rules = [
 `
 	for _, c := range []struct{ name, requirements, want string }{
 		{"the image's", string(image), ""},
-		{"held, a rule on fetching", held, "web_search write_stdin"},
+		{"held, a rule on fetching", held, "web__run web_search write_stdin"},
 		{"held", strings.Replace(held, "allowed_web_search_modes", "# allowed_web_search_modes", 1), "write_stdin"},
 		{"dotted", "features.unified_exec=false\n", "write_stdin"},
 		{"another table", "[other]\nunified_exec = false\n", ""},
@@ -609,25 +708,119 @@ prefix_rules = [
 	}
 }
 
-// The record of the tools the pinned release offers (testdata), written
-// where no requirement switches one off, holds every tool the table says
-// a requirement switches off: a record written anew where one was would
-// lose it unseen, as the check of the release holds the turn to the
-// record less those tools.
-func TestCodexRecordHoldsWhatIsSwitchedOff(t *testing.T) {
-	raw, err := os.ReadFile("testdata/codex-release-tools")
+// codexToolsRecord is the record of the tools the pinned release offers
+// (testdata), by the model each section is of, in their order. A line that
+// is of no section, or a model named twice, fails.
+func codexToolsRecord(t *testing.T, raw string) (models []string, tools map[string][]string, err error) {
+	t.Helper()
+	tools = map[string][]string{}
+	for i, line := range strings.Split(raw, "\n") {
+		name, isModel := strings.CutPrefix(line, "model ")
+		switch {
+		case line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "tag "):
+		case isModel:
+			if _, twice := tools[name]; twice {
+				return nil, nil, fmt.Errorf("line %d names the model %s again", i+1, name)
+			}
+			models, tools[name] = append(models, name), []string{}
+		case len(models) == 0:
+			return nil, nil, fmt.Errorf("line %d, %q, is of no model", i+1, line)
+		default:
+			m := models[len(models)-1]
+			tools[m] = append(tools[m], line)
+		}
+	}
+	return models, tools, nil
+}
+
+// codexRecordFaults says what a record lacks: a model of each kind the
+// release lists (its entry's tool_mode and multi_agent_version, which
+// decide the tools it is given), each with the tools such a model has, and
+// every tool the table says a requirement switches off.
+func codexRecordFaults(t *testing.T, raw string) []string {
+	t.Helper()
+	models, tools, err := codexToolsRecord(t, raw)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	list, err := os.ReadFile("../../cmd/dispatcher/codex-release-models.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorded := map[string]bool{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line != "" && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "tag ") {
-			recorded[strings.TrimSpace(line)] = true
+	var listed []struct {
+		Slug   string
+		Mode   string `json:"tool_mode"`
+		Agents string `json:"multi_agent_version"`
+	}
+	if err := json.Unmarshal(list, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var faults []string
+	kinds, slugs, recorded := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, m := range listed {
+		slugs[m.Slug] = true
+		kind := fmt.Sprintf("tool_mode %q, multi_agent_version %q", m.Mode, m.Agents)
+		offered, asked := tools[m.Slug]
+		kinds[kind] = kinds[kind] || asked
+		if !asked {
+			continue
+		}
+		has := func(name string) bool { return slices.Contains(offered, name) }
+		if !has("exec_command") || !has("apply_patch") || has("exec") != strings.HasPrefix(m.Mode, "code_mode") ||
+			has("collaboration__spawn_agent") != (m.Agents == "v2") || has("exec") && has("multi_agent_v1__spawn_agent") != (m.Agents == "v1") {
+			faults = append(faults, fmt.Sprintf("the tools of %s are not those of its kind (%s): %q", m.Slug, kind, offered))
+		}
+		for _, name := range offered {
+			recorded[name] = true
+		}
+	}
+	for kind, asked := range kinds {
+		if !asked {
+			faults = append(faults, "no model asked of the kind "+kind)
+		}
+	}
+	for _, m := range models {
+		if !slugs[m] {
+			faults = append(faults, m+" is no model the release lists")
 		}
 	}
 	for _, tool := range CodexTools() {
 		if tool.Off != "" && !recorded[tool.Name] {
-			t.Errorf("the record has no %s, which a requirement switches off (%s): write it anew where none is", tool.Name, tool.Off)
+			faults = append(faults, fmt.Sprintf("no %s, which a requirement switches off (%s): write it anew where none is", tool.Name, tool.Off))
+		}
+	}
+	return faults
+}
+
+// The record of the tools the pinned release offers (testdata), written
+// where no requirement switches one off, has a section for each kind of
+// model the release lists and every tool the table says a requirement
+// switches off: a record written anew without either would lose it unseen,
+// as the check of the release asks the models the record names, and holds
+// each turn to its section less what is switched off.
+func TestCodexRecordHoldsEachKindOfModelAndWhatIsSwitchedOff(t *testing.T) {
+	b, err := os.ReadFile("testdata/codex-release-tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(b)
+	for _, fault := range codexRecordFaults(t, raw) {
+		t.Errorf("the record: %s", fault)
+	}
+	v2 := strings.Index(raw, "model gpt-6.3-astra\n")
+	if v2 < 0 {
+		t.Fatal("no section of gpt-6.3-astra")
+	}
+	for what, broken := range map[string]string{
+		"with no sections":         regexp.MustCompile(`(?m)^model .*\n`).ReplaceAllString(raw, ""),
+		"without v2's":             raw[:v2],
+		"with v2's empty":          raw[:v2] + "model gpt-6.3-astra\n",
+		"with one of another list": raw + "model gpt-0\nexec_command\n",
+		"with one twice":           raw + raw[v2:],
+		"with no web_search":       strings.Replace(raw, "\nweb_search\n", "\n", 1),
+	} {
+		if len(codexRecordFaults(t, broken)) == 0 {
+			t.Errorf("a record %s passes", what)
 		}
 	}
 }

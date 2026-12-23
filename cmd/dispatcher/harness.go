@@ -30,6 +30,12 @@ import (
 //	dispatcher harness codex-tools FILE
 //	    the tools Codex offered in the requests FILE keeps, held against
 //	    the seam's table of them (decision 9, condition 2)
+//	dispatcher harness codex-ask-tools
+//	    the line for the stand-in's script that has a turn's requests
+//	    hold those code mode leaves out of its description too
+//	dispatcher harness codex-models FILE
+//	    the model list FILE holds (codex debug models --bundled) as the
+//	    stand-in keeps it (codex-release-models.json)
 //	dispatcher harness codex-off FILE
 //	    the tools of the seam's table that the requirements in FILE
 //	    (Codex's requirements.toml) switch off, by their column off
@@ -92,6 +98,29 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 			}
 		}
 		return nil
+	case "codex-models":
+		// The pinned release's model list, as `codex debug models
+		// --bundled` printed it into FILE, in the form the stand-in keeps
+		// it (codex-release-models.json).
+		if len(pos) != 1 {
+			return errors.New("say: dispatcher harness codex-models FILE")
+		}
+		raw, err := os.ReadFile(pos[0])
+		if err != nil {
+			return err
+		}
+		record, err := harness.CodexModelsRecord(raw)
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(record)
+		return err
+	case "codex-ask-tools":
+		// The line of a stand-in's script that has code mode say every
+		// tool a script may call, for the turn's requests to hold.
+		input, _ := json.Marshal(map[string]string{"input": harness.CodexAllToolsScript})
+		_, err := fmt.Fprintf(stdout, "stand-in: use exec %s\n", input)
+		return err
 	case "codex-tools":
 		// The tools a Codex offered the model in the requests kept in FILE
 		// (JSON lines of method, path and body, as a check's door keeps
@@ -253,7 +282,7 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		fmt.Fprintf(stdout, "%s\n%s\n%s\n%s\n%s\n", c.Harness, c.File, c.Dir, c.Model, c.Name)
 		return nil
 	}
-	return fmt.Errorf("dispatcher harness: no %q (child, codex-home, codex-tools, codex-off, session, empty-prompt, conversation)", args[0])
+	return fmt.Errorf("dispatcher harness: no %q (child, codex-home, codex-ask-tools, codex-models, codex-tools, codex-off, session, empty-prompt, conversation)", args[0])
 }
 
 // codexHome is Codex's home here: CODEX_HOME, else ~/.codex.

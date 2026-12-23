@@ -620,6 +620,10 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var standInCut = regexp.MustCompile(`(?m)^stand-in: cut ([0-9]+)$`)
 
+// standInFail is a line that has the second API refuse each request of the
+// conversation it scripts, with an error Codex does not ask again after.
+var standInFail = regexp.MustCompile(`(?m)^stand-in: fail$`)
+
 var standInSlow = regexp.MustCompile(`(?m)^stand-in: slow ([0-9]+)$`)
 
 // standInUse is one line of a conversation's script.

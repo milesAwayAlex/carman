@@ -13,6 +13,8 @@ port, up, keep = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 
 
 class Door(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # what a WebSocket is asked over: refused by the stand-in, not by the door
+
     def _go(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         with open(keep, "a") as f:

@@ -14,6 +14,12 @@ import (
 
 // The gate on a session on Codex (ADR 0148, decision 7; slice B3b).
 
+// afresh reads a conversation's subagents with nothing kept, and no time
+// known at which the harness started.
+func afresh(transcript string) Running {
+	return codexInFlight(new(harness.CodexGate), transcript, time.Time{})
+}
+
 // M8: the processes as /proc had them at a Codex turn's Stop (recorded on
 // Codex 0.177.4 against the stand-in, the environments cut to Codex's and
 // the dispatcher's variables): codex (66397) under its parent (66396, here
@@ -32,7 +38,7 @@ func TestM8TheGateFindsWhatACodexTurnLeftRunning(t *testing.T) {
 		t.Fatalf("the recorded /proc reads as %+v", procs)
 	}
 	running := "../../../harness/testdata/codex-gate/rollout-subagent-running.jsonl"
-	r := whatRuns(procs, 66396, 66397, nil, running, harness.Codex)
+	r := whatRuns(procs, 66396, 66397, nil, running, harness.Codex, afresh(running))
 	if len(r.Shells) != 1 || r.Shells[0].PID != 66528 || r.Shells[0].Cmd != "sleep 600" {
 		t.Errorf("shells %+v; want the command left running, 66528", r.Shells)
 	}
@@ -46,10 +52,10 @@ func TestM8TheGateFindsWhatACodexTurnLeftRunning(t *testing.T) {
 		t.Errorf("words %v", w)
 	}
 	ended := "../../../harness/testdata/codex-gate/rollout-subagent-ended.jsonl"
-	if r := whatRuns(procs, 66396, 66397, nil, ended, harness.Codex); len(r.Subagents) != 0 {
+	if r := whatRuns(procs, 66396, 66397, nil, ended, harness.Codex, afresh(ended)); len(r.Subagents) != 0 {
 		t.Errorf("a subagent whose end was told: %v", r.Subagents)
 	}
-	if r := whatRuns(procs, 66396, 66397, nil, "", ""); len(r.Shells) != 0 {
+	if r := whatRuns(procs, 66396, 66397, nil, "", "", Running{}); len(r.Shells) != 0 {
 		t.Errorf("the first harness's mark took %+v for its shells", r.Shells)
 	}
 }
@@ -97,6 +103,110 @@ func TestM8TheGateOnCodexRefusesThenEnds(t *testing.T) {
 	}
 	s.settle(5 * time.Second)
 	if got := strings.Join(d.kinds(), ","); got != "gate.refused,gate.ended" {
+		t.Errorf("reports %s", got)
+	}
+}
+
+// M8: when a process started is read from /proc (testdata, made up: up at
+// 1798000000, codex started 100.5 seconds after), given two seconds early;
+// what cannot be told is no time, which the gate takes for not known. The
+// test's own process started in the last hour, and not after now.
+func TestM8WhenTheHarnessStartedIsReadFromProc(t *testing.T) {
+	old := procRoot
+	t.Cleanup(func() { procRoot = old })
+	root := t.TempDir()
+	procRoot = root
+	os.MkdirAll(filepath.Join(root, "42"), 0o755)
+	os.WriteFile(filepath.Join(root, "42", "stat"), []byte("42 (a (b) c) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 9 0 10050 1 2 3"), 0o644)
+	if got := procStarted(42); !got.IsZero() {
+		t.Errorf("with no /proc/stat: %v", got)
+	}
+	os.WriteFile(filepath.Join(root, "stat"), []byte("cpu 1 2 3\nbtime 1798000000\nprocesses 9\n"), 0o644)
+	if got, want := procStarted(42), time.Unix(1798000098, 500e6); !got.Equal(want) {
+		t.Errorf("started %v; want %v", got, want)
+	}
+	for _, pid := range []int{0, -1, 43} {
+		if got := procStarted(pid); !got.IsZero() {
+			t.Errorf("process %d started %v", pid, got)
+		}
+	}
+	procRoot = old
+	if got := procStarted(os.Getpid()); got.After(time.Now()) || time.Since(got) > time.Hour {
+		t.Errorf("this process started %v", got)
+	}
+}
+
+// M8: at a person's terminal the harness goes on after the turn, and a
+// subagent in it: the second refusal says it is left at work, on record as
+// that (gate.left) and not as ended, and the next turn's end is refused
+// for it again.
+func TestM8TheGateAtATerminalLeavesASubagentAtWork(t *testing.T) {
+	s, d, _ := newSupervisor(t, runner.Start)
+	s.reply.Profile.HarnessName = string(harness.Codex)
+	s.cmds = newCommands(t.TempDir(), nil)
+	s.attach.open = true
+	listProcs = func() map[int]Proc { return nil }
+	t.Cleanup(func() { listProcs = Procs })
+	ask := func() Response {
+		return s.Handle(Request{Op: "gate", Session: sid, Transcript: "../../../harness/testdata/codex-gate/rollout-subagent-running.jsonl"})
+	}
+	if first := ask(); !first.Block || strings.Contains(first.Reason, "they are ended") || !strings.Contains(first.Reason, "the subagents go on") {
+		t.Fatalf("first = %+v", first)
+	}
+	if second := ask(); second.Block || !strings.Contains(second.Reason, "Left at work") || strings.Contains(second.Reason, "Ended") {
+		t.Fatalf("second = %+v", second)
+	}
+	// The next turn begins in the same codex: the subagent is its still.
+	since := s.gate.started()
+	s.gate.turns()
+	if next := ask(); !next.Block || !s.gate.started().Equal(since) {
+		t.Fatalf("the next turn's end = %+v", next)
+	}
+	s.settle(5 * time.Second)
+	if got := strings.Join(d.kinds(), ","); got != "gate.refused,gate.left,gate.refused" {
+		t.Errorf("reports %s", got)
+	}
+}
+
+// M8: a conversation's file that cannot be read holds the turn's end once,
+// said as such: its subagents' work is not lost unsaid.
+func TestM8AConversationThatDoesNotReadHoldsTheTurnOnce(t *testing.T) {
+	if got := codexInFlight(new(harness.CodexGate), filepath.Join(t.TempDir(), "gone.jsonl"), time.Time{}); len(got.words()) != 1 || !strings.Contains(got.words()[0], "cannot be told") {
+		t.Errorf("a file that is not there: %+v", got)
+	}
+	if got := codexInFlight(new(harness.CodexGate), "", time.Time{}); !got.empty() {
+		t.Errorf("a turn with no conversation on file: %+v", got)
+	}
+}
+
+// M8: a harness's start is put on the gate as it is about to start, so
+// that what a process before it left, however shortly before, is not its.
+func TestM8TheGateCountsFromTheHarnesssStart(t *testing.T) {
+	s, _, _ := newSupervisor(t, runner.Start)
+	before := time.Now()
+	s.gate.starts()
+	if s.gate.since.Before(before) || s.gate.since.After(time.Now()) {
+		t.Errorf("since %v", s.gate.since)
+	}
+}
+
+// M8: at the second refusal what could not be told is on record as left,
+// not as ended: it may be nothing.
+func TestM8WhatCannotBeToldIsNotSaidEnded(t *testing.T) {
+	s, d, _ := newSupervisor(t, runner.Start)
+	s.reply.Profile.HarnessName = string(harness.Codex)
+	s.cmds = newCommands(t.TempDir(), nil)
+	listProcs = func() map[int]Proc { return nil }
+	t.Cleanup(func() { listProcs = Procs })
+	gone := filepath.Join(t.TempDir(), "gone.jsonl")
+	if first := s.Handle(Request{Op: "gate", Session: sid, Transcript: gone}); !first.Block || !strings.Contains(first.Reason, "cannot be told") {
+		t.Fatalf("first = %+v", first)
+	}
+	if second := s.Handle(Request{Op: "gate", Session: sid, Transcript: gone}); second.Block || strings.Contains(second.Reason, "Ended at") {
+		t.Fatalf("second = %+v", second)
+	}
+	s.settle(5 * time.Second)
+	if got := strings.Join(d.kinds(), ","); got != "gate.refused,gate.left" {
 		t.Errorf("reports %s", got)
 	}
 }

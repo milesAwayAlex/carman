@@ -856,7 +856,8 @@ Built so far:
   the stand-in says what the API does not. The stand-in also answers as
   the plan's backend Codex asks (ADR 0148, slice A4: the Responses API's
   stream, use, standing headers, model list and refusals, the script's
-  tools turned into Codex's); with `HARNESS=codex` the check has a real
+  tools turned into Codex's, one of a namespace as `NAMESPACE__TOOL`;
+  the model list is the pinned release's own); with `HARNESS=codex` the check has a real
   Codex complete a scripted turn against it (`dispatcher stand-in try`),
   and its comparison with the backend goes through the installation's
   meter for trials (A5).
@@ -929,7 +930,11 @@ Built so far:
   on each simple command of a line as the shell reads it
   (`internal/harness/shell.go`, `permit.go`), what passes no hook
   switched off by root's requirements, and the tools the pinned release
-  offers held to the seam's table by `scripts/test.sh`; the hold is of
+  offers each kind of model held to the seam's table by
+  `scripts/test.sh` (at a change of the pin, write anew
+  `cmd/dispatcher/codex-release-models.json` with `dispatcher harness
+  codex-models` and `internal/harness/testdata/codex-release-tools`; ADR
+  0182, proposed); the hold is of
   the honest path (ADR 0148, decision 9, says what a session can do
   about it; `scripts/check-codex-permit.sh CONTEXT` tries the five
   conditions). A restricted entry (`tools: memory` or a map) is held
@@ -999,7 +1004,8 @@ Built so far:
   Slice B3b: the list starts such a session; the hook counts Codex's
   compactions (`PostCompact`) and asks the gate at `Stop` (a command
   Codex left running, known by `CODEX_TOOL_CALL_ID`, refused once and
-  ended at the second); a pod only to compact runs `codex app-server`;
+  ended at the second; a subagent still working, of either form, by its
+  own conversation's file: `internal/harness/codexgate.go`); a pod only to compact runs `codex app-server`;
   the meter tells a Codex answer by `Thread-Id` (`Session-Id` is the root
   thread's, shared by its subagents) and the lifecycle takes the
   session's own conversation as main; the cold copy keeps `CODEX_HOME`

@@ -1093,7 +1093,16 @@ release for its tools and holds them to the seam's table
 `internal/harness/testdata`: the turn less what root's requirements
 where it runs switch off (the table's column `off`, `dispatcher harness
 codex-off`), and the record alone where the pod may start no Codex
-session.
+session. What the release offers depends on the model's entry in its
+model list, so the stand-in answers with the release's own
+(`cmd/dispatcher/codex-release-models.json`, held to the binary), and
+the record has a section for each kind of model: without code mode, with
+it and the first form of subagents, with it and the second. The tools
+are read wherever the request has them: beside the input, in it, in a
+namespace, declared by code mode's `exec`, or named to a script alone.
+Three tools that ask or tell a person past the dispatcher are refused
+under any rule, the model told to use `dispatcher send owner` (ADR
+0182, proposed).
 
 Built (slice C4): a restricted entry (`tools: memory`, or a map) on a
 Codex tier runs in bypass under the same hook, held to an allowance the
@@ -1282,8 +1291,13 @@ says, by session, each thread's last answer and prompt
 one on the session's record, so `last_request` and the prompt's size
 move as on the first harness. The gate at `Stop` knows a command Codex
 left running by `CODEX_TOOL_CALL_ID` in its environment, and a subagent
-in flight by the conversation's file; refused once, ended at the second,
-the subagents ending with `codex exec`. The cold copy keeps Codex's home
+in flight, of either of Codex's forms and at any depth, by its own
+conversation's file, which says of each of its turns that it began and
+ended (well, failed or interrupted; ADR 0182,
+proposed); refused once, ended at the second, the subagents ending with
+`codex exec`, or left at work, on record, where a person's terminal keeps
+the harness. What cannot be read of those files in the time a Stop has
+holds the turn's end once. The cold copy keeps Codex's home
 with the volume, and `sessions.coldExclude` may not name a directory
 that holds a harness's conversations; the archive keeps, of a Codex home
 on the volume (`codex/`, a home's `.codex`), its conversations and the
@@ -2012,7 +2026,7 @@ supervise`, `internal/dispatch/lifecycle/supervisor`) the pod's first
 process. The supervisor runs the harness a turn at a time (`--session-id`
 first, `--resume` after), reports each step at `/v1/lifecycle/report` as
 `lifecycle.session.*` events (`pod`, `turn`, `idle`, `held`, `hot`,
-`command.registered`, `command.exited`, `gate.refused`, `gate.ended`,
+`command.registered`, `command.exited`, `gate.refused`, `gate.ended`, `gate.left`,
 `failed`), and between turns listens for the session: every wake is a
 message to it (a timer's, a child's end from the dispatcher, a registered
 command's exit from the supervisor), given together when they come within

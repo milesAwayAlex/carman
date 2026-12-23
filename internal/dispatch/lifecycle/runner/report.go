@@ -27,6 +27,7 @@ const (
 	KindExited     = "command.exited"
 	KindRefused    = "gate.refused" // the stop was blocked: something still ran
 	KindEnded      = "gate.ended"   // at the second refusal, what ran was ended
+	KindGateLeft   = "gate.left"    // at the second refusal at a person's terminal, the subagents that go on there
 	KindFailed     = "failed"       // the supervisor could not go on
 	// KindConversation: the harness chose its conversation's id, which is
 	// kept (Codex: ADR 0148, decision 8).
@@ -59,7 +60,7 @@ type Report struct {
 	ReleasedTier string `json:"released_tier,omitempty"`
 	// Of command.registered and command.exited.
 	Command *Command `json:"command,omitempty"`
-	// Of gate.refused and gate.ended: what ran, in words.
+	// Of gate.refused, gate.ended and gate.left: what ran, in words.
 	What []string `json:"what,omitempty"`
 	// Why, in words: of hot, failed, and the turn's messages; of idle
 	// after a turn that failed, what it said.
@@ -339,7 +340,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			x.Commands = trimCommands(x.Commands, 20)
 			return nil
 		}
-	case KindRefused, KindEnded:
+	case KindRefused, KindEnded, KindGateLeft:
 		what := make([]string, len(rep.What))
 		for i, w := range rep.What {
 			what[i] = ClipCmd(w)
@@ -381,7 +382,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			}
 		}
 	default:
-		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended, conversation or failed; got %q", dispatch.ErrInvalid, rep.Kind)
+		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended, gate.left, conversation or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
 	if err == nil && rep.Kind == KindIdle && rep.Finish != "" {

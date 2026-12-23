@@ -222,7 +222,7 @@ func (s *Supervisor) turnSaid(state, conversation string) {
 	switch {
 	case !changed:
 	case busy:
-		s.gate.reset()
+		s.gate.turns()
 		s.report(context.Background(), runner.Report{Kind: runner.KindTurn, Resume: true})
 	default:
 		s.report(context.Background(), runner.Report{Kind: runner.KindIdle})
@@ -292,7 +292,7 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 		s.attach.ended = end
 		s.mu.Unlock()
 	}
-	s.gate.reset()
+	s.gate.starts()
 	pid, err := ih.Open(ctx, t)
 	if err != nil {
 		s.logf("the harness could not be opened for a person: %v", err)
