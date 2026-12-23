@@ -1194,7 +1194,7 @@ func TestARoutinesOwnLinesAskTheOwnerNothing(t *testing.T) {
 	for _, none := range []string{"Questions for the owner: none.", "## Questions for the owner\n\nNone.", "Questions for the owner\n\nNone.", "Questions for the owner"} {
 		for _, refused := range []bool{true, false} {
 			laptop, _, dreamer := newService(t)
-			id := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "The cache holds 512 items at most."))[1]
+			id := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "The cache needs release 5.1.2 at least."))[1]
 			file := filepath.Join(t.TempDir(), "tidy.md")
 			os.WriteFile(file, []byte("Tidy the memory."), 0o644)
 			dreamer.env["DISPATCHER_URL"], dreamer.env["DISPATCHER_TOKEN"] = dispatcher.URL, "agent-token"
@@ -1203,7 +1203,7 @@ func TestARoutinesOwnLinesAskTheOwnerNothing(t *testing.T) {
 				for range 5 {
 					run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
 					if refused {
-						dreamer.run("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "The cache is bounded.")
+						dreamer.run("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "The cache needs a recent release.")
 					}
 				}
 				os.WriteFile(c.resultFile, []byte("Tidied.\n\n"+none), 0o644)
@@ -1216,7 +1216,8 @@ func TestARoutinesOwnLinesAskTheOwnerNothing(t *testing.T) {
 			if got := events[TypeRoutineReport]; strings.Contains(got, "Replacing "+id) != refused {
 				t.Errorf("%q, refused %v: the report's event is %q", none, refused, got)
 			}
-			if got := events["run.usage"]; strings.Contains(got, `"left":[`) != refused || strings.Contains(got, "512") {
+			// The refused specific has two dots, which no time or id in the event has.
+			if got := events["run.usage"]; strings.Contains(got, `"left":[`) != refused || strings.Contains(got, "5.1.2") {
 				t.Errorf("refused %v: the usage's event is %s", refused, got)
 			}
 		}
