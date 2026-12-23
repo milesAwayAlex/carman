@@ -124,7 +124,8 @@ func TestR2HookWithoutPod(t *testing.T) {
 	if len(presence) != 1 || !strings.Contains(presence[0], `"name":"my-proj"`) || !strings.Contains(presence[0], `"kind":"interactive"`) || !strings.Contains(presence[0], `"state":"idle"`) {
 		t.Errorf("what the session says of itself: %v", presence)
 	}
-	if !strings.Contains(out, "on the owner's machine (host)") || !strings.Contains(out, "host/my-proj") {
+	if !strings.Contains(out, "on the owner's machine (host)") || !strings.Contains(out, "host/my-proj") ||
+		!strings.Contains(out, "clone or enter a repository") {
 		t.Errorf("what the session is told: %s", out)
 	}
 	if b, _ := os.ReadFile(envFile); !strings.Contains(string(b), "DISPATCHER_SESSION=s1") {

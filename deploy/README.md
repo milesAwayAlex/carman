@@ -1723,6 +1723,27 @@ the pod's log says so. A skill instructs and does not guard: what must
 never happen is refused elsewhere (a credential kept for named agents, a
 denied tool), and the skill says why.
 
+### Project instructions on Codex
+
+Each start writes `project_doc_max_bytes = 131072` in
+`$CODEX_HOME/config.toml`. Codex reads one file per directory, preferring
+`AGENTS.override.md`, then `AGENTS.md`, then `CLAUDE.md`. All of them
+from the nearest `.git` to the starting directory share the 128 KiB.
+Outside a repository only the starting directory counts. The home's
+`~/.claude/CLAUDE.md` linked as `$CODEX_HOME/AGENTS.md` is separate.
+
+If the project files exceed this limit the session still starts. Its
+supervisor logs the cut or an unreadable file and lists it on the
+session's record with the plugins it could not install. A standing
+session or a child started by `child-harness` gets a warning on standard
+error. The check uses the physical starting directory and the generated
+settings. A terminal opened through a symlink can have different
+ancestors, and a trusted repository's `.codex/config.toml` can override the limit.
+Keep essential rules first. Codex does
+not expand `@` imports or add `CLAUDE.local.md`. When you clone or
+enter a repository later, read its instructions in full before working
+there, on either harness.
+
 ### The model a run was answered by
 
 A run's record says when its main conversation was answered by another

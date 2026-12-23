@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -220,6 +221,72 @@ func tomlTable(m map[string]string) string {
 	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
+// Codex 0.177.4 (core/src/agents_md.rs) shares this across project files.
+// The home's AGENTS.md is added separately (agents_md_manager.rs). 128 KiB
+// leaves over 56 KiB beyond this repository's 72 KiB for growth and files
+// nearer the working directory, while still bounding the initial prompt.
+const codexProjectBytes = 128 * 1024
+
+// CodexProjectWarning says what a start in dir would lose with our
+// config.toml. Follow the pinned release's discovery order, including
+// worktrees (.git is a file) and starts outside a repository (dir alone).
+// Only fixed file names and byte counts go on the session's record.
+func CodexProjectWarning(dir string) string {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	var dirs []string
+	for d := dir; ; d = filepath.Dir(d) {
+		dirs = append(dirs, d)
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			break
+		}
+		if filepath.Dir(d) == d {
+			dirs = dirs[:1]
+			break
+		}
+	}
+	remaining := int64(codexProjectBytes)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		for _, name := range []string{"AGENTS.override.md", "AGENTS.md", "CLAUDE.md"} {
+			path := filepath.Join(dirs[i], name)
+			info, err := os.Stat(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			unreadable := "project instructions Codex could not read (" + name + ")"
+			if err != nil {
+				return unreadable
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				return unreadable
+			}
+			b, err := io.ReadAll(io.LimitReader(f, remaining+1))
+			f.Close()
+			if err != nil {
+				return unreadable
+			}
+			if int64(len(b)) > remaining {
+				return fmt.Sprintf("project instructions beyond Codex's %d-byte limit (%d of %d bytes fit from %s)", codexProjectBytes, remaining, info.Size(), name)
+			}
+			// A blank file wins its directory but consumes no budget.
+			if len(bytes.TrimSpace(b)) > 0 {
+				remaining -= int64(len(b))
+			}
+			break
+		}
+	}
+	return ""
+}
+
 // ConfigTOML is the start's config.toml.
 func (h CodexHome) ConfigTOML() (string, CodexWritten, error) {
 	plugins, said, _ := CodexPlugins(h.PluginsDir, h.Plugins)
@@ -261,6 +328,7 @@ func (h CodexHome) configTOML(plugins []CodexPlugin) (string, CodexWritten, erro
 	// A repository's instructions for the first harness, read where it has
 	// no AGENTS.md of its own.
 	b.WriteString("project_doc_fallback_filenames = [\"CLAUDE.md\"]\n")
+	fmt.Fprintf(&b, "project_doc_max_bytes = %d\n", codexProjectBytes)
 	servers, written, skipped, err := codexServers(h.MCP)
 	if err != nil {
 		return "", w, err

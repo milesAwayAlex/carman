@@ -384,6 +384,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return err
 	}
 	flags := set.Flags
+	// Set-up runs at the volume's root. Check where Codex will actually
+	// start, using the frozen profile carried by the Job. The pod report
+	// keeps only its first 20 missing items.
+	if s.kind() == harness.Codex {
+		if warning := harness.CodexProjectWarning(s.workDir(s.Profile.Cwd)); warning != "" {
+			s.logf("%s", warning)
+			set.Missing = append([]string{warning}, set.Missing...)
+		}
+	}
 	// What set-up could not install is on the session's record and told
 	// to whoever goes to it here (ADR 0118).
 	s.keepMissing(set.Missing)
@@ -1032,7 +1041,10 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 // under /session/work is under this pod's volume, wherever that is
 // mounted.
 func (s *Supervisor) cwd() string {
-	c := s.reply.Profile.Cwd
+	return s.workDir(s.reply.Profile.Cwd)
+}
+
+func (s *Supervisor) workDir(c string) string {
 	work := runner.Mount + "/work"
 	switch {
 	case c == "" || c == work:
