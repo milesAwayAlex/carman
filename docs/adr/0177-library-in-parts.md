@@ -1,4 +1,4 @@
-# new-library-in-parts: Consolidation reads the library in parts, over as many nights as it takes
+# 0177: Consolidation reads the library in parts, over as many nights as it takes
 
 Status: Proposed (2026-12-23). Follows ADR 0174, which found what had made
 the dreamer fail; changes how the routines of ADR 0027 read.
@@ -110,7 +110,8 @@ reverting, stay as they are.
 - New entries go first, so more new entries in a night than the share holds
   would put off the older ones; the report says how many are left.
 - Where the cap leaves cases undone the reading is marked all the same, and
-  they come round with their entries. Not marking would give a library with
+  they come round with their entries, as does a refused write left for the
+  next run (ADR 0175). Not marking would give a library with
   more to do each night than the cap allows the same share for ever.
 - The bound on a part is what the first harness shows of a command's output.
   What Codex shows was not measured: before the dreamer reads on it, it is.

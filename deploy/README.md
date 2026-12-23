@@ -389,7 +389,10 @@ A write that memory refuses (a merge that lost a number or a command of the
 entries it replaced) is put right by the agent on the spot. One that is
 still undone when the session ends is tried again with the refusal in hand,
 by the next model in `CMEM_ROUTINE_MODELS`, until that ladder or `CMEM_ROUTINE_BUDGET_USD`
-ends (ADR 0029). Both are set on the CronJob.
+ends (ADR 0029). Both are set on the CronJob. One that has no room left (its
+run has made all the changes it may, or the budget is spent) is left for the
+next night and named at the end of the report (`Left for the next run`; ADR
+0175, proposed).
 
 Beside memory, the dreamer reads the installation's definitions, so that an
 entry that is one job's instruction can be told from what the job's own
@@ -408,7 +411,9 @@ a document. It may call no other tool of theirs and no other server:
 
 The proxy puts its credential on the dreamer's requests as on any agent's,
 and that credential may be able to write: the list is what stops the
-dreamer. Name only tools that read.
+dreamer. Name only tools that read, by the names the server lists now: a
+hosted server may rename its tools, and a name it no longer lists allows
+nothing.
 
 A server's other tools cost the dreamer their names and no more: it loads
 a tool's definition when it wants it, with the harness's `ToolSearch`,

@@ -985,6 +985,8 @@ dreamer:
   # list here is what keeps the dreamer to reading.
   #   mcp: {tracker: "https://mcp.example.com/mcp"}
   #   mcpTools: {tracker: [get_issue, list_comments, list_issues]}
+  # By the names the server lists now: a hosted server may rename its tools,
+  # and a name it no longer lists allows nothing.
   mcp: {}
   mcpTools: {}
   # Command prefixes it may run, each with any arguments: ones that only

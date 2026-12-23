@@ -272,8 +272,10 @@ type Run struct {
 type Refusal struct {
 	At      time.Time `json:"at"`
 	Run     string    `json:"run"`
-	Entries []string  `json:"entries"` // the entries the write would have replaced
+	Entries []string  `json:"entries"` // the entries it would have replaced, or been drawn from
 	Reason  string    `json:"reason"`
+	Action  string    `json:"action,omitempty"` // add or supersede, as a Change's
+	Size    int       `json:"size,omitempty"`   // the changes it would have counted for, against the run's cap
 }
 
 // Change is one thing a run did.
@@ -921,12 +923,13 @@ func (s *Store) runView(r *Run) Run {
 	out.Changes = slices.Clone(r.Changes)
 	out.Cap = s.RunCap
 	// A refusal is settled once the entries it was about have been replaced
-	// or retired, by this run or any other. The latest refusal for the same
-	// entries is the one that says why it is still undone.
+	// or retired, by this run or any other. The latest refusal of the same
+	// kind of write about the same entries is the one that says why it is
+	// still undone.
 	latest := map[string]Refusal{}
 	for _, refusal := range s.refusals {
 		if refusal.Run == r.ID {
-			latest[strings.Join(refusal.Entries, ",")] = refusal
+			latest[refusal.Action+" "+strings.Join(slices.Sorted(slices.Values(refusal.Entries)), ",")] = refusal
 		}
 	}
 	for _, refusal := range latest {
@@ -948,8 +951,8 @@ func (s *Store) refusalLog() string { return filepath.Join(s.lib.dir, ".cmem", "
 // refuse records a write that a run was refused. Like the record of what
 // sessions were shown, it is a working file beside the library and not part
 // of it: it says what was attempted, which the notes never do.
-func (s *Store) refuse(run string, entries []string, reason string) {
-	refusal := Refusal{At: time.Now().UTC(), Run: run, Entries: entries, Reason: reason}
+func (s *Store) refuse(run, action string, entries []string, size int, reason string) {
+	refusal := Refusal{At: time.Now().UTC(), Run: run, Action: action, Entries: entries, Reason: reason, Size: size}
 	s.refusals = append(s.refusals, refusal)
 	os.MkdirAll(filepath.Dir(s.refusalLog()), 0o755)
 	if f, err := os.OpenFile(s.refusalLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
@@ -1018,7 +1021,12 @@ func (s *Store) Curate(c Curation) (Entry, error) {
 	if len(c.Absorbs) > 0 && c.Supersedes == "" {
 		return fail(fmt.Errorf("%w: to merge entries, supersede one and absorb the rest", ErrInvalid))
 	}
-	if err := s.room(c.Run, max(1, len(c.Absorbs)+min(1, len(c.Supersedes)))); err != nil {
+	size := max(1, len(c.Absorbs)+min(1, len(c.Supersedes)))
+	action := "add"
+	if c.Supersedes != "" {
+		action = "supersede"
+	}
+	if err := s.room(c.Run, size); err != nil {
 		return fail(err)
 	}
 	seen := map[string]bool{}
@@ -1048,7 +1056,7 @@ func (s *Store) Curate(c Curation) (Entry, error) {
 		}
 		if added := lostSpecifics(strings.Join(documents, "\n"), []string{entryIDs.ReplaceAllString(text, " ")}, nil); len(added) > 0 {
 			reason := "the text has " + quoteList(added) + ", which the entry it is drawn from does not. Say only what that entry says, in its own numbers and names"
-			s.refuse(c.Run, c.From, reason)
+			s.refuse(c.Run, action, c.From, size, reason)
 			return fmt.Errorf("%w: %s", ErrNotInSource, reason)
 		}
 		return nil
@@ -1084,7 +1092,7 @@ func (s *Store) Curate(c Curation) (Entry, error) {
 		}
 		if lost := lostSpecifics(c.Entry.Text, olds, c.Drops); len(lost) > 0 {
 			reason := lostMessage(lost)
-			s.refuse(c.Run, append([]string{c.Supersedes}, c.Absorbs...), "the new text left out "+reason)
+			s.refuse(c.Run, action, append([]string{c.Supersedes}, c.Absorbs...), size, "the new text left out "+reason)
 			return fail(fmt.Errorf("%w: %s", ErrLosesSpecifics, reason))
 		}
 		for _, d := range c.Drops {

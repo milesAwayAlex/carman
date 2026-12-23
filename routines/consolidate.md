@@ -17,7 +17,8 @@ it with one command, so make changes they would agree with on sight.
    nothing before that. How much one run reads follows from the room you
    have, so the reading may be done with entries left over: they are the
    next run's, which goes on from where you stopped. That is a whole run,
-   not an unfinished one: go through every step below with what you read.
+   not an unfinished one, and its result does not begin with
+   `Not finished`: go through every step below with what you read.
    Do not read on past that line, and do not list the entries in another
    way.
 
@@ -269,7 +270,7 @@ If the scoped one adds a detail the other lacks, it is not a repeat; leave it.
   the look shows out of date, write the entry again without that line
   (`cmem supersede ID --run RUN --kind KIND --from ID --drops 'THE LINE: what you saw' 'TEXT'`)
   and keep the rest. Say in the reason what you checked and when
-  (`'Checked ABC-12 with get_issue on DATE: closed on DATE'`). Read only:
+  (`'Checked ABC-12 in the tracker on DATE: closed on DATE'`). Read only:
   never change the ticket or the document. With no such tool, it stays a
   question for the owner.
 - **Do not reword for style**, and do not touch entries that are fine.

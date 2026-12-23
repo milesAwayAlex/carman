@@ -1398,7 +1398,7 @@ script: the commit and the subjects of the commits since the one before;
 any agent reads the latest with `dispatcher deployed`, and its pod's
 image is `AGENT_IMAGE`),
 and messages and the part of a routine's report that says what it had no
-tool for and asks the owner (`routine.report`, from `cmem routine`: the
+tool for, asks the owner and left undone (`routine.report`, from `cmem routine`: the
 result the routine stated, else its last words), with
 their words only from the senders the installation lists), brings the list up to date, and asks for at most one brief. The
 dispatcher decides, calling no model: the item is agreed by the owner or
@@ -2928,11 +2928,16 @@ Rules the service enforces:
   retire and relabel, and nothing else. Every change names a run. A run is capped at 20
   changed entries, its changes can be read back, and one revert undoes all of
   them (M4, ADR 0018).
+- A write that was refused and not made again when an attempt ends is the
+  next attempt's (ADR 0029). Where its run is full or the night's budget is
+  spent it is left for the next run, named in the report and in `run.usage`
+  (`left`), and the routine is done if its attempt ended well and stated a
+  result that does not begin with `Not finished` (ADR 0175).
 - The consolidation role cannot cite a person in a run. A rewritten or
   merged entry inherits the sources of the entries it names, copied by the
   service. Its one note is the owner's word, as above.
 - Consolidation reads the library in parts, and over as many nights as
-  it takes (ADR new-library-in-parts). `cmem consolidate entries` prints
+  it takes (ADR 0177). `cmem consolidate entries` prints
   about one command's output of entries and the command for the next part.
   One run is given entries for half of its window
   (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which the client sends as
