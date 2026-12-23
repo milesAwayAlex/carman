@@ -991,6 +991,13 @@ func TestAToolItsServerDoesNotListIsRecorded(t *testing.T) {
 	if strings.Join(u.ToolsListed, ",") != "mcp__the_tracker__get_issue" || strings.Join(u.ToolsUnlisted, ",") != "mcp__the_tracker__list_issues" {
 		t.Errorf("listed %v, not listed %v", u.ToolsListed, u.ToolsUnlisted)
 	}
+	// One server's name begins another's: a tool of the longer one's does
+	// not make the shorter one list anything, and a name that may be either's
+	// is not said to be missing.
+	begun := `{"type":"system","subtype":"init","tools":["mcp__a__b__read"],"mcp_servers":[{"name":"a","status":"connected"},{"name":"a__b","status":"connected"}]}`
+	if l, un := listedTools([]byte(begun), []string{"mcp__a__write", "mcp__a__b__read", "mcp__a__b__gone"}); strings.Join(l, ",") != "mcp__a__b__read" || un != nil {
+		t.Errorf("of servers whose names overlap: listed %v, not listed %v", l, un)
+	}
 	if l, un := listedTools([]byte(`{"type":"result"}`), []string{"mcp__docs__read"}); l != nil || un != nil {
 		t.Errorf("a stream that does not say: %v, %v", l, un)
 	}

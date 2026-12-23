@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestR10ARoutineThatFailsNightAfterNightSaysSo: a scheduled routine's
@@ -76,5 +77,17 @@ func TestR10ARoutineThatFailsNightAfterNightSaysSo(t *testing.T) {
 	end("23", "consolidate", "done")
 	if no := end("25", "consolidate", "failed"); len(no) != 1 || !strings.Contains(no[0].Title, "2 runs in a row") {
 		t.Errorf("after an older end taken in again: %+v", no)
+	}
+	// What the row adds goes before a text that filled the notice already:
+	// it still fits, or the owner's command refuses it (a long name of the
+	// cluster's context, in both commands the notice gives).
+	n.Context = strings.Repeat("a-context", 12)
+	f.add(TypeTaskFinished, "tr-26", map[string]string{"state": "failed", "first": strings.Repeat("it broke badly ", 90), "routine": "consolidate", "agent": agent, "scheduled": "dreamer@2026-12-26T10:17:00Z"})
+	before := len(f.withheld())
+	for range 2 {
+		n.Pass(ctx)
+	}
+	if no := f.withheld()[before:]; len(no) != 1 || !strings.Contains(no[0].Text, "Its last 3 runs failed") || utf8.RuneCountInString(no[0].Text) > Most {
+		t.Errorf("a long failure in a row, at most %d characters: %+v", Most, no)
 	}
 }

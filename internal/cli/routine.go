@@ -470,7 +470,8 @@ var notInName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 // it began with. A server renames a tool, and a name it no longer lists
 // allows nothing, with no error. Of a server that was not connected
 // nothing is said, nor of one with no tool there at all: the harness calls
-// one whose listing failed connected too.
+// one whose listing failed connected too. Nor is a name said to be missing
+// that may be one of two servers'.
 func listedTools(out []byte, allowed []string) (listed, unlisted []string) {
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		var l struct {
@@ -485,18 +486,28 @@ func listedTools(out []byte, allowed []string) (listed, unlisted []string) {
 		if json.Unmarshal(line, &l) != nil || l.Type != "system" || l.Subtype != "init" {
 			continue
 		}
+		// The servers whose tools a name may be among: more than one where
+		// one server's name begins another's (a and a__b).
+		of := func(tool string) (servers []int) {
+			for i, s := range l.Servers {
+				if strings.HasPrefix(tool, "mcp__"+notInName.ReplaceAllString(s.Name, "_")+"__") {
+					servers = append(servers, i)
+				}
+			}
+			return servers
+		}
+		lists := map[int]bool{} // the servers with a tool there that is surely theirs
+		for _, tool := range l.Tools {
+			if servers := of(tool); len(servers) == 1 {
+				lists[servers[0]] = true
+			}
+		}
 		for _, tool := range allowed {
-			for _, s := range l.Servers {
-				of := "mcp__" + notInName.ReplaceAllString(s.Name, "_") + "__"
-				if s.Status != "connected" || !strings.HasPrefix(tool, of) {
-					continue
-				}
-				if slices.Contains(l.Tools, tool) {
-					listed = append(listed, tool)
-				} else if slices.ContainsFunc(l.Tools, func(t string) bool { return strings.HasPrefix(t, of) }) {
-					unlisted = append(unlisted, tool)
-				}
-				break
+			servers := of(tool)
+			if slices.Contains(l.Tools, tool) {
+				listed = append(listed, tool)
+			} else if len(servers) == 1 && l.Servers[servers[0]].Status == "connected" && lists[servers[0]] {
+				unlisted = append(unlisted, tool)
 			}
 		}
 		return listed, unlisted

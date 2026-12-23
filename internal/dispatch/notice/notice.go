@@ -696,6 +696,8 @@ func (n *Notifier) inARow(ctx context.Context, r dispatch.Record, no *Notice) er
 			done = fmt.Sprintf("; the last that finished was %s", line(st.Done, 80))
 		}
 		no.Text = fmt.Sprintf("Its last %d runs failed, the first %s%s: what it does has not been done since. ", st.Runs, line(st.First, 80), done) + no.Text
+		// What Compose gave fitted without this.
+		*no = n.fit(*no, r)
 	}
 	return n.Log.SetMark(ctx, name, st)
 }
