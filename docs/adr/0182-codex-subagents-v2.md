@@ -187,9 +187,12 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
   place by a new one: the reader rests on that. A file that something else
   wrote over, with the same last kilobyte where it had been read to, and
   longer than before or of the same length and time, is read on from there.
-- A follow-up that v2 had read in and not yet put on file as its turn was
-  interrupted, a matter of milliseconds, is taken to wait still if nothing
-  is given after it: it holds each turn's end once until the process ends.
+- Work that an interruption dropped can be taken to wait still: a follow-up
+  the turn had read in and not yet put on file, with nothing given after
+  it, or several tasks and interruptions within a second. It then holds
+  each turn's end once until the process ends. The other way, work that
+  waits and is not seen, is what the rule is held to not to do, by a model
+  of Codex's queue (`internal/harness/codexgate_model_test.go`).
 - Other readers of Codex's conversations (what the session last said, its
   use, its model) still find a conversation's file by the name an ordinary
   one has, and so do not find the file of one a person took back to an
