@@ -1563,11 +1563,14 @@ func (c *command) routine(args []string) (err error) {
 			fmt.Fprintf(c.stdout, "\nDone in %d attempt(s), $%.2f. Runs: %s\n", used.Attempts, spent, strings.Join(opened, ", "))
 		}
 		if !a.failed && len(open) == 0 {
-			if stated := c.statedResult(); notFinished.MatchString(stated) && (carried == "" || c.statedAnew()) {
+			if notFinished.MatchString(c.statedResult()) {
 				// It stopped by its own word, for what another attempt would
 				// meet too. Counted done, a routine that stops so every
-				// night would look well.
-				return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f, by its own word: %s", used.Attempts, spent, clipWords(firstLineOf(stated), 300))
+				// night would look well. An earlier attempt's word counts as
+				// long as it is the routine's result: this one was given the
+				// refused writes to make, and not what else was left. What it
+				// says is in the report, whose words are looked over first.
+				return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f, by its own word: its result says what is left", used.Attempts, spent)
 			}
 			done()
 			return nil

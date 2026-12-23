@@ -1016,7 +1016,7 @@ func TestM4_ARefusedWriteIsRetriedWithItsReasonUpALadderOfModels(t *testing.T) {
 // memory refused it nothing and its harness ended well; no other attempt is
 // made. The words elsewhere than at the result's beginning say nothing.
 func TestM4_ARoutineThatSaysItDidNotFinishHasFailed(t *testing.T) {
-	_, _, dreamer := newService(t)
+	laptop, _, dreamer := newService(t)
 	file := filepath.Join(t.TempDir(), "tidy.md")
 	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
 	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
@@ -1027,9 +1027,42 @@ func TestM4_ARoutineThatSaysItDidNotFinishHasFailed(t *testing.T) {
 		return attempt{report: "Stated.", cost: 1}
 	}
 	stated = "Not finished: what a run is given does not fit the window.\n\nNothing was changed."
-	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small", file); code == 0 || attempts != 1 ||
-		!strings.Contains(stderr, "not finished after 1 attempt(s)") || !strings.Contains(stderr, "does not fit the window.") {
+	if stdout, stderr, code := dreamer.run("", "routine", "--models", "small,small", file); code == 0 || attempts != 1 ||
+		!strings.Contains(stderr, "not finished after 1 attempt(s)") || strings.Contains(stderr, "the window") || !strings.Contains(stdout, "does not fit the window.") {
 		t.Errorf("exit %d after %d attempt(s): %s", code, attempts, stderr)
+	}
+	// Nor is it done where a later attempt made the one refused write and
+	// stated nothing of its own: the result is still that it did not finish.
+	id := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "Shelf 512 holds the maps."))[1]
+	run := ""
+	runHarness = func(c *command, _, _ string) attempt {
+		if attempts++; run == "" {
+			run = strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
+			if _, _, code := dreamer.run("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "A shelf."); code == 0 {
+				t.Fatal("a rewrite that lost its number was taken")
+			}
+			os.WriteFile(c.resultFile, []byte(stated), 0o644)
+		} else {
+			dreamer.ok("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "Shelf 512 holds maps.")
+		}
+		return attempt{report: "Stated.", cost: 1}
+	}
+	attempts = 0
+	// A lifecycle session's, whose attempts are one conversation: the result
+	// is kept between them.
+	config, session := t.TempDir(), "3f2b8c1a-0000-4000-8000-000000000001"
+	os.MkdirAll(filepath.Join(config, "projects", "p"), 0o755)
+	os.WriteFile(filepath.Join(config, "projects", "p", session+".jsonl"), []byte("{}\n"), 0o644)
+	dreamer.env["CLAUDE_CONFIG_DIR"], dreamer.env["CMEM_ROUTINE_SESSION"], dreamer.env["CMEM_ROUTINE_REPORT"] = config, session, filepath.Join(t.TempDir(), "report.md")
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small", file); code == 0 || attempts != 2 || !strings.Contains(stderr, "by its own word") {
+		t.Errorf("a refused write made after a result that says it did not finish: exit %d after %d attempt(s): %s", code, attempts, stderr)
+	}
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CMEM_ROUTINE_SESSION", "CMEM_ROUTINE_REPORT"} {
+		delete(dreamer.env, k)
+	}
+	runHarness = func(c *command, _, _ string) attempt {
+		os.WriteFile(c.resultFile, []byte(stated), 0o644)
+		return attempt{report: "Stated.", cost: 1}
 	}
 	stated = "Read a part.\n\nThe rest is not finished: it is the next run's."
 	expectContains(t, dreamer.ok("", "routine", "--models", "small,small", file), "Done in 1 attempt(s)")
