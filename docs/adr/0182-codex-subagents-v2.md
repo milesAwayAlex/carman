@@ -217,7 +217,8 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
   are changed back. The platform writes them before the process starts and
   never while it runs. After ten seconds such a task is not said to wait.
 - A person who writes to a subagent at a terminal, in the very words of a
-  task that is on its way to it in that moment, is taken for that task.
+  task that is on its way to it in that moment, or that is given within two
+  seconds after, is taken for that task.
 - Other readers of Codex's conversations (what the session last said, its
   use, its model) still find a conversation's file by the name an ordinary
   one has, and so do not find the file of one a person took back to an

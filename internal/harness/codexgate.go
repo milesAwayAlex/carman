@@ -300,7 +300,9 @@ func (a *codexAgent) works(now time.Time) bool {
 	}
 	slices.SortStableFunc(a.marks, func(x, y codexMark) int { return x.at.Compare(y.at) })
 	// open are the tasks not said to be taken up; early, those said to be
-	// whose call's mark was not written yet.
+	// that may be of a call whose mark is not written yet: it is written
+	// within codexPause, though the turn may end before. One of no call is a
+	// person's own message.
 	var open, early []codexTask
 	// says counts what is said to be taken up, as an item and as an event:
 	// a file has one of them, or both of each.
@@ -316,13 +318,13 @@ func (a *codexAgent) works(now time.Time) bool {
 		switch m.kind {
 		case codexGiven:
 			t := codexTask{text: m.text, at: m.at}
-			if i := slices.IndexFunc(early, func(e codexTask) bool { return e.text == m.text }); i < 0 {
+			i := slices.IndexFunc(early, func(e codexTask) bool { return e.text == m.text && !m.at.After(e.took.Add(codexPause)) })
+			if i < 0 {
 				open = append(open, t)
 			} else {
-				// It was this one, not one thought lost before.
-				if e := early[i]; e.lost && m.at.After(e.took.Add(codexPause)) {
-					open = append(open, t)
-				} else if e.lost {
+				// It was this one, not one thought lost before, which is still
+				// to come unless the turn began with it for sure.
+				if e := early[i]; e.lost && !e.had {
 					open = append(open, e)
 				}
 				early = slices.Delete(early, i, i+1)
@@ -341,7 +343,6 @@ func (a *codexAgent) works(now time.Time) bool {
 			if m.call == "" || turn == "" || m.call == turn {
 				runs, ended, rests = false, m.at, latest(rests, m.at)
 				open = slices.DeleteFunc(open, func(t codexTask) bool { return t.had })
-				early = slices.DeleteFunc(early, func(t codexTask) bool { return t.had })
 			}
 		case codexTook, codexTookEvent:
 			of := says[m.text]
@@ -359,7 +360,7 @@ func (a *codexAgent) works(now time.Time) bool {
 				}
 			}
 			if take < 0 {
-				early = append(early, codexTask{text: m.text})
+				early = append(early, codexTask{text: m.text, took: m.at})
 				continue
 			}
 			t := open[take]
@@ -398,7 +399,8 @@ func (t codexTask) before(o codexTask) bool {
 }
 
 // codexPause is how long a subagent at rest may take to begin a turn on
-// what waits, where it only tells apart two tasks in the same words.
+// what waits, and a call to write that it gave a task already taken up,
+// where that only tells apart two tasks in the same words.
 const codexPause = 2 * time.Second
 
 // codexBegins is how long after a turn ended, or after a task was given, one

@@ -20,8 +20,10 @@ import (
 //     and had not said, and the next turn begins on what still waits; a
 //     turn may fail on the first of what it had, or before it says any;
 //   - a v1 call may be refused, and say of its task what one taken in does;
-//   - a person may give the agent a message of their own (in words of their
-//     own: the same as those of a task on its way are taken for that task);
+//   - a person may give the agent a message of their own, whose words a
+//     task may have later, more than codexPause after they were taken up
+//     (sooner, or in the words of a task on its way, the message is taken
+//     for that task: ADR 0182, "Limits");
 //   - a line is written some milliseconds after what it says.
 //
 // Work that waits is never let go unsaid. One that has none is held only
@@ -40,6 +42,7 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 	at := func(ms int) time.Time { return base.Add(time.Duration(ms) * time.Millisecond) }
 	const (
 		begins        = int(codexBegins / time.Millisecond)
+		pause         = int(codexPause / time.Millisecond)
 		takes, before = 1, 2 // a turn that fails, having said what it takes or before that
 	)
 	type task struct {
@@ -48,7 +51,7 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 		person, refused bool
 		fails           int
 	}
-	waited, unsaid, clean, held, dropped, stuck := 0, 0, 0, 0, 0, 0
+	waited, unsaid, clean, held, dropped, stuck, again := 0, 0, 0, 0, 0, 0, 0
 	for seed := range int64(15000) {
 		r := rand.New(rand.NewSource(seed))
 		v1, apart := seed%2 == 1, []int{6, 60, 3000}[r.Intn(3)]
@@ -62,7 +65,7 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 			k := task{text: uint64(1 + r.Intn(4)), said: over, comes: over + r.Intn([]int{1, 5, 2000}[r.Intn(3)])}
 			switch {
 			case i > 0 && r.Intn(8) == 0:
-				k.person, k.text = true, k.text+100
+				k.person, k.text = true, uint64(100+i)
 			case r.Intn(2) == 0:
 				k.said = k.comes + r.Intn(5) // the mark after the task
 			}
@@ -86,27 +89,32 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 		// filed, says what it had at says, and ends at ends.
 		runs, filed, says, ends := false, 0, 0, 0
 		// lost are the tasks dropped or refused that may still be held for, by
-		// their words and when they were given; given, when words were given
-		// last; began and ended are of the turn at work, and the one before;
+		// their words and when they were given; began and ended are of the turn at work, and the one before;
 		// rests, since when the agent is at rest.
 		type loss struct {
 			text uint64
 			said int
 		}
 		var lost []loss
-		given, began, ended, rests := map[uint64]int{}, 0, 0, 0
+		// taken are the tasks the turn at work said it took up; persons, when
+		// a person's words were taken up that no task has had since.
+		var taken []task
+		persons, began, ended, rests := map[uint64]int{}, 0, 0, 0
 		settle := func(now int) {
 			var still []loss
 			for _, l := range lost {
-				alike := (ended == 0 || began <= max(ended, l.said)+int(codexPause/time.Millisecond)) && given[l.text] > l.said
-				if alike {
-					l.said = given[l.text]
+				if ended == 0 || began <= max(ended, l.said)+pause {
+					for _, k := range taken {
+						if k.text == l.text {
+							l.said = max(l.said, k.said)
+						}
+					}
 				}
-				if alike || began-l.said <= begins {
+				if began-l.said <= begins {
 					still = append(still, l)
 				}
 			}
-			lost, ended = still, now
+			lost, ended, taken = still, now, nil
 		}
 		var last time.Time
 		for now := 1; now <= over; now++ {
@@ -131,10 +139,24 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 				mark(codexEnded, 0)
 				runs, rests = false, now
 			}
+			for i := range tasks {
+				k := &tasks[i]
+				if k.person || min(k.said, k.comes) != now {
+					continue
+				}
+				for text := uint64(101); text <= 106; text++ {
+					if at, ok := persons[text]; ok && now > at+pause {
+						k.text = text
+						delete(persons, text)
+						again++
+						break
+					}
+				}
+			}
 			for _, k := range tasks {
 				if k.said == now && !k.person {
 					mark(codexGiven, k.text)
-					last, rests, given[k.text] = at(now), now, now
+					last, rests = at(now), now
 					if k.refused {
 						lost = append(lost, loss{k.text, now})
 					}
@@ -162,6 +184,9 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 			if runs && now == says {
 				for len(had) > 0 && had[0].fails != before {
 					mark(codexTook, had[0].text)
+					if taken = append(taken, had[0]); had[0].person {
+						persons[had[0].text] = now
+					}
 					failed := had[0].fails == takes
 					if had = had[1:]; failed {
 						ends = now
@@ -230,8 +255,8 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 			}
 		}
 	}
-	if unsaid+held+stuck > 0 || min(waited, clean, dropped) < 1000 {
+	if unsaid+held+stuck > 0 || min(waited, clean, dropped) < 1000 || again < 100 {
 		t.Errorf("of %d with work that waits, %d let go unsaid; of %d with none, %d held; of these and %d with some dropped, %d held after a rest", waited, unsaid, clean, held, dropped, stuck)
 	}
-	t.Logf("%d with work that waits, %d with none, %d with some dropped", waited, clean, dropped)
+	t.Logf("%d with work that waits, %d with none, %d with some dropped; %d tasks in a person's words", waited, clean, dropped, again)
 }
