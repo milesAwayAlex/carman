@@ -59,6 +59,9 @@ type attempt struct {
 	// first harness's words (Codex: harness.CodexLimit).
 	limit bool
 	reset time.Time
+	// cut says the harness's stream went on after its last result and
+	// ended without another: what came after was not finished.
+	cut bool
 	// first is how many tokens the main conversation's first request held,
 	// where the harness's stream says; 0 where it does not.
 	first int64
@@ -104,6 +107,7 @@ func harnessResult(out []byte) (result struct {
 		CacheWrite int64 `json:"cacheCreationInputTokens"`
 	} `json:"modelUsage"`
 	Basis string `json:"-"`
+	Cut   bool   `json:"-"` // an answer came after the last result
 }, rateLimit json.RawMessage, ok bool) {
 	kinds := []string{"input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"}
 	add := func(to map[string]int64, raw json.RawMessage) {
@@ -175,9 +179,10 @@ func harnessResult(out []byte) (result struct {
 			result.Models, result.Usage = nil, nil
 			if ok = json.Unmarshal(line, &result) == nil; ok {
 				add(results, result.Usage)
-				after = map[string]int64{}
+				after, result.Cut = map[string]int64{}, false
 			}
 		case "assistant":
+			result.Cut = true
 			// One answer is a line for each of its blocks, all with its
 			// id and its count.
 			if l.Message.ID != "" && !counted[l.Message.ID] {
@@ -442,7 +447,7 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		// Not the harness's own report: take what was printed as it is.
 		result.Result = strings.TrimSpace(string(out))
 	}
-	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit, ran: mainModels(out), first: firstPrompt(out)}
+	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, cut: result.Cut, rateLimit: rateLimit, ran: mainModels(out), first: firstPrompt(out)}
 	a.held = a.failed && switchRefused(out, ok && result.IsError, result.Result, stderr.String())
 	if a.failed && a.report == "" {
 		a.report = strings.TrimSpace(stderr.String())
@@ -536,6 +541,11 @@ func runCodex(c *command, model, prompt string) attempt {
 	}
 	t := harness.ReadCodexExec(out, time.Now())
 	a := attempt{report: t.Result, failed: err != nil || t.Failed, limit: t.Limit, reset: t.Reset}
+	for _, kind := range t.Kinds {
+		if strings.HasPrefix(kind, "turn.") {
+			a.cut = kind == "turn.started"
+		}
+	}
 	if t.Failed && t.Error != "" {
 		a.report = strings.TrimSpace(t.Error + "\n\n" + t.Result)
 	}
@@ -1409,6 +1419,9 @@ func (c *command) routine(args []string) (err error) {
 		if !c.resume && c.resultFile != "" {
 			os.Remove(c.resultFile)
 		}
+		if carried != "" {
+			c.ageResult()
+		}
 		a := runHarness(c, model, prompt)
 		last = a.report
 		refused = ""
@@ -1490,7 +1503,7 @@ func (c *command) routine(args []string) (err error) {
 			done()
 			return nil
 		}
-		if left := leftOver(runs, open, *budget > 0 && spent >= *budget); left != nil && a.endedWell(c.statedResult()) {
+		if left := leftOver(runs, open, *budget > 0 && spent >= *budget); left != nil && a.endedWell(c.statedResult(), carried == "" || c.statedAnew()) {
 			// The attempt did what it could: what is left was refused for
 			// what its text lacked, and there is no room to make it again.
 			used.Left = left
@@ -1536,11 +1549,27 @@ var notFinished = regexp.MustCompile(`(?i)^[#*_ \t]*not finished\b`)
 
 // endedWell says whether an attempt says of itself that the routine is
 // done: it did not fail, its stream was not cut after a result, and it
-// stated a result, which is not that it did not finish. More than is asked
-// where memory refused nothing, for the writes it left are then all that
-// says something is undone.
-func (a attempt) endedWell(stated string) bool {
-	return !a.failed && a.basis != basisStream && stated != "" && !notFinished.MatchString(stated)
+// stated a result, which is not that it did not finish. An attempt given
+// what an earlier one left undone states its own (anew): what that one
+// stated is not said of this. More than is asked where memory refused
+// nothing, for the writes it left are then all that says something is
+// undone.
+func (a attempt) endedWell(stated string, anew bool) bool {
+	return !a.failed && !a.cut && anew && stated != "" && !notFinished.MatchString(stated)
+}
+
+// ageResult marks the result stated so far as an earlier attempt's, by its
+// file's time, and statedAnew says whether one was stated since. The result
+// itself stays: it is the routine's until another is stated (ADR 0114).
+func (c *command) ageResult() {
+	if c.resultFile != "" {
+		os.Chtimes(c.resultFile, time.Unix(0, 0), time.Unix(0, 0))
+	}
+}
+
+func (c *command) statedAnew() bool {
+	info, err := os.Stat(c.resultFile)
+	return err == nil && info.ModTime().Unix() != 0
 }
 
 // statedResult is the result the harness stated in this run, if it did.
@@ -1642,6 +1671,7 @@ type leftWrite struct {
 	Entries []string `json:"entries"` // those it was about
 	Why     string   `json:"why"`     // why it was not made again
 	Reason  string   `json:"-"`       // why it was refused, in the entries' words
+	action  string
 	at      time.Time
 }
 
@@ -1649,10 +1679,11 @@ type leftWrite struct {
 // night has no room for: their run has changed as many entries as it may,
 // or the night's budget is spent. None unless that is so of every one: a
 // write that can still be made is a further attempt's. One that several
-// attempts were refused is named once, as last refused.
+// attempts were refused is named once, as last refused: the same kind of
+// write about the same entries, which is all a refusal says of it.
 func leftOver(runs []memory.Run, open []memory.Refusal, spent bool) (left []leftWrite) {
 	for _, refusal := range open {
-		w := leftWrite{Run: refusal.Run, Entries: refusal.Entries, Reason: refusal.Reason, at: refusal.At}
+		w := leftWrite{Run: refusal.Run, Entries: refusal.Entries, Reason: refusal.Reason, action: refusal.Action, at: refusal.At}
 		size := refusal.Size
 		if size == 0 { // recorded before refusals had it
 			size = len(refusal.Entries)
@@ -1668,7 +1699,7 @@ func leftOver(runs []memory.Run, open []memory.Refusal, spent bool) (left []left
 		if w.Why == "" {
 			return nil
 		}
-		same := slices.IndexFunc(left, func(l leftWrite) bool { return slices.Equal(l.Entries, w.Entries) })
+		same := slices.IndexFunc(left, func(l leftWrite) bool { return l.action == w.action && sameEntries(l.Entries, w.Entries) })
 		switch {
 		case same < 0:
 			left = append(left, w)
@@ -1679,6 +1710,12 @@ func leftOver(runs []memory.Run, open []memory.Refusal, spent bool) (left []left
 	return left
 }
 
+// sameEntries says whether two writes are about the same entries, in
+// whatever order they were named.
+func sameEntries(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
 // leftHeading is the heading they are named under.
 const leftHeading = "# Left for the next run"
 
@@ -1687,8 +1724,8 @@ func leftText(left []leftWrite) string {
 	var b strings.Builder
 	b.WriteString(leftHeading + "\n")
 	for _, w := range left {
-		fmt.Fprintf(&b, "\n- A write about %s was refused (run %s), and nothing has replaced them since: %s. It was not tried again: %s.",
-			strings.Join(w.Entries, ", "), w.Run, w.Reason, w.Why)
+		fmt.Fprintf(&b, "\n- %s %s was refused (run %s), and nothing has replaced them since: %s. It was not tried again: %s.",
+			map[string]string{"add": "An entry drawn from", "supersede": "Replacing", "": "Replacing"}[w.action], strings.Join(w.Entries, ", "), w.Run, w.Reason, w.Why)
 	}
 	return b.String()
 }
@@ -2091,7 +2128,7 @@ var (
 	// A markdown heading, by its level (Questions).
 	mdHeading = regexp.MustCompile(`^\s*(#{1,6})\s`)
 	// The lines this command prints around a report: never part of one.
-	ownLine = regexp.MustCompile(`^(?:Done in \d+ attempt\(s\), \$|Not finished: |Usage recorded: \$|== attempt \d+ of at most |The routine stated its result:$|` + leftHeading + `$)`)
+	ownLine = regexp.MustCompile(`^(?:Done in \d+ attempt\(s\), \$|Not finished: (?:\d+ write\(s\) were refused|the attempt ended in an error|the harness would have changed the model)|Usage recorded: \$|cmem routine: this run's (?:usage|report) is not recorded|== attempt \d+ of at most |The routine stated its result:$|` + leftHeading + `$)`)
 	// A line that is only bold or underlined words, and, after a blank
 	// line, a paragraph that a short label begins ("Left alone: ...", "To
 	// undo: ..."): the rest of a report as the routines lay it out, where
@@ -2281,13 +2318,13 @@ func reportPart(report string) string {
 	if len(wanted) > 0 {
 		parts = append([]string{"What it had no tool for:\n" + strings.Join(wanted, "\n")}, parts...)
 	}
-	return bounded(strings.Join(parts, "\n\n"))
+	return bounded(strings.Join(parts, "\n\n"), reportMax)
 }
 
-// bounded cuts text to reportMax.
-func bounded(text string) string {
-	if r := []rune(text); len(r) > reportMax {
-		return string(r[:reportMax]) + "…"
+// bounded cuts text to so many characters.
+func bounded(text string, most int) string {
+	if r := []rune(text); len(r) > most {
+		return string(r[:most]) + "…"
 	}
 	return text
 }
@@ -2309,7 +2346,9 @@ func (c *command) emit(url, token string, req api.EmitRequest) error {
 func (c *command) emitReport(u runUsage, report string) {
 	part := reportPart(report)
 	if len(u.Left) > 0 {
-		part = bounded(strings.TrimSpace(part + "\n\n" + leftText(u.Left)))
+		// Its own half at most, whatever the rest takes.
+		left := bounded(leftText(u.Left), reportMax/2)
+		part = strings.TrimSpace(bounded(part, reportMax-len([]rune(left))-4) + "\n\n" + left)
 	}
 	url, token := c.getenv("DISPATCHER_URL"), c.getenv("DISPATCHER_TOKEN")
 	if part == "" || url == "" || token == "" {

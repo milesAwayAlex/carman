@@ -982,7 +982,7 @@ func TestM4_ARefusedWriteIsRetriedWithItsReasonUpALadderOfModels(t *testing.T) {
 		t.Errorf("a budget of two attempts: %d attempts", len(calls))
 	}
 	expectContains(t, out, "Done in 2 attempt(s), $2.00.", "# Left for the next run")
-	expectContains(t, string(said), stated, "# Left for the next run", "A write about "+other, "512", "the run has spent its budget")
+	expectContains(t, string(said), stated, "# Left for the next run", "Replacing "+other, "512", "the run has spent its budget")
 	// Both attempts were refused it: it is named once.
 	if n := strings.Count(string(said), other); n != 1 {
 		t.Errorf("the write is named %d times:\n%s", n, said)
@@ -995,7 +995,7 @@ func TestM4_ARefusedWriteIsRetriedWithItsReasonUpALadderOfModels(t *testing.T) {
 	for name, spoil := range map[string]func(*attempt){
 		"failed":  func(a *attempt) { a.failed = true },
 		"held":    func(a *attempt) { a.failed, a.held = true, true },
-		"cut":     func(a *attempt) { a.basis = basisStream },
+		"cut":     func(a *attempt) { a.cut = true },
 		"silent":  func(*attempt) { stated = "" },
 		"stopped": func(*attempt) { stated = "**Not finished:** half of the notes were read." },
 	} {
@@ -1041,7 +1041,7 @@ func TestM4_ARefusedWriteItsFullRunCannotTakeIsLeftForTheNext(t *testing.T) {
 	dreamer.env["CMEM_ROUTINE_REPORT"] = reported
 	dreamer.ok("", "routine", "--models", "small,small", "--budget", "9", file)
 	said, _ := os.ReadFile(reported)
-	expectContains(t, string(said), "# Left for the next run", "A write about "+ids[0], "its run has changed 20 of at most 20 entries")
+	expectContains(t, string(said), "# Left for the next run", "Replacing "+ids[0], "its run has changed 20 of at most 20 entries")
 	if attempts != 1 || !strings.HasSuffix(Questions(string(said)), "1. Which shelf?") {
 		t.Errorf("%d attempts; its questions read %q", attempts, Questions(string(said)))
 	}
@@ -1081,6 +1081,103 @@ func TestM4_ARefusedLessonHasRoomWhereOneChangeIsLeft(t *testing.T) {
 	}
 }
 
+// M4: a session's second attempt, given what the first left undone, is not
+// done by the result the first stated; and different writes about the same
+// entries are each named.
+func TestM4_WhatALaterAttemptLeavesIsItsOwnToState(t *testing.T) {
+	laptop, _, dreamer := newService(t)
+	id := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "The cache holds 512 items at most."))[1]
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	config, session := t.TempDir(), "11111111-2222-4333-8444-555555555555"
+	reported := filepath.Join(t.TempDir(), "report.md")
+	dreamer.env["CLAUDE_CONFIG_DIR"], dreamer.env["CMEM_ROUTINE_SESSION"], dreamer.env["CMEM_ROUTINE_REPORT"] = config, session, reported
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	attempts, second := 0, ""
+	runHarness = func(c *command, _, _ string) attempt {
+		attempts++
+		run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
+		dreamer.run("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "The cache is bounded.")
+		dreamer.run("", "add", "--run", run, "--kind", "fact", "--from", id, "There are 977 caches.")
+		if attempts == 1 {
+			os.MkdirAll(filepath.Join(config, "projects", "x"), 0o755)
+			os.WriteFile(filepath.Join(config, "projects", "x", session+".jsonl"), nil, 0o644)
+			os.WriteFile(c.resultFile, []byte("Tidied."), 0o644)
+		} else if !c.resume {
+			t.Error("the second attempt began another conversation")
+		} else if second != "" {
+			os.WriteFile(c.resultFile, []byte(second), 0o644)
+		}
+		return attempt{report: "Still checking.", cost: 1}
+	}
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small,small", "--budget", "2", file); code == 0 || attempts != 2 {
+		t.Errorf("done by an earlier attempt's result: exit %d after %d attempts %s", code, attempts, stderr)
+	}
+	attempts, second = 0, "Tidied, but for one."
+	os.RemoveAll(filepath.Join(config, "projects"))
+	dreamer.ok("", "routine", "--models", "small,small,small", "--budget", "2", file)
+	said, _ := os.ReadFile(reported)
+	expectContains(t, string(said), second, "Replacing "+id, "512", "An entry drawn from "+id, "977")
+}
+
+// A stream that goes on after its result and ends without another was cut.
+func TestAStreamThatGoesOnAfterItsResultWasCut(t *testing.T) {
+	const result = `{"type":"result","result":"Done.","total_cost_usd":1}` + "\n"
+	const answer = `{"type":"assistant","message":{"id":"m2"}}` + "\n"
+	for stream, cut := range map[string]bool{
+		answer + result:                   false,
+		answer + result + answer:          true,
+		answer + result + answer + result: false,
+	} {
+		if got, _, _ := harnessResult([]byte(stream)); got.Cut != cut {
+			t.Errorf("cut %v, wanted %v:\n%s", got.Cut, cut, stream)
+		}
+	}
+	dir := t.TempDir()
+	plain, err := os.ReadFile("../harness/testdata/codex-exec/plain.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\ncat >/dev/null\ncat " + dir + "/stream\n"
+	os.WriteFile(filepath.Join(dir, "codex"), []byte(fake), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	env := map[string]string{"CODEX_HOME": t.TempDir()}
+	c := &command{ctx: context.Background(), getenv: func(k string) string { return env[k] }, stdout: io.Discard, stderr: io.Discard}
+	for more, cut := range map[string]bool{"": false, `{"type":"turn.started"}` + "\n": true} {
+		os.WriteFile(filepath.Join(dir, "stream"), append(bytes.TrimSpace(plain), "\n"+more...), 0o644)
+		if a := runCodex(c, "gpt", "x"); a.failed || a.cut != cut {
+			t.Errorf("codex, then %q: %+v", more, a)
+		}
+	}
+}
+
+// A question that begins as one of the command's own lines does is asked,
+// and a long one does not push what was left out of the report's event.
+func TestAQuestionIsNotTakenForTheCommandsOwnLine(t *testing.T) {
+	const asked = "Not finished: should I retire the old note?"
+	if q := Questions("Tidied.\n\nQuestions for the owner\n" + asked); !strings.Contains(q, asked) {
+		t.Errorf("read as %q", q)
+	}
+	if q := Questions("Questions for the owner\ncmem routine: this run's usage is not recorded: no dispatcher\n"); q != "" {
+		t.Errorf("read as asking %q", q)
+	}
+	var got api.EmitRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, `{"id":"x"}`)
+	}))
+	defer srv.Close()
+	env := map[string]string{"DISPATCHER_URL": srv.URL, "DISPATCHER_TOKEN": "agent-token"}
+	c := &command{ctx: context.Background(), getenv: func(k string) string { return env[k] }, stdout: io.Discard, stderr: io.Discard}
+	c.emitReport(runUsage{Left: []leftWrite{{Run: "R", Entries: []string{"E1"}, Reason: "it left out 512", Why: "full"}}},
+		"Questions for the owner\n\n"+strings.Repeat("Why? ", 420))
+	var data struct{ Report string }
+	json.Unmarshal(got.Data, &data)
+	if n := len([]rune(data.Report)); !strings.Contains(data.Report, "Why?") || !strings.Contains(data.Report, "Replacing E1") || n > reportMax {
+		t.Errorf("%d characters: %s", n, data.Report)
+	}
+}
+
 // What a run prints around a report that asks nothing is no question to the
 // owner (run-routine reads them from the whole output), however many runs of
 // memory it names; and what it left is in the event the loop reads.
@@ -1116,7 +1213,7 @@ func TestARoutinesOwnLinesAskTheOwnerNothing(t *testing.T) {
 			if q := Questions(out); q != "" {
 				t.Errorf("%q, refused %v: read as asking %q", none, refused, q)
 			}
-			if got := events[TypeRoutineReport]; strings.Contains(got, "A write about "+id) != refused {
+			if got := events[TypeRoutineReport]; strings.Contains(got, "Replacing "+id) != refused {
 				t.Errorf("%q, refused %v: the report's event is %q", none, refused, got)
 			}
 			if got := events["run.usage"]; strings.Contains(got, `"left":[`) != refused || strings.Contains(got, "512") {
