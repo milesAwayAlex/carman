@@ -13,18 +13,21 @@ it with one command, so make changes they would agree with on sight.
 
 1. Read the library, in parts. Run `cmem consolidate entries`, then the
    command its last line gives for the next part, until the last line says
-   that you were given the whole library or tells you to stop. Read all of
-   every part, and change nothing until you have read the last one. How much
-   one run reads follows from the room you have; what is left is the next
-   run's, which goes on from where you stopped. Do not read on past the line
-   that tells you to stop, and do not list the entries in another way.
+   that this run's reading is done. Read all of every part, and decide
+   nothing before that. How much one run reads follows from the room you
+   have, so the reading may be done with entries left over: they are the
+   next run's, which goes on from where you stopped. That is a whole run,
+   not an unfinished one: go through every step below with what you read.
+   Do not read on past that line, and do not list the entries in another
+   way.
 
    Each entry is shown with its scope in square brackets, its sources, and
    the flags raised against it. "Close to it, not in this part" names an
    entry elsewhere in the library that is about much the same thing: read it
    (`cmem get ID`) and compare the two, as you would two entries of one
-   part. It may be a duplicate, a disagreement, or only a neighbour. That is
-   how a duplicate is found whose other half you are not given this time.
+   part. It may be a duplicate, a disagreement, or only a neighbour. Act on
+   it in this run, wherever the other entry lies: once both are read, nothing
+   more is to be waited for.
 
    A long entry is shown cut, with a line saying so; read the whole of it
    with `cmem get ID` before you merge or retire it. An entry shown without
@@ -58,8 +61,9 @@ it with one command, so make changes they would agree with on sight.
    again.
 7. Mark how far you read, with the command the last part you read ended with
    (`cmem consolidate read PLACE`): once your changes are made, or once you
-   know there are none to make. What is not marked is read again by the next
-   run; never mark a part you did not read. If you stopped early (an error,
+   know there are none to make. Do it in every run, entries left over or
+   not: what is not marked is read again by the next run, which then never
+   gets further. Never mark a part you did not read. If you stopped early (an error,
    your budget), mark the place the last part you did read gives for the
    next.
 8. Report (see the end).

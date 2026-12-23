@@ -42,11 +42,11 @@ func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 	}
 
 	seen, parts, last := read("400000")
-	if len(seen) != 60 || parts < 2 || !strings.Contains(last, "given the whole library") {
+	if len(seen) != 60 || parts < 2 || !strings.Contains(last, "READING IS DONE: it was given the whole library") {
 		t.Errorf("a large window: %d of 60 entries in %d parts, ending %q", len(seen), parts, last[max(0, len(last)-300):])
 	}
 	small, _, last := read("20000")
-	expectContains(t, last, "STOP READING HERE", "Say in your report that", "of 60 entries were not read this time")
+	expectContains(t, last, "READING IS DONE: this is as much as one run reads", "Say in the report that", "of 60 entries were not read this time")
 	if len(small) >= 60 || len(small) < 20 {
 		t.Errorf("a window of 20,000 tokens is given %d of 60 entries", len(small))
 	}

@@ -2936,7 +2936,7 @@ Rules the service enforces:
   about one command's output of entries and the command for the next part.
   One run is given entries for half of its window
   (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which the client sends as
-  `CMEM_WINDOW`), then it is told to stop and how many are left. What is new
+  `CMEM_WINDOW`), then told that its reading is done and how many are left. What is new
   or newly flagged since the last mark comes first, then the older entries
   from where the last run stopped, round and round. Under each entry stand
   the up to three entries closest to it that lie outside the part, so a

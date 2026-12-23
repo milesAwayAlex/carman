@@ -37,7 +37,7 @@ with no word of it, or the run fails.
    flagged since the last mark comes first, oldest first; then the older
    entries from where the last run stopped, and round to the beginning.
    While the library fits the share, every night reads all of it, as
-   before. When it does not, the run is told to stop, how many entries are
+   before. When it does not, the run is told that its reading is done, how many are
    left, and to say so in its report.
 4. **The run marks how far it read, when its changes are made**
    (`cmem consolidate read PLACE`). A run that fails or forgets marks

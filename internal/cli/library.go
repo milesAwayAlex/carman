@@ -84,11 +84,11 @@ func (c *command) readLibrary(from string, long bool) error {
 		case long:
 			fmt.Fprintln(w, "That was the last of them.")
 		case part.Left == 0:
-			fmt.Fprintf(w, "That was the last part: this run has been given the whole library. When its changes are made, mark it: cmem consolidate read %s\n", part.Place)
+			fmt.Fprintf(w, "THIS RUN'S READING IS DONE: it was given the whole library. Now decide and make the changes, then mark how far it read: cmem consolidate read %s\n", part.Place)
 		case part.Read >= share:
-			fmt.Fprintf(w, "STOP READING HERE: this is as much as one run reads. %d entries are left for the next run, which begins from here. "+
-				"When this run's changes are made, mark how far it read: cmem consolidate read %s\n"+
-				"Say in your report that %d of %d entries were not read this time.\n", part.Left, part.Place, part.Left, part.Total)
+			fmt.Fprintf(w, "THIS RUN'S READING IS DONE: this is as much as one run reads. The %d entries left are the next run's, not this one's. "+
+				"Now decide and make the changes for what was read, then mark how far it read: cmem consolidate read %s\n"+
+				"Say in the report that %d of %d entries were not read this time.\n", part.Left, part.Place, part.Left, part.Total)
 		default:
 			fmt.Fprintf(w, "%d entries are left. The next part: cmem consolidate entries --from %s\n", part.Left, part.Place)
 		}
