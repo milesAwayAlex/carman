@@ -20,7 +20,7 @@ import (
 )
 
 // Consolidation reads the library in parts, and over as many nights as it
-// takes (ADR new-library-in-parts). What a night was given is kept, entry
+// takes (ADR 0177). What a night was given is kept, entry
 // by entry, as its reading; when the night has dealt with it, it marks the
 // reading, and those entries are read. The next night is given what is not
 // read first (never given, or written or flagged since), and then the rest,

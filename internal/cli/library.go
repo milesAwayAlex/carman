@@ -10,7 +10,7 @@ import (
 )
 
 // How much of the library one night reads, and in what parts (ADR
-// new-library-in-parts). Both follow from the window the run has: a window
+// 0177). Both follow from the window the run has: a window
 // given to a model that has a larger one makes the night's share larger, and
 // a library that outgrows the share takes more nights, not a larger share.
 const (

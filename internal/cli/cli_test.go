@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/api"
 	"carman/internal/memory"
 	"carman/internal/scopetag"
 	"carman/internal/server"
@@ -933,8 +934,10 @@ func TestM4_ARefusedWriteIsRetriedWithItsReasonUpALadderOfModels(t *testing.T) {
 	type call struct{ model, prompt string }
 	var calls []call
 	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
-	runHarness = func(_ *command, model, prompt string) attempt {
+	stated := "Tidied what there was."
+	runHarness = func(c *command, model, prompt string) attempt {
 		calls = append(calls, call{model, prompt})
+		os.WriteFile(c.resultFile, []byte(stated), 0o644)
 		run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy", "by", model))[1]
 		text := "The gateway listens behind the proxy."
 		if model == "large" {
@@ -959,15 +962,265 @@ func TestM4_ARefusedWriteIsRetriedWithItsReasonUpALadderOfModels(t *testing.T) {
 		t.Errorf("a refusal that was put right is still listed as undone:\n%s", log)
 	}
 
-	// A ladder that ends, or a budget that runs out, says what is left.
+	// A ladder that ends with room left has not finished, and says how many
+	// attempts were made.
 	other := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "--separate", "The cache holds 512 items at most."))[1]
 	port = other
 	calls = nil
-	stdout, stderr, code := dreamer.run("", "routine", "--models", "small,small,small", "--budget", "2", file)
-	if code == 0 || len(calls) != 2 || !strings.Contains(stdout, "Stopped before attempt 3: $2.00 spent") || !strings.Contains(stderr, "not finished") {
-		t.Errorf("a budget of two attempts: exit %d, %d attempts\n%s\n%s", code, len(calls), stdout, stderr)
+	_, stderr, code := dreamer.run("", "routine", "--models", "small,small", "--budget", "9", file)
+	if code == 0 || len(calls) != 2 || !strings.Contains(stderr, "not finished after 2 attempt(s) and $2.00") {
+		t.Errorf("a ladder that ended: exit %d, %d attempts\n%s", code, len(calls), stderr)
+	}
+	// Where the budget is spent the write is left for the next run: named
+	// in the report and the record, and the routine is done.
+	calls = nil
+	reported := filepath.Join(t.TempDir(), "report.md")
+	dreamer.env["CMEM_ROUTINE_REPORT"] = reported
+	out = dreamer.ok("", "routine", "--models", "small,small,small", "--budget", "2", file)
+	said, _ := os.ReadFile(reported)
+	if len(calls) != 2 {
+		t.Errorf("a budget of two attempts: %d attempts", len(calls))
+	}
+	expectContains(t, out, "Done in 2 attempt(s), $2.00.", "# Left for the next run")
+	expectContains(t, string(said), stated, "# Left for the next run", "Replacing "+other, "512", "the run has spent its budget")
+	// Both attempts were refused it: it is named once.
+	if n := strings.Count(string(said), other); n != 1 {
+		t.Errorf("the write is named %d times:\n%s", n, said)
 	}
 	expectContains(t, dreamer.ok("", "consolidate", "log"), "refused, and not done since: replacing "+other)
+	// A spent budget makes nothing done but an attempt that ended well and
+	// says so: not one that failed, was held from changing the model, was
+	// cut after a result, stated nothing, or stated that it did not finish.
+	real := runHarness
+	for name, spoil := range map[string]func(*attempt){
+		"failed":  func(a *attempt) { a.failed = true },
+		"held":    func(a *attempt) { a.failed, a.held = true, true },
+		"cut":     func(a *attempt) { a.cut = true },
+		"silent":  func(*attempt) { stated = "" },
+		"stopped": func(*attempt) { stated = "**Not finished:** half of the notes were read." },
+	} {
+		stated = "Tidied what there was."
+		spoil(&attempt{})
+		runHarness = func(c *command, model, prompt string) attempt {
+			a := real(c, model, prompt)
+			spoil(&a)
+			return a
+		}
+		if _, stderr, code := dreamer.run("", "routine", "--models", "small,small,small", "--budget", "1", file); code == 0 || !strings.Contains(stderr, "not finished after 1 attempt(s)") {
+			t.Errorf("an attempt that %s, with its budget spent: exit %d %s", name, code, stderr)
+		}
+	}
+}
+
+// M4: a refused write whose run is full is left for the next run too; one
+// whose run has room is tried again.
+func TestM4_ARefusedWriteItsFullRunCannotTakeIsLeftForTheNext(t *testing.T) {
+	laptop, _, dreamer := newService(t)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	var ids []string
+	for i := range 2*memory.DefaultRunCap + 1 {
+		ids = append(ids, strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "--separate", fmt.Sprintf("Shelf %d holds what box%d held.", i, i)))[1])
+	}
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	attempts, changes := 0, memory.DefaultRunCap
+	runHarness = func(c *command, _, _ string) attempt {
+		attempts++
+		run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
+		if _, _, code := dreamer.run("", "supersede", ids[0], "--run", run, "--kind", "fact", "--from", ids[0], "A shelf."); code == 0 {
+			t.Fatal("a rewrite that lost its number was taken")
+		}
+		for range changes {
+			dreamer.ok("", "retire", ids[len(ids)-1], "--run", run, "Not needed")
+			ids = ids[:len(ids)-1]
+		}
+		os.WriteFile(c.resultFile, []byte("Retired what was not needed.\n\nQuestions for the owner\n\n1. Which shelf?"), 0o644)
+		return attempt{report: "Stated.", cost: 1}
+	}
+	reported := filepath.Join(t.TempDir(), "report.md")
+	dreamer.env["CMEM_ROUTINE_REPORT"] = reported
+	dreamer.ok("", "routine", "--models", "small,small", "--budget", "9", file)
+	said, _ := os.ReadFile(reported)
+	expectContains(t, string(said), "# Left for the next run", "Replacing "+ids[0], "its run has changed 20 of at most 20 entries")
+	if attempts != 1 || !strings.HasSuffix(Questions(string(said)), "1. Which shelf?") {
+		t.Errorf("%d attempts; its questions read %q", attempts, Questions(string(said)))
+	}
+	attempts, changes = 0, 1
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small", "--budget", "9", file); code == 0 || attempts != 2 {
+		t.Errorf("with room in its run: exit %d after %d attempts: %s", code, attempts, stderr)
+	}
+}
+
+// M4: a lesson drawn from two entries takes one of the changes a run may
+// make, whatever it is drawn from: with one left, it is tried again.
+func TestM4_ARefusedLessonHasRoomWhereOneChangeIsLeft(t *testing.T) {
+	laptop, _, dreamer := newService(t)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	var ids []string
+	for i := range 2 * memory.DefaultRunCap {
+		ids = append(ids, strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "--separate", fmt.Sprintf("Shelf %d holds what box%d held.", i, i)))[1])
+	}
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	attempts := 0
+	runHarness = func(c *command, _, _ string) attempt {
+		attempts++
+		os.WriteFile(c.resultFile, []byte("Retired what was not needed."), 0o644)
+		run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
+		if _, _, code := dreamer.run("", "add", "--run", run, "--kind", "fact", "--from", ids[0], "--from", ids[1], "There are 977 shelves."); code == 0 {
+			t.Fatal("a lesson with a number of its own was taken")
+		}
+		for range memory.DefaultRunCap - 1 {
+			dreamer.ok("", "retire", ids[len(ids)-1], "--run", run, "Not needed")
+			ids = ids[:len(ids)-1]
+		}
+		return attempt{report: "Retired.", cost: 1}
+	}
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small", "--budget", "9", file); code == 0 || attempts != 2 {
+		t.Errorf("with room for the lesson: exit %d after %d attempts: %s", code, attempts, stderr)
+	}
+}
+
+// M4: a session's second attempt, given what the first left undone, is not
+// done by the result the first stated; and different writes about the same
+// entries are each named.
+func TestM4_WhatALaterAttemptLeavesIsItsOwnToState(t *testing.T) {
+	laptop, _, dreamer := newService(t)
+	id := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "The cache holds 512 items at most."))[1]
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	config, session := t.TempDir(), "11111111-2222-4333-8444-555555555555"
+	reported := filepath.Join(t.TempDir(), "report.md")
+	dreamer.env["CLAUDE_CONFIG_DIR"], dreamer.env["CMEM_ROUTINE_SESSION"], dreamer.env["CMEM_ROUTINE_REPORT"] = config, session, reported
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	attempts, second := 0, ""
+	runHarness = func(c *command, _, _ string) attempt {
+		attempts++
+		run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
+		dreamer.run("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "The cache is bounded.")
+		dreamer.run("", "add", "--run", run, "--kind", "fact", "--from", id, "There are 977 caches.")
+		if attempts == 1 {
+			os.MkdirAll(filepath.Join(config, "projects", "x"), 0o755)
+			os.WriteFile(filepath.Join(config, "projects", "x", session+".jsonl"), nil, 0o644)
+			os.WriteFile(c.resultFile, []byte("Tidied."), 0o644)
+		} else if !c.resume {
+			t.Error("the second attempt began another conversation")
+		} else if second != "" {
+			os.WriteFile(c.resultFile, []byte(second), 0o644)
+		}
+		return attempt{report: "Still checking.", cost: 1}
+	}
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small,small", "--budget", "2", file); code == 0 || attempts != 2 {
+		t.Errorf("done by an earlier attempt's result: exit %d after %d attempts %s", code, attempts, stderr)
+	}
+	attempts, second = 0, "Tidied, but for one."
+	os.RemoveAll(filepath.Join(config, "projects"))
+	dreamer.ok("", "routine", "--models", "small,small,small", "--budget", "2", file)
+	said, _ := os.ReadFile(reported)
+	expectContains(t, string(said), second, "Replacing "+id, "512", "An entry drawn from "+id, "977")
+}
+
+// A stream that goes on after its result and ends without another was cut.
+func TestAStreamThatGoesOnAfterItsResultWasCut(t *testing.T) {
+	const result = `{"type":"result","result":"Done.","total_cost_usd":1}` + "\n"
+	const answer = `{"type":"assistant","message":{"id":"m2"}}` + "\n"
+	for stream, cut := range map[string]bool{
+		answer + result:                   false,
+		answer + result + answer:          true,
+		answer + result + answer + result: false,
+	} {
+		if got, _, _ := harnessResult([]byte(stream)); got.Cut != cut {
+			t.Errorf("cut %v, wanted %v:\n%s", got.Cut, cut, stream)
+		}
+	}
+	dir := t.TempDir()
+	plain, err := os.ReadFile("../harness/testdata/codex-exec/plain.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\ncat >/dev/null\ncat " + dir + "/stream\n"
+	os.WriteFile(filepath.Join(dir, "codex"), []byte(fake), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	env := map[string]string{"CODEX_HOME": t.TempDir()}
+	c := &command{ctx: context.Background(), getenv: func(k string) string { return env[k] }, stdout: io.Discard, stderr: io.Discard}
+	for more, cut := range map[string]bool{"": false, `{"type":"turn.started"}` + "\n": true} {
+		os.WriteFile(filepath.Join(dir, "stream"), append(bytes.TrimSpace(plain), "\n"+more...), 0o644)
+		if a := runCodex(c, "gpt", "x"); a.failed || a.cut != cut {
+			t.Errorf("codex, then %q: %+v", more, a)
+		}
+	}
+}
+
+// A question that begins as one of the command's own lines does is asked,
+// and a long one does not push what was left out of the report's event.
+func TestAQuestionIsNotTakenForTheCommandsOwnLine(t *testing.T) {
+	const asked = "Not finished: should I retire the old note?"
+	if q := Questions("Tidied.\n\nQuestions for the owner\n" + asked); !strings.Contains(q, asked) {
+		t.Errorf("read as %q", q)
+	}
+	if q := Questions("Questions for the owner\ncmem routine: this run's usage is not recorded: no dispatcher\n"); q != "" {
+		t.Errorf("read as asking %q", q)
+	}
+	var got api.EmitRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, `{"id":"x"}`)
+	}))
+	defer srv.Close()
+	env := map[string]string{"DISPATCHER_URL": srv.URL, "DISPATCHER_TOKEN": "agent-token"}
+	c := &command{ctx: context.Background(), getenv: func(k string) string { return env[k] }, stdout: io.Discard, stderr: io.Discard}
+	c.emitReport(runUsage{Left: []leftWrite{{Run: "R", Entries: []string{"E1"}, Reason: "it left out 512", Why: "full"}}},
+		"Questions for the owner\n\n"+strings.Repeat("Why? ", 420))
+	var data struct{ Report string }
+	json.Unmarshal(got.Data, &data)
+	if n := len([]rune(data.Report)); !strings.Contains(data.Report, "Why?") || !strings.Contains(data.Report, "Replacing E1") || n > reportMax {
+		t.Errorf("%d characters: %s", n, data.Report)
+	}
+}
+
+// What a run prints around a report that asks nothing is no question to the
+// owner (run-routine reads them from the whole output), however many runs of
+// memory it names; and what it left is in the event the loop reads.
+func TestARoutinesOwnLinesAskTheOwnerNothing(t *testing.T) {
+	events := map[string]string{}
+	dispatcher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got api.EmitRequest
+		json.NewDecoder(r.Body).Decode(&got)
+		events[got.Type] = string(got.Data)
+		io.WriteString(w, `{"id":"x"}`)
+	}))
+	defer dispatcher.Close()
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	for _, none := range []string{"Questions for the owner: none.", "## Questions for the owner\n\nNone.", "Questions for the owner\n\nNone.", "Questions for the owner"} {
+		for _, refused := range []bool{true, false} {
+			laptop, _, dreamer := newService(t)
+			id := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "The cache holds 512 items at most."))[1]
+			file := filepath.Join(t.TempDir(), "tidy.md")
+			os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+			dreamer.env["DISPATCHER_URL"], dreamer.env["DISPATCHER_TOKEN"] = dispatcher.URL, "agent-token"
+			clear(events)
+			runHarness = func(c *command, _, _ string) attempt {
+				for range 5 {
+					run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
+					if refused {
+						dreamer.run("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "The cache is bounded.")
+					}
+				}
+				os.WriteFile(c.resultFile, []byte("Tidied.\n\n"+none), 0o644)
+				return attempt{report: "Tidied.\n\n" + none, cost: 1}
+			}
+			out := dreamer.ok("", "routine", "--models", "small", "--budget", "1", file)
+			if q := Questions(out); q != "" {
+				t.Errorf("%q, refused %v: read as asking %q", none, refused, q)
+			}
+			if got := events[TypeRoutineReport]; strings.Contains(got, "Replacing "+id) != refused {
+				t.Errorf("%q, refused %v: the report's event is %q", none, refused, got)
+			}
+			if got := events["run.usage"]; strings.Contains(got, `"left":[`) != refused || strings.Contains(got, "512") {
+				t.Errorf("refused %v: the usage's event is %s", refused, got)
+			}
+		}
+	}
 }
 
 // A subscription's usage limit is not a failure of the routine: the run waits
@@ -991,11 +1244,14 @@ func TestARoutineWaitsOutTheUsageLimit(t *testing.T) {
 		}
 		return attempt{report: "done", cost: 1}
 	}
+	dispatcher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"id":"x"}`) }))
+	defer dispatcher.Close()
+	dreamer.env["DISPATCHER_URL"], dreamer.env["DISPATCHER_TOKEN"] = dispatcher.URL, "agent-token"
 	out := dreamer.ok("", "routine", "--models", "heavy,heavier", "--wait-for-limit", "3000", file)
 	if strings.Join(models, ",") != "heavy,heavy,heavy" || len(waited) != 2 || waited[0] <= 0 || waited[0] > 24*time.Hour+2*time.Minute {
 		t.Errorf("models tried %v, waits %v\n%s", models, waited, out)
 	}
-	expectContains(t, out, "usage limit is reached. Waiting", "trying heavy again", "Done in 1 attempt(s)")
+	expectContains(t, out, "usage limit is reached. Waiting", "trying heavy again", "Done in 1 attempt(s)", "Usage recorded: $1.00 in 1 attempt(s)")
 
 	// The time until a reset is read from what the harness says.
 	at := time.Date(2026, 11, 20, 4, 30, 0, 0, time.UTC)

@@ -9,7 +9,7 @@ import (
 
 // How much of the library one run is given follows from its window, and a
 // run that cannot read it all is told where to stop, what to say and how to
-// mark it; the next goes on from there (ADR new-library-in-parts).
+// mark it; the next goes on from there (ADR 0177).
 func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 	laptop, worker, dreamer := newService(t)
 	for i := range 60 {
