@@ -12,7 +12,7 @@ import (
 // mark it; the next goes on from there (ADR 0177).
 func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 	laptop, worker, dreamer := newService(t)
-	for i := range 60 {
+	for i := range 120 {
 		laptop.ok("", "note", "--kind", "fact", "--human", "alex", "--separate",
 			fmt.Sprintf("Subject%d. %s", i, strings.Repeat(fmt.Sprintf("about%d ", i), 70)))
 	}
@@ -42,21 +42,21 @@ func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 	}
 
 	seen, parts, last := read("400000")
-	if len(seen) != 60 || parts < 2 || !strings.Contains(last, "READING IS DONE: it was given every current entry") {
-		t.Errorf("a large window: %d of 60 entries in %d parts, ending %q", len(seen), parts, last[max(0, len(last)-300):])
+	if len(seen) != 120 || parts < 2 || !strings.Contains(last, "READING IS DONE: it was given every current entry") {
+		t.Errorf("a large window: %d of 120 entries in %d parts, ending %q", len(seen), parts, last[max(0, len(last)-300):])
 	}
-	small, _, last := read("20000")
-	expectContains(t, last, "READING IS DONE: this is as much as one run is given", "Say in the report that", "of 60 entries were not read this time")
-	if len(small) >= 60 || len(small) < 20 {
-		t.Errorf("a window of 20,000 tokens is given %d of 60 entries", len(small))
+	small, _, last := read("100000")
+	expectContains(t, last, "READING IS DONE: this is as much as one run is given", "Say in the report that", "of 120 entries were not read this time")
+	if len(small) >= 120 || len(small) < 60 {
+		t.Errorf("a window of 100,000 tokens is given %d of 120 entries", len(small))
 	}
 	if _, _, code := worker.run("", "consolidate", "read", markIt.FindStringSubmatch(last)[1]); code == 0 {
 		t.Error("a worker marked the library as read")
 	}
 	dreamer.ok("", "consolidate", "read", markIt.FindStringSubmatch(last)[1])
 	expectContains(t, dreamer.ok("", "consolidate", "entries"), "The last run that marked what it read did on")
-	after, _, _ := read("20000")
-	for i := range 60 {
+	after, _, _ := read("100000")
+	for i := range 120 {
 		if s := fmt.Sprintf("Subject%d.", i); !small[s] && !after[s] {
 			t.Errorf("neither night read %s", s)
 		}
@@ -64,10 +64,15 @@ func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 	if _, stderr, code := dreamer.run("", "consolidate", "entries", "--from", "somewhere"); code == 0 || !strings.Contains(stderr, "is not a place in a reading of the library") {
 		t.Errorf("a made-up place: %d %s", code, stderr)
 	}
-	// With no window said, the smallest a harness here works in.
-	c := &command{getenv: func(string) string { return "" }}
-	if share, part := c.share(); share != 300_000 || part != 28_000 {
-		t.Errorf("with no window said: a share of %d in parts of %d", share, part)
+	// What a run is given fits before the harness compacts, 33,000 tokens
+	// short of the window, with room to work in after it: also at 2.3 bytes
+	// a token, the densest entries seen, and with its first prompt.
+	for said, window := range map[string]int{"": 200_000, "20000": 100_000, "100000": 100_000, "200000": 200_000, "400000": 400_000, "1000000": 1_000_000} {
+		c := &command{getenv: func(k string) string { return map[string]string{compactWindow: said}[k] }}
+		share, part := c.share()
+		if read, room := share*10/23+17_000, window-33_000; read > room*4/5 || part <= aroundPart || part > oneOutput {
+			t.Errorf("window %q: a share of %d in parts of %d is some %d tokens of %d", said, share, part, read, room)
+		}
 	}
 }
 
@@ -132,7 +137,7 @@ func TestM4_APartIsNoLongerThanItSays(t *testing.T) {
 		laptop.ok("", "flag", ids[6], fmt.Sprintf("old %d", i))
 	}
 	laptop.ok("", "flag", ids[3], strings.Repeat("It is not so. ", 3000))
-	for _, window := range []string{"20000", "400000"} {
+	for _, window := range []string{"100000", "400000"} {
 		dreamer.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window
 		share, size := (&command{getenv: func(k string) string { return dreamer.env[k] }}).share()
 		total, parts, flagged := 0, 0, false

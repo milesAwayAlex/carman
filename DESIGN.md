@@ -2939,9 +2939,11 @@ Rules the service enforces:
 - Consolidation reads the library in parts, and over as many nights as
   it takes (ADR 0177). `cmem consolidate entries` prints
   about one command's output of entries and the command for the next part.
-  One run is given entries for half of its window
+  One run is given entries for half of the room its window has
   (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which the client sends as
-  `CMEM_WINDOW`), then told that its reading is done and how many are left.
+  `CMEM_WINDOW`, less 50,000 tokens: the harness compacts 33,000 before
+  its end, and the instructions take the rest), then told that its reading
+  is done and how many are left.
   Memory keeps what each run was given, each entry as it was then
   (`.cmem/readings.json` beside the library, not in it); once its changes
   are made the run marks that as read (`cmem consolidate read PLACE`). The

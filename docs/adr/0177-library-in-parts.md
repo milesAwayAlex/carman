@@ -27,15 +27,20 @@ with no word of it, or the run fails.
    printed, for the harness counts bytes), less in a small window. Of an
    entry's flags, which are never taken away, it shows the newest.
 2. **A run's share follows from its window.** A run is given entries for
-   half of the window it has, counted at three bytes a token; the
-   other half is for its instructions, for looking things up and for the
-   changes. The client tells the service the window (`CMEM_WINDOW`, from
-   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`); where none is said, 200,000 tokens.
-   A larger window makes the share larger with nothing else to change. Three
-   is a guess on the large side for text of names and numbers: in a trial
-   (2026-12-23), entries of made-up words came to some 2.3 characters a
-   token, two thirds of the smallest window the harness takes (100,000),
-   and the runs ended without compacting. The
+   half of the room its window has, counted at three bytes a token; the
+   other half is for looking things up and for the changes. The room is the
+   window less 50,000 tokens: the first harness compacts 33,000 tokens
+   before the window's end, whatever the window (measured on 2.1.356 at
+   100,000, 200,000 and 400,000), and the routine's instructions and tools
+   take some 17,000. The client tells the service the window
+   (`CMEM_WINDOW`, from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`); where none is
+   said, 200,000 tokens. A larger window makes the share larger with nothing
+   else to change. Three is a guess on the large side for text of names and
+   numbers: made-up entries came to 2.3 to 2.7 bytes a token. Half of the
+   whole window was built first: at the smallest window the harness takes
+   (100,000) a run compacted as it read its last part, began its reading
+   again as it is told to, and would have gone on so. The routine now begins
+   again once at most, and then says that it did not finish. The
    share is read in one conversation, so entries of different parts of one
    run are compared as before.
 3. **What was given is kept, entry by entry, and a mark says it was dealt

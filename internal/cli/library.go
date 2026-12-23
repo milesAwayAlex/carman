@@ -16,9 +16,15 @@ import (
 const (
 	compactWindow = "CLAUDE_CODE_AUTO_COMPACT_WINDOW" // the size the harness compacts at, in tokens
 	callersWindow = "CMEM_WINDOW"                     // the same, as the caller's machine tells the service
-	// unsaidWindow is taken where the run does not say its window: the
-	// smallest a harness here works in.
+	// unsaidWindow is taken where the run does not say its window.
 	unsaidWindow = 200_000
+	// leastWindow is the smallest the first harness takes.
+	leastWindow = 100_000
+	// notForReading is what of a window is never room for a run: the
+	// harness compacts 33,000 tokens before the window's end, whatever the
+	// window (2.1.356, measured), and the run's instructions and tools take
+	// some 17,000.
+	notForReading = 50_000
 	// bytesPerToken is on the high side for entries, which are dense with
 	// names and numbers.
 	bytesPerToken = 3
@@ -31,9 +37,9 @@ const (
 	distilOver = 2500
 )
 
-// share is how many bytes of the library one run reads, half of its
-// window (the rest is for its instructions, for looking things up and for
-// the changes), and part how many of them at a time.
+// share is how many bytes of the library one run reads, half of the room
+// its window has (the rest is for looking things up and for the changes),
+// and part how many of them at a time.
 func (c *command) share() (share, part int) {
 	window := unsaidWindow
 	for _, key := range []string{callersWindow, compactWindow} {
@@ -42,7 +48,7 @@ func (c *command) share() (share, part int) {
 			break
 		}
 	}
-	share = window / 2 * bytesPerToken
+	share = (max(window, leastWindow) - notForReading) / 2 * bytesPerToken
 	return share, min(share/8, oneOutput)
 }
 

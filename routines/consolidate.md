@@ -72,8 +72,11 @@ it with one command, so make changes they would agree with on sight.
    name them in your report, and they come round again with their entries.
    Mark only a reading whose every part you read in this conversation. If you
    took this routine over from another session, or your conversation was
-   compacted while you read, begin again with `cmem consolidate entries`
-   alone, and mark nothing of the earlier reading.
+   compacted before you had made the changes for what you read, begin again
+   with `cmem consolidate entries` alone, and mark nothing of the earlier
+   reading. Begin again once at most: if the conversation is compacted
+   again, what a run is given does not fit your window. Then stop, mark
+   nothing, and begin your result with `Not finished`, saying that.
 8. Report (see the end).
 
 ## What to change
