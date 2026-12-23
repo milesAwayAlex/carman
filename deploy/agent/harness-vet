@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Vets a candidate of the harness (ADR 0176): runs the rows
+# the dispatcher asked on the candidate's image, each row in a trial of its
+# own, PARALLEL at once, and gives the dispatcher the verdict itself
+# (dispatcher harness vetted), from the vetting task's session. Run by
+# that session as its brief says; nothing else gives a verdict.
+#
+#   harness-vet --candidate VERSION@DIGEST --image IMAGE --rows 'ROW;ROW;...'
+#               [--parallel N] [--checkout DIR] [--trial-model URL]
+#               [--registry HOST] [--insecure] [--context CONTEXT] [--no-verdict]
+#
+# A row is a row of scripts/check-parity.sh's matrix (check-NAME.sh CONTEXT
+# [WORD]), run as its own check-parity.sh run in DIR (a checkout of the
+# platform at the commit deployed) on the first harness, with the
+# candidate image as TRIAL_AGENT_BASE and URL (the meter for trials) as
+# TRIAL_MODEL, in the sandbox's context (sandbox unless said); or
+# "smoke": the candidate's harness, taken from the image's last layer,
+# says the candidate's version and answers one turn, with no trial.
+# --registry: the registry's host as this pod reaches it, where that is
+# not the image's (a registry on a node's loopback); --insecure: it
+# speaks plain HTTP. --no-verdict: say it, give none (for trying it).
+#
+# What each row said is kept in HARNESS_VET_OUT (/session/work/harness-vet/
+# VERSION) and its log's end goes with the verdict. The last line says the
+# verdict and what the dispatcher did with it. Exit 0 where the verdict was
+# given (whatever it is), 1 where it could not be.
+set -uo pipefail
+
+die() { echo "harness-vet: $*" >&2; exit 1; }
+say() { echo "harness-vet: $*" >&2; }
+
+key="" image="" rows="" parallel=2 checkout="" trial_model="" registry="" insecure="" context=sandbox verdict=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --candidate) key="$2"; shift 2 ;;
+    --image) image="$2"; shift 2 ;;
+    --rows) rows="$2"; shift 2 ;;
+    --parallel) parallel="$2"; shift 2 ;;
+    --checkout) checkout="$2"; shift 2 ;;
+    --trial-model) trial_model="$2"; shift 2 ;;
+    --registry) registry="$2"; shift 2 ;;
+    --insecure) insecure=1; shift ;;
+    --context) context="$2"; shift 2 ;;
+    --no-verdict) verdict=""; shift ;;
+    *) die "say: harness-vet --candidate VERSION@DIGEST --image IMAGE --rows 'ROW;...' [--parallel N] [--checkout DIR] [--trial-model URL] [--registry HOST] [--insecure] [--context C] [--no-verdict]" ;;
+    esac
+done
+version="${key%%@*}"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$key" == *@sha256:* ]] || die "--candidate is VERSION@sha256:DIGEST, as the dispatcher names it: $key"
+[[ "$image" =~ ^[A-Za-z0-9.:/_-]+@sha256:[0-9a-f]{64}$ ]] || die "--image is an image by digest: $image"
+[[ "$parallel" =~ ^[1-9][0-9]?$ ]] || die "--parallel is a number: $parallel"
+IFS=';' read -r -a asked <<<"$rows"
+[ ${#asked[@]} -gt 0 ] || die "no row is asked (--rows)"
+out="${HARNESS_VET_OUT:-/session/work/harness-vet/$version-$(date -u +%Y%m%dT%H%M%SZ)}"
+mkdir -p "$out" || die "cannot make $out"
+
+needs_checkout=""
+for r in "${asked[@]}"; do
+    case "$r" in
+    smoke) ;;
+    check-*.sh\ CONTEXT | check-*.sh\ CONTEXT\ *) needs_checkout=1 ;;
+    *) die "row $r is neither smoke nor a row of the matrix" ;;
+    esac
+done
+if [ -n "$needs_checkout" ]; then
+    [ -n "$checkout" ] && [ -x "$checkout/scripts/check-parity.sh" ] || die "the rows need a checkout of the platform (--checkout DIR, with scripts/check-parity.sh)"
+    matrix="$(sed -n "/^matrix_default='\$/,/^'\$/p" "$checkout/scripts/check-parity.sh")"
+fi
+
+slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-*$//'; }
+crane_opts=()
+[ -z "$insecure" ] || crane_opts+=(--insecure)
+
+# The image is the candidate named: its labels, as the warm job wrote them,
+# say the version and the agent image of the key. A registry this pod does
+# not reach (one on the nodes' loopback) is said and not read: the trials
+# take the image by its digest.
+ref="$image"
+[ -z "$registry" ] || ref="$registry/${image#*/}"
+if labels="$(crane config "${crane_opts[@]}" "$ref" 2>/dev/null)"; then
+    [ "$(jq -r '.config.Labels["harness.version"] // empty' <<<"$labels")" = "$version" ] &&
+        [ "$(jq -r '.config.Labels["harness.base"] // empty' <<<"$labels")" = "${key#*@}" ] ||
+        die "$image is not the candidate $key (its labels say $(jq -c '.config.Labels // {}' <<<"$labels"))"
+else
+    say "the candidate's labels could not be read from here ($ref); the rows take it by its digest"
+fi
+
+# smoke DIR: the candidate's harness says its version and answers a turn.
+smoke() {
+    local dir="$1" ref layer h v
+    ref="$image"
+    [ -z "$registry" ] || ref="$registry/${image#*/}"
+    layer="$(crane manifest "${crane_opts[@]}" "$ref" | jq -r '.layers[-1].digest')" || { echo "the candidate's manifest could not be read: $ref"; return 1; }
+    mkdir -p "$dir/layer"
+    crane blob "${crane_opts[@]}" "${ref%@*}@$layer" | tar -xzf - -C "$dir/layer" usr/local/lib/agent-harness ||
+        { echo "the candidate's last layer has no harness"; return 1; }
+    h="$dir/layer/usr/local/lib/agent-harness/claude"
+    v="$("$h" --version 2>&1 | head -1)"
+    echo "the candidate's harness says: $v"
+    [ "${v%% *}" = "$version" ] || { echo "it is not $version"; return 1; }
+    echo "one turn:"
+    # The pod's placeholder for the model's credential, as child-harness
+    # gives it (the harness keeps its own from its commands); the cheapest
+    # model by its alias.
+    (
+        [ -z "${AGENT_MODEL_PLACEHOLDER:-}" ] || export CLAUDE_CODE_OAUTH_TOKEN="$AGENT_MODEL_PLACEHOLDER"
+        exec timeout 300 "$h" -p 'Say ok.' --model "${HARNESS_VET_SMOKE_MODEL:-haiku}" --output-format text </dev/null
+    ) || { echo "the turn failed (exit $?)"; return 1; }
+}
+
+# run I: row I, its state in $out/I.state and its log in $out/I.log.
+run() {
+    local i="$1" r="${asked[$1]}" dir line name code=0 state
+    dir="$out/$(slug "$r")"
+    mkdir -p "$dir"
+    if [ "$r" = smoke ]; then
+        smoke "$dir" >"$dir/log" 2>&1 && state=pass || state=fail
+        echo "$state" >"$dir/state"
+        return 0
+    fi
+    line="$(awk -F'|' -v want="$r" '{c=$2; gsub(/^[ \t]+|[ \t]+$/, "", c); if (c == want) {print; exit}}' <<<"$matrix")"
+    if [ -z "$line" ]; then
+        echo "the checkout's matrix has no row $r" >"$dir/log"
+        echo fail >"$dir/state"
+        return 0
+    fi
+    printf '%s\n' "$line" >"$dir/matrix"
+    (cd "$checkout" && PARITY_MATRIX="$dir/matrix" PARITY_OUT="$dir/parity" TRIAL_NAME="hv$i-$(printf '%s' "${key#*@sha256:}" | cut -c1-6)" \
+        TRIAL_AGENT_BASE="$image" TRIAL_MODEL="$trial_model" scripts/check-parity.sh "$context" claude) >"$dir/log" 2>&1 </dev/null || code=$?
+    name="$r"; name="${name// CONTEXT/}"
+    state="$(awk -v n="$name" 'index($0, n "  ") == 1 {s = substr($0, length(n) + 1); gsub(/^ +| +$/, "", s); print s; exit}' "$dir/log")"
+    [ -n "$state" ] || state="fail"
+    [ "$code" = 0 ] || [ "$state" != pass ] || state="fail"
+    echo "$state" >"$dir/state"
+}
+
+say "vetting $key: ${#asked[@]} rows, $parallel at once, output in $out"
+running=0
+for i in "${!asked[@]}"; do
+    if [ "$running" -ge "$parallel" ]; then
+        wait -n
+        running=$((running - 1))
+    fi
+    say "row $((i + 1)): ${asked[$i]}"
+    run "$i" &
+    running=$((running + 1))
+    # Trials made at the same moment ask the node for the same things at
+    # once: a little apart.
+    [ "${asked[$i]}" = smoke ] || sleep "${HARNESS_VET_STAGGER:-20}"
+done
+wait
+
+report="$out/verdict.json"
+{
+    for i in "${!asked[@]}"; do
+        dir="$out/$(slug "${asked[$i]}")"
+        state="$(cat "$dir/state" 2>/dev/null || echo fail)"
+        tail=""
+        if [ "$state" != pass ]; then
+            # The check's own output where it ran, else the run's.
+            own="$(ls "$dir"/parity/claude/*.log 2>/dev/null | head -1)"
+            tail="$(tail -n 30 "${own:-$dir/log}" 2>/dev/null | tail -c 1800)"
+        fi
+        say "${asked[$i]}: $state"
+        jq -n --arg row "${asked[$i]}" --arg result "$state" --arg tail "$tail" '{row: $row, result: $result} + (if $tail == "" then {} else {tail: $tail} end)'
+    done
+} | jq -s --arg c "$key" '{candidate: $c, rows: .}' >"$report" || die "the verdict could not be written"
+
+failed="$(jq -r '[.rows[] | select(.result != "pass") | .row] | join(", ")' "$report")"
+said="every row passed"
+[ -z "$failed" ] || said="not passed: $failed"
+if [ -z "$verdict" ]; then
+    echo "harness-vet: $key: $said; no verdict given (--no-verdict): $report"
+    exit 0
+fi
+answer="$(dispatcher harness vetted "$report" 2>&1)" || die "the dispatcher did not take the verdict: $answer"
+echo "harness-vet: $key: $said; the dispatcher took the verdict ($(jq -r 'if .current then "acted on" else "recorded: the candidate is no longer the one in vetting" end' <<<"$answer" 2>/dev/null))"

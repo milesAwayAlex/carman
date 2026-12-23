@@ -157,6 +157,9 @@ func (v *Verifier) Verify(ctx context.Context, token string) (message.Caller, er
 	}
 	agent := pod.agent()
 	who := message.Caller{Agent: agent, Pod: pod.Metadata.Name, PodUID: pod.Metadata.UID}
+	if pod.Metadata.Labels[LabelLifecycle] == "session" {
+		who.PodSession = pod.Metadata.Labels[LabelSession]
+	}
 	meter := agent == "" && pod.Metadata.Labels[RoleLabel] == "meter"
 	switch {
 	case slices.Contains(cl.Aud, RenewalAudience) && !meter:

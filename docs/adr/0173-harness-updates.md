@@ -115,7 +115,8 @@ On the 2.1.356 release binary (linux-arm64, its manifest's checksum), with
    failure (the owner told once, with what failed), every promotion and
    hold recorded, and the gap between what pods run and the channel shown.
    Until then, a new version reaches pods at the warm job's next run, as
-   before; 2.1.356 was checked by hand (below).
+   before; 2.1.356 was checked by hand (below). Built as ADR
+   0176.
 
 ## 2.1.356 against carman (2026-12-22)
 

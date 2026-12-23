@@ -78,6 +78,7 @@ func TestR2Identity(t *testing.T) {
 		"pod-done": `{"metadata":{"name":"pod-done","uid":"u-d","labels":{"agent":"trial"}},"status":{"phase":"Succeeded"}}`,
 		"egress":   `{"metadata":{"name":"egress","uid":"u-m","labels":{"dispatcher-role":"meter"}},"status":{"phase":"Running"}}`,
 		"pod-both": `{"metadata":{"name":"pod-both","uid":"u-b","labels":{"agent":"trial","dispatcher-role":"meter"}},"status":{"phase":"Running"}}`,
+		"pod-sess": `{"metadata":{"name":"pod-sess","uid":"u-s","labels":{"agent":"lead","lifecycle":"session","session":"s-1"}},"status":{"phase":"Running"}}`,
 	})
 	v := &Verifier{Client: cl}
 	ctx := context.Background()
@@ -85,6 +86,14 @@ func TestR2Identity(t *testing.T) {
 	who, err := v.Verify(ctx, token(t, key, "k1", podClaims([]string{"dispatcher"}, "carman", "pod-a", "u-a", soon)))
 	if err != nil || who.Agent != "trial" || who.Pod != "pod-a" || who.PodUID != "u-a" {
 		t.Fatalf("a good token: %+v, %v", who, err)
+	}
+	if who.PodSession != "" {
+		t.Errorf("a pod made for no session names one: %+v", who)
+	}
+	// A pod the session runner made says its session, for a harness
+	// candidate's verdict (ADR 0176).
+	if who, err := v.Verify(ctx, token(t, key, "k1", podClaims("dispatcher", "carman", "pod-sess", "u-s", soon))); err != nil || who.Agent != "lead" || who.PodSession != "s-1" {
+		t.Errorf("a session's pod: %+v, %v", who, err)
 	}
 	if who, err := v.Verify(ctx, token(t, key, "k1", podClaims("dispatcher", "carman", "pod-env", "u-e", soon))); err != nil || who.Agent != "desk" {
 		t.Errorf("an agent by its AGENT_NAME: %+v, %v", who, err)

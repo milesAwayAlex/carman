@@ -1076,6 +1076,21 @@ The deploy's own pushes are made by the machine's container tool, which is
 given the key by whatever the machine uses for that; the script holds none.
 Agents are given no key: what they build goes to repositories of their own.
 
+To vet a new harness version before pods get it (ADR 0176),
+set `agent.harness.vetting.enabled: true`, `agent: NAME` (a lifecycle agent
+whose sessions can run trials: a checkout, the sandbox's context) and
+`repository:` (the platform's repository, which its session checks out at
+the deployed commit); `egress.model.trials` must be on (the render
+fails without it, unless the rows are only `smoke`), and the model parts
+of the rows run on the trials' cheapest model. A new version then waits on
+the candidate tag until its vetting passes, and a deploy no longer points
+the warm tag at the new agent image first: pods keep the promoted version
+until the warm job at the deploy's end builds it on the new image; what the dispatcher keeps of
+it is read with `scripts/deploy.sh CONTEXT dispatch harness show`, and
+promoted or held by hand with `dispatch harness promote|hold VERSION
+'WHY'`. Standing agents start from the warm tag too, at their next
+restart.
+
 ## The dispatcher
 
 The dispatcher (ADR 0042) starts agents' runs as Jobs and records in its log

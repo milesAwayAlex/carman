@@ -91,7 +91,10 @@ Built so far:
   `scripts/check-routine-tools.sh`). Its end-of-attempt check of
   memory and its records at the dispatcher outlast their restart (asked
   again, fifteen minutes at most), so a deploy as a routine ends does not
-  fail it.
+  fail it. It reads the library in parts, a share that follows from its
+  window each night (`cmem consolidate entries [--from PLACE]`, marked
+  with `cmem consolidate read PLACE`), and the next night goes on from
+  there (ADR 0177, proposed).
   `scripts/deploy.sh CONTEXT dreamer run|on|off|log`.
 - `flake.nix` and `nix/packages/`: the Nix packages. carman is meant to grow
   beyond memory, so each component is its own file under `nix/packages` and
@@ -377,6 +380,22 @@ Built so far:
   every pod runs the image's copy, the warm build's or the Dockerfile's
   pin (2.1.356), linked into its home, and installs nothing at its start
   where the image has one; a harness so linked does not update itself.
+  A new version vetted first (ADR 0176, proposed;
+  `agent.harness.vetting`, off by default): the warm job keeps warm on
+  the version the dispatcher says is promoted and builds another onto the
+  candidate tag (`harness.report`); the dispatcher gives it to a task of
+  the named lifecycle agent on the check tier, whose session runs
+  `harness-vet` (the rows of the matrix that exercise the harness, each a
+  `check-parity.sh` run in a trial of its own, side by side, verdict
+  given by `dispatcher harness vetted` from that session alone); all
+  passed promotes it and starts the warm job, anything else holds it
+  and tells the owner once. `dispatcher harness show|promote|hold`,
+  `dispatcher status` and `carman top` say the versions and the gap to
+  the channel; behind it past `behindAfter` (7 days) with nothing in
+  vetting is told once. With it on, standing agents start from warm.
+  `agent.harness.smallModel` names the harness's background model
+  (`ANTHROPIC_DEFAULT_HAIKU_MODEL`). The whole path is tried on the
+  stand-in by `scripts/check-harness-vetting.sh CONTEXT`.
 
 - Services on the cluster (ADR 0037): agents reach the namespaces the
   installation names (`agent.namespaces`), and have a namespace of their

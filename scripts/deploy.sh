@@ -928,7 +928,7 @@ build_agent() {
     local root="$build_root/agent"
     rm -rf "$root" && mkdir -p "$root"
     run_step "image build" linux_cmem "$root" with-dispatcher
-    cp deploy/agent/Dockerfile deploy/agent/run-routine deploy/agent/usage-reading deploy/agent/backup-state deploy/agent/session-tier deploy/agent/warm-harness deploy/agent/agent-env deploy/agent/agent-tool deploy/agent/build-slot deploy/agent/notify-owner deploy/agent/agent-session deploy/agent/agent-attach deploy/agent/agent-resume deploy/agent/agent-open deploy/agent/agent-definition deploy/agent/agent-view deploy/agent/agent-wake deploy/agent/agent-share deploy/agent/child-harness deploy/agent/oauth-credential deploy/agent/attention.md deploy/agent/renew-credential deploy/agent/settings.json deploy/agent/codex-credential deploy/agent/codex-fetch deploy/agent/codex-check deploy/agent/codex-release deploy/agent/codex-placeholder.json deploy/agent/codex-managed-config.toml deploy/agent/codex-hooks.json deploy/agent/codex-requirements.toml "$root/"
+    cp deploy/agent/Dockerfile deploy/agent/run-routine deploy/agent/usage-reading deploy/agent/backup-state deploy/agent/session-tier deploy/agent/warm-harness deploy/agent/harness-vet deploy/agent/agent-env deploy/agent/agent-tool deploy/agent/build-slot deploy/agent/notify-owner deploy/agent/agent-session deploy/agent/agent-attach deploy/agent/agent-resume deploy/agent/agent-open deploy/agent/agent-definition deploy/agent/agent-view deploy/agent/agent-wake deploy/agent/agent-share deploy/agent/child-harness deploy/agent/oauth-credential deploy/agent/attention.md deploy/agent/renew-credential deploy/agent/settings.json deploy/agent/codex-credential deploy/agent/codex-fetch deploy/agent/codex-check deploy/agent/codex-release deploy/agent/codex-placeholder.json deploy/agent/codex-managed-config.toml deploy/agent/codex-hooks.json deploy/agent/codex-requirements.toml "$root/"
     cp -R routines "$root/routines"
     # A new tag whenever anything in it changes.
     # CARMAN_AGENT_BASE names an image to build on in place of the plain one:
@@ -1360,7 +1360,10 @@ EOF
     # make the warm one at the end.
     # (awk reads to the end: one that stops early fails the pipe.)
     warm_ref="$(printf '%s\n' "$rendered" | awk '$1 == "image:" {image = $2} $1 == "imagePullPolicy:" && $2 == "Always" && found == "" {found = image} END {print found}')"
-    if [ -n "$warm_ref" ]; then
+    # Where the harness's versions are vetted (ADR 0176) the
+    # tag stays on the promoted version's build until the warm job builds it
+    # on the new image: pods keep the version promoted.
+    if [ -n "$warm_ref" ] && ! printf '%s\n' "$rendered" | grep -q 'name: WARM_VETTING$'; then
         warm_base="$(printf '%s\n' "$rendered" | awk '$3 == "WARM_BASE" {getline; base = $2} END {print base}' | tr -d '"')"
         if [ "$("${kube[@]}" get cronjob agent-warm -o 'jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="WARM_BASE")].value}' 2>/dev/null || true)" != "$warm_base" ]; then
             docker image inspect "$CARMAN_AGENT_IMAGE" >/dev/null 2>&1 || docker pull -q "$CARMAN_AGENT_IMAGE" >/dev/null ||
@@ -1830,7 +1833,7 @@ dreamer)
     ;;
 dispatch)
     case "${3:-}" in
-    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | whoami | improve | lift | limit | limits | timed | plan | priority | tiers | task | account | maintenance | slots | usage)
+    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | whoami | improve | lift | limit | limits | timed | plan | priority | tiers | task | account | maintenance | slots | usage | harness)
         # Every command of the client's that the owner gives the dispatcher
         # (cmd/dispatcher's TestDeployPassesTheOwnersCommands keeps this
         # list whole): messages (ADR 0045) sent and read as the owner, the

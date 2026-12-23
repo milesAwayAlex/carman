@@ -15,6 +15,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
+	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/maintenance"
@@ -702,6 +703,10 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		}
 		groups = append(groups, grp)
 	}
+	var rows []harnessvet.Row
+	for i := range 100 {
+		rows = append(rows, harnessvet.Row{Row: fmt.Sprintf("check-%d-%s", i, huge[:200]), Result: "inconclusive", Tail: huge})
+	}
 	cases := map[string]any{
 		kube.TypeJobEnded:       kube.JobEnded{Job: id, Template: huge, By: huge, Outcome: "failed", Reason: huge, ExitCode: &one, Ended: at, Why: &kube.Why{PodReason: "Evicted", Termination: "OOMKilled", Killed: "memory"}},
 		kube.TypeRunMissed:      kube.RunMissed{CronJob: id, Schedule: huge, TimeZone: huge, Tick: at, Grace: huge},
@@ -720,15 +725,17 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}},
 		disk.TypeHeldAfter: disk.Held{Node: huge, Filesystem: huge, Free: 1 << 50, Capacity: 1 << 51, Below: 1 << 50, Above: 1 << 51, Since: at,
 			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}, After: huge, At: at, Now: 1 << 50},
-		TypeColdFailed:      map[string]any{"detail": map[string]any{"tries": 3, "agent": huge, "task": id, "volume_bytes": int64(1) << 50}},
-		disk.TypeUnread:     disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
-		owners.TypeOrphan:   owners.Orphans{Groups: groups, After: huge, At: at},
-		owners.TypeUnread:   owners.Unread{Since: at, Error: huge, At: at},
-		TypeRenewalFailed:   RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
-		TypeRoutineNotRun:   records.NotRun{Scheduled: id, Routine: huge, Agent: huge, Session: id, Until: at, By: huge, Why: huge, Since: at, Next: at, Rest: many(100)},
-		TypeCodexRefused:    CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
-		meter.TypeKeptEnded: meter.KeptEnded{Key: strings.Repeat("k", 63), Hosts: many(200), For: many(200), Until: at},
-		TypeCodexUnanswered: CodexUnanswered{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at, Waited: huge, Unasked: huge},
+		TypeColdFailed:        map[string]any{"detail": map[string]any{"tries": 3, "agent": huge, "task": id, "volume_bytes": int64(1) << 50}},
+		disk.TypeUnread:       disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
+		owners.TypeOrphan:     owners.Orphans{Groups: groups, After: huge, At: at},
+		owners.TypeUnread:     owners.Unread{Since: at, Error: huge, At: at},
+		TypeRenewalFailed:     RenewalFailed{Key: "codex", Kind: "denied", Said: "status 401", Since: at, Expires: at.Add(1000 * time.Hour)},
+		harnessvet.TypeHeld:   harnessvet.Decision{Build: harnessvet.Build{Version: huge[:100], Base: "sha256:" + strings.Repeat("a", 64)}, By: harnessvet.ByVetting, Why: huge[:600], Failed: rows, At: at},
+		harnessvet.TypeBehind: harnessvet.Behind{Promoted: huge[:100], Channel: huge[:200], Version: huge[:100], Since: at, After: huge[:100], Aside: huge[:100], At: at},
+		TypeRoutineNotRun:     records.NotRun{Scheduled: id, Routine: huge, Agent: huge, Session: id, Until: at, By: huge, Why: huge, Since: at, Next: at, Rest: many(100)},
+		TypeCodexRefused:      CodexRefused{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at},
+		meter.TypeKeptEnded:   meter.KeptEnded{Key: strings.Repeat("k", 63), Hosts: many(200), For: many(200), Until: at},
+		TypeCodexUnanswered:   CodexUnanswered{Status: 401, Code: strings.Repeat("a", 48), Path: "/backend-api/" + strings.Repeat("x", 60), Since: at, Asked: at, Waited: huge, Unasked: huge},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}

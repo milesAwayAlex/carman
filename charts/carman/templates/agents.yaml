@@ -30,6 +30,7 @@ names would take its place unchecked (ADR 0061, ADR 0084, ADR
 {{- end }}
 {{- /* Nor the harness's minimum version, which is one setting of the
 installation's (agent.harness.minimumVersion, ADR 0173). */ -}}
+{{- if and (hasKey $env "ANTHROPIC_DEFAULT_HAIKU_MODEL") ($root.Values.agent.harness | default dict).smallModel }}{{ fail (printf "agent %s: env (its own or agent.env) sets ANTHROPIC_DEFAULT_HAIKU_MODEL, which agent.harness.smallModel says for every agent" (toString $.agent.name)) }}{{ end }}
 {{- if hasKey $env "HARNESS_MINIMUM_VERSION" }}{{ fail (printf "agent %s: env (its own or agent.env) sets HARNESS_MINIMUM_VERSION; say it as agent.harness.minimumVersion, for every agent and the warm image alike" (toString $.agent.name)) }}{{ end }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}
@@ -109,8 +110,7 @@ initContainers:
 # goes on if it cannot (agent-share says so in the pod).
   - name: share-folder
     {{- if .interactive }}
-    image: {{ required "agent.image is required" $root.Values.agent.image }}
-    imagePullPolicy: IfNotPresent
+    {{- include "agent.standingImage" $root | nindent 4 }}
     {{- else }}
     {{- include "agent.jobImage" $root | nindent 4 }}
     {{- end }}
@@ -129,8 +129,7 @@ initContainers:
 containers:
   - name: agent
     {{- if .interactive }}
-    image: {{ required "agent.image is required" $root.Values.agent.image }}
-    imagePullPolicy: IfNotPresent
+    {{- include "agent.standingImage" $root | nindent 4 }}
     {{- else }}
     {{- include "agent.jobImage" $root | nindent 4 }}
     {{- end }}

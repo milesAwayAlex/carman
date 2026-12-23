@@ -244,6 +244,12 @@ spec:
             # agents it schedules, and the usage reading.
             - name: DISPATCHER_SCHEDULES
               value: {{ include "dispatcher.schedules" . | quote }}
+            {{- if (include "harness.vetting" .) }}
+            # The harness's versions are vetted before pods get them (ADR
+            # 0176).
+            - name: DISPATCHER_HARNESS_VETTING
+              value: {{ include "harness.vettingJson" . | quote }}
+            {{- end }}
             # Who may write to each agent besides the owner (ADR 0047).
             - name: DISPATCHER_WRITERS
               value: {{ include "dispatcher.writers" . | quote }}

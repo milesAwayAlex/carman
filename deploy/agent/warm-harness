@@ -42,6 +42,23 @@
 #   HARNESS_MINIMUM_VERSION  the version it carries at least, where the
 #                    channel is behind it (agent.harness.minimumVersion)
 #
+#   WARM_VETTING     1 where new versions are vetted first (ADR
+#                    0176): the warm tag holds the version the
+#                    dispatcher says is promoted (dispatcher harness
+#                    promotion), on this agent image, moved to the promoted
+#                    build or built; a version the channel or the minimum
+#                    names that is not promoted is built onto
+#                    WARM_CANDIDATE_TAG (candidate), and the run is reported
+#                    to the dispatcher (dispatcher harness report), which
+#                    vets the candidate. The line then says promoted=VERSION
+#                    and candidate=VERSION(its state). Its pod's own token
+#                    for the dispatcher says it is the warm job
+#   WARM_PULL_REPOSITORY  the repository as the nodes pull it, where the job
+#                    reaches it by another name: the candidate is reported
+#                    by that name
+#   WARM_RELEASES, WARM_INSTALLER  stand-ins for the vendor's channel files and
+#                    installer, for a trial
+#
 # AGENT_HARNESS_INSTALL_SECONDS is not read here: no pod's start waits on
 # this job's download, which is tried again for a while when it fails.
 #
@@ -58,7 +75,10 @@ base="${WARM_BASE:?WARM_BASE names the agent image}"
 repo="${WARM_REPOSITORY:?WARM_REPOSITORY names where warm images go}"
 tag="${WARM_TAG:-warm}"
 keep="${WARM_KEEP:-3}"
-releases=https://downloads.claude.ai/claude-code-releases
+# Where the channel's version and the installer come from: the vendor's,
+# unless a trial gives stand-ins (WARM_RELEASES, WARM_INSTALLER).
+releases="${WARM_RELEASES:-https://downloads.claude.ai/claude-code-releases}"
+installer="${WARM_INSTALLER:-https://claude.ai/install.sh}"
 version="" had="" note="" fallback=""
 
 line() {
@@ -168,6 +188,7 @@ stable | latest) version="$(curl -fsS --max-time 30 "${retry[@]}" "$releases/$ch
 *) version="$channel" ;;
 esac
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { version=""; fail "the $channel channel's version could not be read from $releases"; }
+case "$channel" in stable | latest) channel_version="$version" ;; *) channel_version="" ;; esac
 # The installer is given the channel, or the minimum where the channel is
 # behind it; a version named as the channel is taken as it is.
 target="$channel"
@@ -178,8 +199,220 @@ stable | latest)
     fi
     ;;
 esac
+# The version it would carry: the channel's, the minimum, or the one named.
+target_version="${version%%-*}"
+
 
 tag_state
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work" "$tag_errs"' EXIT
+
+# install TARGET: the harness the installer leaves for TARGET (the
+# channel, or a version by name) in a home of its own: the binary in $bin,
+# its version in $got. The installer is kept in a file first: a try again
+# of a download into a pipe would add to what bash had already been
+# given. Its own download of the harness is not tried again by it: the
+# whole is, a few times, a while apart (WARM_INSTALL_WAITS, seconds), each
+# in a home of its own. Returns 1, said in $work/install.log, where it did
+# not.
+install() {
+    local target="$1" left wait
+    for wait in 0 ${WARM_INSTALL_WAITS-30 120}; do
+        sleep "$wait"
+        rm -rf "${work:?}/home" && mkdir -p "$work/home"
+        if curl -fsSL --max-time 120 "${retry[@]}" -o "$work/install.sh" "$installer" 2>>"$work/install.log" &&
+            HOME="$work/home" bash "$work/install.sh" "$target" </dev/null >>"$work/install.log" 2>&1 &&
+            [ -x "$work/home/.local/bin/claude" ]; then
+            # A channel that moved back below the minimum between the
+            # question and the install is not built: tried again, then
+            # failed, the tag left as it is.
+            left="$(HOME="$work/home" "$work/home/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1)"
+            if [ -n "$minimum" ] && [ "$target" = "$channel" ] && [[ "$left" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && agent_harness_below "${left%%-*}" "$minimum"; then
+                echo "the $channel channel installed $left, below the minimum $minimum" >>"$work/install.log"
+                continue
+            fi
+            bin="$(readlink -f "$work/home/.local/bin/claude" 2>/dev/null)"
+            got="$(HOME="$work/home" "$bin" --version 2>/dev/null | cut -d' ' -f1)"
+            [[ "$got" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "the harness the installer left does not run" >>"$work/install.log"; return 1; }
+            return 0
+        fi
+    done
+    return 1
+}
+
+# push VERSION: the layer of $bin, as VERSION, added to the agent image as
+# a build of its own ($build); no tag is moved here. The layer: the
+# harness and what it is, owned by root and readable by all, with fixed
+# times, so that the same harness makes the same layer.
+push() {
+    local v="$1" dir="$work/layer/usr/local/lib/agent-harness"
+    rm -rf "${work:?}/layer" && mkdir -p "$dir"
+    mv "$bin" "$dir/claude"
+    rm -rf "${work:?}/home"
+    chmod 0755 "$work/layer/usr" "$work/layer/usr/local" "$work/layer/usr/local/lib" "$dir" "$dir/claude"
+    printf '%s\n' "$v" >"$dir/version"
+    printf '%s\n' "$channel" >"$dir/channel"
+    chmod 0644 "$dir/version" "$dir/channel"
+    tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$work/layer" -cf "$work/layer.tar" usr ||
+        fail "could not make the layer"
+    rm -rf "${work:?}/layer"
+    build="$repo:warm-$(date -u +%Y%m%d%H%M%S)-$v"
+    "${crane[@]}" append -b "${base%@*}@$base_digest" -f "$work/layer.tar" -t "$build" >/dev/null 2>"$work/push.log" ||
+        fail "could not push $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
+    "${crane[@]}" mutate "$build" -t "$build" \
+        -l "harness.version=$v" -l "harness.channel=$channel" -l "harness.base=$base_digest" ${minimum:+-l "harness.minimum=$minimum"} \
+        >/dev/null 2>"$work/push.log" || fail "could not label $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
+}
+
+# move REF TAG: the tag moved to the image REF names.
+move() {
+    "${crane[@]}" tag "$1" "$2" >/dev/null 2>"$work/push.log" ||
+        fail "could not move $repo:$2 to $1: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
+}
+
+# Builds older than the newest few go, unless something else names the
+# same image: the tag pods start from, the candidate's, or any tag that is
+# not a build. A registry that does not delete keeps them for its own
+# pruning.
+prune() {
+    local tags current t d builds protected=" "
+    tags="$("${crane[@]}" ls "$repo" 2>/dev/null)" || return 0
+    current="$("${crane[@]}" digest "$repo:$tag" 2>/dev/null)" || return 0
+    protected+="$current "
+    builds="$(grep -E '^warm-[0-9]{12,14}-' <<<"$tags" | sort -r)"
+    for t in $(grep -v -E '^warm-[0-9]{12,14}-' <<<"$tags") $(head -n "$keep" <<<"$builds"); do
+        d="$("${crane[@]}" digest "$repo:$t" 2>/dev/null)" && protected+="$d "
+    done
+    for t in $(tail -n +"$((keep + 1))" <<<"$builds"); do
+        d="$("${crane[@]}" digest "$repo:$t" 2>/dev/null)" || continue
+        [ "${protected#* $d }" = "$protected" ] || continue
+        if ! "${crane[@]}" delete "$repo@$d" >/dev/null 2>&1; then
+            note="pruned=refused"
+            return 0
+        fi
+        protected+="$d "
+    done
+}
+
+if [ "${WARM_VETTING:-}" = 1 ]; then
+    # The vetting (ADR 0176): the warm tag holds the version
+    # the dispatcher says is promoted, and another version the channel (or
+    # the minimum) names is built onto the candidate tag and reported, for
+    # the dispatcher to vet. Pods keep starting from warm.
+    candidate_tag="${WARM_CANDIDATE_TAG:-candidate}"
+    pull="${WARM_PULL_REPOSITORY:-$repo}"
+    promotion="$(dispatcher harness promotion 2>"$work/ask.log")" ||
+        fail "the dispatcher could not be asked which version is promoted, and nothing is changed: $(tail -c 300 "$work/ask.log" | tr '\n' ' ')"
+    promoted="$(jq -r '.promoted.version // empty' <<<"$promotion")"
+    promoted_image="$(jq -r '.promoted.image // empty' <<<"$promotion")"
+    own="$("${AGENT_HARNESS_IMAGE_COPY:-/usr/local/bin/claude}" --version 2>/dev/null | cut -d' ' -f1)" || own=""
+    [[ "$own" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || own=""
+    # Nothing promoted yet: what the tag holds, else the image's own copy,
+    # which came with a deploy.
+    promoted="${promoted:-${had:-$own}}"
+    rebuilt=no said="" cand_json=null cand_note=""
+
+    # 1. The warm tag on the promoted version, on this agent image: moved
+    # to the promoted build where it is on this agent image, else built;
+    # where the promoted version is the agent image's own copy, the tag
+    # points at the agent image itself, as pods run that copy.
+    # still_promoted: the version asked at the start is still the one
+    # promoted, asked again before the tag moves: a run started before a
+    # promotion (or the owner's next) does not put warm back on the old one.
+    still_promoted() {
+        local now
+        now="$(dispatcher harness promotion 2>/dev/null | jq -r '.promoted.version // empty')" || return 0
+        [ -z "$now" ] || [ "$now" = "$promoted" ] ||
+            fail "the promoted version changed from $promoted to $now during this run, and warm is left as it is: the run the promotion started moves it"
+    }
+    if [ -n "$promoted" ] && [ "$promoted" = "$own" ] && { [ "$had" != "$promoted" ] || [ "$had_base" != "$base_digest" ]; }; then
+        if [ "$current" != "$base_digest" ]; then
+            still_promoted
+            "${crane[@]}" copy "$base" "$repo:$tag" >/dev/null 2>&1 || fail "could not point $repo:$tag at $base"
+            rebuilt=base
+        fi
+    elif [ -n "$promoted" ] && { [ "$had" != "$promoted" ] || [ "$had_base" != "$base_digest" ]; }; then
+        moved=""
+        if [ -n "$promoted_image" ]; then
+            # By the name this job reaches the registry by, not the nodes'.
+            pconfig="$("${crane[@]}" config "$repo@${promoted_image##*@}" 2>/dev/null)" || pconfig='{}'
+            if [ "$(jq -r '.config.Labels["harness.version"] // empty' <<<"$pconfig")" = "$promoted" ] &&
+                [ "$(jq -r '.config.Labels["harness.base"] // empty' <<<"$pconfig")" = "$base_digest" ]; then
+                still_promoted
+                move "$repo@${promoted_image##*@}" "$tag"
+                moved=1 rebuilt=moved
+            fi
+        fi
+        if [ -z "$moved" ]; then
+            # Warm stays where it is until the promoted version is built on
+            # this agent image: pods keep the promoted harness meanwhile,
+            # and keep it where the install fails.
+            version="$promoted"
+            install "$promoted" || fail "the harness's installer did not finish for the promoted $promoted: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
+            [ "${got%%-*}" = "$promoted" ] || fail "the installer given $promoted left $got"
+            push "$promoted"
+            still_promoted
+            move "$build" "$tag"
+            note="" rebuilt=yes
+        fi
+    fi
+    warm_now="${promoted:-$own}"
+
+    # 2. The candidate, where the channel (or the minimum) names another
+    # version: the candidate tag's build where it is that version on this
+    # agent image, else built.
+    if [ -n "$target_version" ] && [ "$target_version" != "$promoted" ]; then
+        cconfig="$("${crane[@]}" config "$repo:$candidate_tag" 2>/dev/null)" || cconfig='{}'
+        cand=""
+        if [ "$(jq -r '.config.Labels["harness.version"] // empty' <<<"$cconfig")" = "$target_version" ] &&
+            [ "$(jq -r '.config.Labels["harness.base"] // empty' <<<"$cconfig")" = "$base_digest" ]; then
+            cand="$target_version"
+        elif install "$target"; then
+            # The channel may have moved between the question and the
+            # install: what was installed is the candidate, unless it is
+            # what is promoted.
+            cand="${got%%-*}"
+            if [ "$cand" = "$promoted" ]; then
+                cand="" cand_note="candidate=none"
+            else
+                push "$cand"
+                move "$build" "$candidate_tag"
+                rebuilt="${rebuilt/no/candidate}"
+            fi
+        else
+            cand_note="candidate=failed"
+            echo "warm: the candidate $target_version was not built: $(tail -c 300 "$work/install.log" | tr '\n' ' ')" >&2
+        fi
+        if [ -n "$cand" ]; then
+            cdigest="$("${crane[@]}" digest "$repo:$candidate_tag" 2>/dev/null)" || fail "the candidate tag $repo:$candidate_tag could not be read back"
+            cand_json="$(jq -cn --arg v "$cand" --arg i "$pull@$cdigest" --arg b "$base_digest" '{version: $v, image: $i, base: $b}')"
+            cand_note="candidate=$cand"
+        fi
+    fi
+    version="$target_version"
+    fallback_behind
+    jq -n --arg channel "$channel" --arg cv "$channel_version" --arg min "$minimum" --arg target "$target_version" --arg base "$base_digest" \
+        --arg wv "$warm_now" --argjson cand "$cand_json" --arg at "$at" \
+        '{at: $at, channel: $channel, channel_version: $cv, minimum: $min, target: $target, base: $base, warm: {version: $wv, base: $base}}
+         + (if $cand == null then {} else {candidate: $cand} end)' >"$work/report.json"
+    reported=yes
+    if answer="$(dispatcher harness report "$work/report.json" 2>"$work/ask.log")"; then
+        state="$(jq -r '.candidate // empty' <<<"$answer")"
+        [ -z "$state" ] || [ -z "$cand_note" ] || cand_note="$cand_note($state)"
+    else
+        reported=""
+        echo "warm: the report did not reach the dispatcher: $(tail -c 300 "$work/ask.log" | tr '\n' ' ')" >&2
+    fi
+    prune
+    said="promoted=$promoted${cand_note:+ $cand_note}"
+    if [ -z "$reported" ]; then
+        line failed "$said report=failed"
+        exit 1
+    fi
+    line "$rebuilt" "$said"
+    exit 0
+fi
 
 if [ "$had" = "$version" ] && [ "$had_base" = "$base_digest" ]; then
     fallback_behind
@@ -196,86 +429,12 @@ if [ "$current" != "$base_digest" ] && [ "$had_base" != "$base_digest" ]; then
     note="tag=base-until-built"
 fi
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work" "$tag_errs"' EXIT
-# What a pod's start runs, in a home of its own.
-mkdir -p "$work/home"
-# The installer is kept in a file first: a try again of a download into a
-# pipe would add to what bash had already been given. Its own download of
-# the harness is not tried again by it: the whole is, a few times, a while
-# apart (WARM_INSTALL_WAITS, seconds), each in a home of its own.
-installed=""
-for wait in 0 ${WARM_INSTALL_WAITS-30 120}; do
-    sleep "$wait"
-    rm -rf "$work/home" && mkdir -p "$work/home"
-    if curl -fsSL --max-time 120 "${retry[@]}" -o "$work/install.sh" https://claude.ai/install.sh 2>>"$work/install.log" &&
-        HOME="$work/home" bash "$work/install.sh" "$target" </dev/null >>"$work/install.log" 2>&1 &&
-        [ -x "$work/home/.local/bin/claude" ]; then
-        # A channel that moved back below the minimum between the question
-        # and the install is not built: tried again, then failed, the tag
-        # left as it is.
-        left="$(HOME="$work/home" "$work/home/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1)"
-        if [ -n "$minimum" ] && [ "$target" = "$channel" ] && [[ "$left" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && agent_harness_below "${left%%-*}" "$minimum"; then
-            echo "the $channel channel installed $left, below the minimum $minimum" >>"$work/install.log"
-            continue
-        fi
-        installed=1
-        break
-    fi
-done
-[ -n "$installed" ] || fail "the harness's installer did not finish: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
-bin="$(readlink -f "$work/home/.local/bin/claude" 2>/dev/null)"
-got="$(HOME="$work/home" "$bin" --version 2>/dev/null | cut -d' ' -f1)"
-[[ "$got" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || fail "the harness the installer left does not run"
+install "$target" || fail "the harness's installer did not finish: $(tail -c 300 "$work/install.log" | tr '\n' ' ')"
 # The channel may have moved between the question and the install.
 version="$got"
-
-# The layer: the harness and what it is, owned by root and readable by all,
-# with fixed times, so that the same harness makes the same layer.
-dir="$work/layer/usr/local/lib/agent-harness"
-mkdir -p "$dir"
-mv "$bin" "$dir/claude"
-rm -rf "$work/home"
-chmod 0755 "$work/layer/usr" "$work/layer/usr/local" "$work/layer/usr/local/lib" "$dir" "$dir/claude"
-printf '%s\n' "$version" >"$dir/version"
-printf '%s\n' "$channel" >"$dir/channel"
-chmod 0644 "$dir/version" "$dir/channel"
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$work/layer" -cf "$work/layer.tar" usr ||
-    fail "could not make the layer"
-rm -rf "$work/layer"
-
-build="$repo:warm-$(date -u +%Y%m%d%H%M)-$version"
-"${crane[@]}" append -b "$base@$base_digest" -f "$work/layer.tar" -t "$build" >/dev/null 2>"$work/push.log" ||
-    fail "could not push $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
-"${crane[@]}" mutate "$build" -t "$build" \
-    -l "harness.version=$version" -l "harness.channel=$channel" -l "harness.base=$base_digest" ${minimum:+-l "harness.minimum=$minimum"} \
-    >/dev/null 2>"$work/push.log" || fail "could not label $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
-"${crane[@]}" tag "$build" "$tag" >/dev/null 2>"$work/push.log" ||
-    fail "could not move $repo:$tag to $build: $(tail -c 300 "$work/push.log" | tr '\n' ' ')"
+push "$version"
+move "$build" "$tag"
 note=""
-
-# Builds older than the newest few go, unless something else names the
-# same image: the tag pods start from, or any tag that is not a build.
-# A registry that does not delete keeps them for its own pruning.
-prune() {
-    local tags current t d builds protected=" "
-    tags="$("${crane[@]}" ls "$repo" 2>/dev/null)" || return 0
-    current="$("${crane[@]}" digest "$repo:$tag" 2>/dev/null)" || return 0
-    protected+="$current "
-    builds="$(grep -E '^warm-[0-9]{12}-' <<<"$tags" | sort -r)"
-    for t in $(grep -v -E '^warm-[0-9]{12}-' <<<"$tags") $(head -n "$keep" <<<"$builds"); do
-        d="$("${crane[@]}" digest "$repo:$t" 2>/dev/null)" && protected+="$d "
-    done
-    for t in $(tail -n +"$((keep + 1))" <<<"$builds"); do
-        d="$("${crane[@]}" digest "$repo:$t" 2>/dev/null)" || continue
-        [ "${protected#* $d }" = "$protected" ] || continue
-        if ! "${crane[@]}" delete "$repo@$d" >/dev/null 2>&1; then
-            note="pruned=refused"
-            return 0
-        fi
-        protected+="$d "
-    done
-}
 prune
 fallback_behind
 line yes "image=$build"
