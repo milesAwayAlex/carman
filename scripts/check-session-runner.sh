@@ -252,23 +252,48 @@ print("collaboration__spawn_agent " + json.dumps({"task_name": sys.argv[1], "for
     # running: one a turn waits for is shorter.
     slow() { python3 -I -c 'import json, sys; print("use Bash " + json.dumps({"command": "sleep %s; echo done > /session/work/%s" % (sys.argv[1], sys.argv[2])}))' "$1" "$2"; }
     wait_agent='collaboration__wait_agent {"timeout_ms": 90000}'
-    in_pod() {  # COMMAND...: in the pod of the session of the cases
-        "${kube[@]}" exec -i "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- "$@"
+    # INPUT COMMAND...: what COMMAND says in the pod of the session of the
+    # cases, with the file INPUT, and its code. The pod ends 20 seconds after
+    # a turn, and what the check asks in between can take longer: a session
+    # with none is woken by a message, and a command that did not get to its
+    # end (its code is said last) is run again.
+    in_pod() {
+        local input="$1" pod out idle try; shift
+        for try in 1 2 3; do
+            idle=""
+            pod="$(running_pod)"
+            if [ -z "$pod" ]; then
+                idle="$(count lifecycle.session.idle "$gs")"
+                owner send "session/$gs" 'Are you there?' >/dev/null
+                for _ in $(seq 60); do pod="$(running_pod)"; [ -n "$pod" ] && break; sleep 2; done
+            fi
+            out="$("${kube[@]}" exec -i "$pod" -- sh -c '"$@"; echo "code $?"' sh "$@" <"$input" 2>&1 || true)"
+            # The turn that woke it is over before the next case's begins.
+            if [ -n "$idle" ]; then
+                for _ in $(seq 60); do [ "$(count lifecycle.session.idle "$gs")" -gt "$idle" ] && break; sleep 2; done
+            fi
+            case "$(tail -1 <<<"$out")" in
+            "code "*) sed '$d' <<<"$out"; return "$(sed -n '$s/^code //p' <<<"$out")" ;;
+            esac
+        done
+        echo "not looked at, in $try tries: $out"
+        return 1
     }
+    running_pod() { "${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[*].metadata.name}' | cut -d' ' -f1; }
     # What happened is shown too, not only what the gate said: CASE LINE...,
     # what this very turn and its subagents did by Codex's own files, as
     # scripts/codex-turn.py tells it; and the turn did not fail.
     showed() {
         local case="$1" said; shift
-        said="$(in_pod python3 -I - /session/codex/sessions "$case" "$@" <scripts/codex-turn.py 2>&1)" ||
-            fail_part "case $case: what happened is not what the case is of: $said"
         events lifecycle.session.idle | grep -F "$gs" | tail -1 | grep -vqF '"failed":true' || fail_part "case $case: the session's own turn failed"
+        said="$(in_pod scripts/codex-turn.py python3 -I - /session/codex/sessions "$case" "$@")" ||
+            fail_part "case $case: what happened is not what the case is of: $said"
     }
     # CASE STATE: the work the case's command leaves is done, or absent. A
     # file that could not be looked for is neither.
     work_is() {
         local state
-        state="$(in_pod sh -c 'cd /session/work && if [ -e "$1" ]; then cat "$1"; else echo absent; fi' sh "$1" </dev/null 2>&1)" || true
+        state="$(in_pod /dev/null sh -c 'cd /session/work && if [ -e "$1" ]; then cat "$1"; else echo absent; fi' sh "$1")" || true
         [ "$state" = "$2" ] || fail_part "case $1: the subagent's work is not $2: $state"
     }
 
