@@ -308,9 +308,13 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gs="$(new_session)"
     volume "$gs"
     await lifecycle.session.idle "$gs" >/dev/null
-    case_turn "$gs" kept "$(spawn kept none "$(slow 8 kept)")"
+    # What is to be at work at the Stop has the time to get to it; a command
+    # that is then ended is answered so, or cut, or not answered.
+    ended='exec|exec-aborted|exec-unanswered'
+    first='Bash {"command": "sleep 2"}'
+    case_turn "$gs" kept "$(spawn kept none "$(slow 8 kept)")" "$first"
     gate_said kept 1 0 /root/kept
-    showed kept 'root spawn_agent>/root/kept refused wait_agent complete' '/root/kept began exec stop stopped complete'
+    showed kept 'root spawn_agent>/root/kept exec refused wait_agent complete' '/root/kept began exec stop stopped complete'
     work_is kept done
     step "v2: a turn whose subagent still worked was refused its end, waited for it, and ended with its work done"
     case_turn "$gs" finished "$(spawn finished none)" "$wait_agent"
@@ -327,10 +331,6 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gate_said written 0 0
     showed written 'root spawn_agent>/root/written wait_agent send_message>/root/written complete' '/root/written began complete'
     step "v2: a turn whose subagent finished, failed, was interrupted, or was only written to once finished ended at once"
-    # What is to be at work at the Stop has the time to get to it; a command
-    # that is then ended is answered so, or cut, or not answered.
-    ended='exec|exec-aborted|exec-unanswered'
-    first='Bash {"command": "sleep 2"}'
     case_turn "$gs" left "$(spawn left none "$(slow 60 left)")" "$first"
     gate_said left 1 1 /root/left
     showed left 'root spawn_agent>/root/left exec refused complete' "/root/left began $ended stop stopped ..."
