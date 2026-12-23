@@ -4039,7 +4039,17 @@ if [ -n "$codex_bin" ] && command -v python3 >/dev/null; then
         cd "$docs/repo" || exit 1
         export HOME="$docs/home" CODEX_HOME="$docs/home/.codex"
         "$child/dispatcher" harness codex-home --placeholder none || exit 1
-        "$codex_bin" debug prompt-input > "$docs/prompt.json" || exit 1
+        if ! "$codex_bin" debug prompt-input > "$docs/prompt.json" 2>"$docs/stderr"; then
+            # As for the tools below, some pods may start no local session.
+            # Still enforce the size against the setting this start wrote.
+            if grep -qF "Local sessions are not allowed on this device" "$docs/stderr"; then
+                limit="$(awk '$1 == "project_doc_max_bytes" { print $3 }' "$CODEX_HOME/config.toml")"
+                echo "the pinned Codex cannot render a prompt here (local sessions disabled). Checking CLAUDE.md against the configured ${limit:-missing} byte limit" >&2
+                [ "$(wc -c < CLAUDE.md)" -le "$limit" ] && exit 0
+            fi
+            cat "$docs/stderr" >&2
+            exit 1
+        fi
         python3 -I - "$docs/prompt.json" <<'PY'
 import json, pathlib, sys
 doc = pathlib.Path("CLAUDE.md").read_text(encoding="utf-8")

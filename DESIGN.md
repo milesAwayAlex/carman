@@ -1004,7 +1004,9 @@ file wins in this order — `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`.
 The home's instructions are separate. The supervisor checks the
 directory in the session's profile at pod start and records any cut in
 the log and beside missing plugins. The pinned release renders this
-repository's instructions in `scripts/test.sh`. Both harnesses can miss
+repository's instructions in `scripts/test.sh`. Where the pod forbids
+local Codex sessions, the suite says so and checks the file size against
+the generated limit instead. Both harnesses can miss
 instructions in a checkout made after startup, so the dispatcher's
 start hook tells both to read them in full before working there.
 
