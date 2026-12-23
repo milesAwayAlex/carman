@@ -102,10 +102,16 @@ ADR 0040's one-writer lock, and its last words go back as the answer
 (where the conversation was not kept, in a new one under the session's
 id, told that what went before is not there); one
 for an agent by name starts a new conversation; one for the owner is a
-notice, which carries its first line, how to read and answer it (naming
-the session the answer goes to, which acts on it), and how
-to go to the session it came from: `carman go` and the start of the
-session's id. A message the dispatcher sends of its own (a restart's
+notice carrying its first line (ADR 0180, proposed). With
+`dispatcher.notices.shortAnswers` on, it leads with `carman go PREFIX`
+for a lifecycle or interactive cluster session. Other messages, including
+a job's questions, use `carman show ID` for the whole message.
+`carman reply ID 'TEXT'` answers as the owner. A routine's questions
+without a session offer no reply, including after an answering agent
+times out. A job takes the session id from the first attempt that asked
+and checks for that transcript through the projects link. A job outside
+dispatcher messaging names its pod log with `carman why pod/NAME`.
+A lifecycle session uses its own id. A message the dispatcher sends of its own (a restart's
 note, a wait, a limit) needs no answer: it says so as it is handed over
 (one it sends on for a session that handed its task over says to answer
 the message it brings), the owner's notice of one gives no answer
@@ -151,9 +157,14 @@ forward is told to its sender, a held ask or extend is said in the
 command's answer (a held ask not counted as asked), and the chart
 refuses an agent named `dispatcher` (ADR 0120,
 proposed).
-The owner writes with `scripts/deploy.sh CONTEXT dispatch send`,
+The owner can also write with `scripts/deploy.sh CONTEXT dispatch send`,
 which runs the client on the owner's machine with the owner's token; the
 token is kept only there, and the dispatcher knows its SHA-256 (ADR 0051).
+With short answers on, a failed Job names `carman why NUMBER` for its
+exact end record with any log tail. A series names `carman why TYPE` for
+its latest ten records. `carman show` also opens a lifecycle task, a
+maintenance window, recent notices or improvements. With short answers
+off, notices keep the checkout and cluster commands.
 A notice's words are checked before they are handed on: one that looks
 like a credential or matches a shape the installation names
 (`dispatcher.notices.withhold`) is replaced by one saying where to read it,

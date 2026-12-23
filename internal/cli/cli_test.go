@@ -1240,6 +1240,36 @@ func TestAQuestionIsNotTakenForTheCommandsOwnLine(t *testing.T) {
 // What a run prints around a report that asks nothing is no question to the
 // owner (run-routine reads them from the whole output), however many runs of
 // memory it names; and what it left is in the event the loop reads.
+func TestR10ConversationOfTheAttemptThatAsked(t *testing.T) {
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	for _, tc := range []struct{ first, second, firstReport, want string }{
+		{"a", "b", "Questions for the owner:\nFirst?", "a"},
+		{"a", "", "Questions for the owner:\nFirst?", "a"},
+		{"", "b", "Questions for the owner:\nFirst?", ""},
+		{"a", "b", "Questions for the owner: none.", "b"},
+	} {
+		_, _, svc := newService(t)
+		dir := t.TempDir()
+		file := filepath.Join(dir, "tidy.md")
+		if err := os.WriteFile(file, []byte("Tidy the memory."), 0600); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "id")
+		svc.env["CMEM_ROUTINE_CONVERSATION_FILE"] = path
+		runHarness = func(c *command, model, _ string) attempt {
+			if model == "small" {
+				return attempt{failed: true, report: tc.firstReport, session: tc.first}
+			}
+			return attempt{report: "Questions for the owner:\nSecond?", session: tc.second}
+		}
+		out := svc.ok("", "routine", "--models", "small,large", file)
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != tc.want || !strings.Contains(Questions(out), "?") || strings.Contains(Questions(out), "First?") != (Questions(tc.firstReport) != "") {
+			t.Errorf("%+v: got %q, %v with output %s", tc, got, err, out)
+		}
+	}
+}
+
 func TestARoutinesOwnLinesAskTheOwnerNothing(t *testing.T) {
 	events := map[string]string{}
 	dispatcher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1741,8 +1771,13 @@ func TestR2_ARoutinesStatedResultIsItsResult(t *testing.T) {
 	// The harness itself is told where (a harness command of the
 	// installation's, run as Claude Code would be).
 	runHarness = realRunHarness
-	dreamer.env["CMEM_ROUTINE_HARNESS_CMD"] = `printf 'Stated by the harness.\n' > "$CMEM_ROUTINE_RESULT"; echo '{"type":"result","result":"later words"}'`
+	conversation := filepath.Join(dir, "conversation")
+	dreamer.env["CMEM_ROUTINE_CONVERSATION_FILE"] = conversation
+	dreamer.env["CMEM_ROUTINE_HARNESS_CMD"] = `printf 'Stated by the harness.\n' > "$CMEM_ROUTINE_RESULT"; echo '{"type":"result","session_id":"11111111-0000-4000-8000-000000000000","result":"later words"}'`
 	dreamer.ok("", "routine", "--models", "small", file)
+	if got, err := os.ReadFile(conversation); err != nil || string(got) != "11111111-0000-4000-8000-000000000000" {
+		t.Errorf("job conversation: %q, %v", got, err)
+	}
 	if got := left(); got != "Stated by the harness." {
 		t.Errorf("by the harness: %q", got)
 	}

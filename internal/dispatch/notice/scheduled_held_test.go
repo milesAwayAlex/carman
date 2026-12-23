@@ -42,7 +42,7 @@ func TestR10_AScheduledRunHeldBeforeItStartsIsToldItDidNotRun(t *testing.T) {
 	}
 	for _, want := range []string{"did not run the routine newsletter of agent assistant", "held since 13:39 UTC", "(since 2026-12-16 14:00 UTC)",
 		"until 2026-12-17 02:00 UTC (start_by)", "nothing of it ran, and it did not fail", "(digest)", "next run is at 2026-12-17 14:00 UTC",
-		"dispatch task show " + task} {
+		"carman show task " + task} {
 		if !strings.Contains(no.Text, want) {
 			t.Errorf("the notice lacks %q: %q", want, no.Text)
 		}

@@ -211,3 +211,25 @@ func oneLine(s string, most int) string {
 	}
 	return s
 }
+
+// routineNotice is for run-routine where it has notify-owner but cannot
+// send a message. There is no message id to reply to in this case.
+func routineNotice(id, session, task, pod string, checkout bool) string {
+	if !checkout && session == "" && pod != "" {
+		how := " While the cluster keeps the log: carman why pod/" + pod
+		if id == "" {
+			how = " No resumable conversation was found." + how
+		}
+		return how
+	}
+	if id == "" {
+		return " No resumable conversation was found."
+	}
+	if !checkout {
+		return " To read and answer them: carman go " + id
+	}
+	if session != "" {
+		return fmt.Sprintf(" To answer, write to its session: scripts/deploy.sh CONTEXT dispatch send session/%s 'ANSWER'. Its report is the result of task %s.", session, task)
+	}
+	return " To read and answer them as the agent that ran it: scripts/deploy.sh CONTEXT agent resume " + id
+}

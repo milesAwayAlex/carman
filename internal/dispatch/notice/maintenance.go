@@ -31,6 +31,9 @@ func (n *Notifier) summary(ctx context.Context, r dispatch.Record) (Notice, erro
 	if !found {
 		no.Title = "A maintenance window ended"
 		no.Text = "Maintenance window " + line(c.ID, 20) + " ended; the log has no opening of it."
+		if !n.NoCarman {
+			no.Text += " The record: " + n.record(r) + "."
+		}
 		return no, nil
 	}
 	held, err := n.Maintenance.Held(ctx, w)
@@ -86,7 +89,7 @@ func (n *Notifier) summary(ctx context.Context, r dispatch.Record) (Notice, erro
 		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held. Back, as the dispatcher checked: %d%s. Not back yet: %s. What is not back by %s is told then as usual.",
 			many(len(held), "thing"), kinds(held), len(back), idleWords, names(not, 3), at(w.GraceEnds()))
 	}
-	no.Text = fit(no.Text, fmt.Sprintf(" The detail: %s.", n.deploy("dispatch maintenance show "+w.ID)))
+	no.Text = fit(no.Text, fmt.Sprintf(" The detail: %s.", n.command("show maintenance "+w.ID, "maintenance show "+w.ID)))
 	return no, nil
 }
 
@@ -152,6 +155,9 @@ func (n *Notifier) settle(ctx context.Context) error {
 				}
 				no, ok = Notice{Title: line(title, 120), Urgency: "today", Importance: "normal", Event: h.Event,
 					Text: fmt.Sprintf("A notice about %s (%s) was held, and the event is not in the log where the hold says, so whether it came back could not be checked.", line(h.Event, 200), line(h.About, 60))}, true
+				if !n.NoCarman {
+					no.Text += " The window: carman show maintenance " + w.ID + "."
+				}
 			}
 			if !ok {
 				continue

@@ -117,7 +117,7 @@ func TestDiskAdmission_ALowNamesItsFilesystemAndItsLinesSetting(t *testing.T) {
 func TestDiskAdmission_TheDiskNoticesFitWithARealContext(t *testing.T) {
 	ctx := context.Background()
 	long := "gke_an-installation-project-name_europe-west4_its-cluster-name1"
-	n := &Notifier{Log: &fakeLog{}, Enabled: true, Class: "notify", Context: long, Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n := &Notifier{Log: &fakeLog{}, Enabled: true, Class: "notify", Context: long, NoCarman: true, Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	at := time.Date(2026, 12, 10, 21, 40, 0, 0, time.UTC)
 	const g = uint64(1) << 30
 	pod := strings.Repeat("p", 70)

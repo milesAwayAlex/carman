@@ -113,3 +113,4 @@ A new record is written as `new-SLUG.md` and numbered when it is merged
 | [0177](0177-library-in-parts.md) | Consolidation reads the library in parts, a share that follows from its window each night, new entries first and then round the older ones; the entries closest to each stand beside it, wherever they are | Proposed |
 | [0178](0178-egress-drain.md) | A roll of the egress proxy starts the new pod first and lets the old one finish what is under way (15 minutes at most); its renewals take turns by a lock and its two meters hand over, so no turn is cut and nothing is held | Proposed |
 | [0179](0179-unified-tiers.md) | A tier can give each harness its own configuration and a relative weight for assigning new tasks and queue items | Proposed |
+| [0180](0180-owner-notices.md) | Owner notices use the installed client to open a session, read a message, reply or inspect a failure | Proposed |

@@ -89,6 +89,7 @@ func TestR10StorageToldOnce(t *testing.T) {
 		t.Fatalf("sent %+v", sent)
 	}
 	first := sent[0]
+	checkShortNotice(t, first.Notice)
 	for _, w := range []string{"2 sessions failed the same way", "11593436… is not read back: restored it takes 15.7 GiB, more than the scratch may hold", "7f2cd5db", "d9b5636b", "stays on the node", "six hours"} {
 		if !strings.Contains(first.Title+" "+first.Text, w) {
 			t.Errorf("the notice does not say %q: %s / %s", w, first.Title, first.Text)

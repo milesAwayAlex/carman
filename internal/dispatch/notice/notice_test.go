@@ -148,8 +148,8 @@ func TestR10Notices(t *testing.T) {
 	if !slices.Equal(titles, want) {
 		t.Fatalf("withheld %q, want %q", titles, want)
 	}
-	if !strings.Contains(w[0].Text, "kubectl --context CTX -n ns logs job/agent-x-29400000") || !strings.Contains(w[0].Text, "exit code 1, OOMKilled, killed for its memory.") ||
-		!strings.Contains(w[0].Text, "scripts/deploy.sh CTX dispatch log --type job.ended") || strings.Contains(w[0].Text, "note-of-its-own") || strings.Contains(w[0].Text, "a-line-of-its-log") {
+	if !strings.Contains(w[0].Text, "carman why 2.") || !strings.Contains(w[0].Text, "exit code 1, OOMKilled, killed for its memory.") ||
+		strings.Contains(w[0].Text, "kubectl") || strings.Contains(w[0].Text, "note-of-its-own") || strings.Contains(w[0].Text, "a-line-of-its-log") {
 		t.Errorf("the text says %q", w[0].Text)
 	}
 	if !strings.Contains(w[2].Text, "2026-11-24 06:00 UTC") {
@@ -189,7 +189,7 @@ func TestR10AMessageToTheOwnerSaysWhatItIsAbout(t *testing.T) {
 	if strings.Contains(no.Text, "4112-88") || strings.Contains(no.Title, "4112-88") {
 		t.Errorf("the notice carries more than the first line: %q / %q", no.Title, no.Text)
 	}
-	for _, want := range []string{"The weekly review is done and one pool needs a decision.", "dispatch message m1", "dispatch reply m1", "builder", "To go to its session: carman go s1 (", "CARMAN_CHECKOUT"} {
+	for _, want := range []string{"The weekly review is done and one pool needs a decision.", "carman reply m1", "builder", "Go to its session: carman go s1."} {
 		if !strings.Contains(no.Title+" "+no.Text, want) {
 			t.Errorf("the notice lacks %q: %q / %q", want, no.Title, no.Text)
 		}
@@ -201,7 +201,7 @@ func TestR10AMessageToTheOwnerSaysWhatItIsAbout(t *testing.T) {
 	}
 	data, _ = json.Marshal(map[string]string{"id": "m3", "from": "session/0123456789abcdef", "agent": "desk", "name": "vpn", "to": "owner", "body": "Done."})
 	no, _ = n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Subject: "m3", Data: data}})
-	if !strings.Contains(no.Text, "carman go 01234567 (") {
+	if !strings.Contains(no.Text, "carman go 01234567.") {
 		t.Errorf("a long id is not cut to its start: %q", no.Text)
 	}
 	// A session on the owner's own machine is in a terminal of theirs:
@@ -209,8 +209,16 @@ func TestR10AMessageToTheOwnerSaysWhatItIsAbout(t *testing.T) {
 	n.Place = "host"
 	data, _ = json.Marshal(map[string]string{"id": "m2", "from": "session/0123456789abcdef", "agent": "host", "name": "proj", "to": "owner", "body": "Done."})
 	no, _ = n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Subject: "m2", Data: data}})
-	if strings.Contains(no.Text, "carman go") {
+	if strings.Contains(no.Text, "carman go") || !strings.Contains(no.Text, "carman show m2") {
 		t.Errorf("a notice from the owner's machine offers to go to its session: %q", no.Text)
+	}
+}
+
+func TestR10HostDoesNotOfferGoWithoutPlace(t *testing.T) {
+	b, _ := json.Marshal(message.Message{ID: "m1", From: "session/12345678", To: "owner", Host: true, Body: "Please look"})
+	no, ok := new(Notifier).Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Data: b}})
+	if !ok || strings.Contains(no.Text, "carman go") || !strings.Contains(no.Text, "carman show m1") || !strings.Contains(no.Text, "carman reply m1") {
+		t.Error(no.Text)
 	}
 }
 
@@ -232,14 +240,14 @@ func TestAskTheMakerTheNoticeNamesWhoActsOnTheAnswer(t *testing.T) {
 	}
 	no := compose(map[string]string{"id": "m1", "from": "session/486d247a-0000", "agent": "desk", "name": "tenant-isolation", "to": "owner",
 		"body": "The lead's drill needs your announcement; may it go Monday?"})
-	if !strings.Contains(no.Text, "To answer agent desk's session tenant-isolation (486d247a), which acts on your answer: ") || !strings.Contains(no.Text, "dispatch reply m1 'YOUR ANSWER'.") {
+	if !strings.Contains(no.Text, "To answer agent desk's session tenant-isolation (486d247a): ") || !strings.Contains(no.Text, "carman reply m1 'YOUR ANSWER'.") {
 		t.Errorf("the notice does not name who acts on the answer: %q", no.Text)
 	}
 	if strings.Contains(no.Text, "It came to you") {
 		t.Errorf("a notice says its makers were gone: %q", no.Text)
 	}
 	no = compose(map[string]string{"id": "m1", "from": "agent/builder", "agent": "builder", "to": "owner", "body": "Built."})
-	if !strings.Contains(no.Text, "To answer agent builder, which acts on your answer:") {
+	if !strings.Contains(no.Text, "To answer agent builder:") {
 		t.Errorf("a job's run: %q", no.Text)
 	}
 	no = compose(message.Message{ID: "m1", From: "session/l-1234567890", Agent: "lead", Name: "t1209-2201", To: "owner", Body: "A question.",
@@ -271,7 +279,7 @@ func TestR10TheOwnerIsToldOfAHarnessSwitch(t *testing.T) {
 		t.Fatal("a session's switch is a notice")
 	}
 	for _, want := range []string{"session upgrade of agent desk", "asked for claude-strong-5", "answered by claude-small-5", "2026-12-04 04:12 UTC",
-		"Strong 5 requires usage credits", "/exit there, then carman go 01234567", "once the account has room for claude-strong-5", "carman go --list"} {
+		"Strong 5 requires usage credits", "Go to it: carman go 01234567."} {
 		if !strings.Contains(no.Title+" "+no.Text, want) {
 			t.Errorf("the notice lacks %q: %q / %q", want, no.Title, no.Text)
 		}
@@ -290,7 +298,7 @@ func TestR10TheOwnerIsToldOfAHarnessSwitch(t *testing.T) {
 	// On the owner's own machine there is nowhere to be taken.
 	n.Place = "host"
 	sw["kind"], sw["agent"] = "model_consent_fallback", "host"
-	if no, _ := compose(TypeModelSwitched, sw); strings.Contains(no.Text, "carman go") || !strings.Contains(no.Text, "/model there puts it back") {
+	if no, _ := compose(TypeModelSwitched, sw); strings.Contains(no.Text, "carman go") || !strings.Contains(no.Text, "carman why session.model.switched") {
 		t.Errorf("a session of the owner's machine: %q", no.Text)
 	}
 	n.Place, sw["agent"], sw["kind"] = "", "desk", "model_fallback"
@@ -355,7 +363,7 @@ func TestR10ANoticeIsCheckedBeforeItIsHandedOn(t *testing.T) {
 		if held != (i < 3) || strings.Contains(words, "ghp_") || strings.Contains(strings.ToLower(words), "example.org") || strings.Contains(words, "acct-") {
 			t.Errorf("notice %d: %q", i, words)
 		}
-		if held && !strings.Contains(words, fmt.Sprintf("dispatch message m%d", i)) {
+		if held && !strings.Contains(words, fmt.Sprintf("carman show m%d", i)) {
 			t.Errorf("notice %d does not say where to read it: %q", i, words)
 		}
 	}
@@ -442,7 +450,7 @@ func TestR10AFailedRoutineTaskIsANotice(t *testing.T) {
 	if !ok {
 		t.Fatal("a failed routine's task is no notice")
 	}
-	for _, want := range []string{"consolidate", "dreamer", "2 writes refused", "dispatch task show tr-dreamer-x-consolidate", "dreamer@2026-12-06T10:17:00Z"} {
+	for _, want := range []string{"consolidate", "dreamer", "2 writes refused", "carman show task tr-dreamer-x-consolidate", "dreamer@2026-12-06T10:17:00Z"} {
 		if !strings.Contains(no.Title+" "+no.Text, want) {
 			t.Errorf("the notice lacks %q: %q / %q", want, no.Title, no.Text)
 		}
@@ -522,7 +530,7 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 	first, second, unread, blind := got[0], got[1], got[2], got[3]
 	if first["TASK_TITLE"] != "A node of the cluster has 24.0 GiB of disk free on its image filesystem" || strings.Contains(first["TASK_TITLE"]+first["TASK_TEXT"], "node-a") || first["TASK_URGENCY"] != "now" || first["TASK_IMPORTANCE"] != "normal" ||
 		!strings.Contains(first["TASK_TEXT"], "2026-01-05 10:20 UTC") || !strings.Contains(first["TASK_TEXT"], "of 200.0 GiB on the container images' filesystem (image), under the line of 25.0 GiB") ||
-		!strings.Contains(first["TASK_TEXT"], "agents/agent-x-0 12.0 GiB") || !strings.Contains(first["TASK_TEXT"], "scripts/deploy.sh CTX dispatch log --type node.disk.low") {
+		!strings.Contains(first["TASK_TEXT"], "agents/agent-x-0 12.0 GiB") || !strings.Contains(first["TASK_TEXT"], "carman why 2.") {
 		t.Errorf("the first line's notice: %q", first)
 	}
 	if second["TASK_IMPORTANCE"] != "high" || !strings.Contains(second["TASK_TEXT"], "the kubelet's filesystem (node: pods' emptyDirs, logs and writable layers), under the line of 15.0 GiB") {
@@ -551,7 +559,7 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 func TestR10_ASandboxOrphanIsTold(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeLog{}
-	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n := &Notifier{NoCarman: true, Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	n.Pass(ctx)
 	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	owner := owners.Owner{Kind: owners.KindSession, Agent: "lead", Session: "s-1", Task: "t1210-0100-aa", Ended: at.Add(-3 * time.Hour)}
@@ -614,7 +622,7 @@ func TestR10_ASandboxOrphanIsTold(t *testing.T) {
 // the counts and the size, the two largest at most, two reasons, the
 // command in its shape, and the pass's record for the rest; no list.
 func TestR10_ManyOrphansAreAFewSentences(t *testing.T) {
-	n := &Notifier{Class: "notify", Context: "a-context-of-some-length", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n := &Notifier{NoCarman: true, Class: "notify", Context: "a-context-of-some-length", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	long := func(s string, i int) string { return fmt.Sprintf("%s-%03d-%s", s, i, strings.Repeat("x", 240)) }
 	var d owners.Orphans
@@ -766,10 +774,11 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 			t.Errorf("%s gave no notice", typ)
 			continue
 		}
+		checkShortNotice(t, no)
 		if c := utf8.RuneCountInString(no.Text); c > Most {
 			t.Errorf("%s: %d characters, past the bound of %d", typ, c, Most)
 		}
-		if strings.Contains(no.Text, "Cut to fit") && !strings.HasSuffix(no.Text, "(Cut to fit; all of it: scripts/deploy.sh CTX dispatch log --type "+typ+".)") {
+		if strings.Contains(no.Text, "Cut to fit") && !strings.HasSuffix(no.Text, "(Cut to fit; all of it: carman why "+typ+".)") {
 			t.Errorf("%s was cut and does not say where the rest is: %q", typ, no.Text)
 		}
 	}
@@ -791,7 +800,7 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 // telling, the command to see its standing, and nothing it was not given
 // in the shapes it may carry.
 func TestR10_ARefusedRenewalIsTold(t *testing.T) {
-	n := &Notifier{Context: "local", Namespace: "carman"}
+	n := &Notifier{NoCarman: true, Context: "local", Namespace: "carman"}
 	told := time.Date(2026, 12, 15, 6, 0, 0, 0, time.UTC)
 	compose := func(d any) (Notice, bool) {
 		t.Helper()
@@ -856,7 +865,7 @@ func TestR10_ARenewedSignInRefusedIsTold(t *testing.T) {
 	if TypeCodexRefused != meter.TypeCodexRefused {
 		t.Fatalf("the notices watch %s, the meter says %s", TypeCodexRefused, meter.TypeCodexRefused)
 	}
-	n := &Notifier{Context: "local", Namespace: "carman"}
+	n := &Notifier{NoCarman: true, Context: "local", Namespace: "carman"}
 	since := time.Date(2026, 12, 15, 15, 20, 0, 0, time.UTC)
 	compose := func(typ string, d any) (Notice, bool) {
 		t.Helper()
@@ -901,7 +910,7 @@ func TestR10_AnUnansweredAskIsTold(t *testing.T) {
 	if TypeCodexUnanswered != meter.TypeCodexUnanswered || !slices.Contains(Watched, TypeCodexUnanswered) {
 		t.Fatalf("the notices watch %s (%v), the meter says %s", TypeCodexUnanswered, slices.Contains(Watched, TypeCodexUnanswered), meter.TypeCodexUnanswered)
 	}
-	n := &Notifier{Context: "local", Namespace: "carman"}
+	n := &Notifier{NoCarman: true, Context: "local", Namespace: "carman"}
 	since := time.Date(2026, 12, 18, 17, 7, 0, 0, time.UTC)
 	compose := func(d any) (Notice, bool) {
 		t.Helper()
@@ -969,7 +978,7 @@ func TestR10_AnUnansweredAskIsTold(t *testing.T) {
 // TestR10_ATextPastTheBoundIsCut: the last resort cuts before a word and
 // says where the rest is; a text within the bound is left as it is.
 func TestR10_ATextPastTheBoundIsCut(t *testing.T) {
-	n := &Notifier{Context: "CTX"}
+	n := &Notifier{NoCarman: true, Context: "CTX"}
 	r := dispatch.Record{Event: dispatch.Event{Type: "some.type"}}
 	short := Notice{Title: "t", Text: strings.Repeat("é", Most)}
 	if got := n.fit(short, r); got != short {
@@ -1135,8 +1144,7 @@ func TestR10AnAskNoticeNamesCarman(t *testing.T) {
 		"Session 83734c95 of task t1209-2201-760bd655 (Build the parser) asks for 26 children.",
 		"In its words: Done: the lexer. Left: the parser's cases, one child each.\n",
 		"\n\nTo give it: carman give " + id + "\n",
-		"\nTo say no, or what instead: carman no " + id + " 'WHY'\n",
-		"carman give shows where the task stands first; carman asks lists what waits.",
+		"\nTo say no, or what instead: carman no " + id + " 'WHY'",
 	} {
 		if !strings.Contains(no.Text, want) {
 			t.Errorf("the ask's notice lacks %q:\n%s", want, no.Text)
@@ -1150,7 +1158,7 @@ func TestR10AnAskNoticeNamesCarman(t *testing.T) {
 	// Long words are cut to fit; the commands stay whole.
 	ask.Words = strings.Repeat("Done: a part of the work, and more of it. ", 200) + "THE END"
 	no = compose(ask)
-	if c := len([]rune(no.Text)); c > MaxText || strings.Contains(no.Text, "THE END") || !strings.HasSuffix(no.Text, "lists what waits.)") ||
+	if c := len([]rune(no.Text)); c > MaxText || strings.Contains(no.Text, "THE END") || !strings.HasSuffix(no.Text, "carman no "+id+" 'WHY'") ||
 		!strings.Contains(no.Text, "…\n\nTo give it: carman give "+id+"\n") {
 		t.Errorf("long words, %d characters: %q", c, no.Text)
 	}
@@ -1271,7 +1279,7 @@ func TestAskTheMakerNoAnswererForTheDispatchersOwn(t *testing.T) {
 		want string
 	}{
 		{map[string]string{"id": "m1", "from": "dispatcher", "agent": "dispatcher", "to": "owner", "body": "Session x was cut."}, ". It is the dispatcher's own and needs no answer."},
-		{map[string]string{"id": "m2", "from": "session/0123456789", "agent": "mac", "name": "proj", "to": "owner", "body": "Done."}, "To answer your session proj on your machine, which acts on your answer: "},
+		{map[string]string{"id": "m2", "from": "session/0123456789", "agent": "mac", "name": "proj", "to": "owner", "body": "Done."}, "To answer your session proj on your machine: "},
 	} {
 		data, _ := json.Marshal(c.m)
 		no, _ := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Subject: c.m["id"], Data: data}})
@@ -1382,7 +1390,7 @@ func TestR10_ALeftoverOfAWorkloadGoneSaysSo(t *testing.T) {
 // meter's event is one per key and until (its ID), so the notice is one.
 // Words not in a key's or a host's shape are not said.
 func TestR10AKeptCredentialsEndIsToldOnce(t *testing.T) {
-	n := &Notifier{Context: "local", Namespace: "carman"}
+	n := &Notifier{NoCarman: true, Context: "local", Namespace: "carman"}
 	until := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 	compose := func(d any) (Notice, bool) {
 		t.Helper()
@@ -1412,5 +1420,158 @@ func TestR10AKeptCredentialsEndIsToldOnce(t *testing.T) {
 	}
 	if !slices.Contains(Watched, meter.TypeKeptEnded) {
 		t.Error("an end is not watched")
+	}
+}
+
+func checkShortNotice(t *testing.T, no Notice) {
+	t.Helper()
+	words := no.Title + "\n" + no.Text
+	if strings.Contains(words, "scripts/deploy.sh") || strings.Contains(words, "kubectl") || !strings.Contains(no.Text, "carman ") || utf8.RuneCountInString(no.Text) > Most {
+		t.Errorf("expected a carman command and at most %d characters: %s", Most, words)
+	}
+}
+
+// Render ordinary inputs too. A long input could lose a bad command when
+// cut to fit. A new watched event must get a case or explain its path.
+func TestR10EveryNoticeNamesCarman(t *testing.T) {
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	cases := map[string][]any{
+		kube.TypeJobEnded: {
+			kube.JobEnded{Template: "test", Job: "failed", Outcome: "failed", Why: &kube.Why{LogTail: []string{"private line"}}},
+			kube.JobEnded{Template: "test", Job: "ended", Outcome: "failed", EndedBy: "dispatcher"},
+			kube.JobEnded{Template: "test", Job: "deadline", Outcome: "failed", Session: "01234567", Reason: "DeadlineExceeded", Why: &kube.Why{Killed: "deadline"}},
+		},
+		kube.TypeRunMissed:      {kube.RunMissed{CronJob: "test"}},
+		dispatch.TypeNotStarted: {dispatch.Transition{}},
+		dispatch.TypeOverran:    {dispatch.Transition{Attempt: "task#1"}},
+		dispatch.TypeMissed:     {dispatch.Transition{Tick: &at}},
+		TypeMessage: {
+			message.Message{ID: "m1", To: "owner", From: "session/123456789", Body: "Question"},
+			message.Message{ID: "m2", To: "owner", From: "agent/test", Body: "Question"},
+			message.Message{ID: "m3", To: "owner", From: message.Dispatcher, Body: "Done"},
+			message.Message{ID: "m4", To: "owner", From: message.Dispatcher, Asks: &message.Ask{Task: "t1", Flags: "--children 1"}},
+			message.Message{ID: "m5", To: "owner", From: "session/123456789", Vouched: true, Body: "Read them: carman show improvements"},
+		},
+		TypeModelSwitched: {map[string]any{"session": "123456789", "from": "a", "to": "b", "tell": true}},
+		TypeRunUsage:      {map[string]any{"switched": []string{"another"}}},
+		TypeTaskFinished:  {map[string]string{"state": "failed", "routine": "test"}},
+		TypeRoutineNotRun: {records.NotRun{Routine: "test"}},
+		disk.TypeLow:      {disk.Low{Node: "node", Free: 1, Capacity: 3, Below: 2}},
+		disk.TypeUnread:   {disk.Unread{}}, disk.TypeHeld: {disk.Held{}}, disk.TypeHeldAfter: {disk.Held{}},
+		owners.TypeOrphan:     {owners.Orphans{Groups: []owners.Group{{Sandbox: true, Entries: []owners.Entry{{Kind: "Job", Name: "test"}}}}}},
+		owners.TypeUnread:     {owners.Unread{}},
+		TypeColdFailed:        {map[string]any{"detail": map[string]int{"tries": 3}}},
+		TypeCodexRefused:      {CodexRefused{Since: at, Asked: at, Status: 401}},
+		TypeCodexUnanswered:   {CodexUnanswered{Since: at, Asked: at, Status: 401}},
+		meter.TypeKeptEnded:   {meter.KeptEnded{Key: "test", Until: at}},
+		harnessvet.TypeHeld:   {harnessvet.Decision{By: harnessvet.ByVetting}},
+		harnessvet.TypeBehind: {harnessvet.Behind{}, harnessvet.Behind{Held: "v"}, harnessvet.Behind{Aside: "v"}, harnessvet.Behind{Unmoved: "v"}},
+	}
+	for _, kind := range []string{"ended", "denied", "refused", "unanswered", "unreachable"} {
+		cases[TypeRenewalFailed] = append(cases[TypeRenewalFailed], RenewalFailed{Key: "codex", Kind: kind, Since: at, Expires: at})
+	}
+	n := &Notifier{Log: &fakeLog{}, Class: "notify"}
+	for _, typ := range Watched {
+		switch typ {
+		case maintenance.TypeOpened, maintenance.TypeClosed, dispatch.TypeDone, dispatch.TypeFailed, meter.TypeBinding:
+			// A window's summary, unsent notices and rests have their own
+			// tests. Rests sent to the owner arrive as dispatcher messages.
+			continue
+		}
+		if len(cases[typ]) == 0 {
+			t.Errorf("no short notice case for %s", typ)
+		}
+		for _, data := range cases[typ] {
+			b, _ := json.Marshal(data)
+			no, ok := n.Compose(context.Background(), dispatch.Record{Seq: 42, Event: dispatch.Event{Type: typ, Subject: "task", Data: b}})
+			if !ok {
+				t.Errorf("no notice for %s: %s", typ, b)
+				continue
+			}
+			checkShortNotice(t, no)
+			if typ != TypeMessage && strings.Count(no.Text, "carman ") != 1 {
+				t.Errorf("%s: expected one command: %s", typ, no.Text)
+			}
+		}
+	}
+}
+
+func TestR10RoutineQuestionRoutes(t *testing.T) {
+	for _, checkout := range []bool{false, true} {
+		n := &Notifier{NoCarman: checkout, Context: "CTX"}
+		for _, session := range []bool{false, true} {
+			m := message.Message{Kind: message.KindQuestions, ID: "own-m1", Instead: "m1", From: "agent/test", Agent: "test", To: "owner", Body: "Questions for you\n\nIts conversation cannot be resumed."}
+			if session {
+				m.From = "session/12345678-0000"
+				m.Body = "Questions for you"
+			}
+			b, _ := json.Marshal(m)
+			no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Data: b}})
+			if !ok || strings.Contains(no.Text, "acts on") || strings.Contains(no.Text, "reply own-m1") != session {
+				t.Errorf("session %v: %q", session, no.Text)
+			}
+			if checkout {
+				if !strings.Contains(no.Text, "scripts/deploy.sh CTX dispatch message own-m1") || strings.Contains(no.Text, "carman ") {
+					t.Error(no.Text)
+				}
+			} else {
+				checkShortNotice(t, no)
+				if session && !strings.Contains(no.Text, "carman go 12345678.") || !session && !strings.Contains(no.Text, "carman show own-m1.") {
+					t.Error(no.Text)
+				}
+			}
+		}
+	}
+}
+
+func TestR10QuotedCommandsStayInTheMessage(t *testing.T) {
+	ctx := context.Background()
+	for _, command := range []string{"scripts/deploy.sh CTX", "kubectl get pods"} {
+		for _, tc := range []struct {
+			from    string
+			ask     *message.Ask
+			actions []string
+		}{
+			{"agent/test", nil, []string{"carman show m1", "carman reply m1"}},
+			{"session/12345678-0000", nil, []string{"carman go 12345678", "carman reply m1"}},
+			{message.Dispatcher, &message.Ask{Task: "t1", Flags: "--children 1", Title: "Check " + command, Words: command + strings.Repeat(" details", 120)}, []string{"carman give m1", "carman no m1"}},
+		} {
+			log := &fakeLog{}
+			n := &Notifier{Log: log, Enabled: true}
+			b, _ := json.Marshal(message.Message{To: "owner", From: tc.from, ID: "m1", Body: "Check " + command, Asks: tc.ask})
+			r := dispatch.Record{Seq: 1, Event: dispatch.Event{ID: "msg", Type: TypeMessage, Data: b}}
+			no, _ := n.Compose(ctx, r)
+			if err := n.give(ctx, r, no, giving{}); err != nil {
+				t.Fatal(err)
+			}
+			var payload kube.Payload
+			if err := json.Unmarshal(log.submitted[0].Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			got := Notice{Title: payload.Env["TASK_TITLE"], Text: payload.Env["TASK_TEXT"]}
+			checkShortNotice(t, got)
+			for _, action := range append(tc.actions, "Check") {
+				if !strings.Contains(got.Text, action) || !strings.Contains(n.fitTo(got, r, 500).Text, action) {
+					t.Errorf("lost %q: %+v", action, got)
+				}
+			}
+			for _, record := range log.recs {
+				if record.Type == TypeReplaced {
+					t.Error("quoted words treated as a credential")
+				}
+			}
+		}
+	}
+}
+
+func TestR10JobAndLifecycleQuestions(t *testing.T) {
+	for _, canGo := range []bool{true, false} {
+		n := &Notifier{CanGo: func(_ context.Context, id string) bool { return id == "12345678-0000" && canGo }}
+		b, _ := json.Marshal(message.Message{Kind: message.KindQuestions, ID: "m1", From: "session/12345678-0000", To: "owner", Body: "Questions"})
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Data: b}})
+		checkShortNotice(t, no)
+		if !ok || strings.Contains(no.Text, "carman go 12345678") != canGo || strings.Contains(no.Text, "carman show m1") == canGo || !strings.Contains(no.Text, "carman reply m1") {
+			t.Error(no.Text)
+		}
 	}
 }

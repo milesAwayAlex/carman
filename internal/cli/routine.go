@@ -39,9 +39,10 @@ import (
 
 // attempt is one run of the harness.
 type attempt struct {
-	report string
-	cost   float64
-	failed bool
+	session string // the first harness’s session_id, for a job’s questions
+	report  string
+	cost    float64
+	failed  bool
 	// What the harness's result says the attempt used, and the last
 	// reading of the plan's limits it saw, when it says them.
 	usage     json.RawMessage
@@ -99,6 +100,7 @@ const (
 // something it left running ends, and prints a result for each part: a
 // result's own usage is its part's, its count by model the process's.
 func harnessResult(out []byte) (result struct {
+	Session string          `json:"session_id"`
 	Result  string          `json:"result"`
 	Cost    float64         `json:"total_cost_usd"`
 	IsError bool            `json:"is_error"`
@@ -450,7 +452,7 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		// Not the harness's own report: take what was printed as it is.
 		result.Result = strings.TrimSpace(string(out))
 	}
-	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, cut: result.Cut, rateLimit: rateLimit, ran: mainModels(out), first: firstPrompt(out)}
+	a := attempt{session: result.Session, report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, cut: result.Cut, rateLimit: rateLimit, ran: mainModels(out), first: firstPrompt(out)}
 	a.held = a.failed && switchRefused(out, ok && result.IsError, result.Result, stderr.String())
 	if a.failed && a.report == "" {
 		a.report = strings.TrimSpace(stderr.String())
@@ -1377,6 +1379,11 @@ func (c *command) routine(args []string) (err error) {
 	// A routine's run is of its routine's kind.
 	used.Effort, used.Kind = c.runEffort(), runKind(used.Routine)
 	used.HarnessName = string(harness.Claude)
+	// run-routine reads the first questions in the combined output.
+	// Keep the id of the attempt that printed them, even if it failed.
+	// An empty id (a different harness) must survive the next attempt too.
+	var asked bool
+	var conversation string
 	last := "" // the last attempt's report, finished or not
 	// Where the harness states the routine's result (ADR 0114):
 	// beside the report a session's supervisor reads, else a directory of
@@ -1404,6 +1411,12 @@ func (c *command) routine(args []string) (err error) {
 		}
 		if len(used.Left) > 0 {
 			fmt.Fprintf(c.stdout, "\n%s\n", leftText(used.Left))
+		}
+		// When only the stated result asks, it belongs to the last attempt.
+		if path := c.getenv("CMEM_ROUTINE_CONVERSATION_FILE"); path != "" {
+			if werr := os.WriteFile(path, []byte(conversation), 0600); werr != nil {
+				fmt.Fprintf(c.stderr, "cmem routine: could not record the conversation: %v\n", werr)
+			}
 		}
 		c.emitUsage(used)
 		c.emitReport(used, report)
@@ -1483,6 +1496,10 @@ func (c *command) routine(args []string) (err error) {
 			c.ageResult()
 		}
 		a := runHarness(c, model, prompt)
+		if !asked && c.getenv("CMEM_ROUTINE_CONVERSATION_FILE") != "" {
+			conversation = a.session
+			asked = Questions(a.report) != ""
+		}
 		last = a.report
 		refused = ""
 		if !c.resume {

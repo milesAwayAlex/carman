@@ -62,7 +62,7 @@ func TestR10AToolItsServerDoesNotListIsToldOnce(t *testing.T) {
 	}
 	got := run("review", []string{a}, many)
 	told("many", got, many[0])
-	if !strings.Contains(got[0], " more (tools_unlisted") || !strings.HasSuffix(got[0], "Each name is told once.") {
+	if !strings.Contains(got[0], " more (tools_unlisted") || !strings.Contains(got[0], "Each name is told once. The run: carman why ") {
 		t.Errorf("many are told as %q", got[0])
 	}
 }

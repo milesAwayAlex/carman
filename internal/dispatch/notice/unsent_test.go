@@ -89,8 +89,9 @@ func TestR10_ANoticeThatDidNotGoOutIsToldOnce(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("submitted %v, want two more", titles(got))
 	}
+	checkShortNotice(t, got[0])
 	if !strings.Contains(got[0].Text, "An earlier notice did not reach you") || !strings.Contains(got[0].Text, "“agent-warm failed” (") ||
-		!strings.Contains(got[0].Text, "dispatch notices") || utf8.RuneCountInString(got[0].Text) > Most {
+		strings.Count(got[0].Text, "carman ") != 1 || utf8.RuneCountInString(got[0].Text) > Most {
 		t.Errorf("the next notice says %q", got[0].Text)
 	}
 	if strings.Contains(got[1].Text, "did not reach you") {
@@ -157,6 +158,10 @@ func TestR10_ALostNoticeIsToldWhenNothingElseIs(t *testing.T) {
 		t.Fatalf("no notice of its own after UnsentWait: %v", titles(l.sent(0)))
 	}
 	own := l.sent(1)[0]
+	checkShortNotice(t, own)
+	if !strings.Contains(own.Text, "carman show notices") {
+		t.Error(own.Text)
+	}
 	if own.Title != "Notices that did not reach you" || !strings.Contains(own.Text, "“agent-a failed” (") || !strings.Contains(own.Text, "it may have reached you") {
 		t.Errorf("the notice of its own: %+v", own)
 	}
@@ -236,7 +241,7 @@ func TestR10_NoNoticeCarriesWhileNoticesAreOff(t *testing.T) {
 func TestR10_TheLineThatNamesLostNoticesFits(t *testing.T) {
 	l, n, _, now := windowed(t)
 	st := unsentState{}
-	for i, title := range []string{"a", "b", "c", "d", strings.Repeat("long title ", 30)} {
+	for i, title := range []string{"a", "b", "kubectl test", "d", strings.Repeat("long title ", 30)} {
 		st.Unsent = append(st.Unsent, unsent{Task: "notice/x" + title, Title: title, At: *now, Since: *now, Maybe: i == 1})
 	}
 	l.marks[UnsentMark], _ = json.Marshal(st)
@@ -245,6 +250,7 @@ func TestR10_TheLineThatNamesLostNoticesFits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkShortNotice(t, no)
 	if utf8.RuneCountInString(no.Text) > Most || len(tasks) != 5 || !strings.Contains(no.Text, "5 earlier notices did not reach you: “a” (") ||
 		!strings.Contains(no.Text, "“b” (2026-12-10 06:40 UTC; it may have reached you)") || !strings.Contains(no.Text, "and 2 more") ||
 		!strings.Contains(no.Text, "Cut to fit") {
