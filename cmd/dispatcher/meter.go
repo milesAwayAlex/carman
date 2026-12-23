@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +37,11 @@ import (
 // changes), METER_CALLER_HEADER
 // (x-egress-caller), METER_IDLE (2m) and METER_LONGEST (5m), how long a
 // tally stays open; METER_DRAIN (10s), how long answers under way at its
-// end are waited for, and METER_FINAL (20s), how long it then tries to
+// end are waited for at most, and METER_DRAIN_LEAST (0s), how long it
+// stays whatever is under way (ADR 0178), METER_PROXY_ADMIN, the socket
+// where the proxy beside it is told to close each connection as its answer
+// ends, METER_READY, the file made once it may be sent requests, and
+// METER_FINAL (20s), how long it then tries to
 // send what it holds (within the pod's grace period); METER_SHAPES (on: log the names of what passes, never
 // values); DISPATCHER_URL and DISPATCHER_TOKEN_FILE, where the records go,
 // as this pod. Without a dispatcher the records are only in the log.
@@ -46,8 +51,22 @@ import (
 // For trials: METER_TRIAL_LISTEN (none), METER_TRIAL_NAMESPACE (the
 // sandbox), METER_TRIAL_MODELS (the models a trial may ask for, with
 // commas) and METER_TRIAL_REQUESTS (how many requests in a day, all trials).
-func meterCmd(ctx context.Context) error {
+//
+// told ends when the pod is told to end. The meter then hands over to the
+// one after it, which has its requests already, and goes on until nothing
+// is under way: all it runs beside the requests (which pod has which
+// address, the account held, the records) runs until then too.
+func meterCmd(told context.Context) error {
+	ctx, end := context.WithCancel(context.WithoutCancel(told))
+	defer end()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ready := os.Getenv("METER_READY")
+	if ready != "" {
+		// Of the container before this one, in the same pod.
+		if err := os.Remove(ready); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("METER_READY: %w", err)
+		}
+	}
 	listen := envOr("METER_LISTEN", "127.0.0.1:3130")
 	up, err := url.Parse(envOr("METER_UPSTREAM", "https://api.anthropic.com"))
 	// In the clear only where it is said, for an upstream inside the
@@ -71,6 +90,10 @@ func meterCmd(ctx context.Context) error {
 	drain, err := time.ParseDuration(envOr("METER_DRAIN", "10s"))
 	if err != nil {
 		return fmt.Errorf("METER_DRAIN: %w", err)
+	}
+	least, err := time.ParseDuration(envOr("METER_DRAIN_LEAST", "0s"))
+	if err != nil {
+		return fmt.Errorf("METER_DRAIN_LEAST: %w", err)
 	}
 	final, err := time.ParseDuration(envOr("METER_FINAL", "20s"))
 	if err != nil {
@@ -183,7 +206,7 @@ func meterCmd(ctx context.Context) error {
 				// Before anything is decided: a switch made at the start
 				// is recorded as any other.
 				accounts.Switched = func(sw meter.Switch) { go sendSwitch(ctx, dispatcher, sw, log) }
-				beginAccounts(ctx, accounts, cred.Get, func() error {
+				beginAccounts(told, accounts, cred.Get, func() error {
 					return seedAccounts(ctx, accounts, dispatcher, binding, nil, nil, armProof)
 				}, 2*time.Second, log)
 			} else {
@@ -276,11 +299,11 @@ func meterCmd(ctx context.Context) error {
 			log.Warn("no dispatcher: sessions are not bound to accounts, there being nowhere to keep and record it")
 			binding = "off"
 		default:
-			told := make(chan meter.Would, 256)
+			would := make(chan meter.Would, 256)
 			bindings := &meter.Bindings{Names: accounts.Names, Log: log, Ceiling: accounts.Ceiling, Full: accounts.Full, OwnFull: accounts.OwnFull, Live: mode == "live", Wait: true,
 				Told: func(w meter.Would) {
 					select {
-					case told <- w:
+					case would <- w:
 					default: // never in a request's way
 					}
 					if w.Kind == "leaving" {
@@ -404,7 +427,7 @@ func meterCmd(ctx context.Context) error {
 				heard := func(ctx context.Context) error {
 					return seedAccounts(ctx, accounts, dispatcher, binding, nil, leaving, seedBindings, armProof)
 				}
-				bindingsLoop(ctx, bindings, told, dispatcher, host, every, accounts, heard, log)
+				bindingsLoop(ctx, told, bindings, would, dispatcher, host, every, accounts, heard, log)
 			}()
 			if bindings.Live {
 				log.Info("sessions are bound to accounts: a session's requests go out on its account, and one refused for a limit is sent again on the account it moves to", "order", strings.Join(bindings.Order, ","))
@@ -581,9 +604,49 @@ func meterCmd(ctx context.Context) error {
 		}
 	}
 	log.Info("meter listening", "listen", listen, "upstream", up.Host)
+	admin := os.Getenv("METER_PROXY_ADMIN")
+	go func() {
+		if admin != "" {
+			// The meter alone may have been started again, after it told the
+			// proxy that they end.
+			if err := proxyDrains(told, admin, false); err != nil && told.Err() == nil {
+				log.Warn("the proxy could not be told to keep its connections", "error", err)
+			}
+		}
+		<-told.Done()
+		// The meter after this one decides from here what is no request's
+		// own: which account is held, what the dispatcher shows of it, and
+		// when the renewal is asked.
+		if accounts != nil {
+			accounts.End()
+		}
+		if codex != nil {
+			codex.Renew.End()
+		}
+		if admin != "" {
+			if err := proxyDrains(ctx, admin, true); err != nil {
+				log.Error("the proxy could not be told to close its connections as their answers end; they are closed when it ends", "error", err)
+			}
+		}
+	}()
+	if ready != "" {
+		go func() {
+			// Bindings first: a session at work goes on on the account it is
+			// on. A dispatcher that does not answer (it may be restarting)
+			// is not waited for longer than this: the pod before this one
+			// serves meanwhile, but there may be none.
+			for by := time.Now().Add(readyWithin); proxy.Bindings != nil && !proxy.Bindings.Taken() && time.Now().Before(by) && told.Err() == nil; {
+				time.Sleep(100 * time.Millisecond)
+			}
+			if err := os.WriteFile(ready, nil, 0o600); err != nil {
+				log.Error("the pod is not told that the meter may be sent requests", "error", err)
+			}
+		}()
+	}
 	// Told to end, it lets the answers under way finish and sends all it
 	// holds before it goes.
-	err = meter.Serve(ctx, sender, drain, final, servers...)
+	err = meter.Serve(told, sender, &meter.Drain{Most: drain, Least: least, Quiet: min(least, 2*time.Second), Log: log}, final, servers...)
+	end()
 	if shadowed {
 		// The bindings' table, kept for the meter that follows.
 		select {
@@ -593,6 +656,61 @@ func meterCmd(ctx context.Context) error {
 	}
 	log.Info("meter ended")
 	return err
+}
+
+// readyWithin is how long the meter waits for what the one before it kept
+// before it may be sent requests.
+const readyWithin = 45 * time.Second
+
+// meterReady is `dispatcher meter ready`, asked by the pod's probe: whether
+// the meter in this container may be sent requests (METER_READY is there).
+func meterReady() error {
+	ready := os.Getenv("METER_READY")
+	if ready == "" {
+		return errors.New("set METER_READY, the file the meter makes once it may be sent requests")
+	}
+	if _, err := os.Stat(ready); err != nil {
+		return errors.New("the meter is not ready yet")
+	}
+	return nil
+}
+
+// proxyDrains tells the proxy beside the meter, at its administration
+// socket, to close each connection once its answer has ended, and to take
+// new ones all the same (ADR 0178), or, with none of it, to
+// keep them. It is asked again for a while: without it a client goes on
+// using its connection to this pod.
+func proxyDrains(ctx context.Context, socket string, drains bool) error {
+	path := "/healthcheck/ok"
+	if drains {
+		path = "/healthcheck/fail"
+	}
+	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}}}
+	for try := 0; ; try++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://proxy"+path, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := c.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+			err = fmt.Errorf("the proxy answered %s", resp.Status)
+		}
+		if try == 9 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // takeUp gives the bindings what the meter before this kept. Where the
@@ -660,21 +778,15 @@ func takeUp(b *meter.Bindings, kept api.KeptBindings, accounts *meter.Accounts) 
 // meter that has not heard it holds the account the secret's token names
 // (or the first by name), and the sessions at work would be bound to that
 // one, which they need not be on.
-func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.Client, error), accounts *meter.Accounts, heard func(context.Context) error) error {
+func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.Client, error), accounts *meter.Accounts, heard func(context.Context) error) (seq int64, err error) {
 	if heard != nil {
 		if err := heard(ctx); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	c, err := dispatcher()
+	kept, err := keptBindings(ctx, dispatcher, 0)
 	if err != nil {
-		return err
-	}
-	var kept api.KeptBindings
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := c.Do(cctx, http.MethodGet, "/v1/meter/bindings", nil, nil, &kept); err != nil {
-		return err
+		return 0, err
 	}
 	// The reading job's sessions are bound to nothing: each went out on
 	// the account it named.
@@ -686,7 +798,43 @@ func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.
 		}
 	}
 	takeUp(b, kept, accounts)
-	return nil
+	return kept.Seq, nil
+}
+
+// keptBindings asks the dispatcher for the table of bindings kept last and
+// what was told since; or, with after, what the log has of either past that
+// event.
+func keptBindings(ctx context.Context, dispatcher func() (*api.Client, error), after int64) (api.KeptBindings, error) {
+	var kept api.KeptBindings
+	c, err := dispatcher()
+	if err != nil {
+		return kept, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var q url.Values
+	if after > 0 {
+		q = url.Values{"after": {strconv.FormatInt(after, 10)}}
+	}
+	return kept, c.Do(cctx, http.MethodGet, "/v1/meter/bindings", q, nil, &kept)
+}
+
+// joining is what a meter hears of the one before it, which goes on until
+// its answers are done (ADR 0178).
+type joining struct {
+	host string
+	seq  int64 // the last event of the log that was heard
+}
+
+// hear gives the bindings what other meters did since, if anything.
+func (j *joining) hear(b *meter.Bindings, kept api.KeptBindings) bool {
+	j.seq = max(j.seq, kept.Seq)
+	t := kept.Table
+	if t != nil && t.Meter == j.host {
+		t = nil
+	}
+	told := slices.DeleteFunc(kept.Since, func(w meter.Would) bool { return w.Meter == "" || w.Meter == j.host })
+	return (t != nil || len(told) > 0) && b.Join(t, told)
 }
 
 // beginAccounts gives the meter the account it begins on (ADR 0078): the
@@ -730,8 +878,15 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 	defer cancel()
 	// It says which accounts it has and which it holds, so that the
 	// dispatcher refuses a name it has not and shows what is so.
-	q := url.Values{"have": {strings.Join(a.Names(), ",")}, "holding": {a.Held()}}
-	if binding != "" && binding != "off" {
+	// Not once it is told to end: the meter after it says so then, and
+	// what the dispatcher shows and judges by is that one's.
+	q := url.Values{}
+	saying := !a.Ending()
+	if saying {
+		q.Set("have", strings.Join(a.Names(), ","))
+		q.Set("holding", a.Held())
+	}
+	if saying && binding != "" && binding != "off" {
 		q.Set("binding", binding)
 	}
 	if leaving != nil {
@@ -741,12 +896,12 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 			q.Add("leaving", id)
 		}
 	}
-	if agent := os.Getenv("METER_READING_AGENT"); agent != "" {
+	if agent := os.Getenv("METER_READING_AGENT"); saying && agent != "" {
 		// A request of this agent goes out on the account it names: the
 		// job that reads the accounts asks for each by name.
 		q.Set("reading", agent)
 	}
-	if placing != nil {
+	if saying && placing != nil {
 		// Where a new session goes, and the models whose session goes elsewhere.
 		p := placing()
 		q.Set("placing", p.To)
@@ -780,7 +935,13 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 // a meter before this kept, records what would have been done as it is
 // told, lets bindings lapse, and every few minutes records what went where
 // and, when it changed, the table. Nothing here touches a request.
-func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Would, dispatcher func() (*api.Client, error), host string, every time.Duration, accounts *meter.Accounts, heard func(context.Context) error, log *slog.Logger) {
+//
+// Two meters run while one hands over to the next (ADR 0178). The one told to
+// end (told) keeps its table at once, and none after it: the table in the
+// log is from then on the next one's. That one has taken up what was kept
+// as it started, and hears what the other did since, for as long as it may
+// go on.
+func bindingsLoop(ctx, told context.Context, b *meter.Bindings, would <-chan meter.Would, dispatcher func() (*api.Client, error), host string, every time.Duration, accounts *meter.Accounts, heard func(context.Context) error, log *slog.Logger) {
 	emit := func(typ, subject string, at time.Time, v any) error {
 		c, err := dispatcher()
 		if err != nil {
@@ -795,11 +956,13 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 	// What a meter before this kept is taken up beside this, asked for
 	// until the dispatcher answers: until then the bindings decide nothing
 	// (every request goes as held) and no table is kept over the one there.
+	taken := make(chan int64, 1) // the last event it was taken up from
 	go func() {
 		wait := 2 * time.Second
 		for ctx.Err() == nil {
-			err := takeUpFrom(ctx, b, dispatcher, accounts, heard)
+			seq, err := takeUpFrom(ctx, b, dispatcher, accounts, heard)
 			if err == nil {
+				taken <- seq
 				return
 			}
 			log.Warn("the bindings a meter before this kept could not be read yet; every request goes out as held until they are", "error", err, "again in", wait)
@@ -810,17 +973,43 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 			wait = min(2*wait, 30*time.Second)
 		}
 	}()
+	var join *joining // since what was kept was taken up, while another meter may go on
+	var joinUntil time.Time
+	handed := false
+	hear := func() {
+		if join == nil || handed {
+			return
+		}
+		kept, err := keptBindings(ctx, dispatcher, join.seq)
+		if err != nil {
+			log.Warn("what the meter before this did since could not be read yet", "error", err)
+			return
+		}
+		if join.hear(b, kept) {
+			log.Info("the bindings of the meter before this, which goes on until its answers are done, are taken in")
+		}
+		if time.Now().After(joinUntil) {
+			join = nil
+		}
+	}
 	keep := func(final bool) {
 		if !b.Taken() {
 			return // nothing of its own yet, and nothing to put over what was kept
 		}
+		// What another did since the last hearing goes into the table this
+		// one puts over the other's.
+		hear()
 		now := time.Now()
 		if rows := b.TakeTally(); len(rows) > 0 {
 			if err := emit(meter.TypeBindingTally, host, now, map[string]any{"meter": host, "to": now, "live": b.Live, "rows": rows}); err != nil {
 				log.Warn("what went where, by the bindings in shadow, was not recorded", "error", err)
 			}
 		}
+		if handed {
+			return // the next meter's table is the one that is kept
+		}
 		if t, changed := b.Table(); changed || final {
+			t.Meter = host
 			if err := emit(meter.TypeBindingTable, host, now, t); err != nil {
 				log.Warn("the bindings in shadow were not kept", "error", err)
 			}
@@ -829,14 +1018,26 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 	sweep, tick := time.NewTicker(time.Minute), time.NewTicker(every)
 	defer sweep.Stop()
 	defer tick.Stop()
+	hearing := time.NewTicker(joinEvery)
+	defer hearing.Stop()
+	ending := told.Done()
 	var pending []meter.Would
 	for {
 		select {
 		case <-ctx.Done():
-			// Told to end: the table as it is, for the meter that follows.
+			// What went where since it was told to end.
 			keep(true)
 			return
-		case w := <-told:
+		case <-ending:
+			// Told to end: the table as it is, for the meter that follows.
+			keep(true)
+			handed, ending = true, nil
+		case seq := <-taken:
+			join, joinUntil = &joining{host: host, seq: seq}, time.Now().Add(joinFor)
+		case <-hearing.C:
+			hear()
+		case w := <-would:
+			w.Meter = host
 			pending = append(pending, w)
 		case <-sweep.C:
 			b.Sweep()
@@ -863,6 +1064,14 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 		}
 	}
 }
+
+// joinEvery is how often a meter that has just started hears what the one
+// before it did since, and joinFor for how long: longer than the longest
+// drain the chart takes.
+const (
+	joinEvery = 10 * time.Second
+	joinFor   = 25 * time.Minute
+)
 
 // probeReading is what a probe of an account says: its standing, and its
 // answer's status, so that a refusal (429) is told from an answer on

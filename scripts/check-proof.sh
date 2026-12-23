@@ -78,7 +78,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="first second" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 for a in named other; do
     for _ in $(seq 60); do "${kube[@]}" get pod "${pre}agent-$a-0" >/dev/null 2>&1 && break; sleep 2; done
@@ -171,7 +171,7 @@ step "each answer changed is recorded with what the stand-in had sent, for that 
 # 5. The meter started again within the hour is told it again.
 "${kube[@]}" delete pod -l "app=egress,trial=$name" --wait=false >/dev/null
 sleep 3
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 until_told named proof-1 "header overage-disabled-reason: out_of_credits" 45 >/dev/null
 step "the meter, started again within the hour, is armed again by the log's word"
 

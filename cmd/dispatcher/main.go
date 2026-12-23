@@ -335,6 +335,12 @@ func run(ctx context.Context, args []string) error {
 		return attachCmd(args[1:])
 	}
 	if args[0] == "meter" {
+		if len(args) > 1 {
+			if len(args) == 2 && args[1] == "ready" {
+				return meterReady()
+			}
+			return errors.New("say: dispatcher meter, or dispatcher meter ready")
+		}
 		return meterCmd(ctx)
 	}
 	if args[0] == "reading" && slices.Contains(args[1:], "--codex") {

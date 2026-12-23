@@ -99,6 +99,7 @@ type CodexRenew struct {
 	After func(d time.Duration, f func())
 
 	mu       sync.Mutex
+	ended    bool            // told to end (End): asks nothing, tells nothing
 	since    time.Time       // a row of refusals runs since then; zero: none
 	paths    map[string]bool // the paths refused in the row
 	asked    time.Time       // the last ask, kept across rows for the bound
@@ -136,6 +137,19 @@ func tokenSig(token string) string {
 	return hex.EncodeToString(s[:8])
 }
 
+// End says the meter is told to end (ADR 0178): the renewals
+// beside it have ended already, so nothing would read an ask, and a token
+// refused here may be one renewed since beside the meter after it. That
+// one asks, and tells the owner, from here.
+func (r *CodexRenew) End() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ended = true
+}
+
 // Refused is a refusal of the sign-in token by the host, with its status
 // and code. The first in a row, or the first after Every, asks the
 // renewal. A token other than the one refused at the ask (the renewal's,
@@ -149,6 +163,10 @@ func (r *CodexRenew) Refused(token string, status int, code, path string) {
 	}
 	now, sig := r.now(), tokenSig(token)
 	r.mu.Lock()
+	if r.ended {
+		r.mu.Unlock()
+		return
+	}
 	if r.since.IsZero() {
 		r.since, r.paths = now, map[string]bool{}
 	}
@@ -210,7 +228,7 @@ func (r *CodexRenew) Refused(token string, status int, code, path string) {
 // it. Told to the owner once in the row.
 func (r *CodexRenew) answered(ask CodexRefusal, sig string, wait time.Duration) {
 	r.mu.Lock()
-	if !r.since.Equal(ask.Since) || !r.asked.Equal(ask.Asked) || r.told || r.unheard {
+	if r.ended || !r.since.Equal(ask.Since) || !r.asked.Equal(ask.Asked) || r.told || r.unheard {
 		r.mu.Unlock()
 		return
 	}

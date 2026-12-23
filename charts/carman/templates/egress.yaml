@@ -39,6 +39,13 @@ refuses, at most once in so many minutes; 0: not asked. */}}
 {{- $codexAsk := 0 }}{{- if $codexRenewed }}{{- $codexAsk = int $codex.refreshEvery }}{{- end }}
 {{- /* What the proxy itself reads of the renewals: a credential of its own that is renewed. */}}
 {{- $ownRenewed := false }}{{- range $creds }}{{- if has .key $renewed }}{{- $ownRenewed = true }}{{- end }}{{- end }}
+{{- /* How long the meter, told to end, waits for answers under way: whole
+minutes. Its tokens last a fifth of two hours more at least (24 minutes),
+and none is given a pod that is ending. */}}
+{{- $drain := .Values.egress.model.drainMinutes }}
+{{- if not (or (kindIs "float64" $drain) (kindIs "int64" $drain) (kindIs "int" $drain)) }}{{ fail (printf "egress.model.drainMinutes: %v is whole minutes, 1 to 20" $drain) }}{{ end }}
+{{- if or (ne (float64 (int $drain)) (float64 $drain)) (lt (int $drain) 1) (gt (int $drain) 20) }}{{ fail (printf "egress.model.drainMinutes: %v is whole minutes, 1 to 20" $drain) }}{{ end }}
+{{- $drain = mul (int $drain) 60 }}
 {{- $trials := and $model .Values.egress.model.trials.enabled }}
 {{- if and .Values.egress.model.trials.enabled (not $model) }}{{ fail "egress.model.trials needs the model's credential at the proxy (agent.modelCredential: proxy or both)" }}{{ end }}
 {{- if and $trials (not .Values.agent.sandbox.namespace) }}{{ fail "egress.model.trials needs agent.sandbox.namespace, where trials stand" }}{{ end }}
@@ -215,10 +222,17 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   replicas: 1
-  {{- if $renewals }}
-  # Never two at once: a renewal's sign-in may be good for one use only.
-  strategy: {type: Recreate}
-  {{- end }}
+  # A roll cuts no answer (ADR 0178): the new pod is ready
+  # before the old one is told to end, and the old one goes on until what
+  # passes through it is done. Two run meanwhile: the renewals take turns
+  # by a lock in the home they share, and the meter told to end leaves
+  # what is no request's own to the other.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  # Both are sent new connections for so long, so that none is refused
+  # while the network learns of the new pod.
+  minReadySeconds: 5
   selector:
     matchLabels:
       app: egress
@@ -237,13 +251,26 @@ spec:
     spec:
       serviceAccountName: egress
       {{- if $model }}
-      # Time for the meter, told to end, to wait for answers under way and
-      # send what it holds (METER_DRAIN and METER_FINAL), while the
+      # Time for the meter, told to end, to wait for answers under way
+      # (METER_DRAIN) and send what it holds (METER_FINAL), while the
       # dispatcher may be restarting too.
-      terminationGracePeriodSeconds: 40
+      terminationGracePeriodSeconds: {{ add $drain 150 }}
       {{- end }}
       automountServiceAccountToken: false
       {{- with (include "pod.placement" .) }}{{ . | trim | nindent 6 }}{{- end }}
+      {{- if $renewals }}
+      # Beside the pod it takes over from: the renewals' volume is one
+      # node's at a time. A preference, so that a pod left on a node that
+      # is gone keeps no new one from starting.
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {app: egress}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -253,8 +280,9 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         {{- end }}
         seccompProfile: {type: RuntimeDefault}
-      {{- if $renewals }}
+      {{- if or $renewals $model }}
       initContainers:
+        {{- if $renewals }}
         # The proxy will not start without a file for each credential; the
         # renewal puts the real value in its place within seconds.
         - name: renewed-placeholders
@@ -268,15 +296,23 @@ spec:
           volumeMounts:
             - name: renewed
               mountPath: /renewed
-      {{- end }}
-      containers:
+        {{- end }}
+        {{- if $model }}
+        # The proxy, as a container the cluster starts before the others and
+        # ends after them: the answers the meter waits for as it ends pass
+        # through it.
+        {{- include "egress.proxy" (dict "root" . "sidecar" true "creds" $creds "model" $model "own" $own "ownRenewed" $ownRenewed) | nindent 8 }}
+        {{- end }}
         {{- range $renewals }}
         # Renews one credential: runs the command again and again and hands
         # what it prints to the proxy. What the command needs to keep (a
-        # sign-in) is in its home, which no agent can reach.
+        # sign-in) is in its home, which no agent can reach. Started before
+        # the meter and ended after it: the answers the meter goes on with
+        # as it ends need what this renews.
         - name: renew-{{ .key }}
           image: {{ $.Values.egress.renewalImage | default (required "agent.image is required" $.Values.agent.image) }}
           imagePullPolicy: IfNotPresent
+          restartPolicy: Always
           command: ["renew-credential", {{ .key | quote }}, {{ .every | default 120 | quote }}, "--"]
           args: {{ toJson .command }}
           env:
@@ -300,6 +336,13 @@ spec:
             - name: DISPATCHER_TOKEN_FILE
               value: /var/run/secrets/dispatcher-renewal/token
             {{- end }}
+          # Its first round is over: the pod before this one, whose credential
+          # serves, is told to end only then. A renewal that fails holds
+          # nothing up.
+          startupProbe:
+            exec: {command: ["test", "-e", "/tmp/renewed-once"]}
+            periodSeconds: 1
+            failureThreshold: 120
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 256Mi}
@@ -334,6 +377,8 @@ spec:
               readOnly: true
             {{- end }}
         {{- end }}
+      {{- end }}
+      containers:
         {{- if $model }}
         # The meter (ADR 0050): the proxy hands it every request to the
         # model's API with the address it came from. It refuses an address
@@ -502,6 +547,17 @@ spec:
             - name: METER_KEPT_SOCKET
               value: /run/meter/kept.sock
             {{- end }}
+            # Told to end, it answers what is under way first, for so long at
+            # most, and has the proxy close each connection as its answer
+            # ends, so that the next request goes to the other pod.
+            - name: METER_DRAIN
+              value: "{{ $drain }}s"
+            - name: METER_DRAIN_LEAST
+              value: "{{ min 30 $drain }}s"
+            - name: METER_PROXY_ADMIN
+              value: /run/meter/admin.sock
+            - name: METER_READY
+              value: /run/meter/ready
             - name: METER_IDLE
               value: {{ .Values.egress.model.idle | quote }}
             - name: METER_LONGEST
@@ -547,6 +603,14 @@ spec:
             - name: model-trials
               containerPort: {{ .Values.egress.model.trials.port }}
           {{- end }}
+          # Ready once it has what the meter before it kept: that one is told
+          # to end only then.
+          startupProbe:
+            # Long enough for a dispatcher that does not answer.
+            exec: {command: ["dispatcher", "meter", "ready"]}
+            periodSeconds: 1
+            timeoutSeconds: 5
+            failureThreshold: 300
           resources:
             {{- toYaml .Values.egress.model.resources | nindent 12 }}
           securityContext:
@@ -590,53 +654,9 @@ spec:
               readOnly: true
             {{- end }}
         {{- end }}
-        - name: envoy
-          image: {{ .Values.egress.image }}
-          imagePullPolicy: IfNotPresent
-          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
-          {{- if $model }}
-          # Told to end, the proxy stays for as long as the meter waits for
-          # answers under way (METER_DRAIN): they pass through it, and
-          # were cut with it otherwise (ADR 0072).
-          lifecycle:
-            preStop:
-              sleep: {seconds: 10}
-          {{- end }}
-          ports:
-            - name: proxy
-              containerPort: 3128
-          readinessProbe:
-            tcpSocket: {port: proxy}
-            periodSeconds: 5
-          resources:
-            {{- toYaml .Values.egress.resources | nindent 12 }}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          volumeMounts:
-            - name: config
-              mountPath: /etc/envoy
-            {{- if $ownRenewed }}
-            - name: renewed
-              mountPath: /etc/envoy/renewed
-              readOnly: true
-            {{- end }}
-            {{- if $own }}
-            - name: credentials
-              mountPath: /etc/envoy/credentials
-              readOnly: true
-            {{- end }}
-            {{- if or $creds $model }}
-            - name: tls
-              mountPath: /etc/envoy/tls
-              readOnly: true
-            {{- end }}
-            {{- if $model }}
-            - name: meter-socket
-              mountPath: /run/meter
-            {{- end }}
+        {{- if not $model }}
+        {{- include "egress.proxy" (dict "root" . "sidecar" false "creds" $creds "model" $model "own" $own "ownRenewed" $ownRenewed) | nindent 8 }}
+        {{- end }}
       volumes:
         {{- if $model }}
         # Where the proxy asks the meter: the two containers' alone.
@@ -711,8 +731,10 @@ spec:
         - name: meter-account
           projected:
             sources:
+              # A pod that is ending is given no new token: a fifth of
+              # its time is left at least, more than the meter's drain.
               - serviceAccountToken:
-                  expirationSeconds: 3600
+                  expirationSeconds: 7200
                   path: token
               - configMap:
                   name: kube-root-ca.crt
@@ -729,7 +751,7 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: dispatcher
-                  expirationSeconds: 3600
+                  expirationSeconds: 7200
                   path: token
         {{- if $codexOn }}
         # Another, for its renewals (ADR 0153): the
@@ -740,7 +762,7 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: dispatcher-renewal
-                  expirationSeconds: 3600
+                  expirationSeconds: 7200
                   path: token
         {{- end }}
         {{- end }}

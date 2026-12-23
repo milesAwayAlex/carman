@@ -325,6 +325,13 @@ Built so far:
   API's 403 for a token without the profile's scope, and sends none on,
   so a session moved between accounts is never seen to move (ADR
   0156, proposed). `pod` puts the credential back in the pods.
+  A roll of the proxy cuts no turn and needs no hold (ADR
+  0178, proposed): the new pod serves first, and the old one's
+  meter goes on until nothing is under way (`egress.model.drainMinutes`,
+  15), the renewals of the two taking turns by a lock
+  (`scripts/check-egress-roll.sh CONTEXT`, `HARNESS=codex` for both
+  harnesses' turns; a check that changes its trial's proxy waits with
+  `proxy_rolled`).
 
 - The owner's attention (ADR 0036): an agent tells the owner with the
   installation's `notify-owner` command, and a job's conversation is kept

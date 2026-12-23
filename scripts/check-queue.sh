@@ -76,7 +76,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
 list() { owner priority list; }

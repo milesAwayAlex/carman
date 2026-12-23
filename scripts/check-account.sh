@@ -70,7 +70,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="first second" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 [ -n "$("${kube[@]}" get secret "${pre}model-credential" -o 'jsonpath={.data.account\.second}')" ] ||
     die "the trial's secret has no credential for a second account: it was made before this check; take the trial down and run again"
@@ -140,7 +140,7 @@ step "with a session in a turn the named agent was told which and that the promp
 for _ in $(seq 45); do owner peers 2>/dev/null | grep -E '^other/work ' | grepq "idle" && break; sleep 2; done
 "${kube[@]}" delete pod -l "app=egress,trial=$name" --wait=false >/dev/null
 sleep 3
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 holds second 45 >/dev/null
 before="$(asked_of second)" first_before="$(asked_of first)"
 for _ in $(seq 10); do out="$(ask)"; grep -q "status 200" <<<"$out" && break; sleep 3; done

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -159,6 +160,37 @@ func TestR2Identity(t *testing.T) {
 	for _, p := range [][2]string{{"pod-a", "u-old"}, {"pod-done", "u-d"}, {"pod-gone", ""}} {
 		if alive, err := cl.PodAlive(ctx, p[0], p[1]); err != nil || alive {
 			t.Errorf("PodAlive(%v): %v, %v", p, alive, err)
+		}
+	}
+}
+
+// TestR10TheMeterThatEndsIsStillTheMeter: the egress proxy's pod, told to
+// end, goes on until its answers are done and records them until then: its
+// token is good for the time it was given to end, its renewals' too. An
+// agent's pod that is ending, one past that time and one that has ended are
+// refused.
+func TestR10TheMeterThatEndsIsStillTheMeter(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	pod := func(name, label, phase string, ends time.Duration) string {
+		return fmt.Sprintf(`{"metadata":{"name":%q,"uid":"u","labels":{%s},"deletionTimestamp":%q},"status":{"phase":%q}}`, name, label, time.Now().Add(ends).UTC().Format(time.RFC3339), phase)
+	}
+	const meter = `"dispatcher-role":"meter"`
+	v := &Verifier{Client: identityCluster(t, key, map[string]string{
+		"ending": pod("ending", meter, "Running", 10*time.Minute), "past": pod("past", meter, "Running", -2*time.Minute),
+		"ended": pod("ended", meter, "Succeeded", 10*time.Minute), "agent": pod("agent", `"agent":"desk"`, "Running", 10*time.Minute),
+		"both": pod("both", `"agent":"desk",`+meter, "Running", 10*time.Minute)})}
+	ask := func(audience, name string) (message.Caller, error) {
+		return v.Verify(context.Background(), token(t, key, "k1", podClaims(audience, "carman", name, "u", time.Now().Add(time.Hour))))
+	}
+	if who, err := ask("dispatcher", "ending"); err != nil || !who.Meter {
+		t.Errorf("the meter told to end: %+v, %v", who, err)
+	}
+	if who, err := ask("dispatcher-renewal", "ending"); err != nil || !who.Renewal || who.Meter {
+		t.Errorf("the renewal beside a meter told to end: %+v, %v", who, err)
+	}
+	for _, name := range []string{"past", "ended", "agent", "both"} {
+		if who, err := ask("dispatcher", name); err == nil {
+			t.Errorf("the pod %s is accepted as %+v", name, who)
 		}
 	}
 }

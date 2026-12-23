@@ -58,7 +58,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_HOSTS="$echo_host" TRIAL_PROXY_KEYS="everybody kept-one limited" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 
 # A pod of each agent, as the chart labels an agent's, leaving through the trial's proxy.
 for agent in named other; do
@@ -149,7 +149,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 sleep 3
 out="$(ask named -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one')"; has "$out" "status 200"; has "$out" "Bearer made-up-kept-one"
 out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one')"; has "$out" "status 403"; hasnot "$out" "made-up"
@@ -184,7 +184,7 @@ egress:
 YAML
     TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
     rm -f "$values"
-    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+    proxy_rolled
     sleep 3
 }
 limited_up "$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)"

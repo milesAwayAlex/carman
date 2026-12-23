@@ -323,18 +323,39 @@ URL=http://127.0.0.1:1/oauth/token told token >/dev/null 2>&1 && die "a renewal 
 # while they are the same, and none of its other words; on a failure, all it said.
 command -v jq >/dev/null || die "jq is needed (renew-credential writes the proxy's file with it)"
 mkdir -p "$dir/renewed"
-sed "s#/renewed#$dir/renewed#g; s#/tmp/renew.err#$dir/renew.err#g" deploy/agent/renew-credential > "$dir/renew-copy"
+sed "s#/tmp/#$dir/#g; s#/renewed/#$dir/renewed/#g" deploy/agent/renew-credential > "$dir/renew-copy"
 printf '#!/bin/sh\necho "Bearer v1"\necho "log: codex-credential: the owner could not be told" >&2\necho "verbose: a tool says more" >&2\n' > "$dir/works"
 printf '#!/bin/sh\necho "log: codex-credential: the owner could not be told" >&2\necho "the renewal did not get through" >&2\nexit 1\n' > "$dir/fails"
 chmod +x "$dir/works" "$dir/fails"
 for cmd in works fails; do
-    sh "$dir/renew-copy" k 1 -- "$dir/$cmd" > "$dir/$cmd.log" 2>&1 & rc=$!
+    HOME="$dir" sh "$dir/renew-copy" k 1 -- "$dir/$cmd" > "$dir/$cmd.log" 2>&1 & rc=$!
     sleep 2.5; kill "$rc"; wait "$rc" 2>/dev/null || true
 done
 [ "$(grep -c 'renew-credential: k: codex-credential: the owner could not be told' "$dir/works.log")" = 1 ] && ! grep -q 'verbose' "$dir/works.log" &&
     grep -q '"inline_string": *"Bearer v1"' "$dir/renewed/k.yaml" || die "renew-credential beside a value logged: $(cat "$dir/works.log")"
 [ "$(grep -c 'renew-credential: k: not renewed: codex-credential: the owner could not be told the renewal did not get through' "$dir/fails.log")" = 1 ] ||
     die "renew-credential on a failure logged: $(cat "$dir/fails.log")"
+# Two pods' renewals at once, while the proxy hands over (ADR
+# 0178): with one home they take turns at the command, which a
+# sign-in good for one use needs; each hands on its value, and says that its
+# first round is over.
+if command -v flock >/dev/null; then
+    mkdir -p "$dir/shared"
+    printf '#!/bin/sh\nmkdir "%s/shared/busy" 2>/dev/null || { echo both >> "%s/shared/both"; exit 1; }\nsleep 0.2; echo ran >> "%s/shared/ran"; rmdir "%s/shared/busy"; echo "Bearer v1"\n' "$dir" "$dir" "$dir" "$dir" > "$dir/once"
+    chmod +x "$dir/once"
+    pods=""
+    for pod in one two; do
+        mkdir -p "$dir/$pod/renewed"
+        sed "s#/tmp/#$dir/$pod/#g; s#/renewed/#$dir/$pod/renewed/#g" deploy/agent/renew-credential > "$dir/$pod/renew"
+        HOME="$dir/shared" sh "$dir/$pod/renew" k 0 -- "$dir/once" > "$dir/$pod/log" 2>&1 & pods="$pods $!"
+    done
+    sleep 3
+    for pod in $pods; do kill "$pod"; wait "$pod" 2>/dev/null || true; done
+    [ ! -e "$dir/shared/both" ] && [ "$(wc -l < "$dir/shared/ran")" -ge 4 ] || die "two pods' renewals ran their command at once, or not in turns: $(cat "$dir/one/log" "$dir/two/log")"
+    for pod in one two; do
+        [ -e "$dir/$pod/renewed-once" ] && [ -e "$dir/$pod/renewed/k.yaml" ] || die "the renewal of pod $pod did not hand on a value, or say its first round is over: $(cat "$dir/$pod/log")"
+    done
+fi
 harness_part refusal pass
 # The meter's ask: the plan's host refused a token with days left. The next
 # round renews once, at once, with Codex's own reason for a renewal on a

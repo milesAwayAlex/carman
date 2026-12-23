@@ -60,7 +60,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="second first" TRIAL_REFUSE_READINGS=1 TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 [ -n "$("${kube[@]}" get secret "${pre}model-credential" -o 'jsonpath={.data.account\.second}')" ] ||
     die "the trial's secret has no credential for a second account: it was made before this check; take the trial down and run again"

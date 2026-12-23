@@ -1304,8 +1304,43 @@ if command -v helm >/dev/null; then
     grep -q 'hosts: "api.anthropic.com chatgpt.com"' <<<"$cx" && grep -q 'keys: ""' <<<"$cx" && grep -q 'for key in codex codex-account;' <<<"$cx" &&
         grep -q 'args: \["codex-credential","token"\]' <<<"$cx" && grep -q 'command: \["renew-credential", "codex", "60", "--"\]' <<<"$cx" &&
         grep -A1 'name: CODEX_ACCOUNT_KEY' <<<"$cx" | grepq 'value: "codex-account"' && grep -A1 'name: CODEX_ACCOUNT_NAME' <<<"$cx" | grepq 'value: "team-a"' &&
-        grep -q 'strategy: {type: Recreate}' <<<"$cx" ||
+        ! grep -q 'type: Recreate' <<<"$cx" ||
         { echo "egress.codex does not keep the renewal of Codex's sign-in, or the plan's host is not in the certificate" >&2; exit 1; }
+    # A roll of the proxy cuts no answer (ADR 0178): the new pod
+    # serves before the old one is told to end; the old one's meter answers
+    # what is under way for egress.model.drainMinutes at most, the proxy
+    # and the renewals ending after it (sidecars), the proxy closing each connection as its answer
+    # ends (its admin, at a socket its own user alone opens, never a port);
+    # the pod is given that time and a minute, and tokens that outlast it.
+    # Without the meter, no sidecar and no admin, and a pause before the end.
+    container() { awk -v n="$1" '/^        - name: / || /^      [a-z]/ {on = ($0 == "        - name: " n)} on'; }   # NAME: that container of the proxy's pod, alone
+    egdep() { sed -n '/^kind: Deployment/,/^---/p'; }
+    dep="$(egdep <<<"$cx")" renewdep="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$cx")"
+    grep -A2 '^  strategy:$' <<<"$dep" | grepq 'rollingUpdate: {maxSurge: 1, maxUnavailable: 0}' && grep -q '^  minReadySeconds: 5$' <<<"$dep" &&
+        grep -q 'terminationGracePeriodSeconds: 1050$' <<<"$dep" && grep -A1 'name: METER_DRAIN$' <<<"$dep" | grepq 'value: "900s"' &&
+        [ "$(sed -n '/^      initContainers:/,/^      containers:/p' <<<"$dep" | grep -A3 -- '- name: envoy$' | grep -c 'restartPolicy: Always')" = 1 ] &&
+        [ "$(sed -n '/^      initContainers:/,/^      containers:/p' <<<"$dep" | grep -A3 -- '- name: renew-codex$' | grep -c 'restartPolicy: Always')" = 1 ] &&
+        [ "$(grep -c -- '- name: envoy$' <<<"$dep")" = 1 ] && [ "$(grep -c 'expirationSeconds: 7200' <<<"$dep")" = 3 ] &&
+        grep -A1 'command: \["test", "-e", "/tmp/renewed-once"\]' <<<"$renewdep" | grepq periodSeconds &&
+        grep -q 'exec: {command: \["dispatcher", "meter", "ready"\]}' <<<"$dep" && grep -A3 'preferredDuringScheduling' <<<"$dep" | grepq 'kubernetes.io/hostname' &&
+        grep -A1 'name: METER_PROXY_ADMIN$' <<<"$dep" | grepq 'value: /run/meter/admin.sock' && grep -q 'path: /run/meter/admin.sock, mode: 384' <<<"$cx" ||
+        { echo "a roll of the egress proxy does not drain as ADR 0178 says" >&2; exit 1; }
+    # A proxy from before is replaced once more as it was (deploy.sh): the
+    # manifest's own strategy taken out, and nothing else changed.
+    once="$(eval "$(sed -n '/^egress_recreate() {$/,/^}$/p' scripts/deploy.sh)"; { echo ---; sed 's/^  name: egress$/  name: other/' <<<"$cx"; echo ---; echo "$cx"; } | egress_recreate)"
+    [ "$(grep -c '^  strategy: {type: Recreate}$' <<<"$once")" = 1 ] && [ "$(grep -c 'rollingUpdate:' <<<"$once")" = 1 ] &&
+        [ "$(wc -l <<<"$once")" = "$((2 * $(wc -l <<<"$cx") + 2 - 2))" ] ||
+        { echo "deploy.sh does not take the proxy's strategy alone out of the manifest" >&2; exit 1; }
+    d5="$("${codex[@]}" --set egress.model.drainMinutes=5 --show-only templates/egress.yaml | egdep)"
+    grep -q 'terminationGracePeriodSeconds: 450$' <<<"$d5" && grep -A1 'name: METER_DRAIN$' <<<"$d5" | grepq 'value: "300s"' ||
+        { echo "egress.model.drainMinutes is not the drain's bound" >&2; exit 1; }
+    for v in 0 21 2.5 '"x"'; do
+        if err="$("${codex[@]}" --set-json "egress.model.drainMinutes=$v" 2>&1 >/dev/null)"; then echo "the chart renders egress.model.drainMinutes=$v" >&2; exit 1; fi
+        grep -qF 'is whole minutes, 1 to 20' <<<"$err" || { echo "the chart refuses drainMinutes=$v without saying its bounds: $err" >&2; exit 1; }
+    done
+    nometer="$("${codex[@]}" --set agent.modelCredential=pod --show-only templates/egress.yaml)"
+    ! grep -q 'admin.sock\|initContainers\|METER_' <<<"$nometer" && grep -A3 'preStop:' <<<"$nometer" | grepq 'sleep' && grep -q 'maxUnavailable: 0' <<<"$nometer" ||
+        { echo "the egress proxy without the meter does not pause as it ends, or has the drain's parts" >&2; exit 1; }
     ! grep -q 'CredentialInjector\|ChatGPT-Account-ID\|real-codex\|credential-codex\|/etc/envoy/renewed' <<<"$cx" ||
         { echo "with egress.codex the proxy holds a Codex token, or reads the renewal's files: the meter does" >&2; exit 1; }
     # The secret: one volume, optional, in the renewal's container alone.
@@ -1385,8 +1420,7 @@ if command -v helm >/dev/null; then
         grep -A9 -- '- name: meter-codex$' <<<"$cx" | grepq 'pipe: {path: /run/meter/codex.sock}' ||
         { echo "the plan's host's listener does not refuse a WebSocket with 426 in Codex's shape, or hand the rest to the meter's socket with the caller's address" >&2; exit 1; }
     # The meter: its second provider on, the renewal's files read-only in its container alone.
-    meter="$(sed -n '/^        - name: meter$/,/^        - name: envoy$/p' <<<"$cx")"
-    envoy="$(sed -n '/^        - name: envoy$/,/^      volumes:$/p' <<<"$cx")"
+    meter="$(container meter <<<"$cx")" envoy="$(container envoy <<<"$cx")"
     grep -A1 'name: METER_CODEX$' <<<"$meter" | grepq 'value: "on"' && grep -A1 'name: METER_CODEX_LISTEN$' <<<"$meter" | grepq 'value: /run/meter/codex.sock' &&
         grep -A1 'name: METER_CODEX_UPSTREAM$' <<<"$meter" | grepq 'value: "https://chatgpt.com"' &&
         grep -A1 'name: METER_CODEX_CREDENTIAL$' <<<"$meter" | grepq 'value: /etc/meter/renewed/codex.yaml' &&
@@ -1408,8 +1442,7 @@ if command -v helm >/dev/null; then
     # in memory that it and the renewal's container alone mount, read-only
     # there; the bound, 30 minutes as shipped, in both; 0 renders none of
     # it, and what is not whole minutes of 5 or more fails the render.
-    # (The meter's container alone: $meter above begins at the proxy's cluster of that name.)
-    mc="$(sed -n '/^        - name: renew-codex$/,/^        - name: envoy$/p' <<<"$cx" | sed -n '/^        - name: meter$/,$p')"
+    mc="$(container meter <<<"$cx")"
     grep -A1 'name: METER_CODEX_REFRESH_ASK$' <<<"$mc" | grepq 'value: /run/codex-ask/refresh' &&
         grep -A1 'name: METER_CODEX_REFRESH_EVERY$' <<<"$mc" | grepq 'value: "30m"' &&
         grep -A1 'name: CODEX_METER_ASK$' <<<"$renew" | grepq 'value: "/run/codex-ask/refresh"' &&

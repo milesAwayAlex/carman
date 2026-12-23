@@ -335,8 +335,9 @@ a session on the owner's machine does it.
    the same command again a minute later (the secret already holding it,
    it records at once: check first that the meter's log says `the
    model's credential changed`), or restart the proxy with `--restart`,
-   which cuts answers in flight and so refuses while an agent's job runs
-   unless `--now` follows. Once the meter has it, the command writes the
+   which lets answers in flight finish (one from before ADR
+   0178 cuts them, and so refuses while an agent's job runs
+   unless `--now` follows). Once the meter has it, the command writes the
    choice to `model-account` in the installation's definition, records the change
    in the dispatcher's log (usage readings from before it are of the other
    account and are no longer used), and takes a reading of every model.
@@ -364,7 +365,8 @@ kubectl --context CONTEXT -n NAMESPACE logs deployment/egress -c meter | grep "c
 ```
 
 Repeat the last line until it shows one more change than before (a minute
-or two). If it does not, restart the proxy, which cuts answers in flight:
+or two). If it does not, restart the proxy; answers in flight finish on the
+pod from before:
 
 ```
 kubectl --context CONTEXT -n NAMESPACE rollout restart deployment/egress
@@ -375,6 +377,16 @@ A patch, not an apply: an applied secret keeps a copy of its value in an
 annotation. Then check that an agent reaches the model: make a Job from
 the usage reading's CronJob and read its log
 (`kubectl ... create job check --from=cronjob/agent-usage`).
+
+**If the proxy itself must go back** to a chart from before ADR
+0178, its new pod starts only when the old one has ended, which
+waits for the answers under way (16 minutes at most) while new requests are
+refused. To cut that short, end the old pod: those answers are cut, and
+what its meter has not yet recorded of them (five minutes at most) is lost.
+
+```
+kubectl --context CONTEXT -n NAMESPACE delete pod -l app=egress --grace-period=30
+```
 
 ## Not covered yet
 

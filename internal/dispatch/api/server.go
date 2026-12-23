@@ -29,6 +29,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -789,6 +790,9 @@ type KeptBindings struct {
 	// a meter whose bindings begin to decide, and when each last asked,
 	// for one that takes a table up.
 	Active map[string]ActiveSession `json:"active,omitempty"`
+	// Seq is the last event of these: a meter that hears what another did
+	// since asks with it (after), whatever tables were kept between.
+	Seq int64 `json:"seq,omitempty"`
 }
 
 // ActiveSession is a session at work, by the meter's records of use: when
@@ -802,21 +806,27 @@ type ActiveSession struct {
 
 func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	var out KeptBindings
-	after := int64(0)
+	heard, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	after := heard
+	out.Seq = heard
 	last, err := s.Store.Last(r.Context(), meter.TypeBindingTable, 1)
 	if err != nil {
 		return nil, err
 	}
 	if len(last) == 1 {
 		var t meter.BindingTable
-		if json.Unmarshal(last[0].Data, &t) == nil {
-			out.Table, after = &t, last[0].Seq
+		if json.Unmarshal(last[0].Data, &t) == nil && last[0].Seq > heard {
+			out.Table, out.Seq = &t, last[0].Seq
+			if heard == 0 {
+				after = last[0].Seq
+			}
 		}
 	}
 	var told []dispatch.Record
+	full := int64(math.MaxInt64) // where a kind has more than was read: asked from there next
 	for _, typ := range []string{meter.TypeBindingWould, meter.TypeBinding} {
 		var recs []dispatch.Record
-		if out.Table != nil {
+		if after > 0 {
 			recs, err = s.Store.EventsOf(r.Context(), after, typ, 1000)
 		} else {
 			// No table kept yet: what was told lately says the same, less well.
@@ -826,13 +836,21 @@ func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (
 			return nil, err
 		}
 		told = append(told, recs...)
+		if len(recs) == 1000 {
+			full = min(full, recs[len(recs)-1].Seq)
+		}
 	}
 	sort.SliceStable(told, func(i, j int) bool { return told[i].Seq < told[j].Seq })
 	for _, rec := range told {
+		out.Seq = max(out.Seq, rec.Seq)
 		var w meter.Would
 		if json.Unmarshal(rec.Data, &w) == nil && w.Kind != "" {
 			out.Since = append(out.Since, w)
 		}
+	}
+	out.Seq = min(out.Seq, full)
+	if heard > 0 {
+		return out, nil
 	}
 	// The sessions at work, by what the meter recorded of use.
 	used, err := s.Store.Last(r.Context(), meter.TypeModelUsage, 2000)

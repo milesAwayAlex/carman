@@ -198,6 +198,14 @@ bootstrap_extensions:
     typed_config:
       "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
 {{- end }}
+{{- if $model }}
+# Where the meter, told to end, tells the proxy to close each connection as
+# its answer ends (ADR 0178): a socket in the directory the two
+# containers alone share, and no address.
+admin:
+  address:
+    pipe: {path: /run/meter/admin.sock, mode: 384}
+{{- end }}
 static_resources:
   {{- if $creds }}
   secrets:
@@ -901,6 +909,62 @@ name: outside
 dns_lookup_family: V4_ONLY
 dns_query_timeout: 30s
 {{ include "egress.resolver" . }}
+{{- end -}}
+
+
+{{/* The proxy's container. With the meter it is a sidecar (an init container
+that goes on running): the cluster ends it once the meter has ended. */}}
+{{- define "egress.proxy" -}}
+{{- $v := .root.Values.egress -}}
+- name: envoy
+  image: {{ $v.image }}
+  imagePullPolicy: IfNotPresent
+  {{- if .sidecar }}
+  restartPolicy: Always
+  {{- end }}
+  args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+  {{- if not .sidecar }}
+  # Told to end, it stays while the network still sends it connections and
+  # short requests end.
+  lifecycle:
+    preStop:
+      sleep: {seconds: 10}
+  {{- end }}
+  ports:
+    - name: proxy
+      containerPort: 3128
+  readinessProbe:
+    tcpSocket: {port: proxy}
+    periodSeconds: 5
+  resources:
+    {{- toYaml $v.resources | nindent 4 }}
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  volumeMounts:
+    - name: config
+      mountPath: /etc/envoy
+    {{- if .ownRenewed }}
+    - name: renewed
+      mountPath: /etc/envoy/renewed
+      readOnly: true
+    {{- end }}
+    {{- if .own }}
+    - name: credentials
+      mountPath: /etc/envoy/credentials
+      readOnly: true
+    {{- end }}
+    {{- if or .creds .model }}
+    - name: tls
+      mountPath: /etc/envoy/tls
+      readOnly: true
+    {{- end }}
+    {{- if .model }}
+    - name: meter-socket
+      mountPath: /run/meter
+    {{- end }}
 {{- end -}}
 
 

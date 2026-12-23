@@ -103,6 +103,7 @@ both  | check-queue.sh CONTEXT                    | TRIAL_AGENT_BASE            
 both  | check-run-report.sh CONTEXT               | TRIAL_AGENT_BASE             |
 both  | check-trial-agents.sh CONTEXT             | TRIAL_AGENT_BASE TRIAL_MODEL |
 both  | check-cut.sh CONTEXT                      | TRIAL_AGENT_BASE             |
+both  | check-egress-roll.sh CONTEXT              | TRIAL_AGENT_BASE             |
 both  | check-unheard.sh CONTEXT                  | TRIAL_AGENT_BASE             |
 both  | check-timed.sh CONTEXT                    | TRIAL_AGENT_BASE             |
 both  | check-session-model.sh CONTEXT            | TRIAL_AGENT_BASE             |

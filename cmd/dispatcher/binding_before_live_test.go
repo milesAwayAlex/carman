@@ -129,11 +129,11 @@ func TestR10TheAccountHeldIsHeardBeforeWhatWasKeptIsTakenUp(t *testing.T) {
 	heard := func(ctx context.Context) error {
 		return seedAccounts(ctx, accounts, dispatcher, "live", nil, nil, b.Seed)
 	}
-	if err := takeUpFrom(context.Background(), b, dispatcher, accounts, heard); err == nil || b.Taken() {
+	if _, err := takeUpFrom(context.Background(), b, dispatcher, accounts, heard); err == nil || b.Taken() {
 		t.Fatalf("taken up from a dispatcher that does not answer: %v", err)
 	}
 	answers = true
-	if err := takeUpFrom(context.Background(), b, dispatcher, accounts, heard); err != nil || !b.Taken() {
+	if _, err := takeUpFrom(context.Background(), b, dispatcher, accounts, heard); err != nil || !b.Taken() {
 		t.Fatalf("not taken up: %v", err)
 	}
 	if s, _ := b.Bound("at-work"); s.Account != "b" {

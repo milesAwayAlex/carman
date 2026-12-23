@@ -47,7 +47,7 @@ values="$(mktemp)"
 printf 'egress:\n  model:\n    idle: 5s\n    longest: 20s\n' > "$values"
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
 # Codex's requests are made with python3, which the agent's image has.
@@ -253,7 +253,7 @@ $(events model.usage | tail -5)"
     # comes from (the model's, in a trial on the stand-in) is replaced; the
     # meter takes it up when the cluster swaps the mounted file, with no
     # restart, and turns pass again.
-    restarts="$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.containerStatuses[*].restartCount}')"
+    restarts="$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.initContainerStatuses[*].restartCount} {.items[0].status.containerStatuses[*].restartCount}')"
     "${kube[@]}" patch secret "${pre}model-credential" --type merge -p "{\"stringData\":{\"token\":\"stand-in-changed-$(date +%s)\"}}" >/dev/null
     changed=""
     for _ in $(seq 100); do
@@ -262,7 +262,7 @@ $(events model.usage | tail -5)"
         sleep 3
     done
     [ -n "$changed" ] || die "the meter did not take the changed sign-in up in five minutes; the last answer: $out"
-    [ "$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.containerStatuses[*].restartCount}')" = "$restarts" ] || die "the proxy's pod restarted"
+    [ "$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.initContainerStatuses[*].restartCount} {.items[0].status.containerStatuses[*].restartCount}')" = "$restarts" ] || die "the proxy's pod restarted"
     step "the sign-in was changed in the secret; the meter took it up with no restart (\"the plan's sign-in changed\"), and turns pass with the new one"
     echo "the trial's own proxy and meter work end to end for Codex in the trial $name; take it down with: scripts/trial.sh $context down"
     exit 0
@@ -319,7 +319,7 @@ step "with the limit lifted it passes again"
 # The credential changes (ADR 0055): the secret is replaced; the meter and
 # the stand-in each take the new one up when the cluster swaps the mounted
 # file, with no restart, and requests pass again.
-restarts="$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.containerStatuses[*].restartCount}')"
+restarts="$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.initContainerStatuses[*].restartCount} {.items[0].status.containerStatuses[*].restartCount}')"
 "${kube[@]}" patch secret "${pre}model-credential" --type merge -p "{\"stringData\":{\"token\":\"stand-in-changed-$(date +%s)\"}}" >/dev/null
 changed=""
 for _ in $(seq 100); do
@@ -329,6 +329,6 @@ done
 [ -n "$changed" ] || die "the meter did not take the changed credential up in five minutes"
 for _ in $(seq 60); do out="$(ask caller)"; grep -q "status 200" <<<"$out" && break; sleep 3; done
 has "$out" "status 200"
-[ "$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.containerStatuses[*].restartCount}')" = "$restarts" ] || die "the proxy's pod restarted"
+[ "$("${kube[@]}" get pod -l "app=egress,trial=$name" -o 'jsonpath={.items[0].status.initContainerStatuses[*].restartCount} {.items[0].status.containerStatuses[*].restartCount}')" = "$restarts" ] || die "the proxy's pod restarted"
 step "the credential was changed in the secret; the meter took it up with no restart, and requests pass with the new one"
 echo "a trial's own proxy and meter work end to end in the trial $name; take it down with: scripts/trial.sh $context down"

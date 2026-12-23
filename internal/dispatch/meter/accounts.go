@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,6 +55,8 @@ type Accounts struct {
 	// meter starts on too, and one that names the account held already.
 	// Whoever listens knows which words it has followed.
 	Told func(account string, at time.Time)
+
+	ending atomic.Bool // told to end: another meter decides (End)
 
 	mu     sync.Mutex
 	creds  map[string]string
@@ -724,7 +727,7 @@ func (a *Accounts) Seed(l Logged) {
 // Decide applies the rules now and switches if they say so and the last
 // switch is long enough ago. It says whether it switched.
 func (a *Accounts) Decide() bool {
-	if a.Manual {
+	if a.Manual || a.ending.Load() {
 		return false
 	}
 	a.mu.Lock()
@@ -752,6 +755,15 @@ func (a *Accounts) Decide() bool {
 	return true
 }
 
+// End says the meter is told to end (ADR 0178): the meter after
+// it decides which account is held and reads the others from here. This
+// one goes on answering what is under way, on the account it holds, or the
+// one the log names where it is told (Manual).
+func (a *Accounts) End() { a.ending.Store(true) }
+
+// Ending says whether it was.
+func (a *Accounts) Ending() bool { return a.ending.Load() }
+
 // due are the accounts to read now: every one not yet read, and those
 // not held whose reading is older than Read.
 func (a *Accounts) due(now time.Time) map[string]string {
@@ -776,7 +788,7 @@ func (a *Accounts) due(now time.Time) map[string]string {
 
 // ReadDue reads the accounts that are due, one request each.
 func (a *Accounts) ReadDue(ctx context.Context) {
-	if a.Probe == nil || a.Manual {
+	if a.Probe == nil || a.Manual || a.ending.Load() {
 		return
 	}
 	now := a.now()

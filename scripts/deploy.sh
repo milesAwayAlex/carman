@@ -43,8 +43,8 @@
 #   scripts/deploy.sh CONTEXT model-account --all   put every listed account's credential at the proxy, each under
 #                                                 its own key, for a proxy that switches between them
 #   scripts/deploy.sh CONTEXT model-account NAME [--restart [--now]]   put that account's credential at the proxy,
-#                                       wait until its meter has it (or restart the proxy: --now even
-#                                       while jobs run), record the choice, and take a usage reading on it
+#                                       wait until its meter has it (or restart the proxy; while jobs run,
+#                                       one from before ADR 0178 only with --now), record the choice, and take a usage reading on it
 #   scripts/deploy.sh CONTEXT egress-refresh [--restart]   bring the egress proxy's credentials whose source
 #                                       is on this machine (egress-sources in the installation's
 #                                       definition: KEY COMMAND) up to date, as a deploy does: each key
@@ -674,8 +674,24 @@ put_secret_key() {
 # A digest of what the egress secret holds under KEY: of nothing where it
 # holds none.
 egress_held_digest() { { "${kube[@]}" get secret "$egress_secret" -o "jsonpath={.data.${1//./\\.}}" 2>/dev/null || true; } | base64 -d | sha256_hex; }
+# The egress proxy's pod that serves: while one hands over to the next
+# there are two (ADR 0178): the newest that is ready and is
+# not ending, or, with none ready, the newest.
+egress_pod() {
+    "${kube[@]}" get pods -l "app=egress${pre:+,trial=${pre%-}}" -o 'go-template={{range .items}}{{if not .metadata.deletionTimestamp}}{{$ready := "False"}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}{{$ready = .status}}{{end}}{{end}}{{$ready}} {{.metadata.creationTimestamp}} {{.metadata.name}}{{"\n"}}{{end}}{{end}}' 2>/dev/null | LC_ALL=C sort | tail -1 | cut -d' ' -f3
+}
+# The manifest with the egress proxy replaced as before ADR 0178.
+egress_recreate() {
+    awk '/^---/ {egress = 0} /^  name: egress$/ {egress = 1}
+        egress && /^  strategy:$/ {print "  strategy: {type: Recreate}"; skip = 2; next} skip > 0 {skip--; next} {print}'
+}
+egress_surges() {
+    "${kube[@]}" patch "deployment/${pre}egress" --type merge -p '{"spec":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxSurge":1,"maxUnavailable":0}}}}' >/dev/null
+}
+egress_strategy() { "${kube[@]}" get "deployment/${pre}egress" -o 'jsonpath={.spec.strategy.type}' 2>/dev/null || true; }
 # Restarts the egress proxy, which reads its credentials only as it
-# starts, and waits until it is back. kubectl refuses a restart within the
+# starts, and waits until the new pod serves; the one before it goes on
+# until its answers are done, which nothing waits for. kubectl refuses a restart within the
 # second of the one before (its restartedAt annotation is to the second,
 # and an empty patch is refused), and a rollout may still be under way: so
 # each try first waits for the rollout before it, and a refused try is
@@ -685,8 +701,10 @@ restart_egress() {
     errf="$(mktemp)"
     while :; do
         n=$((n + 1))
-        "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null 2>&1 ||
-            echo "deploy: the egress proxy's rollout before this one did not finish within 180s; restarting it all the same" >&2
+        "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=300s >/dev/null 2>&1 ||
+            echo "deploy: the egress proxy's rollout before this one did not finish within 300s; restarting it all the same" >&2
+        # Of a first deploy with ADR 0178 that was cut short.
+        [ "$(egress_strategy)" != Recreate ] || [ -z "$("${kube[@]}" get "deployment/${pre}egress" -o 'jsonpath={.spec.minReadySeconds}' 2>/dev/null || true)" ] || egress_surges
         rc=0
         "${kube[@]}" rollout restart "deployment/${pre}egress" >/dev/null 2>"$errf" || rc=$?
         [ "$rc" != 0 ] || break
@@ -699,8 +717,8 @@ restart_egress() {
         sleep "${CARMAN_EGRESS_RESTART_WAIT:-2}"
     done
     rm -f "$errf"
-    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null ||
-        { echo "deploy: the egress proxy did not come back within 180s; see: kubectl --context $context -n $namespace get pods" >&2; return 1; }
+    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=300s >/dev/null ||
+        { echo "deploy: the egress proxy's new pod was not ready within 300s; see: kubectl --context $context -n $namespace get pods" >&2; return 1; }
 }
 # Runs each source of egress-sources and puts its value in the egress
 # secret where it differs from the secret's (by digests), saying for each
@@ -1325,7 +1343,7 @@ EOF
     renewal_source="$(for f in $renewal_files; do echo "$f"; cat "$f"; done | shasum -a 256 | cut -c1-12)-${CARMAN_AGENT_BASE:-plain}${registry:+-$registry}"
     renewal_image="$CARMAN_AGENT_IMAGE"
     if [ "$("${kube[@]}" get deployment egress -o 'jsonpath={.metadata.annotations.renewal-source}' 2>/dev/null || true)" = "$renewal_source" ]; then
-        running="$("${kube[@]}" get deployment egress -o 'jsonpath={.spec.template.spec.containers[?(@.name!="envoy")].image}' 2>/dev/null | cut -d' ' -f1)"
+        running="$("${kube[@]}" get deployment egress -o 'jsonpath={range .spec.template.spec.initContainers[*]}{.name} {.image}{"\n"}{end}{range .spec.template.spec.containers[*]}{.name} {.image}{"\n"}{end}' 2>/dev/null | sed -n 's/^renew-[^ ]* //p' | head -1)"
         [ -z "$running" ] || renewal_image="$running"
     fi
     # The installation's definition (its values, routines and commands),
@@ -1381,7 +1399,17 @@ EOF
         [ "$at_proxy" = "$(cat "$model_account_file")" ] ||
             echo "deploy: the proxy holds ${at_proxy:-a credential of no listed account}, and the installation's definition chooses $(cat "$model_account_file"); to put it there: scripts/deploy.sh $context model-account $(cat "$model_account_file")" >&2
     fi
-    printf '%s\n' "$rendered" | run_step apply kubectl --context "$context" apply -f -   # every object names its namespace; one is not this one
+    # The proxy's pod from before ADR 0178 does not take turns
+    # with another at its renewals: this once it is replaced as before (it
+    # ends, then the new one starts), and rolls from then on.
+    egress_from=""
+    if [ -n "$egress_hosts" ] && [ "$(egress_strategy)" = Recreate ] &&
+        [ -z "$("${kube[@]}" get deployment egress -o 'jsonpath={.spec.minReadySeconds}' 2>/dev/null || true)" ]; then   # set since that record: a deploy cut short after its apply does not do this again
+        egress_from=Recreate
+        echo "deploy: the egress proxy is replaced once more with a gap (up to a minute), which cuts the answers under way; from the next roll on none is cut (ADR 0178)" >&2
+    fi
+    printf '%s\n' "$rendered" | if [ -n "$egress_from" ]; then egress_recreate; else cat; fi |
+        run_step apply kubectl --context "$context" apply -f -   # every object names its namespace; one is not this one
     # Applying does not remove what the values no longer ask for.
     [ -n "$warm_ref" ] || "${kube[@]}" delete cronjob/agent-warm networkpolicy/warm-job-reaches-the-registry serviceaccount/agent-warm --ignore-not-found >/dev/null
     # The meter's right to read pods, where the proxy no longer holds the
@@ -1402,10 +1430,15 @@ EOF
         # fingerprint in its pods' annotations restarts it when they differ,
         # here or on the next deploy if this one stops first.
         leaf="$("${kube[@]}" get secret egress-tls -o 'jsonpath={.data.tls\.crt}' 2>/dev/null | base64 -d | openssl x509 -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//; s/://g')" || leaf=""
+        # From now on a roll starts the next pod first, this one's too.
+        if [ -n "$egress_from" ]; then
+            run_step "wait for rollout" "${kube[@]}" rollout status deployment/egress --timeout=300s
+            egress_surges
+        fi
         if [ -n "$leaf" ] && [ "$("${kube[@]}" get deployment egress -o 'jsonpath={.spec.template.metadata.annotations.egress/leaf}')" != "$leaf" ]; then
             "${kube[@]}" patch deployment egress --type merge -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"egress/leaf\":\"$leaf\"}}}}}" >/dev/null
         fi
-        run_step "wait for rollout" "${kube[@]}" rollout status deployment/egress --timeout=120s
+        run_step "wait for rollout" "${kube[@]}" rollout status deployment/egress --timeout=300s
         # Credentials changed above, or a restart an earlier run did not
         # make: where this deploy's rollout started new pods they read the
         # secret as it is; otherwise one restart for all (a revision that
@@ -1688,15 +1721,15 @@ model-account)
     done
     # The meter reads the mounted secret again when the cluster changes it,
     # and logs each change with a count; a new pod reads it as it starts.
-    meter_changes() { { "${kube[@]}" logs "deployment/${pre}egress" -c meter 2>/dev/null || true; } | sed -n 's/.*the model.s credential changed.*changes=\([0-9][0-9]*\).*/\1/p' | tail -1; }
-    meter_pod() { "${kube[@]}" get pods -l "app=egress${pre:+,trial=${pre%-}}" --field-selector=status.phase=Running -o 'jsonpath={.items[*].metadata.name}' 2>/dev/null | cut -d' ' -f1; }
+    meter_changes() { { "${kube[@]}" logs "$(egress_pod)" -c meter 2>/dev/null || true; } | sed -n 's/.*the model.s credential changed.*changes=\([0-9][0-9]*\).*/\1/p' | tail -1; }
+    meter_pod() { egress_pod; }
     restart_proxy() {
-        if [ -z "$now" ]; then
+        if [ -z "$now" ] && [ "$(egress_strategy)" = Recreate ]; then
             busy="$("${kube[@]}" get pods -l "app.kubernetes.io/component=agent${pre:+,trial=${pre%-}}" --field-selector=status.phase=Running -o 'jsonpath={range .items[?(@.metadata.ownerReferences[0].kind=="Job")]}{.metadata.name}{" "}{end}')"
             [ -z "$busy" ] || die "these jobs are running and the proxy's restart would cut their answers: $busy. Wait, or add --now"
         fi
         "${kube[@]}" rollout restart "deployment/${pre}egress" >/dev/null
-        "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null || die "the egress proxy did not come back; see: kubectl --context $context -n $namespace get pods"
+        "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=300s >/dev/null || die "the egress proxy did not come back; see: kubectl --context $context -n $namespace get pods"
     }
     changes_before="$(meter_changes)" pod_before="$(meter_pod)"
     # From the command to the cluster's API, and nowhere else.
@@ -1710,7 +1743,7 @@ model-account)
         # The cluster updates the mounted file some tens of seconds after the secret.
         wait_for="${CARMAN_METER_WAIT:-180}" waited=0
         until { pod="$(meter_pod)"; [ -n "$pod" ] && [ "$pod" != "$pod_before" ]; } || [ "$(meter_changes)" -gt "${changes_before:-0}" ] 2>/dev/null; do
-            [ "$waited" -lt "$wait_for" ] || die "the secret holds account $want's credential, and the meter did not take it within ${wait_for}s, so nothing is recorded; to restart the proxy, which cuts answers in flight: scripts/deploy.sh $context model-account $want --restart"
+            [ "$waited" -lt "$wait_for" ] || die "the secret holds account $want's credential, and the meter did not take it within ${wait_for}s, so nothing is recorded; to restart the proxy (answers under way go on): scripts/deploy.sh $context model-account $want --restart"
             sleep 5; waited=$((waited + 5))
         done
         echo "the meter took the new credential after about ${waited}s, with no restart"
@@ -1748,12 +1781,14 @@ signin)
     # comes back to a port of this machine, forwarded to the renewal.
     key="${3:-}" url="${4:-}" port="${5:-8765}"
     [ -n "$key" ] && [ -n "$url" ] || die "say: signin KEY URL, with the key of a renewal in the values and the service's address"
-    "${kube[@]}" get deployment egress -o 'jsonpath={.spec.template.spec.containers[*].name}' | tr ' ' '\n' | grep -qx "renew-$key" ||
+    "${kube[@]}" get deployment egress -o 'jsonpath={.spec.template.spec.initContainers[*].name} {.spec.template.spec.containers[*].name}' | tr ' ' '\n' | grep -qx "renew-$key" ||
         die "no renewal with the key $key; one is an entry under egress.renewals in the values"
-    "${kube[@]}" port-forward deployment/egress "$port:$port" >/dev/null 2>&1 &
+    pod="$(egress_pod)"
+    [ -n "$pod" ] || die "no pod of the egress proxy runs; see: kubectl --context $context -n $namespace get pods"
+    "${kube[@]}" port-forward "$pod" "$port:$port" >/dev/null 2>&1 &
     forward=$!
     trap 'kill "$forward" 2>/dev/null' EXIT
-    "${kube[@]}" exec deployment/egress -c "renew-$key" -- oauth-credential signin "$key" "$url" --port "$port"
+    "${kube[@]}" exec "$pod" -c "renew-$key" -- oauth-credential signin "$key" "$url" --port "$port"
     ;;
 tool)
     file="${3:-}"

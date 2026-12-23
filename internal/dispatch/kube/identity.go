@@ -147,7 +147,9 @@ func (v *Verifier) Verify(ctx context.Context, token string) (message.Caller, er
 		}
 		return message.Caller{}, err
 	}
-	if pod.Metadata.UID != cl.Kube.Pod.UID || pod.ended() {
+	agent := pod.agent()
+	meter := agent == "" && pod.Metadata.Labels[RoleLabel] == "meter"
+	if pod.Metadata.UID != cl.Kube.Pod.UID || pod.ended() && !(meter && pod.ending(v.now())) {
 		return message.Caller{}, fmt.Errorf("%w: its pod %s has gone", ErrIdentity, cl.Kube.Pod.Name)
 	}
 	// A trial's dispatcher shares its namespace with other trials (ADR
@@ -155,12 +157,10 @@ func (v *Verifier) Verify(ctx context.Context, token string) (message.Caller, er
 	if !v.Client.Selects(pod.Metadata.Labels) {
 		return message.Caller{}, fmt.Errorf("%w: pod %s is not one of this dispatcher's (%s)", ErrIdentity, pod.Metadata.Name, v.Client.Selector)
 	}
-	agent := pod.agent()
 	who := message.Caller{Agent: agent, Pod: pod.Metadata.Name, PodUID: pod.Metadata.UID}
 	if pod.Metadata.Labels[LabelLifecycle] == "session" {
 		who.PodSession = pod.Metadata.Labels[LabelSession]
 	}
-	meter := agent == "" && pod.Metadata.Labels[RoleLabel] == "meter"
 	switch {
 	case slices.Contains(cl.Aud, RenewalAudience) && !meter:
 		// A renewal's token is the egress proxy's pod's alone: from an
@@ -330,6 +330,14 @@ type podObject struct {
 
 func (p podObject) ended() bool {
 	return p.Metadata.DeletionTimestamp != nil || p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed"
+}
+
+// ending is a pod told to end that still runs, within the time it was given
+// to (the cluster's deletionTimestamp is that time's end, and a minute is
+// left for the clocks). The egress proxy's goes on until its answers are
+// done and records them until then (ADR 0178).
+func (p podObject) ending(now time.Time) bool {
+	return p.Metadata.DeletionTimestamp != nil && p.Status.Phase == "Running" && now.Before(p.Metadata.DeletionTimestamp.Add(time.Minute))
 }
 
 func (p podObject) agent() string {
