@@ -153,6 +153,16 @@ func TestM8CodexConfigIsWrittenFromTheEntry(t *testing.T) {
 	if strings.Join(w.Servers, " ") != "local tracker" || len(w.Skipped) != 3 {
 		t.Fatalf("written %v, skipped %v", w.Servers, w.Skipped)
 	}
+	// Codex's bundled skills are switched off for a restricted entry alone,
+	// whose hook does not let it read them.
+	const bundledOff = "\n[skills.bundled]\nenabled = false\n"
+	if strings.Contains(got, "[skills") {
+		t.Fatalf("the bundled skills are off for an entry with a free shell:\n%s", got)
+	}
+	h.Restricted = true
+	if got, _, err := h.ConfigTOML(); err != nil || !strings.Contains(got, bundledOff+"\n[mcp_servers.") {
+		t.Fatalf("a restricted entry: %v\n%s", err, got)
+	}
 	// No model or effort: none written; an effort Codex does not take.
 	if got, _, err := (CodexHome{}).ConfigTOML(); err != nil || strings.Contains(got, "model") || strings.Contains(got, "mcp_servers") {
 		t.Fatalf("an empty entry: %v\n%s", err, got)

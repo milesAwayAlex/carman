@@ -12,7 +12,8 @@
 #   scripts/trial.sh CONTEXT down                                  afterwards
 #
 # It passes when the managed hooks ran with no trust asked and Codex took
-# what they added, the skill was listed to the model and its script ran,
+# what they added, the skill was listed to the model with its description
+# and its script ran,
 # the MCP server's tool was among the turn's tools, the home's instructions
 # and a repository's CLAUDE.md were in what the model was sent, the sign-in
 # stayed the placeholder, and child-harness refused Codex from a pod in

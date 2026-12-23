@@ -189,11 +189,13 @@ t load-buffer -b check - && t paste-buffer -p -d -b check -t "main:='"$1"'" && s
     in_pod "test -f \"$skills/trial-words/second.md\" && test -f \"$skills/desk-words/SKILL.md\"" ||
         die "Codex's home does not have the skills linked: $(in_pod "ls -la \"$skills\"" 2>&1)"
     idle words
-    pasted words "Read the trial-words and desk-words skills and the second word's file. Say the trial's secret word, its second word and the desk's word."
-    file="$(holds words '- trial-words: (file:' '- desk-words: (file:' HELIOTROPE QUINCUNX ZEUGMA)"
+    # No skill is named: their descriptions, listed to the session, say
+    # which to open (features.omit_skill_descriptions, the image's).
+    pasted words "Three things are asked, each the business of a skill listed to you: the secret word of the trial of this installation, its second word, and the word of the desk. Find each from its skill and say the three words."
+    file="$(holds words '- trial-words: The secret words of' '- desk-words: The ' HELIOTROPE QUINCUNX ZEUGMA)"
     idle words
     [ "$(in_pod "cat \"$skills/mine/SKILL.md\"")" = "the user's" ] || die "the user's own skill in Codex's home was changed"
-    step "a session on Codex opened in the standing pod was shown both skills and read their files, including the second word (its conversation, $file); the user's own skill is as it was"
+    step "a session on Codex opened in the standing pod was shown both skills with their descriptions and, asked with neither named, read their files, including the second word (its conversation, $file); the user's own skill is as it was"
 else
     in_pod 'mkdir -p "$HOME/.claude/skills/mine" && echo "the user'"'"'s" > "$HOME/.claude/skills/mine/SKILL.md"'
     in_pod "agent-open --model $model words \"\$HOME/work\"" >/dev/null
@@ -272,9 +274,9 @@ if [ "$HARNESS" = codex ]; then
     in_pod "grep -q PALIMPSEST \"$skills/trial-words/SKILL.md\" && ! test -L \"$skills/desk-words\" && test -f \"$skills/mine/SKILL.md\"" ||
         die "a session opened after the change does not have it, or the dropped skill is still in Codex's home: $(in_pod "ls -la \"$skills\"" 2>&1)"
     idle after
-    pasted after "Read the trial-words skill and say the trial's secret word."
-    file="$(holds after '- trial-words: (file:' PALIMPSEST)"
-    in_pod "! grep -qF -- '- desk-words: (file:' '$file'" || die "the dropped skill is still listed to a session opened after: $file"
+    pasted after "What is the secret word of the trial of this installation? It is the business of a skill listed to you. Say the word."
+    file="$(holds after '- trial-words: The secret words of' PALIMPSEST)"
+    in_pod "! grep -qF -- '- desk-words: ' '$file'" || die "the dropped skill is still listed to a session opened after: $file"
     [ "$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.startTime}')" = "$started" ] || die "the standing pod was restarted"
     step "a skill changed and a skill dropped were published with no pod restarted: a session on Codex opened after read the changed word, and the dropped skill is neither in Codex's home nor listed to it"
     harness_part 'a prompt typed into a standing session (C2)' pass

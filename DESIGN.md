@@ -987,7 +987,13 @@ file names, the entry's MCP servers from the first harness's JSON, a
 server Codex cannot take skipped and said), the image's placeholder
 sign-in and the home's own `~/.claude/CLAUDE.md` linked as its
 `AGENTS.md`; `agent_skills` links the installation's skills into its
-`skills` as into the first harness's. An entry's plugins (slice C5,
+`skills` as into the first harness's. The model is told each skill's
+name, description and path: the pinned release leaves the descriptions
+out by default (`omit_skill_descriptions`), which the managed settings
+switch off. Codex cuts a description at 1,024 characters, and all of them
+evenly where the list passes 2% of the model's window. A restricted entry
+is not listed Codex's bundled skills, which its hook does not let it
+read. An entry's plugins (slice C5,
 decision 10) are installed by the first harness's CLI as for any start,
 and Codex's home is laid out after them: of each plugin the entry names
 (`AGENT_PLUGINS`), as `installed_plugins.json` records it, its skills

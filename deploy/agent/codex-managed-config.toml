@@ -48,6 +48,11 @@ daemon_updates = false
 # held to the deny rules and seen by the gate at a turn's Stop, which reads
 # each subagent's own conversation file (ADR 0182).
 multi_agent_v2 = false
+# Each skill listed to the model with its description, which says when to
+# use it: this release leaves the descriptions out unless told otherwise
+# (omit_skill_descriptions, on by default for every model), and a session
+# then sees names and paths alone. scripts/test.sh asks the pinned release.
+omit_skill_descriptions = false
 # Requests sent whole, not compressed with zstd, so that the proxy's meter
 # and the stand-in read them as they read the first API's.
 enable_request_compression = false

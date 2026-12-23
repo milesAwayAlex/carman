@@ -183,7 +183,8 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 			}
 		}
 		h := harness.CodexHome{Dir: home, Model: one(flags, "model", ""), Effort: one(flags, "effort", ""),
-			Placeholder: one(flags, "placeholder", getenv("CODEX_PLACEHOLDER"))}
+			Placeholder: one(flags, "placeholder", getenv("CODEX_PLACEHOLDER")),
+			Restricted:  harness.PodFromEnv(getenv).Restricted}
 		if h.Placeholder == "" {
 			h.Placeholder = "/usr/local/lib/codex/auth.json"
 		}

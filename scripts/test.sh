@@ -4186,6 +4186,29 @@ if not doc.strip() or not any(doc + "\n</INSTRUCTIONS>" in text for text in text
     sys.exit(f"The pinned Codex did not receive all of CLAUDE.md ({len(doc.encode())} bytes). Check project_doc_max_bytes.")
 PY
     ) || { echo "the pinned Codex ($codex_pin) could not render the full project instructions" >&2; rm -rf "$child"; exit 1; }
+    # M8: under the image's managed settings (given here as a home's) the
+    # pinned release lists a skill with its description, which it leaves
+    # out by default; and a restricted entry's home is not listed Codex's
+    # bundled skills, which its hook does not let it read.
+    listed="$child/skills"
+    (
+        export HOME="$listed" CODEX_HOME="$listed/.codex"
+        mkdir -p "$CODEX_HOME/skills/probe" "$listed/work" && cd "$listed/work" || exit 1
+        printf -- '---\nname: probe\ndescription: Says when to use the probe.\n---\n\nProbe.\n' > "$CODEX_HOME/skills/probe/SKILL.md"
+        asked() {  # FILE: the prompt rendered into it; 3 where no local session may start
+            "$codex_bin" debug prompt-input > "$1" 2>"$listed/stderr" && return 0
+            ! grep -qF "Local sessions are not allowed on this device" "$listed/stderr" || return 3
+            cat "$listed/stderr" >&2
+            return 1
+        }
+        cp "$OLDPWD/deploy/agent/codex-managed-config.toml" "$CODEX_HOME/config.toml" &&
+            grep -qx 'omit_skill_descriptions = false' "$CODEX_HOME/config.toml" || exit 1
+        asked "$listed/managed.json" || { [ $? = 3 ] || exit 1; echo "the pinned Codex cannot render a prompt here (local sessions disabled): the skills it lists are not looked at" >&2; exit 0; }
+        AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory "$child/dispatcher" harness codex-home --placeholder none &&
+            asked "$listed/restricted.json" || exit 1
+        grep -qF -- '- probe: Says when to use the probe. (file: ' "$listed/managed.json" && grep -qF -- '- skill-creator: ' "$listed/managed.json" &&
+            grep -qF -- '- probe: ' "$listed/restricted.json" && ! grep -qF -- '- skill-creator: ' "$listed/restricted.json"
+    ) || { echo "the pinned Codex ($codex_pin) does not list skills as the platform sets it: each with its description (omit_skill_descriptions = false in deploy/agent/codex-managed-config.toml), and none of its bundled ones to a restricted entry ([skills.bundled])" >&2; rm -rf "$child"; exit 1; }
     tools="$child/tools" && mkdir -p "$tools/version"
     record=internal/harness/testdata/codex-release-tools
     [ "$(awk '$1 == "tag" { sub(/^rust-v/, "", $2); print $2 }' "$record")" = "$codex_pin" ] ||

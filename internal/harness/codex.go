@@ -59,6 +59,10 @@ type CodexHome struct {
 	// (~/.claude/plugins): their skills and MCP servers are given.
 	Plugins    []string
 	PluginsDir string
+	// Restricted says the entry is held to what its tools name, whose hook
+	// lets it read the installation's skills and not Codex's bundled ones:
+	// those are then not listed to it.
+	Restricted bool
 }
 
 // CodexWritten says what Write did, for the start's log.
@@ -329,6 +333,9 @@ func (h CodexHome) configTOML(plugins []CodexPlugin) (string, CodexWritten, erro
 	// no AGENTS.md of its own.
 	b.WriteString("project_doc_fallback_filenames = [\"CLAUDE.md\"]\n")
 	fmt.Fprintf(&b, "project_doc_max_bytes = %d\n", codexProjectBytes)
+	if h.Restricted {
+		b.WriteString("\n[skills.bundled]\nenabled = false\n")
+	}
 	servers, written, skipped, err := codexServers(h.MCP)
 	if err != nil {
 		return "", w, err

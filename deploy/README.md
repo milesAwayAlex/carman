@@ -1709,7 +1709,9 @@ instructions, and any files beside it:
 Every session of an agent is shown each skill's name and description when
 it starts, which costs some forty tokens a skill in every request, and
 loads the instructions when it uses the skill: write the description for
-a session that is about to do the thing, and keep it short. A deploy
+a session that is about to do the thing, and keep it short. Codex cuts
+a description at 1,024 characters, and all of them evenly where its list
+of skills passes 2% of the model's window. A deploy
 publishes the skills with the routines and commands, a line for each:
 
     agents have the skill notifying-the-owner (new)

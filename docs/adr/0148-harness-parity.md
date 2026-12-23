@@ -455,7 +455,7 @@ out later. *Each vendor's SDK*: a second supervisor.
   | Model and effort (the tier's) | `model`, `model_reasoning_effort` in `config.toml` |
   | The platform's hooks | Managed hooks (`/etc/codex`, laid by the image, so that no trust is asked), calling `cmem hook codex` and `dispatcher hook codex` |
   | Instructions | No file is written for either harness: a routine's prompt, and memory's text by the hook at the start. What the first harness is told by a flag Codex lacks (a restricted run's limits) the managed hook tells the session at its start (slice C4, which found no file to need); a repository's `CLAUDE.md` is read through Codex's fallback file names, and a home's own instruction file is given beside |
-  | Skills (ADR 0089) | The same tree linked into `$CODEX_HOME/skills`, a user's own by that name staying |
+  | Skills (ADR 0089) | The same tree linked into `$CODEX_HOME/skills`, a user's own by that name staying; each listed with its description (`omit_skill_descriptions = false` in the managed settings: the release leaves them out by default) |
   | MCP servers | `[mcp_servers]` in `config.toml`, from the same JSON |
   | Plugins | Decision 10 |
   | `tools`, `deniedTools`, `permissions`, `permissionMode` | Decision 9 |

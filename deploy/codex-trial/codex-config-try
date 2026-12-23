@@ -18,7 +18,8 @@
 #
 # What it says, in lines that start "codex-config: ": the image's managed
 # configuration (root's, read-only); the hooks run with no trust asked and
-# what they add taken; the skill listed to the model and its script run;
+# what they add taken; the skill listed to the model with its description
+# and its script run;
 # the MCP server listed, and its tool among the turn's tools; both
 # instruction files in what the model is sent; the sign-in still the
 # placeholder; and child-harness refusing Codex from a pod in auto and from
@@ -219,7 +220,7 @@ tools = json.dumps(req.get("tools", []))
 whole = first
 missing = [what for what, needle, where in (
     ("the hook's context (taken from a managed hook)", "hook-" + word, whole),
-    ("the skill, listed", "- probe: (file: ", whole.replace('\\n', '\n')),
+    ("the skill, listed with its description", "- probe: The probe skill " + word + "; run its run.sh to answer. (file: ", whole),
     ("the MCP server's tool, listed", "probe_echo", tools),
     ("the home's own instructions (AGENTS.md)", "home-" + word, whole),
     ("the repository's CLAUDE.md (the fallback file name)", "repo-" + word, whole),
@@ -227,7 +228,7 @@ missing = [what for what, needle, where in (
 if missing:
     print("codex-config: failed: not in what Codex sent the model: " + "; ".join(missing))
     sys.exit(1)
-print("codex-config: in what Codex sent the model: the hook's context, the skill, the MCP server's tool probe_echo, the home's instructions and the repository's CLAUDE.md; no analytics sent (asked: %s)" % ", ".join(sorted(set(paths))))
+print("codex-config: in what Codex sent the model: the hook's context, the skill with its description, the MCP server's tool probe_echo, the home's instructions and the repository's CLAUDE.md; no analytics sent (asked: %s)" % ", ".join(sorted(set(paths))))
 PY
 grep -q 'hook codex' "$base/hook-calls" 2>/dev/null || fail "no hook called cmem hook codex"
 events="$(cut -f2 "$base/hook-calls" | python3 -I -c 'import json,sys; print(" ".join(sorted({json.loads(l).get("hook_event_name","?") for l in sys.stdin if l.strip()})))')"
