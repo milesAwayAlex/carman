@@ -286,20 +286,36 @@ type codexAgent struct {
 // one. Which tasks are still to come no file says for sure: one not said to
 // be taken up may be lost, with a turn that was interrupted or failed before
 // it said so. But Codex begins a turn on what waits at once, as the turn
-// before ends or the task comes; so once the subagent has been at rest for
-// codexBegins, nothing it was given before is still to come.
+// before ends or the task comes, and a turn begins with all that waits. So
+// a task is no more to come once the subagent has been at rest for
+// codexBegins, nor once a turn that began so long after it was given is over.
 func (a *codexAgent) works(now time.Time) bool {
+	closed := !a.closed.IsZero() && !a.closed.Before(a.last)
 	if !a.filed || a.gone && a.told.After(a.last) {
 		// Its turns are on no file, or its file ended before it did: it works
 		// until its callers are told, and a while from when one was to be
 		// interrupted, which says only that this was asked for.
-		return !a.gone && len(a.marks) > 0 && !a.told.After(a.last) && !a.closed.After(a.last) &&
+		return !a.gone && len(a.marks) > 0 && !a.told.After(a.last) && !closed &&
 			(!a.stopped.After(a.last) || !now.After(a.stopped.Add(codexBegins)))
 	}
 	slices.SortStableFunc(a.marks, func(x, y codexMark) int { return x.at.Compare(y.at) })
-	var given, took, events map[uint64]int
-	clear := func() { given, took, events = map[uint64]int{}, map[uint64]int{}, map[uint64]int{} }
-	clear()
+	// open are the tasks to come; had, those the turn at work had for sure,
+	// if they were not lost; early, those taken up whose call's mark was not
+	// written yet.
+	var open, had, early []codexMark
+	// says counts what is said to be taken up, as an item and as an event:
+	// a file has one of them, or both of each.
+	says := map[uint64]map[codexMarkKind]int{}
+	clear := func() {
+		open, had, early, says = nil, nil, nil, map[uint64]map[codexMarkKind]int{}
+	}
+	pick := func(from *[]codexMark, m codexMark) bool {
+		i := slices.IndexFunc(*from, func(g codexMark) bool { return g.text == m.text })
+		if i >= 0 {
+			*from = slices.Delete(*from, i, i+1)
+		}
+		return i >= 0
+	}
 	runs, turn, rests := false, "", a.found
 	for _, m := range a.marks {
 		if !runs && m.at.After(rests.Add(codexBegins)) {
@@ -307,34 +323,44 @@ func (a *codexAgent) works(now time.Time) bool {
 		}
 		switch m.kind {
 		case codexGiven:
-			given[m.text]++
+			if !pick(&early, m) {
+				open = append(open, m)
+			}
 			rests = latest(rests, m.at)
 		case codexClosed:
 			clear()
 		case codexBegan:
-			runs, turn = true, m.call
+			runs, turn, had = true, m.call, nil
+			open = slices.DeleteFunc(open, func(g codexMark) bool {
+				old := m.at.After(g.at.Add(codexBegins))
+				if old {
+					had = append(had, g)
+				}
+				return old
+			})
 		case codexEnded:
 			if m.call == "" || turn == "" || m.call == turn {
-				runs, rests = false, latest(rests, m.at)
+				runs, had, rests = false, nil, latest(rests, m.at)
 			}
-		case codexTook:
-			took[m.text]++
-		case codexTookEvent:
-			events[m.text]++
+		case codexTook, codexTookEvent:
+			of := says[m.text]
+			if of == nil {
+				of = map[codexMarkKind]int{}
+				says[m.text] = of
+			}
+			if of[m.kind]++; of[m.kind] <= of[codexTook+codexTookEvent-m.kind] {
+				continue // said both ways
+			}
+			if !pick(&had, m) && !pick(&open, m) {
+				early = append(early, m)
+			}
 		}
 	}
 	if runs {
 		return true
 	}
-	if now.After(rests.Add(codexBegins)) {
-		return false
-	}
-	for text, n := range given {
-		if n > max(took[text], events[text]) {
-			return true
-		}
-	}
-	return len(a.marks) == 0 && !a.found.IsZero() // just made, and about to begin
+	// Given something, or just made and about to be.
+	return (len(open) > 0 || len(a.marks) == 0 && !a.found.IsZero()) && !now.After(rests.Add(codexBegins))
 }
 
 // codexBegins is how long after a turn ended, or after a task was given, one
@@ -364,6 +390,10 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 	gone := map[string]bool{}
 	for p, f := range g.files {
 		if _, there := tree.at[p]; !there && p != path {
+			if slices.ContainsFunc(tree.of[f.meta.thread], func(q string) bool { return filepath.Base(q) == filepath.Base(p) }) {
+				delete(g.files, p) // archived, or taken back: read where it is now
+				continue
+			}
 			gone[p] = true
 			tree.of[f.meta.thread] = append(tree.of[f.meta.thread], p)
 		}
@@ -605,8 +635,10 @@ var (
 )
 
 // codexTree lists the conversations' files in the tree of days the one at
-// path is in (sessions/YYYY/MM/DD), or in its directory. A directory that
-// cannot be read is noted.
+// path is in (sessions/YYYY/MM/DD), or in its directory, and those archived
+// (archived_sessions, beside sessions): a person at a terminal can archive a
+// subagent, which works on from there when it is given more. A directory
+// that cannot be read is noted.
 func codexTree(path string, note func(error)) codexFiles {
 	out := codexFiles{of: map[string][]string{}, at: map[string]time.Time{}}
 	var walk func(dir string, days int)
@@ -637,12 +669,21 @@ func codexTree(path string, note func(error)) codexFiles {
 		}
 	}
 	if dir := filepath.Dir(path); codexDay.MatchString(dir) {
-		walk(codexDay.ReplaceAllString(dir, ""), 3)
+		days := codexDay.ReplaceAllString(dir, "")
+		walk(days, 3)
+		if archived := filepath.Join(filepath.Dir(days), "archived_sessions"); isDir(archived) {
+			walk(archived, 0)
+		}
 	} else {
 		walk(dir, 0)
 	}
 	sort.Strings(out.paths)
 	return out
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // codexHeadIn is what the first line of a file says of its conversation. It

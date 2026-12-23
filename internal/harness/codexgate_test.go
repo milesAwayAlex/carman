@@ -655,6 +655,22 @@ func TestM8AHoldThatPassedDoesNotComeBack(t *testing.T) {
 	child += a.began(20001) + says(20001, "later") + a.ended(21100)
 	look("one dropped, and another done since", codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 0)
 	look("and one that waits", codexTreeOf(t, [2]string{r.of, root + collab(21050, "send_input", "c5", "completed", "last")}, [2]string{a.of, child}), 0, 1)
+	// The same, with never a rest of ten seconds: over with the first turn
+	// begun so long after.
+	root = r.began(0) + collab(1, "spawn_agent", "c1", "completed", "first") + collab(800, "send_input", "c2", "completed", "steer") + collab(1100, "send_input", "c3", "completed", "redirect")
+	child = a.meta("") + a.began(2) + says(2, "first") + aborted(1000) + a.began(1101) + says(1101, "redirect") + a.ended(12000)
+	look("one dropped, before a long turn", codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 1)
+	for i, ms := range []int{17000, 33000} {
+		words := fmt.Sprint("later ", i)
+		root += collab(ms, "send_input", words, "completed", words)
+		child += a.began(ms+1) + says(ms+1, words) + a.ended(ms+11000)
+		look("one dropped, and "+words, codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 0)
+	}
+	// Two in the same words, the first of which waited out a long turn: the
+	// next turn said it took that one, and the other waits.
+	root = r.began(0) + collab(1, "spawn_agent", "c1", "completed", "first") + collab(800, "send_input", "c2", "completed", "go on") + collab(13000, "send_input", "c3", "completed", "go on")
+	child = a.meta("") + a.began(2) + says(2, "first") + a.ended(12000) + a.began(12001) + says(13001, "go on") + a.ended(13002)
+	look("the same words again", codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 1)
 	// One resumed, whose every new input was refused.
 	refused := codexTreeOf(t, [2]string{r.of, r.began(0) + collab(1, "send_input", "c1", "failed", "one") + collab(900, "send_input", "c2", "failed", "two")}, [2]string{a.of, a.meta("")})
 	look("refused twice", refused, 0, 1)
@@ -790,6 +806,48 @@ func TestM8AGateKeepsNothingThatIsNoLongerSo(t *testing.T) {
 	more(r.call(6, "followup_task", "c2") + r.activity(6, "c2", "interacted", a.of, "/root/a"))
 	if got, err := g.InFlight(path, time.Time{}, 0); err != nil || names(got) != "/root/a" {
 		t.Errorf("its file gone, given more: %+v, %v", got, err)
+	}
+	// Archived while it worked, by a person at a terminal, and what it does
+	// from there: seen by a gate that read it before, and by a new one.
+	for _, c := range []struct{ what, root, child, want string }{
+		{"works on", "", "", "/root/a"},
+		{"ended", "", a.ended(9), ""},
+		{"interrupted", "", a.line(9, "event_msg", `{"type":"turn_aborted"}`), ""},
+		{"given more", r.call(10, "followup_task", "c2") + r.activity(10, "c2", "interacted", a.of, "/root/a"), a.ended(9), "/root/a"},
+		{"at work on more", r.call(10, "followup_task", "c2") + r.activity(10, "c2", "interacted", a.of, "/root/a"), a.ended(9) + a.began(11) + a.took(11), "/root/a"},
+	} {
+		path = codexTreeOf(t, [2]string{r.of, r.meta("") + r.activity(1, "c1", "started", a.of, "/root/a")}, [2]string{a.of, a.meta("") + a.began(2) + a.took(2)})
+		g = gateOf(path)
+		if got, err := g.InFlight(path, time.Time{}, 0); err != nil || names(got) != "/root/a" {
+			t.Errorf("before it was archived: %q, %v", names(got), err)
+		}
+		from := of(path, a.of)
+		archive := filepath.Join(filepath.Dir(from), "../../../../archived_sessions")
+		if err := os.MkdirAll(archive, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(archive, filepath.Base(from))
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+		more(c.root)
+		was := path
+		path = to
+		more(c.child)
+		path = was
+		for how, g := range map[string]*CodexGate{"read before": g, "new": gateOf(path)} {
+			for range 2 {
+				if got, err := g.InFlight(path, time.Time{}, 0); err != nil || names(got) != c.want {
+					t.Errorf("archived, %s, a gate %s: %q, %v; want %q", c.what, how, names(got), err, c.want)
+				}
+			}
+		}
+		if err := os.Rename(to, from); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := g.InFlight(path, time.Time{}, 0); err != nil || names(got) != c.want {
+			t.Errorf("taken back, %s: %q, %v; want %q", c.what, names(got), err, c.want)
+		}
 	}
 	// Another conversation between two looks at one, begun later.
 	b := codexLines{"01a2a152-0000-7000-8000-000000000003"}

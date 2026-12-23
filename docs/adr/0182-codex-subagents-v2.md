@@ -98,10 +98,11 @@ fifth reason, `message_user.request_user_input`.
    - What an interruption or a failure dropped is on no file, and is not
      guessed at: three rules that did each let work go unsaid. Instead a
      task not said to be taken up holds until the subagent has been at rest
-     for ten seconds, and then never again. Codex begins a turn on what
-     waits at once, as the turn before ends or the task comes, so one at
-     rest for longer has nothing that waits. The same is so for one that
-     was made and has begun no turn. The rule is held to a model of Codex's queue, over many
+     for ten seconds, or has ended a turn that began ten seconds or more
+     after the task was given, and then never again. Codex begins a turn on
+     what waits at once, as the turn before ends or the task comes, and with
+     all that waits. The same ten seconds hold for one that was made and has
+     begun no turn. The rule is held to a model of Codex's queue, over many
      made-up histories (`internal/harness/codexgate_model_test.go`): work
      that waits is never let go unsaid, and an agent at rest never holds.
      Closing the agent drops all.
@@ -115,6 +116,9 @@ fifth reason, `message_user.request_user_input`.
      which says the session it is of: a session begun by an older Codex
      keeps no mark of v1's calls. One written since the process began
      whose first line does not say whose it is could not be read.
+   - A person at a terminal can archive a subagent, which moves its file to
+     `archived_sessions`, beside `sessions`, and it works on from there: both
+     are read.
    - The supervisor keeps what it read, so that a Stop reads only what is
      new; a file replaced or written anew is read again, and one that is
      gone says what it said, until its subagent's callers are told that it
@@ -194,7 +198,15 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
   wrote over, with the same last kilobyte where it had been read to, and
   longer than before or of the same length and time, is read on from there.
 - Work that an interruption or a failure dropped, or a v1 call that was
-  refused, holds a turn's end that comes within ten seconds of it, once.
+  refused, holds a turn's end that comes within ten seconds of it, or
+  before the subagent has rested so long or ended a turn begun so long
+  after, once each.
+- Codex can leave a v2 follow-up waiting with no turn begun on it, if it
+  comes in the milliseconds in which the subagent's turn finishes and an
+  `interrupt_agent` comes in them too: nothing runs until something else is
+  sent to that subagent, which then takes up both. After ten seconds such a
+  task is not said to wait: to hold for it would be to hold for every task
+  that an interruption dropped, which looks the same on file.
 - Codex can keep a v2 follow-up in an agent's queue with no turn begun on
   it, if its managed requirements are changed under the running process to
   ones that the agent's own settings break, and begin that turn when they
