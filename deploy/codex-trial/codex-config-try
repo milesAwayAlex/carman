@@ -179,6 +179,7 @@ tiers='{"work-codex":{"model":"gpt-5.6-luna","effort":"low","harness":"codex"}}'
 url="http://127.0.0.1:$door"
 prompt="Do what the stand-in asks.
 stand-in: use Bash {\"command\": \"sh $CODEX_HOME/skills/probe/run.sh\"}
+$(dispatcher harness codex-ask-tools)
 stand-in: tell results"
 (cd "$work" && AGENT_TIERS="$tiers" AGENT_EFFECTIVE_MODE=bypassPermissions AGENT_DENIED_TOOLS="" AGENT_PERMISSIONS="" \
     NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token \
@@ -216,9 +217,9 @@ try:
 except ValueError:
     print("codex-config: failed: the turn's request is not JSON (compressed?)")
     sys.exit(1)
-# Codex waits for no MCP server before a turn's first request: one that
-# starts slower is in the turn's next, after the script ran.
-tools = json.dumps([json.loads(t).get("tools", []) for t in turns])
+# In any of the turn's requests: Codex waits for no MCP server before the
+# first, and code mode's own list names the tool only when a script asks.
+tools = "".join(turns)
 whole = first
 missing = [what for what, needle, where in (
     ("the hook's context (taken from a managed hook)", "hook-" + word, whole),
