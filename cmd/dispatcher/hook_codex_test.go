@@ -157,7 +157,8 @@ func TestR2TheCodexHookCarriesMessagesThroughATurn(t *testing.T) {
 		t.Errorf("at the start took %v", calls[1].Body)
 	}
 	said := harness.Codex.HookText("SessionStart", []byte(out))
-	if !strings.Contains(said, "You are session/sess-1, of agent worker") || !strings.Contains(said, "dispatcher send") {
+	if !strings.Contains(said, "You are session/sess-1, of agent worker") || !strings.Contains(said, "dispatcher send") ||
+		!strings.Contains(said, "clone or enter a repository") {
 		t.Errorf("SessionStart said: %s", out)
 	}
 	if strings.Contains(out, codexID) {

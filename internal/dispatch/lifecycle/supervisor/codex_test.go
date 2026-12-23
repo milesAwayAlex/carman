@@ -536,3 +536,26 @@ func TestM8CodexSessionSaysItsTiersRelease(t *testing.T) {
 		}
 	}
 }
+
+// M8, R6: the session record and log both say when Codex starts without
+// the end of its instructions. Set-up runs outside this working tree.
+func TestM8CodexProjectCutOnRecordAndInLog(t *testing.T) {
+	s, d, _ := newCodexSupervisor(t, runner.Start)
+	d.reply.Profile.Cwd = runner.Mount + "/work/app"
+	s.Profile = d.reply.Profile
+	app := filepath.Join(s.Dir, "work", "app")
+	if err := os.MkdirAll(app, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "CLAUDE.md"), []byte(strings.Repeat("x", 131073)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	s.Log = &log
+	wait(t, run(t, s), 5*time.Second)
+	pods := d.reportsOf(runner.KindPod)
+	if len(pods) != 1 || len(pods[0].Missing) != 1 || !strings.Contains(pods[0].Missing[0], "131072 of 131073 bytes fit from CLAUDE.md") ||
+		!strings.Contains(log.String(), pods[0].Missing[0]) {
+		t.Fatalf("session reports %+v, log %s", pods, log.String())
+	}
+}

@@ -4028,6 +4028,27 @@ elif command -v curl >/dev/null; then
     codex_bin="$(CODEX_RELEASE=deploy/agent/codex-release CODEX_FETCH_CACHE="$PWD/.local/trial/cache" deploy/agent/codex-fetch "$PWD/.local/codex" 2>/dev/null)" || codex_bin=""
 fi
 if [ -n "$codex_bin" ] && command -v python3 >/dev/null; then
+    # M8: render this project in isolation with the configuration we write
+    # at start. No model, user settings or local instructions. Match
+    # the entire document so a cut anywhere, including its last section,
+    # fails even as that section changes.
+    docs="$child/instructions"
+    mkdir -p "$docs/home" "$docs/repo"
+    cp CLAUDE.md "$docs/repo/"
+    (
+        cd "$docs/repo" || exit 1
+        export HOME="$docs/home" CODEX_HOME="$docs/home/.codex"
+        "$child/dispatcher" harness codex-home --placeholder none || exit 1
+        "$codex_bin" debug prompt-input > "$docs/prompt.json" || exit 1
+        python3 -I - "$docs/prompt.json" <<'PY'
+import json, pathlib, sys
+doc = pathlib.Path("CLAUDE.md").read_text(encoding="utf-8")
+items = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+texts = [part.get("text", "") for item in items for part in item.get("content", [])]
+if not doc.strip() or not any(doc + "\n</INSTRUCTIONS>" in text for text in texts):
+    sys.exit(f"The pinned Codex did not receive all of CLAUDE.md ({len(doc.encode())} bytes). Check project_doc_max_bytes.")
+PY
+    ) || { echo "the pinned Codex ($codex_pin) could not render the full project instructions" >&2; rm -rf "$child"; exit 1; }
     tools="$child/tools" && mkdir -p "$tools/home" "$tools/work"
     free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
     stand="$(free_port)" door="$(free_port)"
@@ -4097,7 +4118,7 @@ print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "bod
         echo "a tool of Codex's the seam's table does not name is not said: $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1
     fi
 else
-    skip "the pinned Codex asked for its tools (ADR 0148, decision 9): no codex $codex_pin on PATH and none fetched, or no python3"
+    skip "the pinned Codex asked for its project instructions and tools (ADR 0148, decision 9): no codex $codex_pin on PATH and none fetched, or no python3"
 fi
 printf '#!/bin/sh\necho "claude $*"\n' > "$child/claude"
 printf '#!/bin/sh\necho "codex $*|$CODEX_HOME|$CMEM_HOOK|${DISPATCHER_SESSION:-}|${BASH_ENV:-}${ENV:-}${LD_PRELOAD:-}${LD_AUDIT:-}"\n' > "$child/codex"

@@ -3,6 +3,100 @@
 An event-driven agent system with one shared long-term memory. The memory is
 being built first; see "Proof of concept" in REQUIREMENTS.md.
 
+## Read first
+
+- `REQUIREMENTS.md`: what done means. Human-owned.
+- `DESIGN.md`: the system as currently intended.
+- `docs/adr/`: why each decision was made.
+
+## Rules
+
+- Never edit `REQUIREMENTS.md`. If a requirement looks wrong, missing or
+  impossible to check, stop, say so, and propose wording for a human to apply.
+- Accepted ADRs are not edited. To change a decision, add a new ADR that
+  supersedes the old one, and change only the old one's status line.
+- When work needs a decision that no document covers, write an ADR with status
+  Proposed and ask. Do not choose silently.
+- When a change alters the design, update `DESIGN.md` in the same change.
+- An instruction about one agent's behaviour (what it does, how it reports,
+  its model, its schedule) changes that agent's definition, and is not noted
+  in memory (ADR 0044).
+- Every test that checks a requirement names its ID (for example `M2`) so
+  coverage of `REQUIREMENTS.md` can be listed.
+- Work in thin slices, each ending with a check that can be run. Slice work
+  happens on a `slice/NAME` branch and is merged when its checks pass. Choose
+  no number: several sessions work at once. A new ADR is
+  `docs/adr/new-SLUG.md`, called ADR new-SLUG, and whoever merges numbers it
+  (`scripts/adr-number.sh`, which also moves a clashing number).
+- This is a tool anyone can use. Keep what belongs to one person's setup out
+  of code, tests and docs: organisation names, private repository or service
+  names, incidents, home-directory paths. Settings for one machine go in the
+  git-ignored `.local/`, and instructions for one machine in the git-ignored
+  `CLAUDE.local.md`.
+- Never act on a cluster through kubectl's default context. Name the context
+  on every command (`kubectl --context NAME ...`); the deploy script takes it
+  as its first argument for the same reason.
+
+## How a change lands
+
+Build on `slice/NAME`. On Codex as on Claude, have another session that
+did not write the change review it. Give it a child task with
+`dispatcher task create ... --tier work --fixed-tier`. A subagent in
+the same session cannot do this review. If the subagent tool is refused,
+the child task is still required. For changes to credentials, limits,
+deletion or state, also have reviewers check each area affected.
+
+Prepare `slice/merge-NAME` so that `origin/main` can fast-forward to it.
+Number any new ADR there and run `scripts/test.sh --strict` to exit 0.
+Give each commit a `Co-Authored-By` trailer. The session directing the
+platform's work merges one change at a time and asks for the deploy.
+Propose changes to an installation's definition separately.
+
+## Build and test
+
+Go and git come from the Nix flake; nothing needs installing.
+
+- All checks: `nix develop -c scripts/test.sh`. It names at the end what it
+  skipped (no Postgres, helm, restic, tmux or python3); before a merge, run
+  it with `--strict` first, which fails on a skip.
+- The checks reach nothing of the installation they are run beside (an
+  agent's pod and the owner's machine name the real dispatcher, memory,
+  cluster and proxy in the environment, with tokens): `scripts/test.sh`
+  clears those variables for all it runs (`scripts/clean-env.sh`), and
+  `scripts/harness.sh` for a check run alone (but one of an installation
+  by design, which says `harness_installation`), every
+  package's tests begin by clearing them too (`internal/testenv`; a new
+  package's tests need the `TestMain` that calls `testenv.Clear()`), and
+  the suite is run with them set to an address that records what reaches
+  it, which nothing may. A test that needs one sets it itself.
+- Where there is a C compiler (the tools bring gcc on Linux, and so into
+  an agent's image; a Mac has its own), `scripts/test.sh` runs the
+  packages that do things at once again under Go's race detector, and a
+  data race fails the run. With a compiler on the path go builds with cgo
+  unless told otherwise: whatever is built to go into an image says
+  `CGO_ENABLED=0` itself, and the plain test run on Linux does too.
+- One requirement's checks: `nix develop -c scripts/test.sh -run M2 -v`
+- The retrieval benchmark: `nix develop -c scripts/bench-retrieval.sh`
+- The transfer benchmark (calls a model; start with one case and read the
+  transcripts): `scripts/bench-transfer.sh run --arms none,oracle --cases kubectl-context`;
+  on Codex (ADR 0148, E1; the plan's use, from a trial's agent pod):
+  `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh run --harness codex --context CONTEXT --arms none,cmem --cases kubectl-context`
+  (the first harness the same way, from a trial's agent pod with no docker, with the same two variables: leave out `--harness codex`)
+- The consolidation test (calls a model): `scripts/bench-transfer.sh consolidate`;
+  on Codex (ADR 0148, C7; the plan's use, from a trial's agent pod, as `run`):
+  `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh consolidate --harness codex --context CONTEXT --no-probes`
+- Format: `nix develop -c gofmt -w .`
+- The Nix package: `nix build .#cmem`. When `go.sum` changes, its
+  `vendorHash` in `nix/packages/cmem.nix` has to change with it.
+- Deploy the real service to the local cluster: `nix develop -c scripts/deploy.sh devvm`
+  (`deploy/README.md`). It answers at `http://127.0.0.1:8377`. Its library is
+  the owner's memory and is write-once: never write test notes to it. Use the
+  development service below for trying things.
+- Run a development service: `nix develop -c scripts/dev-service.sh`, then in
+  another shell `export CMEM_URL=http://127.0.0.1:8378 CMEM_TOKEN=dev-laptop`
+  and use `bin/cmem` (`bin/cmem help` lists the commands). The library is in
+  `.local/library`; open it in any markdown editor.
+
 Built so far:
 
 - `internal/memory`: the library. Memory is markdown notes in a git repository,
@@ -1017,82 +1111,3 @@ from the laptop). The scheduled jobs
 are not yet moved onto the dispatcher on a real installation, and
 nothing yet acts on the room a window will leave unused. The build
 order is in DESIGN.md, section 11.
-
-## Read first
-
-- `REQUIREMENTS.md`: what done means. Human-owned.
-- `DESIGN.md`: the system as currently intended.
-- `docs/adr/`: why each decision was made.
-
-## Rules
-
-- Never edit `REQUIREMENTS.md`. If a requirement looks wrong, missing or
-  impossible to check, stop, say so, and propose wording for a human to apply.
-- Accepted ADRs are not edited. To change a decision, add a new ADR that
-  supersedes the old one, and change only the old one's status line.
-- When work needs a decision that no document covers, write an ADR with status
-  Proposed and ask. Do not choose silently.
-- When a change alters the design, update `DESIGN.md` in the same change.
-- An instruction about one agent's behaviour (what it does, how it reports,
-  its model, its schedule) changes that agent's definition, and is not noted
-  in memory (ADR 0044).
-- Every test that checks a requirement names its ID (for example `M2`) so
-  coverage of `REQUIREMENTS.md` can be listed.
-- Work in thin slices, each ending with a check that can be run. Slice work
-  happens on a `slice/NAME` branch and is merged when its checks pass. Choose
-  no number: several sessions work at once. A new ADR is
-  `docs/adr/new-SLUG.md`, called ADR new-SLUG, and whoever merges numbers it
-  (`scripts/adr-number.sh`, which also moves a clashing number).
-- This is a tool anyone can use. Keep what belongs to one person's setup out
-  of code, tests and docs: organisation names, private repository or service
-  names, incidents, home-directory paths. Settings for one machine go in the
-  git-ignored `.local/`, and instructions for one machine in the git-ignored
-  `CLAUDE.local.md`.
-- Never act on a cluster through kubectl's default context. Name the context
-  on every command (`kubectl --context NAME ...`); the deploy script takes it
-  as its first argument for the same reason.
-
-## Build and test
-
-Go and git come from the Nix flake; nothing needs installing.
-
-- All checks: `nix develop -c scripts/test.sh`. It names at the end what it
-  skipped (no Postgres, helm, restic, tmux or python3); before a merge, run
-  it with `--strict` first, which fails on a skip.
-- The checks reach nothing of the installation they are run beside (an
-  agent's pod and the owner's machine name the real dispatcher, memory,
-  cluster and proxy in the environment, with tokens): `scripts/test.sh`
-  clears those variables for all it runs (`scripts/clean-env.sh`), and
-  `scripts/harness.sh` for a check run alone (but one of an installation
-  by design, which says `harness_installation`), every
-  package's tests begin by clearing them too (`internal/testenv`; a new
-  package's tests need the `TestMain` that calls `testenv.Clear()`), and
-  the suite is run with them set to an address that records what reaches
-  it, which nothing may. A test that needs one sets it itself.
-- Where there is a C compiler (the tools bring gcc on Linux, and so into
-  an agent's image; a Mac has its own), `scripts/test.sh` runs the
-  packages that do things at once again under Go's race detector, and a
-  data race fails the run. With a compiler on the path go builds with cgo
-  unless told otherwise: whatever is built to go into an image says
-  `CGO_ENABLED=0` itself, and the plain test run on Linux does too.
-- One requirement's checks: `nix develop -c scripts/test.sh -run M2 -v`
-- The retrieval benchmark: `nix develop -c scripts/bench-retrieval.sh`
-- The transfer benchmark (calls a model; start with one case and read the
-  transcripts): `scripts/bench-transfer.sh run --arms none,oracle --cases kubectl-context`;
-  on Codex (ADR 0148, E1; the plan's use, from a trial's agent pod):
-  `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh run --harness codex --context CONTEXT --arms none,cmem --cases kubectl-context`
-  (the first harness the same way, from a trial's agent pod with no docker, with the same two variables: leave out `--harness codex`)
-- The consolidation test (calls a model): `scripts/bench-transfer.sh consolidate`;
-  on Codex (ADR 0148, C7; the plan's use, from a trial's agent pod, as `run`):
-  `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh consolidate --harness codex --context CONTEXT --no-probes`
-- Format: `nix develop -c gofmt -w .`
-- The Nix package: `nix build .#cmem`. When `go.sum` changes, its
-  `vendorHash` in `nix/packages/cmem.nix` has to change with it.
-- Deploy the real service to the local cluster: `nix develop -c scripts/deploy.sh devvm`
-  (`deploy/README.md`). It answers at `http://127.0.0.1:8377`. Its library is
-  the owner's memory and is write-once: never write test notes to it. Use the
-  development service below for trying things.
-- Run a development service: `nix develop -c scripts/dev-service.sh`, then in
-  another shell `export CMEM_URL=http://127.0.0.1:8378 CMEM_TOKEN=dev-laptop`
-  and use `bin/cmem` (`bin/cmem help` lists the commands). The library is in
-  `.local/library`; open it in any markdown editor.

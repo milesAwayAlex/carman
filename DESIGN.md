@@ -995,7 +995,20 @@ without (and any server or skill of a kind Codex takes that it was not
 given), and a session's supervisor on Codex puts that on the session's
 record beside the plugins that could not be installed
 (`PLUGIN's hooks (not on Codex)`), said when he goes in. Codex's own
-plugins stay off. `child-harness` takes a tier
+plugins stay off.
+
+Codex has one 128 KiB budget (`project_doc_max_bytes`) for the project
+instructions from the nearest `.git` down to its working directory, or
+just that directory outside a repository. In each directory the first
+file wins in this order — `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`.
+The home's instructions are separate. The supervisor checks the
+directory in the session's profile at pod start and records any cut in
+the log and beside missing plugins. The pinned release renders this
+repository's instructions in `scripts/test.sh`. Both harnesses can miss
+instructions in a checkout made after startup, so the dispatcher's
+start hook tells both to read them in full before working there.
+
+`child-harness` takes a tier
 (`dispatcher harness child`): a tier of the first harness gives its
 model and effort; a Codex tier starts `codex exec` in bypass, from a pod
 whose entry's effective mode (`AGENT_EFFECTIVE_MODE`, the chart's

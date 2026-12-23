@@ -137,6 +137,7 @@ func TestM8CodexConfigIsWrittenFromTheEntry(t *testing.T) {
 	}
 	for _, want := range []string{
 		`model = "gpt-x"`, `model_reasoning_effort = "high"`, `project_doc_fallback_filenames = ["CLAUDE.md"]`,
+		`project_doc_max_bytes = 131072`,
 		"[mcp_servers.local]\ncommand = \"tool-mcp\"\nargs = [\"--stdio\", \"a \\\"quoted\\\" arg\"]\nenv = { \"MODE\" = \"ro\" }\n",
 		"[mcp_servers.tracker]\nurl = \"https://tracker.example/mcp\"\nhttp_headers = { \"Authorization\" = \"Bearer held-by-the-egress-proxy.tracker\" }\n",
 	} {
@@ -310,4 +311,44 @@ func TestM8TheImagesCodexHooksAreCmemsAdapter(t *testing.T) {
 			}
 		}
 	}
+}
+
+// M8: Codex shares a limit from the nearest repository root to the
+// working directory. It takes just one file per directory, even if blank.
+func TestM8CodexProjectWarning(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		got := CodexProjectWarning(sub)
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("warning %q, want %q", got, want)
+		}
+	}
+	write("CLAUDE.md", strings.Repeat("x", codexProjectBytes-3))
+	write("sub/CLAUDE.md", "four")
+	check("") // no repository
+	write(".git", "gitdir: elsewhere")
+	check("3 of 4 bytes fit from CLAUDE.md")
+	write("sub/AGENTS.md", "abc")
+	check("") // exactly at the limit
+	write("sub/AGENTS.override.md", "four")
+	check("3 of 4 bytes fit from AGENTS.override.md")
+	write("AGENTS.md", strings.Repeat(" ", codexProjectBytes))
+	check("") // blank, shadows CLAUDE.md
+	write("AGENTS.md", strings.Repeat("x", codexProjectBytes))
+	check("0 of 4 bytes fit")
+	write("sub/.git", "gitdir: elsewhere")
+	check("") // nearer root
+	write("sub/AGENTS.override.md", strings.Repeat("x", codexProjectBytes+1))
+	check("131072 of 131073 bytes fit")
 }

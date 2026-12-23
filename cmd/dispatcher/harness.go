@@ -179,6 +179,14 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		if err != nil {
 			return fmt.Errorf("Codex's home %s: %v", home, err)
 		}
+		// A standing session and a child lay out their home where they
+		// start. A supervised session checks its own directory instead
+		// of the volume root where its set-up runs.
+		if getenv("DISPATCHER_SUPERVISED") == "" || getenv("CMEM_HOOK") == "off" {
+			if warning := harness.CodexProjectWarning("."); warning != "" {
+				fmt.Fprintf(stderr, "agent: %s\n", warning)
+			}
+		}
 		for _, s := range w.Skipped {
 			fmt.Fprintf(stderr, "agent: the MCP server %s, so a start on Codex is not given it\n", s)
 		}
