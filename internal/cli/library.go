@@ -90,7 +90,7 @@ func (c *command) readLibrary(from string, long bool) error {
 				"Now decide and make the changes for what was read, then mark how far it read: cmem consolidate read %s\n"+
 				"Say in the report that %d of %d entries were not read this time.\n", part.Left, part.Place, part.Left, part.Total)
 		default:
-			fmt.Fprintf(w, "%d entries are left. The next part: cmem consolidate entries --from %s\n", part.Left, part.Place)
+			fmt.Fprintf(w, "This run's reading is not done. Read the next part now, before you decide anything: cmem consolidate entries --from %s\n", part.Place)
 		}
 	})
 }

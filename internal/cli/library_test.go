@@ -16,7 +16,7 @@ func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 		laptop.ok("", "note", "--kind", "fact", "--human", "alex", "--separate",
 			fmt.Sprintf("Subject%d. %s", i, strings.Repeat(fmt.Sprintf("about%d ", i), 70)))
 	}
-	next := regexp.MustCompile(`The next part: cmem consolidate entries --from (\S+)`)
+	next := regexp.MustCompile(`Read the next part now, before you decide anything: cmem consolidate entries --from (\S+)`)
 	markIt := regexp.MustCompile(`cmem consolidate read (\S+)`)
 	subject := regexp.MustCompile(`Subject\d+\.`)
 	read := func(window string) (seen map[string]bool, parts int, last string) {
