@@ -86,19 +86,24 @@ fifth reason, `message_user.request_user_input`.
    it called or gave work in turn; all are read before anything is decided.
    One rule covers both forms. The marks of an end in the caller's file
    (v2's `completed` and `interrupted`, v1's `<subagent_notification>`)
-   stand in only where a subagent has no turn of its own on file, since
+   stand in only where a subagent has no turn of its own on file (that of an
+   interruption only once it is ten seconds old: it says that one was asked
+   for), since
    they are not enough: a v2 subagent that failed has none, and a
    subagent's subagent is not named in the session's file at all.
-   - The tasks given are set against those taken up, one by one, by their
-     words, which Codex writes on both sides (v2's sealed, the same on
-     both): work given while a turn runs may be taken in by that turn or
-     begin the next, however long after. An interruption drops what the turn
-     had and had not said it took up, so three more are settled, and no
-     other: what a caller gave before something else of its own that was
-     taken up; for a turn that took up nothing, the first thing given; and
-     what was given a second or more before a turn began, since a turn
-     begins with all that waits. What still waits begins the next turn, and
-     holds. Closing the agent drops all.
+   - The tasks given are set against those taken up, by their words, which
+     Codex writes on both sides (v2's sealed, the same on both): work given
+     while a turn runs may be taken in by that turn or begin the next,
+     however long after it was given.
+   - What an interruption or a failure dropped is on no file, and is not
+     guessed at: three rules that did each let work go unsaid. Instead a
+     task not said to be taken up holds until the subagent has been at rest
+     for ten seconds. Codex begins a turn on what waits at once, as the turn
+     before ends or the task comes, so one at rest for longer has nothing
+     that waits. The rule is held to a model of Codex's queue, over many
+     made-up histories (`internal/harness/codexgate_model_test.go`): work
+     that waits is never let go unsaid, and an agent at rest never holds.
+     Closing the agent drops all.
    - A conversation is known by its own id, not by its file's name: one a
      person took back to an earlier prompt has a second file, and both are
      read. A forked subagent's file begins with its caller's marks, which
@@ -187,12 +192,10 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
   place by a new one: the reader rests on that. A file that something else
   wrote over, with the same last kilobyte where it had been read to, and
   longer than before or of the same length and time, is read on from there.
-- Work that an interruption dropped can be taken to wait still: a follow-up
-  the turn had read in and not yet put on file, with nothing given after
-  it, or several tasks and interruptions within a second. It then holds
-  each turn's end once until the process ends. The other way, work that
-  waits and is not seen, is what the rule is held to not to do, by a model
-  of Codex's queue (`internal/harness/codexgate_model_test.go`).
+- Work that an interruption or a failure dropped holds a turn's end that
+  comes within ten seconds of it, once.
+- A person who writes to a subagent at a terminal, in the very words of a
+  task that is on its way to it in that moment, is taken for that task.
 - Other readers of Codex's conversations (what the session last said, its
   use, its model) still find a conversation's file by the name an ordinary
   one has, and so do not find the file of one a person took back to an

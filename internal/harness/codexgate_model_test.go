@@ -6,130 +6,126 @@ import (
 	"time"
 )
 
-// M8: found in review, three times over: a rule on the tasks given and taken
-// up that let work go unsaid in an order nobody had thought of. So the rule
-// is held to a model of Codex 0.177.4's queue of a subagent's tasks, over
-// many made-up histories, each looked at in a moment of its own:
+// M8: found in review, time after time: a rule that told what became of a
+// subagent's tasks from its files, and let one go unsaid in an order nobody
+// had thought of. So the rule is held to a model of how Codex 0.177.4 hands
+// a subagent its tasks, over many made-up histories, each looked at in a
+// moment of its own, and again when the agent has been at rest for a while:
 //
-//   - a turn begins on what waits, and has all of it; v2's mail that comes
-//     during a turn waits, v1's input is had at once;
-//   - what a turn has it says on file a moment later, and loses if it is
-//     interrupted before;
-//   - v1 is interrupted by a call that gives a task, v2 by one of its own;
-//   - a mark is written up to 2 ms after what it says was done.
+//   - a task is on its way for up to 2 s after its call said it was given,
+//     then waits; an agent at rest begins a turn on what waits at once;
+//   - a turn has what waits as it begins, and may take more in as it goes
+//     (v1's at once); it says so on file later;
+//   - an interruption or a failure drops what the turn had and had not said,
+//     and the next turn begins on what still waits;
+//   - a person may give the agent a message of their own (in words of their
+//     own: the same as those of a task on its way are taken for that task);
+//   - a line is written some milliseconds after what it says.
 //
-// Work that waits is never let go unsaid. What was lost may hold, where
-// calls and interruptions come within moments of each other; between calls
-// a second or so apart, hardly ever.
+// Work that waits is never let go unsaid; and an agent with none, at rest
+// for codexBegins, never holds.
 func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 	base := time.Date(2026, 12, 23, 5, 0, 0, 0, time.UTC)
 	at := func(ms int) time.Time { return base.Add(time.Duration(ms) * time.Millisecond) }
 	type task struct {
-		mark      codexMark
-		delivered int
+		text           uint64
+		said, comes    int  // when the call's mark says it was given, and when it comes to the agent
+		person, failed bool // a person's, of whom there is no call; one that makes the turn fail
 	}
-	const seconds = 3000
-	unsaid, idle, held := 0, 0, 0
-	for seed := range int64(40000) {
+	unsaid, held, waited, rested := 0, 0, 0, 0
+	for seed := range int64(60000) {
 		r := rand.New(rand.NewSource(seed))
-		v1, apart := seed%2 == 1, []int{6, 60, seconds}[r.Intn(3)]
+		v1, apart := seed%2 == 1, []int{6, 60, 3000}[r.Intn(3)]
 		stop := 1 + r.Intn(4*apart)
-		// The tasks: v2's of two callers, each one's in their order; the
-		// words of some the same.
 		var tasks []task
-		last, interrupted := map[string]int{}, map[int]bool{}
-		for i := range 1 + r.Intn(5) {
-			from := ""
-			if i > 0 && !v1 {
-				from = []string{"", "sibling"}[r.Intn(2)]
+		interrupted := map[int]bool{}
+		for i, now := 0, 0; i < 1+r.Intn(5); i++ {
+			now += 1 + r.Intn(apart)
+			k := task{text: uint64(1 + r.Intn(4)), said: now, comes: now + r.Intn([]int{1, 5, 2000}[r.Intn(3)]), failed: r.Intn(6) == 0}
+			if i > 0 && r.Intn(8) == 0 {
+				k.person, k.text = true, k.text+100
+			} else if r.Intn(2) == 0 {
+				k.said = k.comes + r.Intn(5) // the mark after the task
 			}
-			given := last[from] + 1 + r.Intn(apart)
-			last[from] = given + r.Intn(3)
-			tasks = append(tasks, task{codexMark{at: at(last[from]), from: from, text: uint64(1 + r.Intn(8))}, given})
-			if i > 0 && v1 && r.Intn(3) == 0 {
-				interrupted[given] = true
-			}
-		}
-		if !v1 {
-			for range r.Intn(3) {
-				interrupted[2+r.Intn(3*apart)] = true
+			tasks = append(tasks, k)
+			if i > 0 && r.Intn(3) == 0 {
+				interrupted[k.comes] = true
 			}
 		}
-		// What becomes of them, up to the moment.
-		var turns []codexTurn
-		var waiting, had []codexMark
-		runs, says, ends := false, 0, 0
+		a := &codexAgent{given: map[uint64]int{}, took: map[uint64]int{}, events: map[uint64]int{}}
+		var waiting, had []task
+		// A turn runs from began, which is on file a little later; it says
+		// what it had at says, and ends at ends.
+		runs, filed, says, ends := false, 0, 0, 0
 		for now := 1; now <= stop; now++ {
-			if runs && interrupted[now] && !turns[len(turns)-1].at.After(at(now)) {
-				turn := &turns[len(turns)-1]
-				turn.ended, turn.aborted, runs, had = at(now), true, false, nil
+			end := func() { a.working, a.ended, runs, had = false, at(now), false, nil }
+			if runs && interrupted[now] && now >= filed {
+				end()
 			}
 			for _, k := range tasks {
-				if k.delivered == now {
-					waiting = append(waiting, k.mark)
+				if k.said == now && !k.person {
+					a.given[k.text]++
+					a.last = at(now)
+				}
+				if k.comes == now {
+					waiting = append(waiting, k)
 				}
 			}
-			switch {
-			case len(waiting) == 0:
-			case !runs:
-				began := now + r.Intn(2)
-				says = began + r.Intn(20)
+			if !runs && len(waiting) > 0 {
+				filed = now + r.Intn(4)
+				says = filed + r.Intn(20)
 				ends = says + 1 + r.Intn(apart)
 				runs, had, waiting = true, waiting, nil
-				turns = append(turns, codexTurn{at: at(began)})
-			case v1:
+			} else if runs && len(waiting) > 0 && (v1 || r.Intn(3) == 0) {
 				had, waiting = append(had, waiting...), nil
-				if says <= now {
+				if says < now {
 					says = now + r.Intn(10)
 				}
 				ends = max(ends, says+1)
 			}
+			if runs && now == filed {
+				a.began, a.working = true, true
+			}
 			if runs && now == says {
+				failed := false
 				for _, k := range had {
-					k.at = at(now)
-					turns[len(turns)-1].took = append(turns[len(turns)-1].took, k)
+					a.took[k.text]++
+					failed = failed || k.failed
 				}
-				had = nil
+				if had = nil; failed {
+					ends = now
+				}
 			}
 			if runs && now == ends {
-				turns[len(turns)-1].ended, runs = at(now), false
+				end()
 			}
 		}
-		// What the files say of it in that moment. A turn that is on file is
-		// seen without the rule, and a call not yet answered is its caller's,
-		// which works.
-		written := len(turns) == 0 || !turns[len(turns)-1].at.After(at(stop))
-		if runs && written {
-			continue
-		}
-		if !written {
-			turns = turns[:len(turns)-1]
-		}
-		a, open := &codexAgent{turns: turns}, false
+		// A call whose mark is not written yet is its caller's, which works.
+		waits, open := len(waiting) > 0 || runs, false
 		for _, k := range tasks {
-			if k.delivered <= stop {
-				a.given = append(a.given, k.mark)
-				open = open || k.mark.at.After(at(stop))
+			if !k.person {
+				waits = waits || k.said <= stop && k.comes > stop
+				open = open || k.said > stop && k.comes <= stop
 			}
 		}
-		if open {
+		person := false
+		for _, k := range append(waiting, had...) {
+			person = person || k.person // its own caller's word is on no file until it is taken up
+		}
+		if open || person {
 			continue
 		}
-		waits := a.waits()
-		switch {
-		case runs || len(waiting) > 0:
-			if !waits {
+		if waits {
+			if waited++; !a.works(at(stop)) {
 				if unsaid++; unsaid <= 3 {
-					t.Errorf("history %d (v1 %v), at %d ms: work waits, and nothing says so\ngiven %+v\nturns %+v", seed, v1, stop, a.given, turns)
+					t.Errorf("history %d (v1 %v), at %d ms: work waits, and nothing says so\n%+v\n%+v", seed, v1, stop, tasks, *a)
 				}
 			}
-		case apart == seconds:
-			if idle++; waits {
-				held++
-			}
+		} else if rested++; a.works(at(stop).Add(codexBegins + time.Millisecond)) {
+			held++
 		}
 	}
-	if unsaid > 0 || idle < 1000 || held*200 > idle {
-		t.Errorf("%d let go unsaid; of %d with nothing left, calls seconds apart, %d held", unsaid, idle, held)
+	if unsaid > 0 || held > 0 || waited < 5000 || rested < 5000 {
+		t.Errorf("of %d with work that waits, %d let go unsaid; of %d at rest since, %d held", waited, unsaid, rested, held)
 	}
 }

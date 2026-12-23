@@ -19,8 +19,10 @@ those turns did. The words, in the order of the file:
   conversation's earlier turns before its own;
 - `began` for each of a subagent's turns, and how a turn ended: `complete`,
   `failed` or `aborted`;
-- `stop` in a subagent's, where the session's end was refused: what stands
-  before was before, by the times in the files.
+- `stop` and `stopped` in a subagent's, around the refusal of the session's
+  end, by the times in the files: the last thing the session said before it,
+  and the refusal's own words. What stands before the one was before the
+  gate looked, and what stands after the other, after.
 
 Each LINE is a line of that, in any order. A word may be several, with
 `|` between, and `...` at the end for whatever follows. It
@@ -65,17 +67,18 @@ def how(call, out, reached):
     return ""
 
 
-def words(records, within, stop=None):
-    """What the turns within took to do, in words, and when the time stop was."""
+def words(records, within, stops=()):
+    """What the turns within took to do, in words, and where the times stops
+    were, each a (time, word)."""
     outputs = {p["call_id"]: p["output"] for _, p in records if p.get("type") in ("function_call_output", "custom_tool_call_output")}
     items = [p["item"] for _, p in records if p.get("type") == "item_completed"]
     reached = {(i["id"], i["kind"]): i["agent_path"] for i in items if i["type"] == "SubAgentActivity"}
     calls = {p["call_id"] for _, p in records if "call_id" in p}
     said, at = [], False
     for _, p in records:
-        if stop and p["written"] > stop:
-            said.append("stop")
-            stop = None
+        while stops and p["written"] >= stops[0][0]:
+            said.append(stops[0][1])
+            stops = stops[1:]
         kind = p.get("type")
         if kind == "task_started":
             at = p["turn_id"] in within
@@ -95,7 +98,7 @@ def words(records, within, stop=None):
             said.append("failed" if p.get("error") else "complete")
         elif kind == "turn_aborted":
             said.append("aborted")
-    return said + (["stop"] if stop else [])
+    return said + [word for _, word in stops]
 
 
 def turn(sessions, case):
@@ -116,7 +119,13 @@ def turn(sessions, case):
         sys.exit("the message of case %s is in %d turns, not in one" % (case, len(found)))
     records, root = found[0]
     lines = [["root"] + words(records, {root})[1:]]
-    stops = [p["written"] for _, p in records if p.get("type") == "item_completed" and p["item"]["type"] == "HookPrompt" and p["turn_id"] == root]
+    stops, last = [], None
+    for _, p in records:
+        item = p["item"]["type"] if p.get("type") == "item_completed" and p.get("turn_id") == root else None
+        if item == "AgentMessage":
+            last = p["written"]
+        elif item == "HookPrompt" and not stops:
+            stops = [(last, "stop"), (p["written"], "stopped")]
     for records in subagents:
         meta = records[0][1]
         turns = {p["turn_id"] for _, p in records if p.get("type") == "task_started" and attributed(p) == root}
@@ -125,7 +134,7 @@ def turn(sessions, case):
         if turns:
             spawned = meta["source"]["subagent"]["thread_spawn"]
             forked = ["forked"] if meta.get("subagent_history_start_ordinal") else []
-            lines.append([spawned.get("agent_path") or "-"] + forked + words(records, turns, stops[0] if stops else None))
+            lines.append([spawned.get("agent_path") or "-"] + forked + words(records, turns, stops))
     return lines
 
 
