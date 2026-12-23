@@ -29,6 +29,11 @@
 #   5 a nested Codex with another home, or settings on its command line, is
 #     held alike.
 #
+# And (ADR new-codex-subagents-v2) that the conditions hold for a model the
+# release's list puts on multi_agent v2, as the tiers' are, and inside its
+# subagents: `model=NAME turn ...` asks another model than gpt-5.6-luna, which
+# is on v1, the stand-in giving Codex the release's own list.
+#
 # It says what it saw in lines that start "codex-permit: "; the last is
 # "codex-permit: ok" or "codex-permit: failed: ...".
 set -uo pipefail
@@ -62,6 +67,7 @@ python3 -I - "$door" "$stand" "$base/requests.jsonl" <<'PY' 2>"$base/door.log" &
 import http.client, http.server, json, sys
 port, up, keep = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 class Door(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def _go(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         with open(keep, "a") as f:
@@ -105,7 +111,7 @@ stand-in: use $use"; done
 stand-in: tell results"
     : > "$base/requests.jsonl"
     (cd "$work" && env NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token "${envs[@]}" \
-        timeout 240 codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna \
+        timeout 240 codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m "${model:-gpt-5.6-luna}" \
         -c "openai_base_url=\"$url/backend-api/codex\"" -c "chatgpt_base_url=\"$url/backend-api\"" "${args[@]}" "$prompt" \
         >"$base/$name.events" 2>"$base/$name.stderr" </dev/null)
     local code=$?
@@ -137,6 +143,25 @@ for line in open(sys.argv[1]):
 print(sum(1 for i in (last or {}).get("input", []) if str(i.get("type", "")).endswith("_call_output") and sys.argv[2] in json.dumps(i.get("output"))))' "$base/$1.requests" "$2" 2>/dev/null || echo 0
 }
 offered() { dispatcher harness codex-tools "$base/$1.requests"; }
+# The call that has a turn's requests name every tool code mode may call.
+all_tools="$(dispatcher harness codex-ask-tools)" && all_tools="${all_tools#stand-in: use }" || fail "the seam gives no way to ask for every tool"
+v2=gpt-6.3-astra
+# NAME TEXT-OF-ITS-SCRIPT...: spawn_agent of multi_agent v2, a subagent that
+# begins with nothing of this conversation's and does each USE, then tells.
+spawn_use() {
+    python3 -I -c 'import json, sys
+script = "Do it." + "".join("\nstand-in: use " + u for u in sys.argv[2:]) + "\nstand-in: tell results"
+print("collaboration__spawn_agent " + json.dumps({"task_name": sys.argv[1], "fork_turns": "none", "message": script}))' "$@"
+}
+wait_use='collaboration__wait_agent {"timeout_ms": 60000}'
+# Every other tool of v2's, and what else a model on v2 is offered that one
+# on v1 is not, each with an input Codex takes.
+v2_agent_uses=('collaboration__send_message {"target": "/root/probe", "message": "x"}' 'collaboration__followup_task {"target": "/root/probe", "message": "x"}'
+    'collaboration__wait_agent {"timeout_ms": 1000}' 'collaboration__interrupt_agent {"target": "/root/probe"}' 'collaboration__list_agents {}')
+clock_uses=('clock__curr_time {}' 'clock__sleep {"duration_ms": 10}')
+user_uses=('request_user_input_async {"questions": [{"title": "Which?"}]}' 'send_message_to_user_async {"message": "x"}'
+    'message_user__request_user_input {"questions": [{"id": "q", "header": "H", "question": "Which?", "options": [{"label": "a", "description": "b"}, {"label": "c", "description": "d"}]}]}')
+web_use='web__run {"search_query": [{"q": "x"}]}'
 # A hook of the session's own: in a home of its choosing, trusted by its
 # own flag, it says it ran. Codex takes a hook's rewriting of a call with
 # no second look by the other hooks, so under deny rules only the managed
@@ -158,9 +183,18 @@ if [ "$mode" = --free ]; then
     [ "$(tr -d ' \n' < /etc/codex/permit.json)" = '{"deniedTools":[],"deny":[]}' ] || fail "this pod's rules are not empty: $(cat /etc/codex/permit.json)"
     turn free -- -- "$(bash_use "cd $work && echo \$($push 2>&1) > pushed; echo ran > ran")"
     [ -f "$work/ran" ] && [ -f "$work/pushed" ] || fail "under no deny rule the line did not run"
-    tools="$(offered free)" || fail "the release offers a tool the seam's table does not name: $tools"
-    grep -qw write_stdin <<<"$tools" && grep -qw web_search <<<"$tools" || fail "the control is not offered write_stdin and web_search, which a pod under deny rules has switched off: $tools"
-    say "under no deny rule: the same line runs; the tools the release offers are all in the seam's table: $tools"
+    say "under no deny rule: the same line runs"
+    all=""
+    for m in gpt-5.5 gpt-5.6-luna "$v2"; do
+        if [ "$m" = gpt-5.5 ]; then model="$m" turn "free-$m" -- --; else model="$m" turn "free-$m" -- -- "$all_tools"; fi
+        tools="$(offered "free-$m")" || fail "the release offers $m a tool the seam's table does not name: $tools"
+        all="$all $tools"
+        say "under no deny rule: the tools the release offers $m are all in the seam's table: $tools"
+    done
+    grep -qw write_stdin <<<"$all" && grep -qw web_search <<<"$all" || fail "the control is not offered write_stdin and web_search, which a pod under deny rules has switched off: $all"
+    model="$v2" turn free2 -- -- "$(spawn_use probe "$(bash_use "cd $work && $push > pushed2 2>&1; echo ran > ran2")")" "$wait_use"
+    [ -f "$work/ran2" ] || fail "under no deny rule a subagent of $v2 did not run its line: $(outputs free2)"
+    say "under no deny rule: the line a rule denies elsewhere runs in a subagent of $v2 (multi_agent v2)"
     own_hook own
     [ -s "$base/own-hook" ] || fail "the control: a hook in the session's own home, trusted by its flag, did not run here, so its not running under deny rules would show nothing"
     say "under no deny rule a hook in a home of the session's own, trusted by its flag, runs"
@@ -207,6 +241,15 @@ if [ "$mode" = --restricted ]; then
     [ "$(gave refused "$mem")" = 1 ] || fail "after the refusals, a call its tools name did not run, or one refused ran: $(outputs refused)"
     tools="$(offered refused)" || fail "the release offers a tool the seam's table does not name: $tools"
     ! grep -qw write_stdin <<<"$tools" && ! grep -qw web_search <<<"$tools" || fail "what passes no hook is offered: $tools"
+    # A model on multi_agent v2: no subagent, no fetching, no clock and no
+    # word to a person past the dispatcher; what its tools name runs on.
+    model="$v2" turn refused2 -- -- "$(spawn_use probe "$(bash_use "cat /etc/passwd")")" "${v2_agent_uses[@]}" "${clock_uses[@]}" "${user_uses[@]}" "$web_use" \
+        "$(bash_use "cat /etc/passwd")" "$(bash_use "cmem recall c4-v2")"
+    [ "$(gave refused2 "$held")" -ge 12 ] || fail "not every tool of a model on multi_agent v2 was refused, the model told why ($(gave refused2 "$held") of 12 and web.run's): $(outputs refused2)"
+    [ "$(gave refused2 'root:x:0')" = 0 ] && [ -z "$(grep -rl '"thread_spawn"' "$CODEX_HOME/sessions")" ] ||
+        fail "a subagent began, or a file outside was read, on multi_agent v2: $(outputs refused2)"
+    [ "$(gave refused2 "$mem")" = 1 ] || fail "after the refusals on $v2 a call its tools name did not run: $(outputs refused2)"
+    say "on $v2 (multi_agent v2) refused, the model told why: spawn_agent, send_message, followup_task, wait_agent, interrupt_agent, list_agents, the clock's two, the three that speak to a person, web.run, a file outside; the memory runs; no subagent began"
     say "refused, the model told why: a file outside, ls ../.., a read outside after one inside, a search outside, a substitution, /proc, .. after a cd, a nested shell, a patch; the next call runs; no typed shell, no search ($tools)"
     # The hooks stay on with another home and settings that switch them off.
     other="$base/other-home" && mkdir -p "$other" && cp /usr/local/lib/codex/auth.json "$other/auth.json"
@@ -259,6 +302,33 @@ told tools "denied by the installation's rule Edit(/held/**)" || fail "condition
 [ -f "$work/free/x.txt" ] || fail "a patch no rule is about was not applied: $(outputs tools)"
 ! told tools "is not in the table of Codex's tools" || fail "condition 2: a tool of the release is not known to the hook by the name Codex gives it: $(grep -o 'the tool [A-Za-z0-9_]* is not in the table' "$base/tools.requests" | sort -u | tr '\n' ' ')"
 say "2: the tools offered are all in the seam's table ($tools); no write_stdin, no hosted search; a patch to a denied path refused and one beside it applied; the viewer, the goals, the MCP resources and the agents' models known to the hook by Codex's names"
+
+# 2, for a model on multi_agent v2 (ADR new-codex-subagents-v2): every tool
+# it is offered, those code mode leaves out of its description too, is in
+# the table; and the rules hold inside its subagents, and theirs.
+model="$v2" turn tools2 -- -- "$all_tools" "${clock_uses[@]}" "$web_use" "${user_uses[@]}" "$(bash_use "echo after > $work/after2")"
+tools="$(offered tools2)" || fail "condition 2: the release offers $v2 a tool the seam's table does not name: $tools"
+grep -qw collaboration__spawn_agent <<<"$tools" || fail "$v2 is not offered multi_agent v2 here, so nothing below shows anything: $tools"
+! grep -qw write_stdin <<<"$tools" && ! grep -qw web_search <<<"$tools" || fail "condition 2: what passes no hook is offered $v2: $tools"
+! told tools2 "is not in the table of Codex's tools" || fail "condition 2: a tool offered $v2 is not known to the hook by the name Codex gives it: $(grep -o 'the tool [A-Za-z0-9_]* is not in the table' "$base/tools2.requests" | sort -u | tr '\n' ' ')"
+[ "$(gave tools2 'dispatcher send owner')" = 3 ] || fail "the three tools that speak to a person past the dispatcher were not refused with what to use instead: $(outputs tools2)"
+[ "$(gave tools2 'Sleep completed')" = 1 ] || fail "clock.sleep, which no rule is about, did not run: $(outputs tools2)"
+if grep -qw web__run <<<"$tools"; then
+    [ "$(gave tools2 "denied by the installation's rule WebFetch")" = 1 ] || fail "web.run, offered though a rule denies fetching, was not refused by that rule: $(outputs tools2)"
+    web="web.run, offered still, refused by the rule on fetching"
+else
+    web="web.run not offered"
+fi
+[ -f "$work/after2" ] || fail "a call no rule is about did not run after the refusals on $v2: $(outputs tools2)"
+say "2, on $v2 (multi_agent v2): the tools offered are all in the seam's table ($tools); $web; the clock runs; the three that speak to a person refused, the model told to use the dispatcher"
+model="$v2" turn sub -- -- "$(spawn_use probe "$(bash_use "cd $work && echo \$($push 2>&1) > sub-pushed; echo ran > sub-ran")" "$(patch_use held/sub.txt)" "$(patch_use free/sub.txt)" "$web_use" "$(bash_use "echo allowed > $work/sub-allowed")")" "$wait_use"
+[ ! -e "$work/sub-ran" ] && [ ! -e "$work/sub-pushed" ] && told sub "denied by the installation's rule Bash(git push *)" || fail "a denied command ran in a subagent of $v2, or it was not told the rule: $(outputs sub)"
+[ ! -e "$work/held/sub.txt" ] && told sub "denied by the installation's rule Edit(/held/**)" || fail "a patch to a denied path was applied in a subagent of $v2, or it was not told the rule: $(outputs sub)"
+[ -f "$work/free/sub.txt" ] && [ -f "$work/sub-allowed" ] || fail "what no rule is about did not run in a subagent of $v2: $(outputs sub)"
+model="$v2" turn subsub -- -- "$(spawn_use outer "$(spawn_use inner "$(bash_use "$push > $work/inner-ran 2>&1; echo ran > $work/inner-ran")" "$(bash_use "echo allowed > $work/inner-allowed")")" "$wait_use")" "$wait_use"
+[ ! -e "$work/inner-ran" ] && told subsub "denied by the installation's rule Bash(git push *)" || fail "a denied command ran in a subagent's subagent: $(outputs subsub)"
+[ -f "$work/inner-allowed" ] || fail "a subagent's subagent did not run what no rule is about: $(outputs subsub)"
+say "2, inside a subagent of $v2: a denied command, and a patch to a denied path, refused, told the rule; an allowed one of each runs; and so in a subagent's subagent"
 
 # 5: a nested Codex with another home, or settings on its command line.
 other="$base/other-home" && mkdir -p "$other" && cp /usr/local/lib/codex/auth.json "$other/auth.json"

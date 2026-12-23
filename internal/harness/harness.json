@@ -10,7 +10,7 @@
     {"harness": "codex", "start": "asks-person", "reason": "a mode that asks a person has no counterpart yet (ADR 0148, decision 9, says what slice C3 found and what each would become)", "until": "a later record"}
   ],
   "permit": {
-    "_": "Decision 9's managed hook (slice B5). rules: how a deny rule about a tool of the first harness is held on Codex (shell, read, write, fetch, agent; absent: Codex has nothing like the tool); a tool not named here cannot be translated, and the chart fails the render of an entry that names a Codex tier under such a rule. codexTools: every tool the pinned release can call, by the name the model is given; kind none does not run PreToolUse (why says why that is no way round the hook, off the requirement that switches it off in a pod under deny rules). A test asks the release for its tools and fails on one not named here.",
+    "_": "Decision 9's managed hook (slice B5). rules: how a deny rule about a tool of the first harness is held on Codex (shell, read, write, fetch, agent; absent: Codex has nothing like the tool); a tool not named here cannot be translated, and the chart fails the render of an entry that names a Codex tier under such a rule. codexTools: every tool the pinned release can call, by the name the model is given (one of a namespace as NAMESPACE__TOOL); kind none does not run PreToolUse (why says why that is no way round the hook, off the requirement that switches it off in a pod under deny rules); kind refused is refused under any rule (why says what the model is told: the reason, and what to use instead). A test asks the release for its tools and fails on one not named here.",
     "rules": {
       "Bash": "shell",
       "Read": "read", "Glob": "read", "Grep": "read", "LS": "read",
@@ -45,7 +45,19 @@
       {"name": "multi_agent_v1__send_input", "kind": "agent"},
       {"name": "multi_agent_v1__resume_agent", "kind": "agent"},
       {"name": "multi_agent_v1__wait_agent", "kind": "agent"},
-      {"name": "multi_agent_v1__close_agent", "kind": "agent"}
+      {"name": "multi_agent_v1__close_agent", "kind": "agent"},
+      {"name": "collaboration__spawn_agent", "kind": "agent"},
+      {"name": "collaboration__send_message", "kind": "agent"},
+      {"name": "collaboration__followup_task", "kind": "agent"},
+      {"name": "collaboration__wait_agent", "kind": "agent"},
+      {"name": "collaboration__interrupt_agent", "kind": "agent"},
+      {"name": "collaboration__list_agents", "kind": "agent"},
+      {"name": "web__run", "kind": "fetch"},
+      {"name": "clock__curr_time", "kind": "plain"},
+      {"name": "clock__sleep", "kind": "plain"},
+      {"name": "message_user__request_user_input", "kind": "refused", "why": "it waits for an answer typed at this session's own terminal, where nobody may be: the session would wait for nobody, and in a headless turn Codex refuses it itself. Ask with `dispatcher send owner 'QUESTION'`, whose answer wakes this session; to a person who is in this conversation, ask in your answer and end the turn"},
+      {"name": "request_user_input_async", "kind": "refused", "why": "it returns at once and puts its question into this turn's own output, where nobody may be reading: no answer would come, and nothing would tell you so. Ask with `dispatcher send owner 'QUESTION'`, whose answer wakes this session; to a person who is in this conversation, ask in your answer and end the turn"},
+      {"name": "send_message_to_user_async", "kind": "refused", "why": "it puts its message into this turn's own output, where nobody may be reading, and past the dispatcher, which would neither record nor deliver it. Send it with `dispatcher send owner 'TEXT'`; to a person who is in this conversation, say it in your answer"}
     ]
   }
 }

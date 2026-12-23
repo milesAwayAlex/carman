@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -223,11 +224,13 @@ type CodexTool struct {
 	// Name is the tool's name as the model is given it.
 	Name string `json:"name"`
 	// Kind is how a call of it is held: shell, patch, read (a path it is
-	// given), mcp-resource, agent, fetch, plain (no rule is about it); or
-	// none, where it does not run PreToolUse: Why says why that is no
-	// way round the hook, and Off the requirement that switches it off
-	// where it would be, as KEY = VALUE (a dotted key for one in a
-	// table), which CodexSwitchedOff finds in a requirements file.
+	// given), mcp-resource, agent, fetch, plain (no rule is about it);
+	// refused, whatever the rules say, Why being what the model is told
+	// (the reason, and what to use instead); or none, where it does not
+	// run PreToolUse: Why says why that is no way round the hook, and Off
+	// the requirement that switches it off where it would be, as KEY =
+	// VALUE (a dotted key for one in a table), which CodexSwitchedOff
+	// finds in a requirements file.
 	Kind string `json:"kind"`
 	Off  string `json:"off,omitempty"`
 	Why  string `json:"why,omitempty"`
@@ -261,6 +264,12 @@ func codexToolKind(hookName string) string {
 	if strings.HasPrefix(hookName, "mcp__") {
 		return "mcp"
 	}
+	return codexToolRow(hookName).Kind
+}
+
+// codexToolRow is the table's row of the tool a hook names, one that
+// runs the hook; an empty row where there is none.
+func codexToolRow(hookName string) CodexTool {
 	want := plainName(hookName)
 	for _, t := range seam.Permit.CodexTools {
 		full := plainName(t.Name)
@@ -269,10 +278,10 @@ func codexToolKind(hookName string) string {
 			short = short[i+2:]
 		}
 		if t.Kind != "none" && (want == full || want == plainName(short)) {
-			return t.Kind
+			return t
 		}
 	}
-	return ""
+	return CodexTool{}
 }
 
 // Decide says why a call of Codex's is refused, or "" where no rule
@@ -299,6 +308,8 @@ func (p *Permit) Decide(tool string, input json.RawMessage, dir, home string) st
 		return fmt.Sprintf("the tool %s is not in the table of Codex's tools the rules are held on (ADR 0148, decision 9): refused while the pod is under deny rules", tool)
 	case "plain":
 		return ""
+	case "refused":
+		return fmt.Sprintf("the tool %s is not used here: %s", tool, codexToolRow(tool).Why)
 	case "agent", "fetch":
 		return denied(kind)
 	case "mcp":
@@ -1948,17 +1959,37 @@ func pathPattern(pat string) (*regexp.Regexp, error) {
 
 var codexNested = regexp.MustCompile(`(?m)^declare const tools: \{ ([A-Za-z_][A-Za-z0-9_]*)\(`)
 
+// CodexAllToolsMark begins a line of a script's output that names every
+// tool a script of code mode's exec may call (its ALL_TOOLS), and
+// CodexAllToolsScript is the script that says it: exec's description
+// leaves out those Codex defers, saying only that there are some.
+const (
+	CodexAllToolsMark   = "code-mode-tools:"
+	CodexAllToolsScript = `text("` + CodexAllToolsMark + ` " + ALL_TOOLS.map((t) => t.name).join(" ") + " ;")`
+)
+
+var codexAllTools = regexp.MustCompile(regexp.QuoteMeta(CodexAllToolsMark) + `([A-Za-z0-9_$ ]*) ;`)
+
+// codexOffer is a tool, or a namespace of tools, as a request offers it.
+type codexOffer struct {
+	Type        string       `json:"type"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Tools       []codexOffer `json:"tools"`
+}
+
 // CodexOffered are the tools a request of Codex's offers the model, by
-// name (decision 9, condition 2): those of its tools array (one with no
-// name by its type, as the hosted search), and those code mode's exec
-// declares in its description, which a script of it may call.
+// name (decision 9, condition 2): those of its tools array and, for the
+// models Codex sends them so, of its input's additional_tools items (one
+// with no name by its type, as the hosted search; one of a namespace as
+// NAMESPACE__TOOL, but for the namespace functions, which is no part of
+// a name), those code mode's exec declares in its description, which a
+// script of it may call, and those a script said it may call
+// (CodexAllToolsScript's output, among the input's items).
 func CodexOffered(request []byte) ([]string, error) {
 	var req struct {
-		Tools []struct {
-			Type        string `json:"type"`
-			Name        string `json:"name"`
-			Description string `json:"description"`
-		} `json:"tools"`
+		Tools []codexOffer      `json:"tools"`
+		Input []json.RawMessage `json:"input"`
 	}
 	if err := json.Unmarshal(request, &req); err != nil {
 		return nil, fmt.Errorf("the request does not read: %v", err)
@@ -1971,19 +2002,101 @@ func CodexOffered(request []byte) ([]string, error) {
 			out = append(out, name)
 		}
 	}
-	for _, t := range req.Tools {
-		if t.Name == "" {
-			add(t.Type)
+	var offer func(ts []codexOffer, prefix string)
+	offer = func(ts []codexOffer, prefix string) {
+		for _, t := range ts {
+			switch {
+			case t.Type == "namespace" && len(t.Tools) == 0:
+				// One that holds nothing that reads is not passed over.
+				add(prefix + t.Name)
+			case t.Type == "namespace" && t.Name == "functions":
+				offer(t.Tools, prefix)
+			case t.Type == "namespace":
+				offer(t.Tools, prefix+t.Name+"__")
+			case t.Name == "":
+				add(prefix + t.Type)
+			default:
+				add(prefix + t.Name)
+			}
+			if t.Name == "exec" {
+				for _, m := range codexNested.FindAllStringSubmatch(t.Description, -1) {
+					add(m[1])
+				}
+			}
+		}
+	}
+	offer(req.Tools, "")
+	for _, raw := range req.Input {
+		var item struct {
+			Type   string          `json:"type"`
+			Tools  []codexOffer    `json:"tools"`
+			Output json.RawMessage `json:"output"`
+		}
+		if json.Unmarshal(raw, &item) != nil {
+			// An item in another shape offers no tool, unless it says so.
+			if bytes.Contains(raw, []byte(`"additional_tools"`)) {
+				return nil, errors.New("the request's additional_tools do not read")
+			}
 			continue
 		}
-		add(t.Name)
-		if t.Name == "exec" {
-			for _, m := range codexNested.FindAllStringSubmatch(t.Description, -1) {
-				add(m[1])
+		switch item.Type {
+		case "additional_tools":
+			offer(item.Tools, "")
+		case "custom_tool_call_output":
+			for _, m := range codexAllTools.FindAllSubmatch(item.Output, -1) {
+				for _, name := range strings.Fields(string(m[1])) {
+					add(name)
+				}
 			}
 		}
 	}
 	return out, nil
+}
+
+// CodexModelsRecord is the pinned release's model list (`codex debug
+// models --bundled`) as the stand-in's record keeps it: the models it
+// lists, by name, one a line, each entry whole but for its texts (what the
+// model is told, its description and what Codex shows a person), so that a
+// key a later release adds is in it.
+func CodexModelsRecord(list []byte) ([]byte, error) {
+	var given struct {
+		Models []map[string]any `json:"models"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(list))
+	dec.UseNumber()
+	if err := dec.Decode(&given); err != nil {
+		return nil, fmt.Errorf("the model list does not read: %v", err)
+	}
+	var lines []string
+	for _, m := range given.Models {
+		if m["visibility"] != "list" {
+			continue
+		}
+		for _, k := range []string{"base_instructions", "model_messages", "description"} {
+			delete(m, k)
+		}
+		for _, k := range []string{"upgrade", "availability_nux"} {
+			if _, ok := m[k]; ok {
+				m[k] = nil
+			}
+		}
+		line, err := json.Marshal(m)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, string(line))
+	}
+	if len(lines) == 0 {
+		return nil, errors.New("the model list lists no model")
+	}
+	sort.Slice(lines, func(i, j int) bool { return codexSlug(lines[i]) < codexSlug(lines[j]) })
+	return []byte("[\n" + strings.Join(lines, ",\n") + "\n]\n"), nil
+}
+
+func codexSlug(entry string) string {
+	var m struct{ Slug string }
+	_ = json.Unmarshal([]byte(entry), &m)
+	return m.Slug
 }
 
 // CodexSwitchedOff are the tools of the seam's table that requirements

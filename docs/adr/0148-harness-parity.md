@@ -9,7 +9,8 @@ limits and its unit), ADR 0055 (accounts), ADRs 0045, 0053, 0075 and 0080
 (sessions of tasks, routines as sessions, going into one, the owner's
 conversations), ADRs 0061, 0084, 0117 and 0126 (what an agent may do),
 ADR 0089 (skills) and ADR 0068 (the stand-in). It supersedes none of
-them: each keeps its decision for the first harness.
+them: each keeps its decision for the first harness. Added to by ADR
+new-codex-subagents-v2 (Codex's subagents of the second form).
 
 ## Context
 

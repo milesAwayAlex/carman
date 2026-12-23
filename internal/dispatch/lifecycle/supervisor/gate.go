@@ -165,7 +165,7 @@ func whatRuns(procs map[int]Proc, self, harnessPID int, registered map[int]bool,
 	sort.Slice(r.Shells, func(i, j int) bool { return r.Shells[i].PID < r.Shells[j].PID })
 	sort.Slice(r.Strays, func(i, j int) bool { return r.Strays[i].PID < r.Strays[j].PID })
 	if k == harness.Codex {
-		r.Subagents = codexInFlight(transcript)
+		r.Subagents = codexInFlight(transcript, procStarted(harnessPID))
 	} else {
 		r.Subagents = inFlight(transcript)
 	}
@@ -181,18 +181,38 @@ func Behind(harnessPID int, transcript string, k harness.Kind) []string {
 	return whatRuns(Procs(), -1, harnessPID, nil, transcript, k).words()
 }
 
-// codexInFlight are the subagents a Codex conversation's file says began
-// and does not say ended (the seam's reading), each in words.
-func codexInFlight(transcript string) []string {
+// procStarted is when a process started, as /proc says it (in ticks of a
+// hundredth of a second since the node came up), given two seconds early,
+// since /proc says when the node came up to the second only; zero where it
+// cannot be told.
+func procStarted(pid int) time.Time {
+	if pid <= 0 {
+		return time.Time{}
+	}
+	stat, _ := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	up, _ := os.ReadFile(filepath.Join(procRoot, "stat"))
+	f := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+	_, after, ok := strings.Cut("\n"+string(up), "\nbtime ")
+	if len(f) < 20 || !ok {
+		return time.Time{}
+	}
+	ticks, err := strconv.ParseInt(f[19], 10, 64)
+	came, err2 := strconv.ParseInt(strings.TrimSpace(strings.SplitN(after, "\n", 2)[0]), 10, 64)
+	if err != nil || err2 != nil {
+		return time.Time{}
+	}
+	return time.Unix(came, 0).Add(time.Duration(ticks)*10*time.Millisecond - 2*time.Second)
+}
+
+// codexInFlight are the subagents of a Codex conversation still working,
+// as its file and theirs say (the seam's reading), each in words. They run
+// inside the codex process, which started at since: one that worked when
+// an earlier one ended works no more, whatever its file says.
+func codexInFlight(transcript string, since time.Time) []string {
 	if transcript == "" {
 		return nil
 	}
-	f, err := os.Open(transcript)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	as, _ := harness.CodexSubagentsInFlight(f)
+	as, _ := harness.CodexSubagentsInFlight(transcript, since)
 	var out []string
 	for _, a := range as {
 		out = append(out, a.Words())

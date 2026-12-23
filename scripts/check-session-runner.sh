@@ -35,6 +35,16 @@
 # the turn's end (an exec_command that yields, `sleep 600`) is refused at
 # the turn's Stop and ended at the second, on record, as on the first
 # harness (the gate, slice B3b).
+#
+# And Codex's own subagents at a turn's end (ADR new-codex-subagents-v2),
+# of both forms: a second agent on a model the release's list puts on
+# multi_agent v2, whose session is sent a case a message. Held: one still
+# working (the turn goes on, waits for it and ends with its work done), one
+# started again with followup_task, one a finished subagent started, one
+# forked with the conversation. Not held: one that finished, failed, was
+# interrupted, or was only written to once finished. One left working at
+# the second Stop is given up, on record, and is not said to run in the
+# next turn. The first agent's session then does the same for v1.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_installation 'the cluster CONTEXT names, by design'
@@ -53,11 +63,16 @@ if [ "$HARNESS" = codex ]; then
     cat > "$values" <<'YAML'
 tiers:
   work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+  work-codex-v2: {model: gpt-6.3-astra, effort: low, harness: codex}
 agents:
   - name: worker
     lifecycle: sessions
     tools: all
     models: [work-codex]
+  - name: worker2
+    lifecycle: sessions
+    tools: all
+    models: [work-codex-v2]
 YAML
 else
     cat > "$values" <<'YAML'
@@ -198,6 +213,91 @@ if [ "$HARNESS" = codex ]; then
     for _ in $(seq 60); do [ "$(count lifecycle.session.hot "$session")" -ge 2 ] && break; sleep 2; done
     [ "$(count lifecycle.session.hot "$session")" -ge 2 ] || fail_part "the session did not go hot again"
     step "a message woke it in a new pod, which resumed the conversation $conversation by the id kept, answered, and went hot again"
+    harness_part "$part" pass
+
+    # A case of a session's: a message whose lines the stand-in follows for
+    # that turn, and what the gate's records say of it once the turn is
+    # over. The lines are the message's alone (`when "CASE" use ...`), so
+    # that every case is a turn of one conversation.
+    gated() {  # SESSION TYPE: how many such records it has
+        count "lifecycle.session.gate.$1" "$2"
+    }
+    case_turn() {  # SESSION CASE LINES...: sends it, and waits until its turn has ended
+        local s="$1" name="$2" body="Case $2." idle line; shift 2
+        for line in "$@"; do body="$body
+stand-in: when \"Case $name.\" use $line"; done
+        idle="$(count lifecycle.session.idle "$s")"
+        refused_before="$(gated refused "$s")" ended_before="$(gated ended "$s")"
+        owner send "session/$s" "$body" >/dev/null
+        for _ in $(seq 120); do [ "$(count lifecycle.session.idle "$s")" -gt "$idle" ] && break; sleep 2; done
+        [ "$(count lifecycle.session.idle "$s")" -gt "$idle" ] || fail_part "case $name: its turn did not end"
+    }
+    # CASE HELD ENDED NAME: the gate refused the turn's end HELD times and
+    # gave up ENDED times, naming the subagent NAME.
+    gate_said() {
+        local held ended
+        held=$(($(gated refused "$gs") - refused_before)) ended=$(($(gated ended "$gs") - ended_before))
+        [ "$held" = "$2" ] && [ "$ended" = "$3" ] ||
+            fail_part "case $1: the turn's end was refused $held times (want $2) and given up $ended (want $3): $(events lifecycle.session.gate.refused | grep -F "$gs" | tail -1)"
+        [ "$2" = 0 ] || events lifecycle.session.gate.refused | grep -F "$gs" | tail -1 | grepq -F "$4" ||
+            fail_part "case $1: the refusal does not name $4: $(events lifecycle.session.gate.refused | grep -F "$gs" | tail -1)"
+    }
+    spawn() {  # NAME FORK LINES...: spawn_agent of v2's
+        python3 -I -c 'import json, sys
+print("collaboration__spawn_agent " + json.dumps({"task_name": sys.argv[1], "fork_turns": sys.argv[2], "message": "\n".join(["Do it."] + ["stand-in: " + l for l in sys.argv[3:]])}))' "$@"
+    }
+    slow() { python3 -I -c 'import json, sys; print("use Bash " + json.dumps({"command": "sleep %s; echo done > /session/work/%s" % (sys.argv[1], sys.argv[2])}))' "$1" "$2"; }
+    wait_agent='collaboration__wait_agent {"timeout_ms": 90000}'
+    is_done() { "${kube[@]}" exec "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- cat "/session/work/$1" 2>/dev/null | grepq done; }
+
+    part='a subagent still working at the end of a turn refused, multi_agent v2 (ADR new-codex-subagents-v2)'
+    before="$(events lifecycle.session.started | awk '{print $4}' | sort -u)"
+    # The Stop's refusal is a message in the conversation, whose own line
+    # has the session wait for what runs.
+    owner send worker2 'Begin.
+stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
+    gs="$(new_session)"
+    volume "$gs"
+    await lifecycle.session.idle "$gs" >/dev/null
+    grep -qF 'gpt-6.3-astra' <<<"$(events lifecycle.session.turn | grep -F "$gs")" || step "(the session's turn record names no model)"
+    case_turn "$gs" kept "$(spawn kept none "$(slow 20 kept)")"
+    gate_said kept 1 0 /root/kept
+    is_done kept || fail_part "case kept: the turn ended, and the subagent's work was not done"
+    step "v2: a turn whose subagent still worked was refused its end, waited for it, and ended with its work done"
+    case_turn "$gs" finished "$(spawn finished none)" "$wait_agent"
+    gate_said finished 0 0
+    case_turn "$gs" failed "$(spawn failed none fail)" "$wait_agent"
+    gate_said failed 0 0
+    case_turn "$gs" interrupted "$(spawn interrupted none "$(slow 60 interrupted)")" 'Bash {"command": "sleep 3"}' 'collaboration__interrupt_agent {"target": "/root/interrupted"}'
+    gate_said interrupted 0 0
+    case_turn "$gs" written "$(spawn written none)" "$wait_agent" 'collaboration__send_message {"target": "/root/written", "message": "x"}'
+    gate_said written 0 0
+    step "v2: a turn whose subagent finished, failed, was interrupted, or was only written to once finished ended at once"
+    case_turn "$gs" left "$(spawn left none "$(slow 60 left)")"
+    gate_said left 1 1 /root/left
+    ! is_done left || fail_part "case left: the subagent's work was done, so nothing was left at the second Stop"
+    case_turn "$gs" after 'Bash {"command": "true"}'
+    gate_said after 0 0
+    step "v2: one left working at the second Stop was given up, on record, and the next turn's end was not refused for it"
+    case_turn "$gs" again "$(spawn again none)" "$wait_agent" \
+        "$(python3 -I -c 'import json; print("collaboration__followup_task " + json.dumps({"target": "/root/again", "message": "More.\nstand-in: use Bash {\"command\": \"sleep 60\"}"}))')"
+    gate_said again 1 1 /root/again
+    case_turn "$gs" outer "$(spawn outer none "use $(spawn inner none "$(slow 60 inner)")")" "$wait_agent"
+    gate_said outer 1 1 /root/outer/inner
+    case_turn "$gs" forked "$(spawn forked all "$(slow 60 forked)")"
+    gate_said forked 1 1 /root/forked
+    case_turn "$gs" slept 'clock__sleep {"duration_ms": 3000}'
+    gate_said slept 0 0
+    step "v2: refused for a finished subagent started again by followup_task, for a finished one's own, and for one forked with the conversation; clock.sleep ends within its turn"
+    harness_part "$part" pass
+
+    part='a subagent still working at the end of a turn refused, multi_agent v1 (B3b)'
+    gs="$session"
+    case_turn "$gs" old 'multi_agent_v1__spawn_agent {"message": "Do it.\nstand-in: use Bash {\"command\": \"sleep 60\"}"}'
+    gate_said old 1 1 'a subagent still working'
+    case_turn "$gs" closed 'exec {"input": "const a = await tools.multi_agent_v1__spawn_agent({message: \"Do it.\\nstand-in: use Bash {\\\"command\\\": \\\"sleep 60\\\"}\"}); await new Promise((r) => setTimeout(r, 3000)); text(JSON.stringify(await tools.multi_agent_v1__close_agent({target: a.agent_id})));"}'
+    gate_said closed 0 0
+    step "v1: a turn whose subagent still worked was refused its end, and given up at the second Stop; one closed at work was not said to run"
     harness_part "$part" pass
 
     part='a turn the stand-in fails, recorded as cut and woken again (B3a)'

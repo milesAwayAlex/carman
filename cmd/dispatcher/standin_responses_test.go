@@ -364,6 +364,8 @@ func TestM8_TheStandInTurnsTheScriptIntoCodexsTools(t *testing.T) {
 		{tools("custom exec"), &standInUse{tool: "wait", input: json.RawMessage(`{"cell_id":"1"}`)}, codexCall{name: "exec", input: `text(JSON.stringify(await tools.wait({"cell_id":"1"})));`, custom: true}, true},
 		{tools("custom exec", "function wait"), &standInUse{tool: "wait", input: json.RawMessage(`{"cell_id":"1"}`)}, codexCall{name: "wait", input: `{"cell_id":"1"}`}, true},
 		{tools("custom apply_patch"), &standInUse{tool: "apply_patch", input: json.RawMessage(`{"input":"*** Begin Patch"}`)}, codexCall{name: "apply_patch", input: "*** Begin Patch", custom: true}, true},
+		{[]json.RawMessage{json.RawMessage(`{"type":"namespace","name":"clock","tools":[{"type":"function","name":"sleep"}]}`)}, &standInUse{tool: "clock__sleep", input: json.RawMessage(`{"ms":1}`)},
+			codexCall{name: "sleep", namespace: "clock", input: `{"ms":1}`}, true},
 		{tools("function exec_command"), &standInUse{tool: "Agent", input: json.RawMessage(`{}`)}, codexCall{}, false},
 		{nil, nil, codexCall{}, false},
 	} {
@@ -429,8 +431,18 @@ func TestM8_TheStandInScriptsACodexConversation(t *testing.T) {
 			t.Errorf("the model list's entry has no %s: %v", k, models.Models[0])
 		}
 	}
-	if models.Models[0]["slug"] != standInCodexModel || len(models.Models) != 2 || models.Models[1]["slug"] != "m" {
-		t.Errorf("the models listed: %v", models.Models)
+	// The release's own entries, which say what tools a model is given,
+	// both forms of subagents among them; and the one asked for, made up.
+	forms, slugs := map[any]bool{}, map[any]bool{}
+	for _, m := range models.Models {
+		if slugs[m["slug"]] {
+			t.Errorf("%v is listed twice", m["slug"])
+		}
+		forms[m["multi_agent_version"]], slugs[m["slug"]] = true, true
+	}
+	last := len(models.Models) - 1
+	if last < 2 || models.Models[0]["slug"] != standInCodexModel || models.Models[last]["slug"] != "m" || !forms["v1"] || !forms["v2"] {
+		t.Errorf("the models listed: %v", slugs)
 	}
 	r, err = http.Get(srv.URL + "/backend-api/wham/usage")
 	if err != nil {
@@ -449,6 +461,60 @@ func TestM8_TheStandInScriptsACodexConversation(t *testing.T) {
 	if usage.RateLimit.Primary.Used != 10 || usage.RateLimit.Primary.Seconds != 18000 {
 		t.Errorf("the plan's usage: %+v", usage)
 	}
+}
+
+// M8, ADR 0148 (B3b): a model whose tools Codex sends in the input
+// (additional_tools), some in a namespace, is answered as any other: the
+// shell out of the namespace functions, a tool of another namespace by
+// NAMESPACE__TOOL. A subagent of the second form is given its task as an
+// agent_message, partly in encrypted_content: the script begins there, not
+// in the conversation it was forked from, and anew at a follow-up.
+// `stand-in: fail` refuses the conversation's every request.
+func TestM8_TheStandInScriptsCodexsSubagents(t *testing.T) {
+	srv := httptest.NewServer(newStandIn(""))
+	t.Cleanup(srv.Close)
+	additional := map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{
+		map[string]any{"type": "namespace", "name": "functions", "tools": []any{map[string]any{"type": "custom", "name": "exec"}}},
+		map[string]any{"type": "namespace", "name": "collaboration", "tools": []any{map[string]any{"type": "function", "name": "spawn_agent"}}}}}
+	task := func(kind, text string) map[string]any {
+		return map[string]any{"type": "agent_message", "author": "/root", "recipient": "/root/one", "content": []any{
+			map[string]any{"type": "input_text", "text": "Message Type: " + kind + "\nPayload:\n"},
+			map[string]any{"type": "encrypted_content", "encrypted_content": text}}}
+	}
+	ask := func(status int, input ...any) map[string]any {
+		t.Helper()
+		resp, raw := codexAsk(t, srv.URL, "", map[string]any{"model": "gpt-6.3-astra", "stream": true, "input": append([]any{additional}, input...)})
+		if resp.StatusCode != status {
+			t.Fatalf("%d %s; want %d", resp.StatusCode, raw, status)
+		}
+		if status != 200 {
+			return nil
+		}
+		return codexRead(t, strings.NewReader(string(raw))).items[0]
+	}
+	parent := codexUser("Begin.\nstand-in: use collaboration__spawn_agent {\"task_name\":\"one\"}")
+	got := ask(200, parent)
+	if got["type"] != "function_call" || got["name"] != "spawn_agent" || got["namespace"] != "collaboration" || got["arguments"] != `{"task_name":"one"}` {
+		t.Errorf("a namespace's tool: %v", got)
+	}
+	shell := func(what, cmd string, got map[string]any) {
+		t.Helper()
+		if got["type"] != "custom_tool_call" || got["name"] != "exec" || !strings.Contains(fmt.Sprint(got["input"]), cmd) {
+			t.Errorf("%s: %v; want exec running %s", what, got, cmd)
+		}
+	}
+	first := task("NEW_TASK", `stand-in: use Bash {"command":"echo first"}`)
+	call := ask(200, first)
+	shell("a subagent's task", "echo first", call)
+	shell("a forked one's", "echo first", ask(200, parent, got, first))
+	out := map[string]any{"type": "custom_tool_call_output", "call_id": call["call_id"], "output": "first"}
+	done := map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "ok"}}}
+	shell("its follow-up", "echo second", ask(200, first, call, out, done, task("NEW_TASK", `stand-in: use Bash {"command":"echo second"}`)))
+	// What a subagent tells its parent begins nothing anew.
+	if got := ask(200, parent, got, map[string]any{"type": "function_call_output", "call_id": got["call_id"], "output": "{}"}, task("FINAL_ANSWER", "ok")); got["type"] != "message" {
+		t.Errorf("after a subagent's answer: %v", got)
+	}
+	ask(400, task("NEW_TASK", "stand-in: fail"))
 }
 
 // M8, ADR 0148 (C2): `stand-in: cut N` is read from every message from the

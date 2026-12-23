@@ -100,3 +100,32 @@ func TestM8TheGateOnCodexRefusesThenEnds(t *testing.T) {
 		t.Errorf("reports %s", got)
 	}
 }
+
+// M8: when a process started is read from /proc (testdata, made up: up at
+// 1798000000, codex started 100.5 seconds after), given two seconds early;
+// what cannot be told is no time, which the gate takes for not known. The
+// test's own process started in the last hour, and not after now.
+func TestM8WhenTheHarnessStartedIsReadFromProc(t *testing.T) {
+	old := procRoot
+	t.Cleanup(func() { procRoot = old })
+	root := t.TempDir()
+	procRoot = root
+	os.MkdirAll(filepath.Join(root, "42"), 0o755)
+	os.WriteFile(filepath.Join(root, "42", "stat"), []byte("42 (a (b) c) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 9 0 10050 1 2 3"), 0o644)
+	if got := procStarted(42); !got.IsZero() {
+		t.Errorf("with no /proc/stat: %v", got)
+	}
+	os.WriteFile(filepath.Join(root, "stat"), []byte("cpu 1 2 3\nbtime 1798000000\nprocesses 9\n"), 0o644)
+	if got, want := procStarted(42), time.Unix(1798000098, 500e6); !got.Equal(want) {
+		t.Errorf("started %v; want %v", got, want)
+	}
+	for _, pid := range []int{0, -1, 43} {
+		if got := procStarted(pid); !got.IsZero() {
+			t.Errorf("process %d started %v", pid, got)
+		}
+	}
+	procRoot = old
+	if got := procStarted(os.Getpid()); got.After(time.Now()) || time.Since(got) > time.Hour {
+		t.Errorf("this process started %v", got)
+	}
+}
