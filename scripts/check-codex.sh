@@ -55,18 +55,26 @@ namespace="${CARMAN_NAMESPACE:-carman}"
 kube=(kubectl --context "$context" --namespace "$namespace")
 agent="${CODEX_CHECK_AGENT:-codex-check}"
 step() { echo "ok: $*"; }
+# Of the proxy's Deployment (JSON on stdin), the secret the renewal codex
+# takes its sign-in from: nothing where there is no renewal codex, - where
+# it has no volume for one. The renewals are sidecars (initContainers, ADR
+# 0178) and were containers before it: looked for in both. scripts/test.sh
+# runs this on the chart as rendered.
+codex_seed() {
+    python3 -I -c '
+import json, sys
+spec = json.load(sys.stdin)["spec"]["template"]["spec"]
+if not any(c["name"] == "renew-codex" for c in spec.get("initContainers", []) + spec["containers"]):
+    sys.exit(0)
+print(next((v["secret"]["secretName"] for v in spec.get("volumes", []) if v["name"] == "seed-codex"), "-"))
+'
+}
 field() { python3 -I -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$1" "$2"; }
 # The renewal's status as this says it: no plan's kind.
 plainly() { python3 -I -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); d.pop("plan", None); print(json.dumps(d))' "$1" 2>/dev/null || echo "unreadable"; }
 
 spec="$("${kube[@]}" get deployment egress -o json)" || die "no egress proxy in $namespace"
-secret="$(python3 -I -c '
-import json, sys
-spec = json.load(sys.stdin)["spec"]["template"]["spec"]
-if not any(c["name"] == "renew-codex" for c in spec["containers"]):
-    sys.exit(0)
-print(next((v["secret"]["secretName"] for v in spec.get("volumes", []) if v["name"] == "seed-codex"), "-"))
-' <<<"$spec")"
+secret="$(codex_seed <<<"$spec")"
 if [ -z "$secret" ]; then
     echo "check-codex: skipped: egress.codex is not on in $namespace (the proxy has no renewal codex)"
     exit 0

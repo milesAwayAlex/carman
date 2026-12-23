@@ -539,7 +539,7 @@ for o in out:
                     v["secret"]["secretName"] = seed
                 else:
                     pod["spec"]["volumes"].remove(v)
-                    for c in pod["spec"]["containers"]:
+                    for c in pod["spec"]["containers"] + pod["spec"].get("initContainers", []):
                         c["volumeMounts"] = [m for m in c.get("volumeMounts", []) if m["name"] != "seed-codex"]
     if o["kind"] == "StatefulSet":
         spec["serviceName"] = pre + spec["serviceName"]
@@ -657,8 +657,11 @@ def show(res, v):
 def pod_use(spec, defaults):
     # What a pod counts against the quota, with the defaults of the namespace
     # where a container says nothing.
-    use = {"pods": 1}
-    for c in spec.get("containers", []):
+    # As the quota does: the containers and the sidecars (initContainers that
+    # are restarted always, ADR 0178) together, or an init container with the
+    # sidecars before it, where that asks more.
+    def one(c):
+        use = {}
         res = c.get("resources", {})
         for kind in ("requests", "limits"):
             given = dict(defaults.get(kind, {}))
@@ -669,6 +672,22 @@ def pod_use(spec, defaults):
             for k, v in given.items():
                 key = kind + "." + k
                 use[key] = use.get(key, 0) + qty(v)
+        return use
+    sidecars, peak = {}, {}
+    for c in spec.get("initContainers", []):
+        if c.get("restartPolicy") == "Always":
+            add(sidecars, one(c))
+            continue
+        alone = one(c)
+        add(alone, sidecars)
+        for k, v in alone.items():
+            peak[k] = max(peak.get(k, 0), v)
+    use = dict(sidecars)
+    for c in spec.get("containers", []):
+        add(use, one(c))
+    for k, v in peak.items():
+        use[k] = max(use.get(k, 0), v)
+    use["pods"] = 1
     return use
 def add(a, b, n=1):
     for k, v in b.items():

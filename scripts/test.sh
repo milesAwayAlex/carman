@@ -1363,6 +1363,83 @@ if command -v helm >/dev/null; then
         { echo "the egress proxy without the meter does not pause as it ends, or has the drain's parts" >&2; exit 1; }
     ! grep -q 'CredentialInjector\|ChatGPT-Account-ID\|real-codex\|credential-codex\|/etc/envoy/renewed' <<<"$cx" ||
         { echo "with egress.codex the proxy holds a Codex token, or reads the renewal's files: the meter does" >&2; exit 1; }
+    # The renewals are sidecars (ADR 0178), and what looks for one looks
+    # there. scripts/check-codex.sh, by its own way of finding the renewal,
+    # finds it and its sign-in's secret on the chart as rendered, so that a
+    # move of the renewal does not turn the check into a silent skip. A trial
+    # on a person's sign-in whose secret is not there yet (trial.sh's render)
+    # leaves no container mounting the volume it took out, and counts the
+    # sidecars against the quota.
+    sc="$(mktemp -d)"
+    cat > "$sc/json.go" <<'GO'
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The YAML documents on stdin as JSON objects on stdout, one after another.
+func main() {
+	in, out := yaml.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var o map[string]any
+		if err := in.Decode(&o); err == io.EOF {
+			return
+		} else if err != nil {
+			panic(err)
+		}
+		if o != nil {
+			if err := out.Encode(o); err != nil {
+				panic(err)
+			}
+		}
+	}
+}
+GO
+    go build -o "$sc/json" "$sc/json.go"
+    eval "$(sed -n '/^codex_seed() {$/,/^}$/p' scripts/check-codex.sh)"
+    grep -qxF 'secret="$(codex_seed <<<"$spec")"' scripts/check-codex.sh ||
+        { echo "scripts/check-codex.sh does not find the renewal by codex_seed" >&2; exit 1; }
+    for on in true false; do
+        seed="$("${codex[@]}" --set "egress.codex.enabled=$on" --set egress.codex.account=team-a --show-only templates/egress.yaml | egdep | "$sc/json" | codex_seed)"
+        want=codex-sign-in; [ "$on" = true ] || want=""
+        [ "$seed" = "$want" ] ||
+            { echo "with egress.codex.enabled=$on scripts/check-codex.sh finds the sign-in's secret '$seed', not '$want'" >&2; exit 1; }
+    done
+    printf '#!/bin/sh\nexec "%s"\n' "$sc/json" > "$sc/kubectl" && chmod +x "$sc/kubectl"   # kubectl create --dry-run=client -o json
+    (
+        PATH="$sc:$PATH"
+        eval "$(sed -n '/^render() {$/,/^}$/p' scripts/trial.sh)"
+        name=t namespace=ns context=none src="$PWD" pre=t- harness=codex refused="" holder=h account=default
+        memory_image=m:0 dispatcher_image=d:0 agent_image=a:0 TRIAL_PROXY=1 TRIAL_CODEX_SIGNIN=1
+        unset TRIAL_VALUES TRIAL_TICK TRIAL_AFTER TRIAL_FORWARD TRIAL_MODEL TRIAL_PROXY_CLOSED TRIAL_CLOSED TRIAL_ACCOUNTS codex_seed classifier forward_models
+        render > "$sc/trial.json"
+        eval "$(sed -n "/^quota_py='\$/,/^'\$/p" scripts/trial.sh)"
+        python3 -I -c "$quota_py"'
+items = json.load(sys.stdin)["items"]
+for o in items:
+    spec = o.get("spec", {}).get("template", {}).get("spec")
+    if not spec:
+        continue
+    there = {v["name"] for v in spec.get("volumes", [])} | {c["metadata"]["name"] for c in o["spec"].get("volumeClaimTemplates", [])}
+    for c in spec.get("initContainers", []) + spec["containers"]:
+        for m in c.get("volumeMounts", []):
+            if m["name"] not in there:
+                sys.exit("%s/%s mounts %s, which the pod has no volume for" % (o["metadata"]["name"], c["name"], m["name"]))
+egress = next(o["spec"]["template"]["spec"] for o in items if o["kind"] == "Deployment" and o["metadata"]["name"] == "t-egress")
+both = egress["containers"] + egress["initContainers"]
+assert any(c["name"] == "renew-codex" for c in egress["initContainers"]), "no renewal codex in the trial"
+want = sum(qty(c.get("resources", {}).get("requests", {}).get("memory", 0)) for c in both if c in egress["containers"] or c.get("restartPolicy") == "Always")
+got = pod_use(egress, {}).get("requests.memory", 0)
+if got != want:
+    sys.exit("trial.sh counts %d of the proxy pod'"'"'s memory requests against the quota, not %d" % (got, want))
+' < "$sc/trial.json"
+    ) || { echo "scripts/trial.sh does not handle the proxy's sidecars" >&2; rm -rf "$sc"; exit 1; }
+    rm -rf "$sc"
     # The secret: one volume, optional, in the renewal's container alone.
     renew="$(sed -n '/^        - name: renew-codex$/,/^        - name: /p' <<<"$cx")"
     [ "$(grep -c 'secretName: codex-sign-in' <<<"$cx")" = 1 ] && grep -A2 'secretName: codex-sign-in' <<<"$cx" | grepq 'optional: true' &&

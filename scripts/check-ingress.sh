@@ -164,7 +164,7 @@ for pair in "the memory=$memory_url" "the dispatcher=$dispatcher_url"; do
 done
 echo "and the node's own checks of the pods:"
 sleep 20
-unready="$("${k[@]}" -n "$ns" get pods --field-selector=status.phase=Running -o 'jsonpath={range .items[*]}{.metadata.name}={range .status.containerStatuses[*]}{.ready} {end}{"\n"}{end}' | grep false | grep -v '^ingress-' || true)"
+unready="$("${k[@]}" -n "$ns" get pods --field-selector=status.phase=Running -o 'jsonpath={range .items[*]}{.metadata.name}={range .status.initContainerStatuses[*]}{.ready} {end}{range .status.containerStatuses[*]}{.ready} {end}{"\n"}{end}' | grep false | grep -v '^ingress-' || true)"
 if [ -z "$unready" ]; then note "every running pod of $ns is ready"; else bad "not ready: $(echo $unready)"; fi
 
 if [ "$fails" -gt 0 ]; then
