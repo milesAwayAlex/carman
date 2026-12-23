@@ -1824,6 +1824,9 @@ func carryOver(a attempt, open []memory.Refusal, runs []string) string {
 			"Decide it: make the change with what was missing put back, or with `--drops` for a value that is meant to go, "+
 			"or leave those entries as they are and say why in your report.\n", strings.Join(refusal.Entries, ", "), refusal.Reason)
 	}
+	// What the earlier one stated, that it did not finish perhaps, would
+	// stand as the routine's result.
+	b.WriteString("\nWhen that is done, state the routine's result again with `cmem routine-result`, the whole of it as it is then.\n")
 	return b.String()
 }
 

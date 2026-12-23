@@ -1035,7 +1035,10 @@ func TestM4_ARoutineThatSaysItDidNotFinishHasFailed(t *testing.T) {
 	// stated nothing of its own: the result is still that it did not finish.
 	id := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "Shelf 512 holds the maps."))[1]
 	run := ""
-	runHarness = func(c *command, _, _ string) attempt {
+	runHarness = func(c *command, _, prompt string) attempt {
+		if again := strings.Contains(prompt, "state the routine's result again with `cmem routine-result`"); again != (run != "") {
+			t.Errorf("told to state the result again: %v\n%s", again, prompt)
+		}
 		if attempts++; run == "" {
 			run = strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
 			if _, _, code := dreamer.run("", "supersede", id, "--run", run, "--kind", "fact", "--from", id, "A shelf."); code == 0 {
