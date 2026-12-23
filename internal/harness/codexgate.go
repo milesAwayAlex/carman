@@ -310,7 +310,7 @@ func (a *codexAgent) works(now time.Time) bool {
 	clear := func() {
 		open, early, says = nil, nil, map[uint64]map[codexMarkKind]int{}
 	}
-	runs, turn, rests, ended := false, "", a.found, time.Time{}
+	runs, turn, rests, ended, began := false, "", a.found, time.Time{}, time.Time{}
 	for _, m := range a.marks {
 		if !runs && m.at.After(rests.Add(codexBegins)) {
 			clear()
@@ -323,8 +323,9 @@ func (a *codexAgent) works(now time.Time) bool {
 				open = append(open, t)
 			} else {
 				// It was this one, not one thought lost before, which is still
-				// to come unless the turn began with it for sure.
-				if e := early[i]; e.lost && !e.had {
+				// to come unless a turn began with it for sure: the one that
+				// took this up, or one begun since, before the mark came.
+				if e := early[i]; e.lost && !began.After(e.at.Add(codexBegins)) {
 					open = append(open, e)
 				}
 				early = slices.Delete(early, i, i+1)
@@ -333,7 +334,7 @@ func (a *codexAgent) works(now time.Time) bool {
 		case codexClosed:
 			clear()
 		case codexBegan:
-			runs, turn = true, m.call
+			runs, turn, began = true, m.call, m.at
 			open = slices.DeleteFunc(open, func(t codexTask) bool { return t.had })
 			for i, t := range open {
 				open[i].had = m.at.After(t.at.Add(codexBegins))

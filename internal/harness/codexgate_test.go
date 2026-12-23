@@ -691,6 +691,19 @@ func TestM8AHoldThatPassedDoesNotComeBack(t *testing.T) {
 		child += a.ended(ms + 3000)
 		look("one dropped, and the same words as a turn ended, "+words, codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 0)
 	}
+	// One lost, and given again: its call's mark comes after its turn, as the
+	// next runs. Where that one began more than ten seconds after the loss,
+	// the one lost is over with it; before that, it may still be to come.
+	for _, c := range []struct{ again, mark, next, want int }{
+		{10098, 10100, 10101, 0}, {10098, 10102, 10101, 0}, {9000, 9004, 9003, 1},
+	} {
+		root = r.began(0) + collab(100, "spawn_agent", "c1", "completed", "go on") + collab(c.mark, "send_input", "c2", "completed", "go on")
+		child = a.meta("") + a.began(101) + aborted(102) + a.began(c.again) + says(c.again+1, "go on") + a.ended(c.again+2) +
+			a.began(c.next) + says(c.next+2, "a person's") + a.ended(c.next+1900)
+		at := codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child})
+		look(fmt.Sprintf("one lost, given again at %d ms, marked at %d", c.again, c.mark), at, 0, c.want)
+		look(fmt.Sprintf("one lost, given again at %d ms, at rest", c.again), at, codexBegins+time.Millisecond, 0)
+	}
 	// A person's own message, long before a task in its words.
 	root = r.began(0) + collab(1, "spawn_agent", "c1", "completed", "first")
 	child = a.meta("") + a.began(2) + says(2, "first") + a.ended(3) + a.began(8000) + says(8001, "go on") + a.ended(20000)
