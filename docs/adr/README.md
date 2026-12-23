@@ -112,3 +112,4 @@ A new record is written as `new-SLUG.md` and numbered when it is merged
 | [0176](0176-harness-vetting.md) | With vetting enabled, a task checks each new harness build in trials before the warm job makes it available to new pods. A failed check holds the build and alerts the owner. | Proposed |
 | [0177](0177-library-in-parts.md) | Consolidation reads the library in parts, a share that follows from its window each night, new entries first and then round the older ones; the entries closest to each stand beside it, wherever they are | Proposed |
 | [0178](0178-egress-drain.md) | A roll of the egress proxy starts the new pod first and lets the old one finish what is under way (15 minutes at most); its renewals take turns by a lock and its two meters hand over, so no turn is cut and nothing is held | Proposed |
+| [0179](0179-owner-notices.md) | Owner notices use the installed client to open a session, read a message, reply or inspect a failure | Proposed |

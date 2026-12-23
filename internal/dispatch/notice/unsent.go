@@ -149,7 +149,7 @@ func (n *Notifier) carry(ctx context.Context, no Notice, r dispatch.Record, task
 	if all > 1 {
 		words = fmt.Sprintf("%d earlier notices did not reach you", all)
 	}
-	carried := fmt.Sprintf("%s: %s. See: %s.", words, list, n.deploy("dispatch notices"))
+	carried := fmt.Sprintf("%s: %s. See: %s.", words, list, n.command("show notices", "notices"))
 	if no.Text == "" {
 		no.Text = carried
 	} else {

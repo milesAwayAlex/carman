@@ -132,11 +132,8 @@ dispatcher:
     # The kubectl context the commands in a notice name; scripts/deploy.sh
     # sets it to the one it deploys with.
     context: CONTEXT
-    # The owner has the owner's program (the one whose go takes him to a
-    # session) on his machine: a task's ask for more is answered from its
-    # notice with that program's give ID and no ID 'WHY'. false: the
-    # notice names scripts/deploy.sh CONTEXT dispatch task extend and
-    # dispatch send instead.
+    # Owner notices use the owner's installed commands. Set false to keep
+    # the checkout and cluster commands instead.
     shortAnswers: true
     # Shapes no notice may carry, beside credentials (ADR 0048): regular
     # expressions, matched without regard to case, for the installation's

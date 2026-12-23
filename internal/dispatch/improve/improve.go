@@ -251,8 +251,9 @@ type Service struct {
 	// and why not; nil is always room.
 	Room func(ctx context.Context) (bool, string)
 	// Context names the cluster in what the owner is told.
-	Context string
-	Now     func() time.Time
+	Context  string
+	NoCarman bool
+	Now      func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -691,8 +692,11 @@ func (s *Service) Surveyed(ctx context.Context, c message.Caller, session string
 	}
 	now := s.now()
 	if fresh > 0 {
-		sv.Notice = fmt.Sprintf("%d improvement(s) to the platform wait for your decision, %d of them new. Nothing is urgent. Read them: scripts/deploy.sh %s dispatch improve list",
-			sv.Waiting, fresh, or(s.Context, "CONTEXT"))
+		read := "carman show improvements"
+		if s.NoCarman {
+			read = "scripts/deploy.sh " + or(s.Context, "CONTEXT") + " dispatch improve list"
+		}
+		sv.Notice = fmt.Sprintf("%d improvement(s) to the platform wait for your decision, %d of them new. Nothing is urgent. Read them: %s", sv.Waiting, fresh, read)
 		switch {
 		case !s.Config.Notify:
 			sv.NoticeWithheld = "notices from the improvement loop are off"

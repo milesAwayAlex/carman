@@ -57,7 +57,7 @@ func TestR10ARoutineThatFailsNightAfterNightSaysSo(t *testing.T) {
 		if no[0].Title != "The routine consolidate of dreamer has failed "+want || no[0].Importance != "high" {
 			t.Errorf("told as %q, of %s importance", no[0].Title, no[0].Importance)
 		}
-		for _, s := range []string{"the first dreamer@2026-12-19T10:17:00Z", "the last that finished was dreamer@2026-12-18T10:17:00Z", "has not been done since", "it broke", "dispatch task show tr-"} {
+		for _, s := range []string{"the first dreamer@2026-12-19T10:17:00Z", "the last that finished was dreamer@2026-12-18T10:17:00Z", "has not been done since", "it broke", "carman show task tr-"} {
 			if !strings.Contains(no[0].Text, s) {
 				t.Errorf("the notice lacks %q: %s", s, no[0].Text)
 			}

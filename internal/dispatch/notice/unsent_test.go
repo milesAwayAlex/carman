@@ -89,8 +89,9 @@ func TestR10_ANoticeThatDidNotGoOutIsToldOnce(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("submitted %v, want two more", titles(got))
 	}
+	checkShortNotice(t, got[0])
 	if !strings.Contains(got[0].Text, "An earlier notice did not reach you") || !strings.Contains(got[0].Text, "“agent-warm failed” (") ||
-		!strings.Contains(got[0].Text, "dispatch notices") || utf8.RuneCountInString(got[0].Text) > Most {
+		!strings.Contains(got[0].Text, "carman show notices") || utf8.RuneCountInString(got[0].Text) > Most {
 		t.Errorf("the next notice says %q", got[0].Text)
 	}
 	if strings.Contains(got[1].Text, "did not reach you") {

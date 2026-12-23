@@ -39,9 +39,10 @@ import (
 
 // attempt is one run of the harness.
 type attempt struct {
-	report string
-	cost   float64
-	failed bool
+	session string // the first harness’s session_id, for a job’s questions
+	report  string
+	cost    float64
+	failed  bool
 	// What the harness's result says the attempt used, and the last
 	// reading of the plan's limits it saw, when it says them.
 	usage     json.RawMessage
@@ -99,6 +100,7 @@ const (
 // something it left running ends, and prints a result for each part: a
 // result's own usage is its part's, its count by model the process's.
 func harnessResult(out []byte) (result struct {
+	Session string          `json:"session_id"`
 	Result  string          `json:"result"`
 	Cost    float64         `json:"total_cost_usd"`
 	IsError bool            `json:"is_error"`
@@ -450,7 +452,7 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		// Not the harness's own report: take what was printed as it is.
 		result.Result = strings.TrimSpace(string(out))
 	}
-	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, cut: result.Cut, rateLimit: rateLimit, ran: mainModels(out), first: firstPrompt(out)}
+	a := attempt{session: result.Session, report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, cut: result.Cut, rateLimit: rateLimit, ran: mainModels(out), first: firstPrompt(out)}
 	a.held = a.failed && switchRefused(out, ok && result.IsError, result.Result, stderr.String())
 	if a.failed && a.report == "" {
 		a.report = strings.TrimSpace(stderr.String())
@@ -1483,6 +1485,14 @@ func (c *command) routine(args []string) (err error) {
 			c.ageResult()
 		}
 		a := runHarness(c, model, prompt)
+		// A job can share its conversations directory with concurrent runs.
+		// Tell run-routine which conversation actually asked, even on failure.
+		// A later attempt on Codex clears any earlier Claude id.
+		if path := c.getenv("CMEM_ROUTINE_CONVERSATION_FILE"); path != "" {
+			if werr := os.WriteFile(path, []byte(a.session), 0600); werr != nil {
+				fmt.Fprintf(c.stderr, "cmem routine: could not record the conversation: %v\n", werr)
+			}
+		}
 		last = a.report
 		refused = ""
 		if !c.resume {

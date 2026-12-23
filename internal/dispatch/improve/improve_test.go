@@ -364,3 +364,21 @@ func TestParseConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestR10SurveyCommands(t *testing.T) {
+	for _, checkout := range []bool{false, true} {
+		s, _, out, _ := setup(t, nil)
+		s.NoCarman = checkout
+		s.Config.Notify = true
+		ctx := context.Background()
+		must[Item](t)(s.Add(ctx, surveyor, note("one")))
+		sv := must[Survey](t)(s.Surveyed(ctx, surveyor, "", 10, ""))
+		want := "carman show improvements"
+		if checkout {
+			want = "scripts/deploy.sh local dispatch improve list"
+		}
+		if !strings.HasSuffix(sv.Notice, want) || len(out.body) != 1 || out.body[0] != sv.Notice {
+			t.Errorf("notice %q, sent %q", sv.Notice, out.body)
+		}
+	}
+}

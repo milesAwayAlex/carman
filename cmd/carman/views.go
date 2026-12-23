@@ -59,6 +59,13 @@ func ownerToken(c config) (string, error) {
 // viewCommand is what prints a view: the dispatcher's client, asked what
 // it is asked from a checkout, and its environment.
 func viewCommand(c config, word string, args, environ []string) (argv, env []string, err error) {
+	if word == "show" {
+		ask, err := showAsk(args)
+		if err != nil {
+			return nil, nil, err
+		}
+		return clientCommand(c, word, ask, true, environ)
+	}
 	v := views[word]
 	switch {
 	case len(args) > 1, len(args) == 1 && v.Takes == "", word == "plan" && len(args) == 1 && args[0] != "--json":
@@ -88,7 +95,7 @@ func clientCommand(c config, word string, ask []string, owner bool, environ []st
 	for _, e := range environ {
 		name, _, _ := strings.Cut(e, "=")
 		switch name {
-		case "DISPATCHER_URL", "DISPATCHER_TOKEN", "DISPATCHER_IDENTITY", "DISPATCHER_SESSION", "CLAUDE_CODE_SESSION_ID":
+		case "DISPATCHER_URL", "DISPATCHER_TOKEN", "DISPATCHER_IDENTITY", "DISPATCHER_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID":
 			continue
 		case "DISPATCHER_PLACE":
 			// The machine's token says its place; the owner's has none.

@@ -127,6 +127,7 @@ dispatcher notices [--last N] [--json]    the notices to the owner, the latest l
 dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] [--way W] [--first-failed WHY] TITLE TEXT
                                           record a call of notify-owner (the image's wrapper of it does, after it ran),
                                           with the way it says it sent it and why its first way failed
+dispatcher notice --routine-questions ID   print how to answer a routine's questions, for a direct notice (local only)
 dispatcher notice --maker [--urgency U] [--importance I] [--link URL] TITLE TEXT
                                           before notify-owner runs (its wrapper asks): from a session of a task
                                           another session made, send it to that session instead and say so
@@ -484,6 +485,10 @@ func run(ctx context.Context, args []string) error {
 		return improveCmd(ctx, mc, pos, flags)
 	}
 	if args[0] == "notice" {
+		if len(args) == 3 && args[1] == "--routine-questions" {
+			fmt.Print(routineNotice(args[2], os.Getenv("CMEM_ROUTINE_SESSION"), os.Getenv("DISPATCHER_SESSION_NAME"), os.Getenv("DISPATCHER_NOTICE_SHORT_ANSWERS") == "off"))
+			return nil
+		}
 		pos, flags, err := parse(args[1:])
 		if err != nil {
 			return err
@@ -1374,7 +1379,7 @@ func serve(ctx context.Context) error {
 	if len(rules)+len(watches)+len(hooks) > 0 {
 		logger.Info("triggers", "rules", len(rules), "watches", len(watches), "hooks", len(hooks))
 	}
-	list := &improve.Service{Store: d, Config: improving, Context: contextName}
+	list := &improve.Service{Store: d, Config: improving, Context: contextName, NoCarman: notices.NoCarman}
 	if messages != nil {
 		list.Sender = messages
 	}

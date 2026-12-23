@@ -47,7 +47,7 @@ func TestR10_AHeldHarnessAndAGapAreToldOnce(t *testing.T) {
 		t.Fatalf("%d notices, want the vetting's hold and the gap", len(got))
 	}
 	if held := got[0]["TASK_TEXT"]; !strings.Contains(held, "check-cut.sh CONTEXT, fail") || !strings.Contains(held, "it does not end well") ||
-		!strings.Contains(held, "dispatcher harness promote 2.1.360") {
+		!strings.Contains(held, "carman why ") {
 		t.Fatalf("the hold does not say the failed row and its output's end: %s", held)
 	}
 	if gap := got[1]; !strings.Contains(gap["TASK_TITLE"], "behind") || !strings.Contains(gap["TASK_TEXT"], "2.1.360 is held") {

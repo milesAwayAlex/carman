@@ -339,9 +339,8 @@ type Notifier struct {
 	Class string
 	// Context and Namespace are named in the commands a notice suggests.
 	Context, Namespace string
-	// NoCarman: the owner has no carman, so an ask's notice names
-	// scripts/deploy.sh rather than carman give|no (ADR
-	// 0162). False, as the chart's dispatcher.notices.shortAnswers: true gives.
+	// NoCarman keeps the checkout commands for installations where the
+	// owner has no carman (dispatcher.notices.shortAnswers: false).
 	NoCarman bool
 	// SessionDeadlines says that the session runner runs here, which puts
 	// a session's pod its Job's deadline ended on record and tells the
@@ -403,6 +402,11 @@ func Shapes(spec string) ([]*regexp.Regexp, error) {
 // installation's (not the shape itself, which may be an identifier).
 func (n *Notifier) unsafe(no Notice) (string, bool) {
 	words := no.Title + "\n" + no.Text
+	// A sender's first line or a quoted failure may itself include a
+	// checkout or cluster command. Leave that text in the original record.
+	if !n.NoCarman && (strings.Contains(words, "scripts/deploy.sh") || strings.Contains(words, "kubectl")) {
+		return "a checkout or cluster command", true
+	}
 	if kind, found := secret.Find(words); found {
 		return "what looks like " + kind, true
 	}
@@ -424,10 +428,13 @@ func (n *Notifier) checked(ctx context.Context, r dispatch.Record, no Notice) (N
 	if !found {
 		return no, nil
 	}
-	where := n.deploy("dispatch log --type " + TypeReplaced)
+	where := n.record(r)
+	if n.NoCarman {
+		where = n.log(TypeReplaced)
+	}
 	var m struct{ ID string }
 	if r.Type == TypeMessage && json.Unmarshal(r.Data, &m) == nil && m.ID != "" {
-		where = n.deploy("dispatch message " + m.ID)
+		where = n.command("show "+m.ID, "message "+m.ID)
 	}
 	data, _ := json.Marshal(map[string]string{"event": r.ID, "type": r.Type, "why": why})
 	if err := n.Log.Emit(ctx, dispatch.Event{ID: TypeReplaced + "/" + r.ID, Type: TypeReplaced, Source: Source, Subject: r.Subject, Data: data}); err != nil {
@@ -437,6 +444,9 @@ func (n *Notifier) checked(ctx context.Context, r dispatch.Record, no Notice) (N
 		Text: fmt.Sprintf("A notice was not sent as written: its words held %s, which this channel may not carry. Read it where it is kept: %s.", why, where)}
 	if _, still := n.unsafe(out); still {
 		out.Text = "A notice was not sent as written: its words held what this channel may not carry. Read it in the dispatcher's log, as " + TypeReplaced + "."
+		if !n.NoCarman {
+			out.Text = "A notice was withheld. See: carman show notices."
+		}
 	}
 	return n.fit(out, dispatch.Record{Event: dispatch.Event{Type: TypeReplaced}}), nil
 }
@@ -461,7 +471,7 @@ func (n *Notifier) fitTo(no Notice, r dispatch.Record, most int) Notice {
 	if utf8.RuneCountInString(no.Text) <= most {
 		return no
 	}
-	tail := fmt.Sprintf(" … (Cut to fit; all of it: %s.)", n.deploy("dispatch log --type "+r.Type))
+	tail := fmt.Sprintf(" … (Cut to fit; all of it: %s.)", n.record(r))
 	if utf8.RuneCountInString(tail) > most/3 {
 		tail = " … (Cut to fit; all of it is in the dispatcher's log.)"
 	}
@@ -746,6 +756,9 @@ func (n *Notifier) unlisted(ctx context.Context, r dispatch.Record) error {
 			Text: fmt.Sprintf("%s is allowed %s, and the server lists no tool of that name: most likely it was renamed or dropped there. The routine runs without it, and says so only if it wanted it. "+
 				"Put the name the server lists now in its mcpTools, in the installation's definition, or take it out. Each name is told once.",
 				who, line(names, 400))}
+		if !n.NoCarman {
+			no.Text += " The run: " + n.record(r) + "."
+		}
 		if err := n.give(ctx, r, n.fit(no, r), giving{suffix: "/tools"}); err != nil {
 			return err
 		}
@@ -1044,6 +1057,27 @@ func (n *Notifier) kubectl(args string) string {
 	return fmt.Sprintf("kubectl --context %s -n %s %s", n.Context, n.Namespace, args)
 }
 
+// command selects one way to see the detail, or to answer.
+func (n *Notifier) command(short, checkout string) string {
+	if n.NoCarman {
+		return n.deploy("dispatch " + checkout)
+	}
+	return "carman " + short
+}
+
+func (n *Notifier) log(typ string) string {
+	return n.command("why "+typ, "log --type "+typ)
+}
+
+// record names exactly this event, even after the Job and pod are gone.
+// A synthetic record without a sequence number can only name the series.
+func (n *Notifier) record(r dispatch.Record) string {
+	if !n.NoCarman && r.Seq > 0 {
+		return fmt.Sprintf("carman why %d", r.Seq)
+	}
+	return n.log(r.Type)
+}
+
 func (n *Notifier) deploy(args string) string {
 	return fmt.Sprintf("scripts/deploy.sh %s %s", n.Context, args)
 }
@@ -1101,6 +1135,9 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			no.Title = fmt.Sprintf("%s was ended by the dispatcher", j.Template)
 			no.Text = fmt.Sprintf("The Job %s (%s, started by %s) was ended by the dispatcher on purpose at %s, not of itself: %s. The cluster says %s.",
 				j.Job, j.Template, j.By, at(j.Ended), line(j.EndedBy, 300), j.Reason)
+			if !n.NoCarman {
+				no.Text += " The end record: " + n.record(r) + "."
+			}
 			if !j.EndedTold {
 				no.Urgency, no.Importance = "whenever", "low"
 			}
@@ -1117,7 +1154,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			no.Text = fmt.Sprintf("The Job %s (%s) ran a pod of session %s and reached its deadline at %s%s: an ordinary end of the pod, not a failure. "+
 				"The session goes on in the next pod: a turn it cut is woken again, its registered commands' ends wake it, and otherwise the next message does. "+
 				"What it cut and what wakes it: %s.",
-				j.Job, j.Template, j.Session, at(j.Ended), ran, n.deploy("dispatch log --type lifecycle.session.pod.deadline"))
+				j.Job, j.Template, j.Session, at(j.Ended), ran, n.log("lifecycle.session.pod.deadline"))
 			no.Urgency, no.Importance = "whenever", "low"
 			break
 		}
@@ -1148,11 +1185,16 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			if w.PodReason == "Evicted" {
 				how += ", evicted from its node (the node ran short, not the pod's own limit)"
 			}
-			more = fmt.Sprintf(" Why, with its log's last lines: %s.", n.deploy("dispatch log --type job.ended"))
+			more = fmt.Sprintf(" Why, with its log's last lines if kept: %s.", n.record(r))
 		}
 		no.Title = fmt.Sprintf("%s failed", j.Template)
-		no.Text = fmt.Sprintf("The Job %s (%s, started by %s) failed at %s: %s.%s%s Its log, while the cluster keeps the Job: %s. What ran lately: %s.",
-			j.Job, j.Template, j.By, at(j.Ended), strings.TrimPrefix(how, ", "), sessionWords(j), more, n.kubectl("logs job/"+j.Job), n.deploy("dispatch status"))
+		if n.NoCarman {
+			more += fmt.Sprintf(" Its log, while the cluster keeps the Job: %s. What ran lately: %s.", n.kubectl("logs job/"+j.Job), n.deploy("dispatch status"))
+		} else if more == "" {
+			more = " The end record: " + n.record(r) + "."
+		}
+		no.Text = fmt.Sprintf("The Job %s (%s, started by %s) failed at %s: %s.%s%s",
+			j.Job, j.Template, j.By, at(j.Ended), strings.TrimPrefix(how, ", "), sessionWords(j), more)
 	case TypeTaskFinished:
 		var f struct{ State, First, Routine, Agent, Scheduled, By string }
 		if json.Unmarshal(r.Data, &f) != nil || f.Routine == "" || f.State != "failed" {
@@ -1160,9 +1202,12 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		}
 		no.Title = fmt.Sprintf("The routine %s of %s failed", line(f.Routine, 60), line(f.Agent, 60))
 		no.Text = fmt.Sprintf("The scheduled run %s ran the routine %s of agent %s as a session's task (%s), which ended failed: %s. "+
-			"Its task, with the session that holds the run's conversation: %s. What ran lately: %s.",
+			"Its task, with the session that holds the run's conversation: %s.",
 			line(f.Scheduled, 80), line(f.Routine, 60), line(f.Agent, 60), r.Subject, line(f.First, 300),
-			n.deploy("dispatch task show "+r.Subject), n.deploy("dispatch status"))
+			n.command("show task "+r.Subject, "task show "+r.Subject))
+		if n.NoCarman {
+			no.Text += " What ran lately: " + n.deploy("dispatch status") + "."
+		}
 	case TypeRoutineNotRun:
 		var nr records.NotRun
 		if json.Unmarshal(r.Data, &nr) != nil || nr.Routine == "" {
@@ -1182,15 +1227,19 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("The scheduled run %s did not run the routine %s of agent %s: its session never started: %s%s. "+
 			"It waited to start until %s (%s), and was then let go: nothing of it ran, and it did not fail.%s%s Its task: %s.",
 			line(nr.Scheduled, 80), line(nr.Routine, 60), line(nr.Agent, 60), line(nr.Why, 300), since,
-			at(nr.Until), line(nr.By, 20), rest, next, n.deploy("dispatch task show "+r.Subject))
+			at(nr.Until), line(nr.By, 20), rest, next, n.command("show task "+r.Subject, "task show "+r.Subject))
 	case kube.TypeRunMissed:
 		var m kube.RunMissed
 		if json.Unmarshal(r.Data, &m) != nil {
 			return no, false
 		}
 		no.Title = fmt.Sprintf("%s did not run", m.CronJob)
-		no.Text = fmt.Sprintf("The CronJob %s (%q, %s) was due to run at %s, and no Job of it started within %s. It may be suspended, or the cluster was down past its catch-up. Look: %s, and %s.",
-			m.CronJob, m.Schedule, zoneOr(m.TimeZone), at(m.Tick), m.Grace, n.kubectl("get cronjob "+m.CronJob), n.kubectl("get events --field-selector involvedObject.name="+m.CronJob))
+		look := n.record(r)
+		if n.NoCarman {
+			look = n.kubectl("get cronjob "+m.CronJob) + ", and " + n.kubectl("get events --field-selector involvedObject.name="+m.CronJob)
+		}
+		no.Text = fmt.Sprintf("The CronJob %s (%q, %s) was due to run at %s, and no Job of it started within %s. It may be suspended, or the cluster was down past its catch-up. Look: %s.",
+			m.CronJob, m.Schedule, zoneOr(m.TimeZone), at(m.Tick), m.Grace, look)
 	case dispatch.TypeFailed:
 		// A failed task is told by its Job's end, or its overrun; a
 		// notice's own is taken in by handle (noticeEnded).
@@ -1229,12 +1278,15 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 				}
 			}
 			no.Text = fmt.Sprintf("The task %s%s was to start%s and has not; it is still waiting to.%s%s See: %s.",
-				r.Subject, class, by, why, waiting, n.deploy("dispatch status "+r.Subject))
+				r.Subject, class, by, why, waiting, n.command("status "+r.Subject, "status "+r.Subject))
 		} else {
-			job := kube.JobName(r.Subject, attemptNumber(tr.Attempt))
+			look := "carman status " + r.Subject
+			if n.NoCarman {
+				job := kube.JobName(r.Subject, attemptNumber(tr.Attempt))
+				look = n.kubectl("get job "+job) + ", and its log: " + n.kubectl("logs job/"+job)
+			}
 			no.Title = fmt.Sprintf("%s ran too long", r.Subject)
-			no.Text = fmt.Sprintf("The task %s%s, attempt %s, ran past its time limit and is counted failed; the dispatcher never heard that its Job ended. The Job may still be running: %s, and its log: %s.",
-				r.Subject, class, tr.Attempt, n.kubectl("get job "+job), n.kubectl("logs job/"+job))
+			no.Text = fmt.Sprintf("The task %s%s, attempt %s, ran past its time limit and is counted failed; the dispatcher never heard that its Job ended. The Job may still be running. Check: %s.", r.Subject, class, tr.Attempt, look)
 		}
 	case dispatch.TypeMissed:
 		var tr dispatch.Transition
@@ -1244,13 +1296,9 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Urgency, no.Importance = "whenever", "low"
 		no.Title = fmt.Sprintf("The schedule %s skipped %d run(s)", r.Subject, tr.Skipped)
 		no.Text = fmt.Sprintf("The dispatcher was down across %d tick(s) of the schedule %s; on its return it ran only the latest, %s. Its log: %s.",
-			tr.Skipped, r.Subject, at(*tr.Tick), n.deploy("dispatch log --type schedule.missed"))
+			tr.Skipped, r.Subject, at(*tr.Tick), n.record(r))
 	case TypeMessage:
-		var m struct {
-			ID, From, Agent, Name, To, Body string
-			Asks                            *message.Ask
-			Passed                          []string
-		}
+		var m message.Message
 		if json.Unmarshal(r.Data, &m) != nil || m.To != "owner" {
 			return no, false
 		}
@@ -1291,45 +1339,39 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			}
 			no.Title += ": " + short
 		}
-		// To answer names the session the answer goes to, which acts on
-		// it (ADR 0138): the sender, the one he talks to. A
-		// session of a task another session made asks that session, so a
-		// lead under another session is not named here unless every
-		// session above it is gone, which is said.
-		to := ""
+		// A routine without a session has no conversation to take an
+		// answer. This also holds when the answering agent timed out and
+		// the dispatcher forwarded the original questions (ADR 0121).
+		id, session := strings.CutPrefix(m.From, "session/")
+		local := n.Place != "" && m.Agent == n.Place
+		read := n.command("show "+m.ID, "message "+m.ID)
+		no.Text = about + "\n\n"
 		switch {
 		case m.From == message.Dispatcher:
-			// The dispatcher's own: nobody acts on an answer.
-		case n.Place != "" && m.Agent == n.Place:
-			to = " your session " + line(m.Name, 80) + " on your machine, which acts on your answer"
-			if m.Name == "" {
-				to = " your session on your machine, which acts on your answer"
-			}
+			no.Text += "All of it: " + read + ". It is the dispatcher's own and needs no answer."
+		case m.Kind == message.KindQuestions && (!session || id == ""):
+			no.Text += "All of it: " + read + ". The routine has no conversation to resume. A reply would not reach it."
+		case m.Vouched:
+			// SendVouched to the owner is the survey's one line. It names the list.
+			no.Text = about
 		default:
-			to = " " + answerer(m.From, m.Agent, m.Name) + ", which acts on your answer"
-		}
-		if m.From == message.Dispatcher {
-			// An answer to it is refused (message.DispatcherNoAnswer).
-			no.Text = fmt.Sprintf("%s\n\nAll of it: %s. It is the dispatcher's own and needs no answer.", about, n.deploy("dispatch message "+m.ID))
-		} else {
-			no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer%s: %s.", about,
-				n.deploy("dispatch message "+m.ID), to, n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
+			if !n.NoCarman && session && !local && id != "" {
+				no.Text += "Go to its session: carman go " + short(id) + "."
+			} else {
+				no.Text += "All of it: " + read + "."
+			}
+			to := answerer(m.From, m.Agent, m.Name)
+			if local {
+				to = "your session on your machine"
+				if m.Name != "" {
+					to = "your session " + line(m.Name, 80) + " on your machine"
+				}
+			}
+			no.Text += fmt.Sprintf(" To answer %s: %s 'YOUR ANSWER'.", to, n.command("reply "+m.ID, "reply "+m.ID))
 		}
 		if len(m.Passed) > 0 {
 			no.Text += fmt.Sprintf(" It came to you, not to the session that made its task, as that session is gone: %s.", line(strings.Join(m.Passed, "; "), 200))
 		}
-		// The session it came from, by the owner's one command that goes to
-		// any session (carman go, ADR 0057), which takes the start of an
-		// id. Not by name: a job's runs share one, and the name reaches only
-		// the latest. A window of a standing agent is gone to as it is; a
-		// job's kept conversation still goes through a checkout.
-		if id, ok := strings.CutPrefix(m.From, "session/"); ok && (n.Place == "" || m.Agent != n.Place) {
-			if len(id) > 8 {
-				id = id[:8]
-			}
-			no.Text += fmt.Sprintf(" To go to its session: carman go %s (a job's kept conversation: with CARMAN_CHECKOUT set to a checkout, or as it then says).", id)
-		}
-		no.Text += fmt.Sprintf(" (%s, message %s.)", m.From, m.ID)
 	case TypeModelSwitched:
 		var w struct {
 			Session, Name, Agent, Mode, Kind, Why, From, To, Words string
@@ -1362,18 +1404,17 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		}
 		switch {
 		case w.Kind == "model_fallback":
-			no.Text += " That is for the turn: the harness asks for its model again at the next one, and the list says when it is back."
-		case n.Place != "" && w.Agent == n.Place:
-			// On the owner's own machine: in a terminal of his.
-			no.Text += fmt.Sprintf(" It stays there until somebody changes it: /model there puts it back once the account has room for %s.", line(w.From, 80))
-			no.Text += fmt.Sprintf(" (Session %s.)", id)
-			return n.fit(no, r), true
+			no.Text += " That is for the turn: the harness asks for its model again at the next one."
 		case w.Default:
-			no.Text += fmt.Sprintf(" It made %s its default too. To put the session back once the account has room for %s: /exit there, then carman go %s, which opens it again on its conversation, on the model it is started with there; or /model there.", line(w.To, 80), line(w.From, 80), id)
+			no.Text += " It made " + line(w.To, 80) + " its default too."
 		default:
-			no.Text += fmt.Sprintf(" It stays there until somebody changes it. To put the session back once the account has room for %s: /exit there, then carman go %s, which opens it again on its conversation, on the model it is started with there; or /model there.", line(w.From, 80), id)
+			no.Text += " It stays there until somebody changes it."
 		}
-		no.Text += fmt.Sprintf(" It is marked in carman go --list until it is back or you have been to it. (Session %s.)", id)
+		if n.NoCarman || (n.Place != "" && w.Agent == n.Place) {
+			no.Text += " The record: " + n.record(r) + "."
+		} else {
+			no.Text += " Go to it: carman go " + id + "."
+		}
 	case TypeRunUsage:
 		var u struct {
 			Agent, Routine, Task, Message string
@@ -1399,7 +1440,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Urgency, no.Importance = "whenever", "low"
 		no.Title = what + " was answered by another model than it asked for"
 		no.Text = fmt.Sprintf("%s was answered by another model than it asked for: %s. Its harness changed the model by itself; the run went on and its work stands as done by that model. Nothing is to be put back: its next run asks for its own model again. Which runs this happened in: %s.",
-			what, strings.Join(said, "; "), n.deploy("dispatch status"))
+			what, strings.Join(said, "; "), n.command("status", "status"))
 	case disk.TypeLow:
 		var d disk.Low
 		if json.Unmarshal(r.Data, &d) != nil || d.Node == "" {
@@ -1465,7 +1506,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			}
 			no.Text += " What else fills a node: the volumes of standing agents' homes and of sessions, the container store's images, kept trials."
 		}
-		no.Text += fmt.Sprintf(" The readings, with the node's name: %s.", n.deploy("dispatch log --type "+disk.TypeLow))
+		no.Text += fmt.Sprintf(" The readings, with the node's name: %s.", n.record(r))
 	case disk.TypeUnread:
 		var d disk.Unread
 		if json.Unmarshal(r.Data, &d) != nil {
@@ -1504,7 +1545,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		case d.HoldBlind:
 			no.Text += "Nor can the hold on new sessions read its disk (dispatcher.disk.admitOn): they start whatever it has free. "
 		}
-		no.Text += fmt.Sprintf("What it was told: %s.", n.deploy("dispatch log --type "+disk.TypeUnread))
+		no.Text += fmt.Sprintf("What it was told: %s.", n.record(r))
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
@@ -1518,9 +1559,14 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		}
 		no.Urgency, no.Importance = "today", "normal"
 		no.Title = fmt.Sprintf("The harness %s is held: pods stay on the version promoted", d.Version)
-		no.Text = fmt.Sprintf("The candidate %s (on agent image %s) was held at %s by %s: %s. It is not vetted again until another version or another agent image is built; "+
-			"to take it anyway: dispatcher harness promote %s 'WHY'. The verdict: %s.",
-			d.Version, shortDigest(d.Base), at(d.At), d.By, d.Why, d.Version, n.deploy("dispatch log --type "+harnessvet.TypeVetted))
+		no.Text = fmt.Sprintf("The candidate %s (on agent image %s) was held at %s by %s: %s. It is not vetted again until another version or another agent image is built.",
+			d.Version, shortDigest(d.Base), at(d.At), d.By, d.Why)
+		verdict := n.record(r)
+		if n.NoCarman {
+			no.Text += fmt.Sprintf(" To take it anyway: dispatcher harness promote %s 'WHY'.", d.Version)
+			verdict = n.log(harnessvet.TypeVetted)
+		}
+		no.Text += " The verdict: " + verdict + "."
 		no.Text += failedRows(d.Failed, Most-utf8.RuneCountInString(no.Text))
 	case harnessvet.TypeBehind:
 		var b harnessvet.Behind
@@ -1532,14 +1578,18 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("Since %s the %s channel has been at a version above the one pods start from (now %s against %s), with no candidate in vetting, for longer than %s.",
 			at(b.Since), b.Channel, b.Version, b.Promoted, waited(b.After))
 		switch {
+		case !n.NoCarman && b.Held != "":
+			no.Text += fmt.Sprintf(" The version %s is held. The verdicts: %s.", b.Held, n.log(harnessvet.TypeVetted))
+		case !n.NoCarman && b.Aside != "":
+			no.Text += fmt.Sprintf(" The version %s was set aside when you promoted another over it. The record: %s.", b.Aside, n.record(r))
 		case b.Held != "":
 			no.Text += fmt.Sprintf(" The version %s is held: dispatcher harness show says why.", b.Held)
 		case b.Aside != "":
 			no.Text += fmt.Sprintf(" The version %s was set aside when you promoted another over it, and is not vetted again on this agent image; to take it: dispatcher harness promote %s 'WHY'.", b.Aside, b.Aside)
 		case b.Unmoved != "":
-			no.Text += fmt.Sprintf(" The version %s is promoted, but the warm job has not put it on the warm tag: its runs say why (%s).", b.Unmoved, n.deploy("dispatch log --type "+harnessvet.TypeReport))
+			no.Text += fmt.Sprintf(" The version %s is promoted, but the warm job has not put it on the warm tag: its runs say why (%s).", b.Unmoved, n.log(harnessvet.TypeReport))
 		default:
-			no.Text += " No candidate was built: the warm job's runs say why (" + n.deploy("dispatch log --type "+harnessvet.TypeReport) + ")."
+			no.Text += " No candidate was built: the warm job's runs say why (" + n.log(harnessvet.TypeReport) + ")."
 		}
 	case disk.TypeHeld, disk.TypeHeldAfter:
 		var d disk.Held
@@ -1574,7 +1624,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			}
 			no.Text += fmt.Sprintf(" It still held at %s%s, after %s (dispatcher.disk.after).", at(d.At), now, waited(d.After))
 		}
-		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+r.Type))
+		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.record(r))
 	case TypeColdFailed:
 		var e struct {
 			Detail struct {
@@ -1599,9 +1649,12 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		// apart when it runs low.
 		no.Urgency, no.Importance = "today", "normal"
 		no.Text = fmt.Sprintf("The copy to the store of session %s (agent %s, task %s) failed %d times in a row, so its volume%s stays on the node. "+
-			"It is tried again, after the copies not yet tried, at a wait that doubles to six hours. Why each failed: %s. Its task: %s.",
+			"It is tried again, after the copies not yet tried, at a wait that doubles to six hours. Why each failed: %s.",
 			line(short(r.Subject), 40), line(d.Agent, 60), line(d.Task, 60), d.Tries, size,
-			n.deploy("dispatch log --type "+TypeColdFailed), n.deploy("dispatch task show "+line(d.Task, 60)))
+			n.log(TypeColdFailed))
+		if n.NoCarman {
+			no.Text += " Its task: " + n.deploy("dispatch task show "+line(d.Task, 60)) + "."
+		}
 	case TypeRenewalFailed:
 		var d RenewalFailed
 		if json.Unmarshal(r.Data, &d) != nil || !renewalKey.MatchString(d.Key) || d.Since.IsZero() || d.Expires.IsZero() {
@@ -1641,7 +1694,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		}
 		// Told today: it holds the node's memory and CPU, not yet its
 		// life (ADR 0130). Nothing was deleted.
-		no.Title, no.Text = n.orphans(d)
+		no.Title, no.Text = n.orphans(r, d)
 	case owners.TypeUnread:
 		var d owners.Unread
 		if json.Unmarshal(r.Data, &d) != nil {
@@ -1650,7 +1703,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Title = "The dispatcher cannot list the sandbox to say whose everything is"
 		no.Text = fmt.Sprintf("Since %s the dispatcher has not listed the sandbox and its own namespace, so what runs there with no owner is not told. "+
 			"It needs its Role in the sandbox (dispatcher-reads-the-sandbox) and get and list of Deployments, StatefulSets and ReplicaSets in its own namespace. What it was told: %s.",
-			at(d.Since), n.deploy("dispatch log --type "+owners.TypeUnread))
+			at(d.Since), n.record(r))
 	default:
 		return no, false
 	}
@@ -1664,11 +1717,16 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) {
 	what, container := "the egress proxy's credential "+d.Key, "renew-"+d.Key
 	signIn := "Its renewal's command says how to sign in again."
-	standing := n.kubectl("logs deploy/egress -c " + container)
+	standing := n.record(r)
+	if n.NoCarman {
+		standing = n.kubectl("logs deploy/egress -c " + container)
+	}
 	if d.Key == "codex" {
 		what = "the Codex sign-in the egress proxy holds"
 		signIn = "A person must sign in again: codex login on their own machine, under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names; the renewal takes it within a few minutes."
-		standing = n.kubectl("exec deploy/egress -c "+container+" -- codex-credential status") + "; its log: " + standing
+		if n.NoCarman {
+			standing = n.kubectl("exec deploy/egress -c "+container+" -- codex-credential status") + "; its log: " + standing
+		}
 	}
 	// The renewal's word, held to the shapes it is said in: a status with a
 	// plain code, or the name of the error that kept it from the service.
@@ -1706,7 +1764,7 @@ func (n *Notifier) renewal(r dispatch.Record, d RenewalFailed) (string, string) 
 			then = "The token it has ran out at " + at(d.Expires) + ": the agents' requests that need it are refused."
 		}
 		ask := ""
-		if d.Key == "codex" {
+		if n.NoCarman && d.Key == "codex" {
 			ask = " To try once more first: " + n.kubectl("exec deploy/egress -c "+container+" -- codex-credential refresh") + "."
 		}
 		text = fmt.Sprintf("At %s the service refused to renew %s%s, saying no more: most likely the sign-in has ended, though an edge or a proxy between may have answered. "+
@@ -1740,14 +1798,16 @@ func (n *Notifier) codexRefused(d CodexRefused) (string, string) {
 	if codexPath.MatchString(d.Path) {
 		where = " at " + d.Path
 	}
+	detail := " The steps: " + n.log("model.codex.refresh") + "."
+	if n.NoCarman {
+		detail = " The renewal's standing: " + n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status") + "." + detail
+	}
 	title := "The plan's host refuses the Codex sign-in even after a renewal"
 	text := fmt.Sprintf("Since %s the plan's host has refused the Codex sign-in the egress proxy holds (%s%s). At %s the meter asked its renewal to renew it at once; "+
 		"the token the proxy has held since is refused too, so a renewal does not cure it: the agents' Codex requests are refused. "+
 		"A person looks at the account (its plan, its workspace, its access to Codex) and, if that stands, signs in again: codex login on their own machine, "+
 		"under a CODEX_HOME of its own, and its auth.json put in the secret egress.codex.secret names. "+
-		"This is told once until a request passes. The renewal's standing: %s. The steps: %s.",
-		at(d.Since), said, where, at(d.Asked), n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"),
-		n.deploy("dispatch log --type model.codex.refresh"))
+		"This is told once until a request passes.%s", at(d.Since), said, where, at(d.Asked), detail)
 	return title, text
 }
 
@@ -1774,12 +1834,13 @@ func (n *Notifier) codexUnanswered(d CodexUnanswered) (string, string) {
 		asked = "the meter could not write its ask for a renewal (its log says why)"
 		why = "The ask did not reach the renewal."
 	}
+	detail := "The steps: " + n.log("model.codex.refresh") + "."
+	if n.NoCarman {
+		detail = fmt.Sprintf("To renew now: %s. Its standing: %s.", n.kubectl("exec deploy/egress -c renew-codex -- codex-credential refresh"), n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"))
+	}
 	title := "The Codex sign-in the plan's host refuses was not renewed at the meter's ask"
 	text := fmt.Sprintf("Since %s the plan's host has refused the Codex sign-in the egress proxy holds (%s%s). At %s %s; %s on, the proxy holds the same token "+
-		"and the renewal told of no failure: the agents' Codex requests are refused. %s To renew now: %s. Its standing: %s. Told once until a request passes.",
-		at(d.Since), said, where, at(d.Asked), asked, waited, why,
-		n.kubectl("exec deploy/egress -c renew-codex -- codex-credential refresh"),
-		n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"))
+		"and the renewal told of no failure: the agents' Codex requests are refused. %s %s Told once until a request passes.", at(d.Since), said, where, at(d.Asked), asked, waited, why, detail)
 	return title, text
 }
 
@@ -1835,14 +1896,16 @@ func (n *Notifier) keptEnded(d meter.KeptEnded) (string, string) {
 	if len(agents) > 0 {
 		whom = ", kept for " + strings.Join(agents, ", ") + ","
 	}
+	patch := ""
+	if n.NoCarman {
+		patch = ": " + n.kubectl(`patch secret egress-credentials --type json -p '[{"op":"remove","path":"/data/`+d.Key+`"}]'`)
+	}
 	title := fmt.Sprintf("The kept credential %s has ended", d.Key)
 	text := fmt.Sprintf("The credential %s%s%s ended at %s (its until): the egress proxy puts it on no request now, and refuses each that asks for it. "+
 		"Its secret can be removed: take its entry out of egress.credentials in the values (a deploy refuses an until in the past), deploy, "+
-		"and remove the key from the secret egress.credentialsSecret names (egress-credentials as shipped): %s; and revoke it where it was issued, if it is still valid there. "+
+		"and remove the key from the secret egress.credentialsSecret names (egress-credentials as shipped)%s; and revoke it where it was issued, if it is still valid there. "+
 		"Each request it was put on is on record: %s. This is told once.",
-		d.Key, whom, where, at(d.Until),
-		n.kubectl(`patch secret egress-credentials --type json -p '[{"op":"remove","path":"/data/`+d.Key+`"}]'`),
-		n.deploy("dispatch log --type "+meter.TypeKeptUsed))
+		d.Key, whom, where, at(d.Until), patch, n.log(meter.TypeKeptUsed))
 	return title, text
 }
 
@@ -1872,7 +1935,7 @@ func span(d time.Duration) string {
 // not fit within Most, the first two reasons are quoted, then one, the
 // command is given in its shape (KIND/NAME), and the largest are one,
 // then none: the record has them all.
-func (n *Notifier) orphans(d owners.Orphans) (string, string) {
+func (n *Notifier) orphans(r dispatch.Record, d owners.Orphans) (string, string) {
 	type orphan struct {
 		owners.Entry
 		group owners.Group
@@ -1951,7 +2014,7 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 		head += fmt.Sprintf(" %d of them were told first, from %s, to the sessions that made them or ones above them, and are still there.", asked, at(first))
 	}
 	end := fmt.Sprintf(" Each object, its owner and size, and any reason to keep it: %s, the record of %s.",
-		n.deploy("dispatch log --type "+owners.TypeOrphan), at(d.At))
+		n.record(r), at(d.At))
 
 	// The largest by the memory and storage they ask for, then the CPU.
 	held := func(e owners.Entry) int64 { return e.Memory + e.Storage }
@@ -2035,6 +2098,9 @@ func (n *Notifier) orphans(d owners.Orphans) (string, string) {
 		}
 	}
 	remove := func(whole bool) string {
+		if !n.NoCarman {
+			return ""
+		}
 		s := ""
 		switch {
 		case inSandbox && whole && len(sandboxes) == 1:
@@ -2091,7 +2157,7 @@ func gib(n uint64) string {
 // holdsWords say what the disk's hold does (ADR 0141),
 // and when it ends.
 func holdsWords(above string) string {
-	return "New sessions are held: a task's start and a wake of a session whose volume left the node wait for disk (dispatcher status shows them), " +
+	return "New sessions are held: a task's start and a wake of a session whose volume left the node wait for disk, " +
 		"and start in order once a node has " + above + " again; what runs goes on, and copies of finished sessions to the store are put ahead."
 }
 
@@ -2140,7 +2206,7 @@ func (n *Notifier) askNotice(no Notice, id string, a message.Ask) Notice {
 	no.Title = fmt.Sprintf("Task %s asks for more: %s", a.Task, line(a.What, 100))
 	// carman's: it reads the ask by its message's id, shows where the
 	// task stands and asks before it gives what was asked.
-	tail := fmt.Sprintf("\n\nTo give it: carman give %s\nTo say no, or what instead: carman no %s 'WHY'\n(carman give shows where the task stands first; carman asks lists what waits.)",
+	tail := fmt.Sprintf("\n\nTo give it: carman give %s\nTo say no, or what instead: carman no %s 'WHY'",
 		id, id)
 	if n.NoCarman {
 		give := n.deploy("dispatch task extend " + a.Task + " " + a.Flags)

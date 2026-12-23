@@ -1741,8 +1741,13 @@ func TestR2_ARoutinesStatedResultIsItsResult(t *testing.T) {
 	// The harness itself is told where (a harness command of the
 	// installation's, run as Claude Code would be).
 	runHarness = realRunHarness
-	dreamer.env["CMEM_ROUTINE_HARNESS_CMD"] = `printf 'Stated by the harness.\n' > "$CMEM_ROUTINE_RESULT"; echo '{"type":"result","result":"later words"}'`
+	conversation := filepath.Join(dir, "conversation")
+	dreamer.env["CMEM_ROUTINE_CONVERSATION_FILE"] = conversation
+	dreamer.env["CMEM_ROUTINE_HARNESS_CMD"] = `printf 'Stated by the harness.\n' > "$CMEM_ROUTINE_RESULT"; echo '{"type":"result","session_id":"11111111-0000-4000-8000-000000000000","result":"later words"}'`
 	dreamer.ok("", "routine", "--models", "small", file)
+	if got, err := os.ReadFile(conversation); err != nil || string(got) != "11111111-0000-4000-8000-000000000000" {
+		t.Errorf("job conversation: %q, %v", got, err)
+	}
 	if got := left(); got != "Stated by the harness." {
 		t.Errorf("by the harness: %q", got)
 	}

@@ -244,6 +244,9 @@ the check it turns off, so its effect could not be shown; the meter's
 fixed answer to the account's profile keeps the check from having an
 account to compare. */ -}}
 {{- define "agent.harnessEnv" -}}
+# A routine that sends its notice directly uses the same commands as the dispatcher.
+- name: DISPATCHER_NOTICE_SHORT_ANSWERS
+  value: {{ ternary "on" "off" (ne .Values.dispatcher.notices.shortAnswers false) | quote }}
 # Claude Code 2.1.337 and later end a headless turn in auto mode as an
 # error (is_error, exit 1) when an action got no verdict from auto mode's
 # check (its call refused at an account's limit, say), where before the

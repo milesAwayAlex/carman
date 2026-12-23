@@ -447,7 +447,10 @@ A report may end with questions only you can answer. The routines can run
 the memory command and nothing else, so what runs them tells you: where
 there is a `notify-owner` command (below), a report with questions sends
 one notice, and with `agent.sessionStorage` set it names the conversation.
-Answer it as the dreamer, so that the dreamer can act on the answer:
+When it has a session, use `carman go ID` to answer in its conversation,
+or `carman reply MESSAGE-ID 'TEXT'` for a message. Without a session,
+`carman show MESSAGE-ID` reads the questions and no reply is offered.
+With short answers off, resume a kept job conversation from a checkout:
 
     scripts/deploy.sh CONTEXT agent resume ID
 
@@ -1205,7 +1208,10 @@ time (`task.not-started`) or ran too long (`task.overran`), and a schedule
 that skipped ticks (`schedule.missed`) each give one notice: a task of
 class `notify` (the CronJob `notify`, which runs the installation's
 `notify-owner` with the words from the task), saying what, when, and the
-command to look with. They are off until `dispatcher.notices.enabled` is
+command to look with. **Rebuild the owner's client before deploying
+these notices.** With `dispatcher.notices.shortAnswers: true` (the default)
+the commands below work from any directory. Set it to false to keep the
+checkout and cluster commands. Notices are off until `dispatcher.notices.enabled` is
 set; until then each is recorded as `notice.withheld` with its words:
 
 ```sh
@@ -1410,6 +1416,14 @@ carman queue drop ID         # not to be done; `first ID` puts it first, `again 
 carman inbox                 # what is unread for you, with each message's first lines
 carman inbox --read          # the same, and mark all of it read
 carman read MESSAGE-ID       # mark one read
+carman show MESSAGE-ID       # read it in full, even if already marked read
+carman reply MESSAGE-ID 'TEXT'
+carman why NUMBER            # exact log record from a notice, including any saved log tail
+carman why EVENT-TYPE        # ten latest records of this type
+carman show task ID          # lifecycle task and sessions
+carman show maintenance ID   # window and what came back
+carman show notices
+carman show improvements
 ```
 
 Where an agent's entry says `lifecycle: sessions` (ADR
@@ -1892,8 +1906,8 @@ dispatcher's log as `notice.called`; a dispatcher it cannot reach
 holds back no notice, and your command's exit code is what the caller
 gets. The backup job records its call by the backup role's token. With `agent.sessionStorage` set, a job's conversation is kept
 after its pod is gone, and a notice can give you its id to carry on.
-The dispatcher's notice of a message to you ends with how to go to the
-session that sent it, `carman go ID` with the start of the session's id
+A notice from a cluster session leads with
+`carman go ID` using the start of the session's id
 (above, "Going to a session from the owner's machine"; a job's kept conversation that is
 open in no pod needs `CARMAN_CHECKOUT`, or the `agent resume` that `carman go` then names). A
 `notify-owner` of your own can say the same from `DISPATCHER_SESSION`.

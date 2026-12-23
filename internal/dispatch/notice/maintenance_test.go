@@ -234,11 +234,12 @@ func TestR10AMaintenanceWindowTellsTheOwnerOnce(t *testing.T) {
 	}
 	for _, want := range []string{"Maintenance window 1, opened by place/host at 2026-12-10 07:40 UTC (the VM is given 8 CPUs), ended at 2026-12-10 07:49 UTC, closed by place/host, after 9 min.",
 		"5 things failed (5 Jobs or pods)", "Back, as the dispatcher checked: 3.", "Not back yet: session s3's pod (agent-platform); session s4's pod (agent-platform).",
-		"What is not back by 2026-12-10 08:04 UTC is told then as usual.", "The detail: scripts/deploy.sh CTX dispatch maintenance show 1."} {
+		"What is not back by 2026-12-10 08:04 UTC is told then as usual.", "The detail: carman show maintenance 1."} {
 		if !strings.Contains(s.Text, want) {
 			t.Errorf("the notice at the end lacks %q: %s", want, s.Text)
 		}
 	}
+	checkShortNotice(t, s)
 	if strings.Contains(s.Text, "I watched it") {
 		t.Errorf("the closer's word is told as the dispatcher's: %s", s.Text)
 	}
@@ -384,7 +385,7 @@ func TestR10TheNoticeAtTheEndIsShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := l.sent(0)
-	if len(got) != 1 || len([]rune(got[0].Text)) > Most || !strings.Contains(got[0].Text, "and 37 more") || !strings.HasSuffix(got[0].Text, "dispatch maintenance show 1.") {
+	if len(got) != 1 || len([]rune(got[0].Text)) > Most || !strings.Contains(got[0].Text, "and 37 more") || !strings.HasSuffix(got[0].Text, "carman show maintenance 1.") {
 		t.Fatalf("%d notices; the one at the end, %d characters: %s", len(got), len([]rune(got[0].Text)), got[0].Text)
 	}
 }

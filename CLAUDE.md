@@ -681,11 +681,19 @@ Built so far:
   first, by the pod's token), go to the session that made its task (a
   child's: its parent's), or past one closed or forgotten the one above,
   noted as written to the owner, the sender told; the owner's notice of
-  a message names the session that acts on his answer.
+  a message names the session a reply would reach. With
+  `dispatcher.notices.shortAnswers` on, a cluster session leads with
+  `carman go PREFIX`, other messages with `carman show ID`. A routine
+  without a conversation and the dispatcher's own messages offer no
+  reply. `carman reply ID 'TEXT'` answers as the owner. `carman why NUMBER`
+  shows the exact record, including any log tail, and `carman why TYPE`
+  the latest ten of its kind. `carman show` also takes `task ID`,
+  `maintenance ID`, `notices` or `improvements`. Install the new client
+  before deploying the notices (ADR 0179, proposed).
   `carman top` is a live screen of it all (sessions, what runs, the
   queue, accounts, spend, the cluster's pods), read-only, `--once` as text.
   `carman status|plan|queue` print the dispatcher's client's `status`,
-  `plan` and `priority list` (`carman queue add|drop|first|again` its
+  `plan` and `task list --items` (`carman queue add|drop|first|again` its
   `priority add|drop|first|again`), and `carman inbox [--read]` and `carman read
   ID` show and mark what is unread for the owner, as the owner (the token
   in the file `CARMAN_OWNER_TOKEN_FILE` names). `carman asks`, `carman

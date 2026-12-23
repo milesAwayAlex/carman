@@ -61,7 +61,7 @@ for routine in "$@"; do
     # `cmem routine` runs the harness, and runs it again up the ladder of
     # models for whatever memory refused and was not then done (ADR 0029).
     # One routine that does not finish does not stop the next.
-    said="$(mktemp)" && pipe="$(mktemp -u)" && mkfifo "$pipe" && began="$(mktemp)"
+    said="$(mktemp)" && pipe="$(mktemp -u)" && mkfifo "$pipe" && conversation_file="$(mktemp)"
     tee "$said" < "$pipe" &
     # A routine may have a ladder of its own (CMEM_ROUTINE_MODELS_NAME, the
     # name in capitals with _ for -): tidying may want a stronger model than
@@ -85,7 +85,7 @@ for routine in "$@"; do
     # modelsFor, slice C7).
     ladder="${CMEM_ROUTINE_LADDER:-}"
     [ -z "$own" ] || ladder="$(printenv "CMEM_ROUTINE_LADDER_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || true)"
-    DISPATCHER_SESSION_NAME="$name" DISPATCHER_SESSION_KIND=headless \
+    CMEM_ROUTINE_CONVERSATION_FILE="$conversation_file" DISPATCHER_SESSION_NAME="$name" DISPATCHER_SESSION_KIND=headless \
     CMEM_ROUTINE_MODELS="${own:-${CMEM_ROUTINE_MODELS:-}}" CMEM_ROUTINE_LADDER="$ladder" AGENT_TIER="$tier" AGENT_EFFORT="$effort" cmem routine "$file" > "$pipe" 2>&1 || failed=1
     wait
     rm -f "$pipe"
@@ -118,16 +118,21 @@ for routine in "$@"; do
         fi
     fi
     # questions: end
-    # The conversation that asked: a session's own; for a job, the newest
-    # of this run's conversations where it is the first harness's. Where the
-    # run ended on Codex there is none to resume (a job's run on Codex
-    # keeps no conversation of a session), and it is said so.
+    # A session has its own conversation. A job can resume only the
+    # transcript of the attempt that asked. The projects directory is a
+    # link to the kept volume (agent-env), also used by other runs.
     conversation() {
         [ -z "$session" ] || { printf %s "$session"; return; }
-        local newest
-        newest="$(find "$HOME/.claude/projects" "${CODEX_HOME:-$HOME/.codex}/sessions" -name '*.jsonl' -newer "$began" \
-            -exec ls -t {} + 2>/dev/null | head -1)"
-        case "$newest" in "$HOME"/.claude/projects/*) basename "$newest" .jsonl ;; esac
+        local candidate transcript
+        candidate="$(cat "$conversation_file")"
+        case "$candidate" in ""|*[!a-f0-9-]*) return 0 ;; esac
+        for transcript in "$HOME"/.claude/projects/*/"$candidate".jsonl; do
+            if [ -f "$transcript" ]; then
+                printf %s "$candidate"
+                return
+            fi
+        done
+        return 0
     }
     if [ -n "$questions" ] && [ "${DISPATCHER_HOOK:-}" = on ] && [ -r /var/run/secrets/dispatcher/token ]; then
         id="$(conversation)"
@@ -136,26 +141,21 @@ for routine in "$@"; do
             # The first line is what the owner's notice says it is about.
             printf 'The %s routine has questions for you%s\n\n' "$routine" "${short:+ (session $short)}"
             if [ -n "$id" ]; then
-                printf 'Its report ends with questions only you can answer. Answer them with dispatch reply; a run resumed as %s, with its role, acts on what you say.\n\n' "${AGENT_NAME:-this agent}"
+                printf 'Its report ends with questions only you can answer. A reply goes to the conversation as %s, with its role.\n\n' "${AGENT_NAME:-this agent}"
             else
-                printf 'Its report ends with questions only you can answer. Its conversation cannot be resumed (it ran on Codex, or left none), so an answer is not acted on by it.\n\n'
+                printf 'Its report ends with questions only you can answer. No resumable conversation was found. A reply would not reach this run.\n\n'
             fi
             printf '%s\n' "$questions"
-        } | DISPATCHER_SESSION="$id" dispatcher send --kind routine-questions owner - ||
+        } | CLAUDE_CODE_SESSION_ID= CODEX_THREAD_ID= DISPATCHER_SESSION="$id" dispatcher send --kind routine-questions owner - ||
             echo "run-routine: the questions for the owner could not be sent; they are in the report above" >&2
     elif [ -n "$questions" ] && command -v notify-owner >/dev/null 2>&1; then
         id="$(conversation | cut -c1-8)"
-        if [ -n "$session" ]; then
-            # A session of a task: answered by a message to it, which it
-            # takes as a turn of the same conversation.
-            how=" To answer, write to its session: dispatch send session/$session 'ANSWER'; its report is the result of task ${DISPATCHER_SESSION_NAME:-?} (dispatch task show)."
-        else
-            how="${id:+ To read them and answer, resume its conversation as the agent that had it, from a machine that reaches the cluster: scripts/deploy.sh CONTEXT agent resume $id. Answered from an interactive agent with agent-resume, it could not act on the answer.}"
-        fi
+        # Only formats the instructions. It needs no dispatcher connection.
+        how="$(dispatcher notice --routine-questions "$id")" || how=""
         notify-owner --urgency whenever --importance normal "The $routine routine has questions for you${id:+ (session $id)}" \
             "Its report ends with questions only you can answer.$how" || true
     fi
-    rm -f "$said" "$began"
+    rm -f "$said" "$conversation_file"
     echo
 done
 exit $failed

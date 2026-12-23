@@ -95,7 +95,8 @@ func (e storageEvent) record() dispatch.Record {
 
 type storageSession struct {
 	ID    string    `json:"id"`
-	Job   string    `json:"job"` // its latest failed Job
+	Job   string    `json:"job"`           // its latest failed Job
+	Seq   int64     `json:"seq,omitempty"` // that Job’s end record
 	Since time.Time `json:"since"`
 	Last  time.Time `json:"last"`
 	Tries int       `json:"tries"`
@@ -377,7 +378,7 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 		g.Sessions = append(g.Sessions, s)
 	}
 	st.drop()
-	s.Job, s.Last, s.Tries, s.Reason = j.Job, j.Ended, s.Tries+1, reason
+	s.Job, s.Seq, s.Last, s.Tries, s.Reason = j.Job, r.Seq, j.Ended, s.Tries+1, reason
 	var why string
 	switch {
 	case s.Told == nil && g.Batch == nil:
@@ -577,8 +578,11 @@ func (n *Notifier) storageNotice(g *storageGroup, named []*storageSession, again
 	if again {
 		after = " That needs you: what it says, or the store. Nothing more is told of these failures until a session's step succeeds and fails anew."
 	}
-	where := fmt.Sprintf(" Each failure, with its log's last lines: %s.", n.deploy("dispatch log --type job.ended"))
-	if len(named) == 1 {
+	where := fmt.Sprintf(" Recent runs, with any log tails: %s.", n.log(kube.TypeJobEnded))
+	if !n.NoCarman && first.Seq > 0 {
+		where = fmt.Sprintf(" The end record for %s, with any log tail: carman why %d.", line(first.Job, 80), first.Seq)
+	}
+	if n.NoCarman && len(named) == 1 {
 		where = fmt.Sprintf(" Its log, while the cluster keeps the Job: %s.", n.kubectl("logs job/"+line(first.Job, 80)))
 	}
 	list := func(k int) string {

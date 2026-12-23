@@ -208,6 +208,25 @@ got="$(block "$qdir/old" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" 
     printf %s "$got" | grepq "could not be run" && grep -q "routine-questions failed" "$qdir/err" &&
     got="$(block "$qdir/old" 'Done.\n\n## QUESTIONS FOR THE OWNER\n1. Keep it?\n')" && printf %s "$got" | grepq "1. Keep it?" ||
     { echo "run-routine drops the questions, or says nothing, when cmem routine-questions fails: '$got'" >&2; rm -rf "$qdir"; exit 1; }
+# The agent links projects to the kept volume. A newer file (even a
+# concurrent session) is not the conversation that asked.
+sed -n '/^    conversation() {/,/^    }/p' deploy/agent/run-routine > "$qdir/conversation.sh"
+(
+    HOME="$qdir/home" session="" conversation_file="$qdir/id"
+    mkdir -p "$HOME/.claude" "$qdir/kept/project" "$qdir/kept/codex/sessions"
+    ln -s "$qdir/kept" "$HOME/.claude/projects"
+    . "$qdir/conversation.sh"
+    id=11111111-0000-4000-8000-000000000000
+    printf %s "$id" > "$conversation_file"
+    touch "$qdir/kept/project/$id.jsonl" "$qdir/kept/project/other.jsonl" "$qdir/kept/codex/sessions/rollout.jsonl"
+    [ "$(conversation)" = "$id" ] || exit 1
+    printf %s 22222222-0000-4000-8000-000000000000 > "$conversation_file"
+    [ -z "$(conversation)" ] || exit 1
+    : > "$conversation_file"
+    [ -z "$(conversation)" ] || exit 1
+    session=lifecycle
+    [ "$(conversation)" = lifecycle ]
+) || { echo "run-routine did not select the asking session from the linked conversations" >&2; exit 1; }
 rm -rf "$qdir"
 # They are sent as a routine's questions, which the dispatcher sends to the
 # installation's answering agent first (ADR 0121).

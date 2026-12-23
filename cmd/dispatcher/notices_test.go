@@ -97,3 +97,18 @@ func TestR10_ANoticeThatDidNotGoOutIsListedAsFailed(t *testing.T) {
 		t.Errorf("listed:\n%s\nwant:\n%s", out.String(), strings.Join(want, "\n"))
 	}
 }
+
+func TestR10DirectRoutineNotice(t *testing.T) {
+	for _, session := range []string{"", "abc12345-0000"} {
+		got := routineNotice("abc12345", session, "t1", false)
+		if !strings.HasSuffix(got, "carman go abc12345") || strings.Contains(got, "scripts/deploy.sh") || strings.Contains(got, "kubectl") {
+			t.Errorf("short: %s", got)
+		}
+		if got := routineNotice("abc12345", session, "t1", true); !strings.Contains(got, "scripts/deploy.sh CONTEXT") {
+			t.Errorf("checkout: %s", got)
+		}
+	}
+	if got := routineNotice("", "", "", false); strings.Contains(got, "answer") || strings.Contains(got, "carman go") {
+		t.Errorf("no conversation: %s", got)
+	}
+}

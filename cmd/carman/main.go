@@ -18,6 +18,9 @@
 //	carman queue add 'WHAT'   add to the list (--in PRIORITY, --hard, --model MODEL, --scope TAG, --first)
 //	carman queue drop|first|again ID
 //	carman inbox [--read]     what is unread for the owner; --read marks it all read
+//	carman show ID            read a whole message
+//	carman reply ID 'TEXT'    answer it as the owner
+//	carman why NUMBER|TYPE    the notice's record or recent records of its type
 //	carman read ID...         mark messages read
 //	carman asks               the asks for more that wait on the owner, newest first
 //	carman give ASK [--yes]   show a task's ask and give what it asked (ASK: the ask's
@@ -60,6 +63,11 @@ carman queue add 'WHAT' [--in PRIORITY] [--hard] [--model MODEL] [--scope repo:H
                                                       add to the list, under the default priority unless --in names one
 carman queue drop|first|again ID                      an item is not to be done; goes first; waits again after failing
 carman inbox [--read]                                 what is unread for you; --read marks all of it read
+carman show MESSAGE-ID                                show the whole message, even one already read
+carman show task ID | maintenance ID | notices | improvements
+                                                      show a task, a maintenance window, recent notices or improvements
+carman reply MESSAGE-ID 'TEXT'                        answer the message as the owner
+carman why NUMBER | EVENT-TYPE                        the record a notice names (including any log tail), or the latest ten of a type
 carman read MESSAGE-ID...                             mark messages read
 carman asks                                           the tasks' asks for more that wait on you, newest first
 carman give ASK [--yes]                               show an ask and give what it asked, after y at the prompt
@@ -106,7 +114,7 @@ Unread: going to a session marks what it sent you as read, with the owner's
 token; carman inbox shows everything unread, also from sessions that are gone.
 status, plan and queue are the dispatcher's client's own words (dispatcher
 status, plan, task list --items, priority add|drop|first|again); status, plan, the inbox and
-marking read need the owner's token, queue takes the machine's when there is
+marking read, show, reply and why need the owner's token, queue takes the machine's when there is
 no owner's. Priorities themselves are set from a checkout (dispatch priority set).
 
 An ask (dispatcher task ask) is named by the id of the message that carried
@@ -141,7 +149,9 @@ func main() {
 		os.Exit(inboxCmd(word, rest, os.Stdout))
 	case word == "asks" || word == "give" || word == "no":
 		os.Exit(asksCmd(word, rest, os.Stdin, os.Stdout, os.Stderr, isTerminal(os.Stdin)))
-	case views[word].Ask != nil:
+	case word == "reply" || word == "why":
+		os.Exit(noticeCmd(word, rest, os.Stdout, os.Stderr))
+	case word == "show" || views[word].Ask != nil:
 		os.Exit(viewCmd(word, rest))
 	}
 	fmt.Fprintf(os.Stderr, "carman: unknown command %q\n%s\n", word, usage)
