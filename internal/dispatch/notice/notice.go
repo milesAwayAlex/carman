@@ -662,14 +662,19 @@ func (n *Notifier) inARow(ctx context.Context, r dispatch.Record, no *Notice) er
 		f.State != "failed" && f.State != "done" {
 		return nil
 	}
+	// By its tick's time, after the last @: a task of the routine's that was
+	// asked for by hand has none, and neither counts nor ends the row.
+	tick := func(run string) string { return run[strings.LastIndexByte(run, '@')+1:] }
+	if !strings.Contains(f.Scheduled, "@") {
+		return nil
+	}
 	name := "routine/" + f.Agent + "/" + f.Routine
 	var st failing
 	if _, err := n.Log.Mark(ctx, name, &st); err != nil {
 		return err
 	}
-	// By their times: one not after the last counted was taken in before.
-	tick := func(run string) string { return run[strings.LastIndexByte(run, '@')+1:] }
 	switch {
+	// One not after the last counted was taken in before.
 	case tick(f.Scheduled) <= tick(st.Run):
 	case f.State == "done":
 		st = failing{Run: f.Scheduled, Done: f.Scheduled}

@@ -19,10 +19,10 @@ const (
 	// unsaidWindow is taken where the run does not say its window: the
 	// smallest a harness here works in.
 	unsaidWindow = 200_000
-	// charsPerToken is on the low side for entries, which are dense with
+	// bytesPerToken is on the high side for entries, which are dense with
 	// names and numbers.
-	charsPerToken = 3
-	// oneOutput is the most characters one command's output is shown whole:
+	bytesPerToken = 3
+	// oneOutput is the most bytes one command's output is shown whole:
 	// over 30,000 the harness keeps it in a file and shows its beginning.
 	oneOutput = 28_000
 	// aroundPart is what a part's first and last lines take.
@@ -31,7 +31,7 @@ const (
 	distilOver = 2500
 )
 
-// share is how many characters of the library one run reads, half of its
+// share is how many bytes of the library one run reads, half of its
 // window (the rest is for its instructions, for looking things up and for
 // the changes), and part how many of them at a time.
 func (c *command) share() (share, part int) {
@@ -42,7 +42,7 @@ func (c *command) share() (share, part int) {
 			break
 		}
 	}
-	share = window / 2 * charsPerToken
+	share = window / 2 * bytesPerToken
 	return share, min(share/8, oneOutput)
 }
 
@@ -72,7 +72,13 @@ func (c *command) readLibrary(from string, long bool) error {
 			fmt.Fprintf(w, "%d of %d current entries in this part, %d of them not read before as they are now.\n", len(part.Entries), part.Total, part.New)
 		}
 		for _, e := range part.Entries {
-			printEntry(w, e)
+			fmt.Fprintln(w, entryHeading(e))
+			flags, earlier := memory.ListedFlags(e.Flags)
+			if earlier > 0 {
+				fmt.Fprintf(w, "    (%d earlier flags: cmem get %s)\n", earlier, e.ID)
+			}
+			printFlags(w, flags)
+			printBody(w, e)
 			for _, n := range part.Near[e.ID] {
 				fmt.Fprintf(w, "    close to it, not in this part: %s: %s\n", entryHeading(n), clipWords(n.Text, 200))
 			}

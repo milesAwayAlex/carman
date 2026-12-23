@@ -21,11 +21,11 @@ func madeUp(t *testing.T, s *Store, n int) (ids []string) {
 	return ids
 }
 
-const all = 1 << 30 // characters: no limit
+const all = 1 << 30 // bytes: no limit
 
 func part(t *testing.T, s *Store, place string, share, size int) LibraryPart {
 	t.Helper()
-	p, err := s.LibraryPart(place, share, size, 600)
+	p, err := s.LibraryPart(place, true, share, size, 600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestM4_ANightThatCannotReadItAllIsTakenUpByTheNext(t *testing.T) {
 	if !equal(first, ids[:len(first)]) || last.Left != 30-len(first) || len(first) < 5 || last.Left < 5 {
 		t.Fatalf("the first night read %d, left %d", len(first), last.Left)
 	}
-	if _, err := s.LibraryPart(strings.Split(last.Place, ".")[0]+".9", 4000, 2000, 600); err == nil {
+	if _, err := s.LibraryPart(strings.Split(last.Place, ".")[0]+".9", true, 4000, 2000, 600); err == nil {
 		t.Error("a reading that is done is given more")
 	}
 	// Not marked: read again.
@@ -305,5 +305,30 @@ func TestM4_LongEntriesAreListedShortestFirst(t *testing.T) {
 	}
 	if p, err = s.LongEntries(1000, p.Next, 2200, 1, 600); err != nil || !p.Done || p.Left != 1 || p.Next != "" || !equal(idsOf(p), want[1:2]) {
 		t.Errorf("the last within a share: %v, %d left, done %v, %v", idsOf(p), p.Left, p.Done, err)
+	}
+}
+
+// What others list does not push out a run's reading; and a mark for one
+// that is no longer kept says what becomes of it, not to read it all again.
+func TestM4_OthersListingsLeaveARunsReading(t *testing.T) {
+	s := newStore(t)
+	madeUp(t, s, 6)
+	_, last := night(t, s, all, 300)
+	for range 2 * keptReadings {
+		if _, err := s.LibraryPart("", false, all, all, 600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m := mark(t, s, last.Place); m.Entries != 6 || m.Unread != 0 {
+		t.Errorf("marked %+v", m)
+	}
+	if len(s.readings.Open) != 1+keptReadings {
+		t.Errorf("%d readings are kept", len(s.readings.Open))
+	}
+	for range keptReadings {
+		part(t, s, "", all, all)
+	}
+	if _, err := s.MarkRead(last.Place); err == nil || strings.Contains(err.Error(), "begin again") || !strings.Contains(err.Error(), "no longer kept") {
+		t.Errorf("a reading no longer kept: %v", err)
 	}
 }

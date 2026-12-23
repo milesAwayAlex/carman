@@ -692,18 +692,18 @@ type ReadRequest struct {
 	Over int `json:"over,omitempty"`
 }
 
-func (s *Server) readPart(r *http.Request, _ Role) (any, error) {
+func (s *Server) readPart(r *http.Request, role Role) (any, error) {
 	var req ReadRequest
 	if err := decode(r, &req); err != nil {
 		return nil, err
 	}
 	if req.Size <= 0 || req.Over < 0 || req.Share <= 0 {
-		return nil, fmt.Errorf("%w: say how many characters the reading and the part may take (share, size)", memory.ErrInvalid)
+		return nil, fmt.Errorf("%w: say how many bytes the reading and the part may take (share, size)", memory.ErrInvalid)
 	}
 	if req.Over > 0 {
 		return s.store.LongEntries(req.Over, req.Place, req.Share, req.Size, browseText)
 	}
-	return s.store.LibraryPart(req.Place, req.Share, req.Size, browseText)
+	return s.store.LibraryPart(req.Place, role == RoleDreamer, req.Share, req.Size, browseText)
 }
 
 func (s *Server) markRead(r *http.Request, _ Role) (any, error) {

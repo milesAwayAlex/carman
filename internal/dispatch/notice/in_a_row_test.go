@@ -66,6 +66,10 @@ func TestR10ARoutineThatFailsNightAfterNightSaysSo(t *testing.T) {
 		t.Errorf("a run that finished is told: %+v", no)
 	}
 	first(end("24", "consolidate", "failed"))
+	// A task of the routine's asked for by hand has no tick: it neither
+	// counts nor ends the row, nor stops the count.
+	f.add(TypeTaskFinished, "tr-hand", map[string]string{"state": "failed", "first": "it broke", "routine": "consolidate", "agent": agent, "scheduled": "dreamer-20261224-180000"})
+	n.Pass(ctx)
 	// An end taken in again (a restart between the count and the notice)
 	// does not count twice, and an older one changes nothing.
 	first(end("24", "consolidate", "failed"))

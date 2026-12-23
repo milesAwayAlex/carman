@@ -23,10 +23,11 @@ with no word of it, or the run fails.
    entries in ten), and the same lesson written for two repositories is one
    of the things the routine looks for. `cmem consolidate entries` prints
    one part and the command for the next. A part is at most what one
-   command's output is shown whole (28,000 characters, counted as it is
-   printed), less in a small window.
+   command's output is shown whole (28,000 bytes, counted as it is
+   printed, for the harness counts bytes), less in a small window. Of an
+   entry's flags, which are never taken away, it shows the newest.
 2. **A run's share follows from its window.** A run is given entries for
-   half of the window it has, counted at three characters a token; the
+   half of the window it has, counted at three bytes a token; the
    other half is for its instructions, for looking things up and for the
    changes. The client tells the service the window (`CMEM_WINDOW`, from
    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`); where none is said, 200,000 tokens.
@@ -103,10 +104,15 @@ reverting, stay as they are.
   given to one run, are not found. Both are in one run whenever the library
   fits a night's share, or both are new.
 - Reading writes: a person who lists the entries opens a reading. It is
-  never marked, and the latest twenty are kept.
+  never marked, and the latest twenty are kept, apart from the runs' own.
 - More long documents in progress than a run's share lists would hide the
   longer finished ones; the report says how many were not looked at.
 - New entries go first, so more new entries in a night than the share holds
   would put off the older ones; the report says how many are left.
+- Where the cap leaves cases undone the reading is marked all the same, and
+  they come round with their entries. Not marking would give a library with
+  more to do each night than the cap allows the same share for ever.
+- The bound on a part is what the first harness shows of a command's output.
+  What Codex shows was not measured: before the dreamer reads on it, it is.
 - A person who runs `cmem consolidate entries` sees one part. `GET
   /v1/entries` still answers with all of them.

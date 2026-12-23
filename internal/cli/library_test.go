@@ -92,6 +92,7 @@ func TestM4_DistillingIsGivenTheLongEntriesOnly(t *testing.T) {
 func TestM4_APartIsNoLongerThanItSays(t *testing.T) {
 	laptop, _, dreamer := newService(t)
 	run := regexp.MustCompile(`Run (\S+) is open`).FindStringSubmatch(dreamer.ok("", "consolidate", "start", "a merge"))[1]
+	more := "And so on. "
 	add := func(i int) string {
 		args := []string{"note", "--kind", "procedure", "--separate"}
 		for n := range 4 {
@@ -102,7 +103,7 @@ func TestM4_APartIsNoLongerThanItSays(t *testing.T) {
 		} else {
 			args = append(args, "--human", strings.Repeat("n", 60))
 		}
-		return strings.Fields(laptop.ok("", append(args, fmt.Sprintf("Step of the same job about the shared archive, as before, in place %d. %s", i, strings.Repeat("And so on. ", i)))...))[1]
+		return strings.Fields(laptop.ok("", append(args, fmt.Sprintf("Step of the same job about the shared archive, as before, in place %d. %s", i, strings.Repeat(more, i)))...))[1]
 	}
 	var ids []string
 	for i := range 45 {
@@ -118,16 +119,30 @@ func TestM4_APartIsNoLongerThanItSays(t *testing.T) {
 	if _, stderr, code := dreamer.run("", append(merge, "Step of the same job about the shared archive, as before, in places.")...); code != 0 {
 		t.Fatalf("merge: %s", stderr)
 	}
+	// Letters of more than one byte, which the harness counts as bytes.
+	more = "И так далее. "
+	for i := range 40 {
+		add(i + 45)
+	}
+	// Flags are never taken away: the newest are shown.
+	for i := range 60 {
+		laptop.ok("", "flag", ids[2], fmt.Sprintf("Reason %d. %s", i, strings.Repeat("It is not so. ", 80)))
+	}
+	laptop.ok("", "flag", ids[3], strings.Repeat("It is not so. ", 3000))
 	for _, window := range []string{"20000", "400000"} {
 		dreamer.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window
 		share, size := (&command{getenv: func(k string) string { return dreamer.env[k] }}).share()
-		total, parts := 0, 0
+		total, parts, flagged := 0, 0, false
 		for args := []string{"consolidate", "entries"}; ; {
 			out := dreamer.ok("", args...)
-			n := len([]rune(out))
+			n := len(out)
+			if strings.Contains(out, "Reason 59.") {
+				flagged = true
+				expectContains(t, out, " earlier flags: cmem get "+ids[2])
+			}
 			parts++
 			if total += n; n > size {
-				t.Errorf("window %s: a part is %d characters, over %d", window, n, size)
+				t.Errorf("window %s: a part is %d bytes, over %d", window, n, size)
 			}
 			m := regexp.MustCompile(`cmem consolidate entries --from (\S+)`).FindStringSubmatch(out)
 			if m == nil {
@@ -135,8 +150,11 @@ func TestM4_APartIsNoLongerThanItSays(t *testing.T) {
 			}
 			args = []string{"consolidate", "entries", "--from", m[1]}
 		}
+		if window == "400000" && !flagged {
+			t.Error("the newest flag is not shown")
+		}
 		if total > share+parts*aroundPart {
-			t.Errorf("window %s: a run is given %d characters, over its share of %d", window, total, share)
+			t.Errorf("window %s: a run is given %d bytes, over its share of %d", window, total, share)
 		}
 	}
 }

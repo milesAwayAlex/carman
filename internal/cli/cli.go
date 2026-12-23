@@ -558,7 +558,7 @@ const howToRead = "`cmem get ID` reads one. For a long one, `cmem get --find WOR
 func printFound(w io.Writer, e memory.Entry) {
 	fmt.Fprintln(w, entryHeading(e))
 	fmt.Fprintf(w, "    %s\n", strings.Join(strings.Fields(e.Text), " "))
-	printFlags(w, e)
+	printFlags(w, e.Flags)
 	for _, p := range e.Passages {
 		fmt.Fprintf(w, "    at character %d: %s\n", p.At, strings.Join(strings.Fields(p.Text), " "))
 	}
@@ -638,8 +638,8 @@ func standing(e memory.Entry) string {
 // printFlags says what has been reported against an entry. It comes before
 // the entry's text: a reader should know that part of what follows is out of
 // date before reading it, not after.
-func printFlags(w io.Writer, e memory.Entry) {
-	for _, f := range e.Flags {
+func printFlags(w io.Writer, flags []memory.Flag) {
+	for _, f := range flags {
 		reason := strings.Join(strings.Fields(f.Reason), " ")
 		if f.Relation == "" {
 			reason = "Flagged as wrong: " + reason
@@ -717,7 +717,7 @@ func (c *command) get(args []string) error {
 	if err == nil && *outline {
 		return c.print(entry, func() {
 			fmt.Fprintln(c.stdout, entryHeading(entry))
-			printFlags(c.stdout, entry)
+			printFlags(c.stdout, entry.Flags)
 			length := entry.TextLength
 			if length == 0 {
 				length = len([]rune(entry.Text))
@@ -732,7 +732,7 @@ func (c *command) get(args []string) error {
 	if err == nil && *find != "" {
 		return c.print(entry, func() {
 			fmt.Fprintf(c.stdout, "%s  (%d characters)\n", entryHeading(entry), entry.TextLength)
-			printFlags(c.stdout, entry)
+			printFlags(c.stdout, entry.Flags)
 			if len(entry.Passages) == 0 {
 				fmt.Fprintf(c.stdout, "No part of this entry has those words. `cmem get --outline %s` maps it; `cmem get %s` reads it from the start.\n", entry.ID, entry.ID)
 				return
@@ -1068,7 +1068,7 @@ func (c *command) relabel(args []string) error {
 	return c.print(entry, func() {
 		fmt.Fprintln(c.stdout, "Relabelled:")
 		fmt.Fprintln(c.stdout, entryHeading(entry))
-		printFlags(c.stdout, entry)
+		printFlags(c.stdout, entry.Flags)
 	})
 }
 
@@ -1445,7 +1445,12 @@ func (c *command) call(method, path string, in, out any) error {
 
 func printEntry(w io.Writer, e memory.Entry) {
 	fmt.Fprintln(w, entryHeading(e))
-	printFlags(w, e)
+	printFlags(w, e.Flags)
+	printBody(w, e)
+}
+
+// printBody prints an entry's text and what it stands on.
+func printBody(w io.Writer, e memory.Entry) {
 	fmt.Fprintf(w, "    %s\n", e.Text)
 
 	// Where it came from, in words that say how far to trust it. A note's

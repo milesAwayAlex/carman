@@ -50,8 +50,9 @@ type given struct {
 // reading is what one night was given, part by part.
 type reading struct {
 	Parts []readingPart `json:"parts"`
-	Chars int           `json:"chars"` // about how many characters, as listed
-	Done  bool          `json:"done"`  // it is given no more
+	Size  int           `json:"size"` // about how many bytes, as listed
+	Done  bool          `json:"done"` // it is given no more
+	Run   bool          `json:"run"`  // the consolidation role reads it
 }
 
 type readingPart struct {
@@ -65,7 +66,7 @@ type readingPart struct {
 type readings struct {
 	Marked *Mark               `json:"marked,omitempty"` // the latest mark
 	Read   map[string]seen     `json:"read"`             // by entry
-	Open   map[string]*reading `json:"open"`             // by reading, the latest keptReadings
+	Open   map[string]*reading `json:"open"`             // by reading, the latest keptReadings of the role and of others
 }
 
 // seen is when a marked reading was last given an entry, and as what.
@@ -107,17 +108,18 @@ var placeForm = regexp.MustCompile(`^([a-z2-7]{6})\.([1-9][0-9]{0,4})$`)
 // LibraryPart returns a part of the library: with no place, the first of a
 // new reading; else the part named, which is the next one, or one given
 // before (an answer that was lost is asked for again). A part takes at most
-// size characters as it is listed, and a reading share, with at most limit
-// characters of each entry's text; but at least one entry. Beside each
+// size bytes as it is listed, and a reading share, with at most limit
+// characters of each entry's text; but at least one entry. Run says that the
+// consolidation role reads. Beside each
 // stand the closest entries that lie outside the part, so that two that say
 // the same thing, or disagree, are seen together wherever they are.
-func (s *Store) LibraryPart(place string, share, size, limit int) (LibraryPart, error) {
+func (s *Store) LibraryPart(place string, run bool, share, size, limit int) (LibraryPart, error) {
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
-	id, number, r := "", 1, &reading{}
+	id, number, r := "", 1, &reading{Run: run}
 	if place != "" {
 		var err error
-		if id, number, r, err = s.placed(place, 1); err != nil {
+		if id, number, r, err = s.placed(place, 1, "give it as `cmem consolidate entries` printed it, or begin again with that command alone"); err != nil {
 			return LibraryPart{}, fmt.Errorf("memory: read: %w", err)
 		}
 	}
@@ -159,12 +161,12 @@ func (s *Store) LibraryPart(place string, share, size, limit int) (LibraryPart, 
 			ea, eb := lib.entries[a].ID, lib.entries[b].ID
 			return cmp.Or(s.readings.Read[ea].At.Compare(s.readings.Read[eb].At), cmp.Compare(ea, eb))
 		})
-		size, used, now := min(size, share-r.Chars), 0, []given{}
+		size, used, now := min(size, share-r.Size), 0, []given{}
 		full := false
 		for _, i := range queue {
 			n := lib.cost(i, limit)
 			if used+n > size && len(part) > 0 {
-				full = r.Chars+used+n > share
+				full = r.Size+used+n > share
 				break
 			}
 			used += n
@@ -194,8 +196,8 @@ func (s *Store) LibraryPart(place string, share, size, limit int) (LibraryPart, 
 				used += nearLine(lib.entries[j])
 			}
 		}
-		next := &reading{Parts: append(slices.Clone(r.Parts), readingPart{At: time.Now().UTC(), Entries: now}), Chars: r.Chars + used}
-		next.Done = full || len(part) == len(queue) || next.Chars >= share
+		next := &reading{Parts: append(slices.Clone(r.Parts), readingPart{At: time.Now().UTC(), Entries: now}), Size: r.Size + used, Run: r.Run}
+		next.Done = full || len(part) == len(queue) || next.Size >= share
 		r = next
 		if err := s.keepReadings(func(st *readings) { st.Open[id] = r }); err != nil {
 			return LibraryPart{}, fmt.Errorf("memory: read: %w", err)
@@ -212,7 +214,7 @@ func (s *Store) LibraryPart(place string, share, size, limit int) (LibraryPart, 
 			out.New++
 		}
 		for _, j := range lib.beside(i, in) {
-			out.Near[e.ID] = append(out.Near[e.ID], lib.entries[j].Part(0, nearText))
+			out.Near[e.ID] = append(out.Near[e.ID], opening(lib.entries[j]))
 		}
 	}
 	for i := range lib.entries {
@@ -228,15 +230,15 @@ func (s *Store) LibraryPart(place string, share, size, limit int) (LibraryPart, 
 }
 
 // placed finds the reading a place names, and the part: one it was given,
-// or up to beyond after the last.
-func (s *Store) placed(place string, beyond int) (string, int, *reading, error) {
+// or up to beyond after the last. Where there is none, what to do is said.
+func (s *Store) placed(place string, beyond int, otherwise string) (string, int, *reading, error) {
 	if m := placeForm.FindStringSubmatch(place); m != nil {
 		number, _ := strconv.Atoi(m[2])
 		if r := s.readings.Open[m[1]]; r != nil && number <= len(r.Parts)+beyond {
 			return m[1], number, r, nil
 		}
 	}
-	return "", 0, nil, fmt.Errorf("%w: %q is not a place in a reading of the library: give it as `cmem consolidate entries` printed it, or begin again with that command alone", ErrInvalid, place)
+	return "", 0, nil, fmt.Errorf("%w: %q is not a place in a reading of the library: %s", ErrInvalid, place, otherwise)
 }
 
 // MarkRead records that a reading was dealt with, up to and with the part
@@ -245,7 +247,7 @@ func (s *Store) placed(place string, beyond int) (string, int, *reading, error) 
 func (s *Store) MarkRead(place string) (Mark, error) {
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
-	_, number, r, err := s.placed(place, 0)
+	_, number, r, err := s.placed(place, 0, "give it as `cmem consolidate entries` printed it. If it is so given, the reading is no longer kept and cannot be marked: leave it, say so in the report, and the next run is given those entries again")
 	if err != nil {
 		return Mark{}, fmt.Errorf("memory: mark as read: %w", err)
 	}
@@ -282,8 +284,18 @@ func (s *Store) keepReadings(change func(*readings)) error {
 	next := readings{Marked: s.readings.Marked, Read: maps.Clone(s.readings.Read), Open: maps.Clone(s.readings.Open)}
 	change(&next)
 	last := func(id string) time.Time { p := next.Open[id].Parts; return p[len(p)-1].At }
-	for len(next.Open) > keptReadings {
-		delete(next.Open, slices.MinFunc(slices.Collect(maps.Keys(next.Open)), func(a, b string) int { return last(a).Compare(last(b)) }))
+	// Counted apart: what others list does not push out a run's.
+	for _, run := range []bool{true, false} {
+		var ids []string
+		for id, r := range next.Open {
+			if r.Run == run {
+				ids = append(ids, id)
+			}
+		}
+		slices.SortFunc(ids, func(a, b string) int { return last(a).Compare(last(b)) })
+		for _, id := range ids[:max(0, len(ids)-keptReadings)] {
+			delete(next.Open, id)
+		}
 	}
 	data, err := json.Marshal(next)
 	if err == nil {
@@ -428,7 +440,7 @@ func (l *looked) beside(i int, in map[int]bool) (out []int) {
 	return out
 }
 
-// cost is the most characters an entry takes in a part, with what is close
+// cost is the most bytes an entry takes in a part, with what is close
 // to it: which of those lie in the part is not known yet, so the longest
 // lines are counted.
 func (l *looked) cost(i, limit int) int {
@@ -444,12 +456,47 @@ func (l *looked) cost(i, limit int) int {
 	return n
 }
 
-// heading, listed and nearLine are how many characters `cmem consolidate
+// opening is as much of a close entry as is shown of it, and a character
+// more where there is more, by which who shows it knows.
+func opening(e Entry) Entry {
+	if runes := []rune(e.Text); len(runes) > nearText {
+		e.Text = string(runes[:nearText+1])
+	}
+	return e
+}
+
+const (
+	flagText = 1500 // how many characters of a flag's reason a part shows
+	flagsAll = 6000 // and how many bytes of an entry's flags, the newest's first
+)
+
+// ListedFlags are the flags a part of the library shows of an entry's: the
+// newest, as many as fit and at least one, long reasons cut; and how many
+// earlier ones it leaves out. Flags are never taken away, so an entry's
+// could else outgrow a part.
+func ListedFlags(flags []Flag) (shown []Flag, earlier int) {
+	used := 0
+	for i := len(flags) - 1; i >= 0; i-- {
+		f := flags[i]
+		if runes := []rune(f.Reason); len(runes) > flagText {
+			f.Reason = string(runes[:flagText]) + " …"
+		}
+		if used += len(f.Reason); used > flagsAll && len(shown) > 0 {
+			return shown, i + 1
+		}
+		shown = slices.Insert(shown, 0, f)
+	}
+	return shown, 0
+}
+
+// heading, listed and nearLine are how many bytes `cmem consolidate
 // entries` takes for an entry's first line, for all of the entry, and for
 // the line of one that is close; never fewer than it takes (held to it by
-// TestM4_APartIsNoLongerThanItSays, in internal/cli).
+// TestM4_APartIsNoLongerThanItSays, in internal/cli). Bytes, since that is
+// what the harness counts of a command's output, and since a text of other
+// letters than Latin ones takes more tokens a character.
 func heading(e Entry) int {
-	n := len(e.ID) + len(e.Kind) + 45 + utf8.RuneCountInString(strings.Join(e.Scope, ", "))
+	n := len(e.ID) + len(e.Kind) + 45 + len(strings.Join(e.Scope, ", "))
 	if e.Status == StatusUnverified {
 		n += 12
 	}
@@ -460,19 +507,23 @@ func heading(e Entry) int {
 }
 
 func nearLine(e Entry) int {
-	return 45 + heading(e) + min(utf8.RuneCountInString(e.Text), nearText)
+	return 45 + heading(e) + len(opening(e).Text)
 }
 
 func listed(e Entry) int {
-	n := heading(e) + utf8.RuneCountInString(e.Text) + 25
-	for _, f := range e.Flags {
-		n += utf8.RuneCountInString(f.Reason) + 80
+	n := heading(e) + len(e.Text) + 25
+	flags, earlier := ListedFlags(e.Flags)
+	if earlier > 0 {
+		n += 80
+	}
+	for _, f := range flags {
+		n += len(f.Reason) + 80
 		if f.Relabelled != nil {
 			n += 80
 		}
 	}
 	for _, src := range e.Sources {
-		if n += 10 + utf8.RuneCountInString(src.Human); src.Human == "" {
+		if n += 10 + len(src.Human); src.Human == "" {
 			n += 45
 		}
 	}
@@ -487,7 +538,7 @@ func listed(e Entry) int {
 
 // LongEntries returns, in parts, the current entries of more than over
 // characters, shortest first: the documents distilling chooses from. A part
-// begins after the entry from, and takes at most size characters as listed,
+// begins after the entry from, and takes at most size bytes as listed,
 // but at least one entry; the parts together take at most share.
 func (s *Store) LongEntries(over int, from string, share, size, limit int) (LibraryPart, error) {
 	s.mu.RLock()

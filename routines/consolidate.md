@@ -66,7 +66,13 @@ it with one command, so make changes they would agree with on sight.
    know there are none to make. Do it in every run, entries left over or
    not: what is not marked is given to the next run again, which then never
    gets further. Marking says that you went through these steps for all you
-   were given. If you could not (an error, your budget), do not mark.
+   were given. If you could not (an error, your budget), do not mark. Cases
+   you left because the run may change no more entries are no reason not to:
+   name them in your report, and they come round again with their entries.
+   Mark only a reading whose every part you read in this conversation. If you
+   took this routine over from another session, or your conversation was
+   compacted while you read, begin again with `cmem consolidate entries`
+   alone, and mark nothing of the earlier reading.
 8. Report (see the end).
 
 ## What to change
@@ -390,7 +396,8 @@ is plainly right is better than a large one the owner has to pick through.
 End with a short report:
 
 - how much of the library you read: all of it, or how many entries are left
-  for the next run, and that they are;
+  for the next run, and that they are; and how many entries the mark says
+  are still to be read;
 - the run's ID;
 - each change in one line, with why;
 - what you checked with a tool, and what it showed; and what you would have
