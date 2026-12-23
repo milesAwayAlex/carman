@@ -267,60 +267,79 @@ func (g *CodexGate) InFlight(path string, since time.Time, within time.Duration)
 	}
 }
 
-// codexAgent is what the files say of one subagent: the tasks it was given
-// and those it took up, each by its words, as v2 and v1 say it and as v1's
-// older shape of file does; when it was last given one; when its callers
-// were told it ended, asked for its interruption, or closed it; and its
-// turns, whether the last one runs, when it ended, and that its file is
-// gone.
+// codexAgent is what the files say of one subagent: what it was given, by
+// its callers' files, and its turns and what they took up, by its own; when
+// it was last given a task; when its callers were told it ended, asked for
+// its interruption, or closed it; and when its file was made, where none
+// names it.
 type codexAgent struct {
 	CodexSubagent
-	given, took, events                  map[uint64]int
-	last, ended, told, stopped, closed   time.Time
-	turn                                 string
-	began, working, found, partial, gone bool
+	marks                              []codexMark
+	last, told, stopped, closed, found time.Time
+	// filed is that it has a file, which says where its own part begins;
+	// partial, that this did not read whole, and gone, that it is no more.
+	filed, partial, gone bool
 }
 
 // works says whether the subagent works at the time now, by what the files
-// say.
+// say: its last turn has not ended, or a task it was given may still begin
+// one. Which tasks are still to come no file says for sure: one not said to
+// be taken up may be lost, with a turn that was interrupted or failed before
+// it said so. But Codex begins a turn on what waits at once, as the turn
+// before ends or the task comes; so once the subagent has been at rest for
+// codexBegins, nothing it was given before is still to come.
 func (a *codexAgent) works(now time.Time) bool {
-	if a.closed.After(a.last) {
-		return a.working
+	if !a.filed || a.gone && a.told.After(a.last) {
+		// Its turns are on no file, or its file ended before it did: it works
+		// until its callers are told, and a while from when one was to be
+		// interrupted, which says only that this was asked for.
+		return !a.gone && len(a.marks) > 0 && !a.told.After(a.last) && !a.closed.After(a.last) &&
+			(!a.stopped.After(a.last) || !now.After(a.stopped.Add(codexBegins)))
 	}
-	if !a.began {
-		if len(a.given) == 0 {
-			// Its file alone says there is one, made since: about to begin.
-			return a.found && a.told.IsZero()
+	slices.SortStableFunc(a.marks, func(x, y codexMark) int { return x.at.Compare(y.at) })
+	var given, took, events map[uint64]int
+	clear := func() { given, took, events = map[uint64]int{}, map[uint64]int{}, map[uint64]int{} }
+	clear()
+	runs, turn, rests := false, "", a.found
+	for _, m := range a.marks {
+		if !runs && m.at.After(rests.Add(codexBegins)) {
+			clear()
 		}
-		if a.told.After(a.last) {
-			return false
+		switch m.kind {
+		case codexGiven:
+			given[m.text]++
+			rests = latest(rests, m.at)
+		case codexClosed:
+			clear()
+		case codexBegan:
+			runs, turn = true, m.call
+		case codexEnded:
+			if m.call == "" || turn == "" || m.call == turn {
+				runs, rests = false, latest(rests, m.at)
+			}
+		case codexTook:
+			took[m.text]++
+		case codexTookEvent:
+			events[m.text]++
 		}
-		return !a.stopped.After(a.last) || !now.After(a.stopped.Add(codexBegins))
 	}
-	if a.gone && a.told.After(a.last) {
-		return false // its file ended before it did
+	if runs {
+		return true
 	}
-	return a.working || a.waits() && !now.After(latest(latest(a.last, a.ended), a.stopped).Add(codexBegins))
-}
-
-// waits says whether the files name a task given that they do not say was
-// taken up. That one may wait for the next turn, or was lost with one that
-// was interrupted or failed before it said so, which nothing on file tells
-// for sure: works holds it for the one only as long as it can be.
-func (a *codexAgent) waits() bool {
-	for text, given := range a.given {
-		if given > max(a.took[text], a.events[text]) {
+	if now.After(rests.Add(codexBegins)) {
+		return false
+	}
+	for text, n := range given {
+		if n > max(took[text], events[text]) {
 			return true
 		}
 	}
-	return false
+	return len(a.marks) == 0 && !a.found.IsZero() // just made, and about to begin
 }
 
 // codexBegins is how long after a turn ended, or after a task was given, one
-// that waits may still not have begun its turn, on file: Codex begins it at
-// once, as the turn before ends or the task comes, so that an agent at rest
-// for longer has nothing that waits. It is long for that, and short for a
-// turn's end held for nothing.
+// that waits may still not have begun its turn, on file. It is long for
+// what Codex does at once, and short for a turn's end held for nothing.
 const codexBegins = 10 * time.Second
 
 // look reads what the files say now.
@@ -372,7 +391,7 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 	named := func(id string) *codexAgent {
 		a := agents[id]
 		if a == nil {
-			a = &codexAgent{CodexSubagent: CodexSubagent{ID: id}, given: map[uint64]int{}, took: map[uint64]int{}, events: map[uint64]int{}}
+			a = &codexAgent{CodexSubagent: CodexSubagent{ID: id}}
 			agents[id] = a
 			order = append(order, id)
 		}
@@ -387,7 +406,8 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 			if m.text == 0 {
 				m.text = asked[m.call]
 			}
-			a.given[m.text]++
+			m.kind = codexGiven
+			a.marks = append(a.marks, m)
 			a.last = latest(a.last, m.at)
 		}
 	}
@@ -416,6 +436,7 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 				agents[m.agent].stopped = latest(agents[m.agent].stopped, m.at)
 			case codexClosed:
 				agents[m.agent].closed = latest(agents[m.agent].closed, m.at)
+				agents[m.agent].marks = append(agents[m.agent].marks, m)
 			case codexAsked:
 				asked[m.call] = m.text
 			case codexFollowup:
@@ -429,16 +450,11 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 				continue // the session's own turn
 			}
 			switch m.kind {
-			case codexBegan, codexExecBegan:
-				a.began, a.working, a.turn = true, true, m.call
-			case codexEnded:
-				if m.call == "" || a.turn == "" || m.call == a.turn {
-					a.working, a.ended = false, latest(a.ended, m.at)
-				}
-			case codexTook:
-				a.took[m.text]++
-			case codexTookEvent:
-				a.events[m.text]++
+			case codexExecBegan:
+				m.kind = codexBegan
+				a.marks = append(a.marks, m)
+			case codexBegan, codexEnded, codexTook, codexTookEvent:
+				a.marks = append(a.marks, m)
 			}
 		}
 	}
@@ -454,8 +470,11 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 			marks, whole := g.thread(tree.of[id], gone, note)
 			a.partial = !whole
 			for _, p := range tree.of[id] {
-				if f := g.files[p]; f != nil && a.Name == "" {
-					a.Name = f.meta.name
+				if f := g.files[p]; f != nil {
+					a.filed = a.filed || !f.inherits() || f.own
+					if a.Name == "" {
+						a.Name = f.meta.name
+					}
 				}
 				a.gone = a.gone || gone[p]
 			}
@@ -467,7 +486,9 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 	found := func(m codexHead) {
 		if m.spawned && session != "" && m.session == session && m.thread != own {
 			// One made before works only where a turn of its own began since.
-			named(m.thread).found = !m.at.Before(cut)
+			if a := named(m.thread); !m.at.Before(cut) {
+				a.found = m.at
+			}
 			follow()
 		}
 	}

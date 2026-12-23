@@ -98,9 +98,10 @@ fifth reason, `message_user.request_user_input`.
    - What an interruption or a failure dropped is on no file, and is not
      guessed at: three rules that did each let work go unsaid. Instead a
      task not said to be taken up holds until the subagent has been at rest
-     for ten seconds. Codex begins a turn on what waits at once, as the turn
-     before ends or the task comes, so one at rest for longer has nothing
-     that waits. The rule is held to a model of Codex's queue, over many
+     for ten seconds, and then never again. Codex begins a turn on what
+     waits at once, as the turn before ends or the task comes, so one at
+     rest for longer has nothing that waits. The same is so for one that
+     was made and has begun no turn. The rule is held to a model of Codex's queue, over many
      made-up histories (`internal/harness/codexgate_model_test.go`): work
      that waits is never let go unsaid, and an agent at rest never holds.
      Closing the agent drops all.
@@ -192,8 +193,13 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
   place by a new one: the reader rests on that. A file that something else
   wrote over, with the same last kilobyte where it had been read to, and
   longer than before or of the same length and time, is read on from there.
-- Work that an interruption or a failure dropped holds a turn's end that
-  comes within ten seconds of it, once.
+- Work that an interruption or a failure dropped, or a v1 call that was
+  refused, holds a turn's end that comes within ten seconds of it, once.
+- Codex can keep a v2 follow-up in an agent's queue with no turn begun on
+  it, if its managed requirements are changed under the running process to
+  ones that the agent's own settings break, and begin that turn when they
+  are changed back. The platform writes them before the process starts and
+  never while it runs. After ten seconds such a task is not said to wait.
 - A person who writes to a subagent at a terminal, in the very words of a
   task that is on its way to it in that moment, is taken for that task.
 - Other readers of Codex's conversations (what the session last said, its

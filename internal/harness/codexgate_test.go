@@ -630,6 +630,42 @@ func TestM8AnInterruptionMayDropWork(t *testing.T) {
 	}
 }
 
+// M8: found in review: what holds only for a while does not hold again, and
+// what no file names holds only as long as it may still begin.
+func TestM8AHoldThatPassedDoesNotComeBack(t *testing.T) {
+	r, a := codexLines{"01a2a152-0000-7000-8000-000000000001"}, codexLines{"01a2a152-0000-7000-8000-000000000002"}
+	collab := func(ms int, tool, id, status, prompt string) string {
+		return r.line(ms, "event_msg", fmt.Sprintf(`{"type":"item_completed","thread_id":%q,"item":{"type":"CollabAgentToolCall","id":%q,"tool":%q,"status":%q,"receiver_thread_ids":[%q],"receiver_agents":[{"thread_id":%q,"agent_nickname":"Ada"}],"prompt":%q}}`, r.of, id, tool, status, a.of, a.of, prompt))
+	}
+	says := func(ms int, words string) string {
+		return a.line(ms, "event_msg", fmt.Sprintf(`{"type":"item_completed","thread_id":%q,"item":{"type":"UserMessage","content":[{"type":"text","text":%q}]}}`, a.of, words))
+	}
+	aborted := func(ms int) string { return a.line(ms, "event_msg", `{"type":"turn_aborted"}`) }
+	look := func(what string, tree string, later time.Duration, want int) {
+		t.Helper()
+		if got, err := gateOf(tree, later).InFlight(tree, time.Time{}, 0); err != nil || len(got) != want {
+			t.Errorf("%s, %s later: %+v, %v; want %d", what, later, got, err, want)
+		}
+	}
+	// One dropped by an interruption, and more work since, all taken up.
+	root := r.began(0) + collab(1, "spawn_agent", "c1", "completed", "first") + collab(600, "send_input", "c2", "completed", "steer") + collab(1100, "send_input", "c3", "completed", "redirect")
+	child := a.meta("") + a.began(2) + says(2, "first") + aborted(1199) + a.began(1200) + says(1200, "redirect") + a.ended(2000)
+	look("one dropped", codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 1)
+	root += collab(20000, "send_input", "c4", "completed", "later")
+	child += a.began(20001) + says(20001, "later") + a.ended(21100)
+	look("one dropped, and another done since", codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 0)
+	look("and one that waits", codexTreeOf(t, [2]string{r.of, root + collab(21050, "send_input", "c5", "completed", "last")}, [2]string{a.of, child}), 0, 1)
+	// One resumed, whose every new input was refused.
+	refused := codexTreeOf(t, [2]string{r.of, r.began(0) + collab(1, "send_input", "c1", "failed", "one") + collab(900, "send_input", "c2", "failed", "two")}, [2]string{a.of, a.meta("")})
+	look("refused twice", refused, 0, 1)
+	look("refused twice", refused, codexBegins, 0)
+	// One made for a call that was cut before it gave it anything.
+	forked := codexTreeOf(t, [2]string{r.of, r.meta("") + r.began(0)},
+		[2]string{a.of, a.meta(fmt.Sprintf(`,"session_id":%q,"forked_from_id":%q,"subagent_history_start_ordinal":3,"source":{"subagent":{"thread_spawn":{"agent_path":"/root/a"}}}`, r.of, r.of))})
+	look("made and given nothing", forked, 0, 1)
+	look("made and given nothing", forked, codexBegins, 0)
+}
+
 // M8: found in review: two callers' tasks of one moment, which their files
 // give in no order, whichever is read first: each one taken up settles its
 // own, and one given since is not taken for either.

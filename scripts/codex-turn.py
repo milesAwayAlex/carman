@@ -76,7 +76,8 @@ def words(records, within, stops=()):
     calls = {p["call_id"] for _, p in records if "call_id" in p}
     said, at = [], False
     for _, p in records:
-        while stops and p["written"] >= stops[0][0]:
+        # What was written in the same moment counts against the case.
+        while stops and (p["written"] >= stops[0][0] if stops[0][1] == "stop" else p["written"] > stops[0][0]):
             said.append(stops[0][1])
             stops = stops[1:]
         kind = p.get("type")
