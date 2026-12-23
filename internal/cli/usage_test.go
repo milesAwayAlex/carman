@@ -975,3 +975,23 @@ func TestR7ARoutineWhoseFirstRequestFillsTheWindowSaysSo(t *testing.T) {
 		t.Errorf("after a later attempt with room: %s\n%s\n%+v", b, stderr, recorded)
 	}
 }
+
+// What a routine is allowed and its server does not list is said, from what
+// the harness's stream says it began with; of a server that is not
+// connected, nothing.
+func TestAToolItsServerDoesNotListIsRecorded(t *testing.T) {
+	const began = `{"type":"system","subtype":"init","tools":["Read","mcp__the_tracker__get_issue","mcp__docs__read"],` +
+		`"mcp_servers":[{"name":"the tracker","status":"connected"},{"name":"docs","status":"failed"}]}`
+	stream := began + "\n" + `{"type":"result","result":"Done.","total_cost_usd":1}`
+	allowed := "mcp__the_tracker__get_issue,mcp__the_tracker__list_issues,mcp__docs__fetch,mcp__other__x"
+	env := map[string]string{"CMEM_ROUTINE_HARNESS_CMD": "cat >/dev/null; printf '%s\n' '" + stream + "'", "CMEM_ROUTINE_MCP_TOOLS": allowed}
+	c := &command{ctx: context.Background(), getenv: func(k string) string { return env[k] }, stdout: io.Discard, stderr: io.Discard}
+	u := runUsage{Tokens: map[string]int64{}}
+	u.add("m", runHarness(c, "m", "x"))
+	if strings.Join(u.ToolsListed, ",") != "mcp__the_tracker__get_issue" || strings.Join(u.ToolsUnlisted, ",") != "mcp__the_tracker__list_issues" {
+		t.Errorf("listed %v, not listed %v", u.ToolsListed, u.ToolsUnlisted)
+	}
+	if l, un := listedTools([]byte(`{"type":"result"}`), []string{"mcp__docs__read"}); l != nil || un != nil {
+		t.Errorf("a stream that does not say: %v, %v", l, un)
+	}
+}

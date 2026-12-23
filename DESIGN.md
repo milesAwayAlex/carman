@@ -3693,7 +3693,11 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    definitions as it asks for them, with the harness's `ToolSearch`,
    which lets it call nothing more; a run that fails having begun with
    its window three quarters full says so first, and `run.usage` holds
-   both sizes (`first_prompt`, `window`; ADR 0174, proposed).
+   both sizes (`first_prompt`, `window`; ADR 0174, proposed). It holds too
+   which of the tools it may call their servers list and which they do not
+   (`tools_listed`, `tools_unlisted`), and a name not listed is told to the
+   owner once: a server that renames a tool leaves a routine without it,
+   with no error.
    It reads the whole definition as last committed and deployed beside
    `agents.yaml`, laid out from the bundle by an init container at
    `/etc/agent/installation` (ADR 0121, proposed), as is

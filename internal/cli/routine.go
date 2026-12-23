@@ -62,6 +62,9 @@ type attempt struct {
 	// first is how many tokens the main conversation's first request held,
 	// where the harness's stream says; 0 where it does not.
 	first int64
+	// listed and unlisted are the MCP tools it was allowed that their
+	// server lists, and does not (listedTools).
+	listed, unlisted []string
 }
 
 // noSwitch is how the harness says it would have changed a session's
@@ -447,7 +450,51 @@ var runHarness = func(c *command, model, prompt string) attempt {
 	if a.failed && a.report == "" {
 		a.report = strings.TrimSpace(stderr.String())
 	}
+	if c.getenv("CMEM_ROUTINE_TOOLS") != "all" {
+		a.listed, a.unlisted = listedTools(out, routineMCPTools(c.getenv("CMEM_ROUTINE_MCP_TOOLS")))
+	}
 	return a
+}
+
+// notInName is what the harness writes as _ where a server's name is part
+// of a tool's.
+var notInName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+
+// listedTools says which of the MCP tools a routine is allowed their
+// servers list, and which they do not, from what the harness's stream says
+// it began with. A server renames a tool, and a name it no longer lists
+// allows nothing, with no error. Of a server that was not connected
+// nothing is said.
+func listedTools(out []byte, allowed []string) (listed, unlisted []string) {
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var l struct {
+			Type    string   `json:"type"`
+			Subtype string   `json:"subtype"`
+			Tools   []string `json:"tools"`
+			Servers []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			} `json:"mcp_servers"`
+		}
+		if json.Unmarshal(line, &l) != nil || l.Type != "system" || l.Subtype != "init" {
+			continue
+		}
+		for _, tool := range allowed {
+			for _, s := range l.Servers {
+				if s.Status != "connected" || !strings.HasPrefix(tool, "mcp__"+notInName.ReplaceAllString(s.Name, "_")+"__") {
+					continue
+				}
+				if slices.Contains(l.Tools, tool) {
+					listed = append(listed, tool)
+				} else {
+					unlisted = append(unlisted, tool)
+				}
+				break
+			}
+		}
+		return listed, unlisted
+	}
+	return nil, nil
 }
 
 // runCodex starts an attempt on Codex (ADR 0148, decision 11): `codex
@@ -1422,6 +1469,9 @@ func (c *command) routine(args []string) (err error) {
 		}
 		spent += a.cost
 		used.add(model, a)
+		if len(a.unlisted) > 0 {
+			fmt.Fprintf(c.stderr, "cmem routine: this routine may call %s, which its server does not list: such a name allows nothing\n", strings.Join(a.unlisted, ", "))
+		}
 		// The harness and effort of the attempt that answered last (ADR
 		// 0148): a ladder may cross harnesses.
 		used.HarnessName = string(c.rung.kind)
@@ -1695,6 +1745,11 @@ type runUsage struct {
 	// near the window leaves no room to work, whatever the routine reads.
 	FirstPrompt int64 `json:"first_prompt,omitempty"`
 	Window      int64 `json:"window,omitempty"`
+	// ToolsListed and ToolsUnlisted are the MCP tools it may call that
+	// their server listed as the last attempt began, and did not; one of a
+	// server that was not connected is in neither.
+	ToolsListed   []string `json:"tools_listed,omitempty"`
+	ToolsUnlisted []string `json:"tools_unlisted,omitempty"`
 	// How the tokens were counted: whole (the harness's count of every
 	// call its process made), results (its results' own counts, which
 	// leave a subagent's out) or stream (it ended with no result: less
@@ -1719,6 +1774,7 @@ func (u *runUsage) add(model string, a attempt) {
 	if a.held {
 		u.Held = append(u.Held, model)
 	}
+	u.ToolsListed, u.ToolsUnlisted = a.listed, a.unlisted
 	var tokens map[string]any
 	if json.Unmarshal(a.usage, &tokens) == nil {
 		for k, v := range tokens {

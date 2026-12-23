@@ -588,6 +588,9 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		}
 		return n.give(ctx, r, no, giving{})
 	}
+	if err := n.unlisted(ctx, r); err != nil {
+		return err
+	}
 	no, ok := n.Compose(ctx, r)
 	if err := n.inARow(ctx, r, &no); err != nil {
 		return err
@@ -694,6 +697,52 @@ func (n *Notifier) inARow(ctx context.Context, r dispatch.Record, no *Notice) er
 		no.Text = fmt.Sprintf("Its last %d runs failed, the first %s%s: what it does has not been done since. ", st.Runs, line(st.First, 80), done) + no.Text
 	}
 	return n.Log.SetMark(ctx, name, st)
+}
+
+// unlisted tells of a tool a routine may call by its definition and its
+// server does not list, once for each name: the server renamed or dropped
+// it, and the routine goes without it, with no error. A name the server
+// lists again is forgotten, and told if it goes again. What was told is
+// kept by agent and routine (mark tools/AGENT/ROUTINE).
+func (n *Notifier) unlisted(ctx context.Context, r dispatch.Record) error {
+	var u struct {
+		Agent, Routine string
+		Listed         []string `json:"tools_listed"`
+		Unlisted       []string `json:"tools_unlisted"`
+	}
+	if r.Type != TypeRunUsage || json.Unmarshal(r.Data, &u) != nil || len(u.Listed)+len(u.Unlisted) == 0 {
+		return nil
+	}
+	name := "tools/" + u.Agent + "/" + u.Routine
+	var told []string
+	if _, err := n.Log.Mark(ctx, name, &told); err != nil {
+		return err
+	}
+	now := slices.DeleteFunc(slices.Clone(told), func(t string) bool { return slices.Contains(u.Listed, t) })
+	var fresh []string
+	for _, t := range u.Unlisted {
+		if !slices.Contains(now, t) {
+			fresh, now = append(fresh, t), append(now, t)
+		}
+	}
+	if len(fresh) > 0 {
+		who := "The routine " + line(u.Routine, 60)
+		if u.Agent != "" {
+			who += " of " + line(u.Agent, 60)
+		}
+		no := Notice{Urgency: "today", Importance: "normal", Event: r.ID,
+			Title: who + " may call tools its server does not list",
+			Text: fmt.Sprintf("%s is allowed %s, and the server lists no tool of that name: it was renamed or dropped there. The routine runs without it, and says so only if it wanted it. "+
+				"Put the name the server lists now in its mcpTools, in the installation's definition, or take it out. Each name is told once.",
+				who, line(strings.Join(fresh, ", "), 600))}
+		if err := n.give(ctx, r, n.fit(no, r), giving{suffix: "/tools"}); err != nil {
+			return err
+		}
+	}
+	if slices.Equal(told, now) {
+		return nil
+	}
+	return n.Log.SetMark(ctx, name, now)
 }
 
 // giving is how a notice is given: held by a window, or told after one;
