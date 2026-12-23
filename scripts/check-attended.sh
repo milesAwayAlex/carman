@@ -76,7 +76,7 @@
 # which the server notes in the pod; its hook does not run, and the
 # session's record names it beside the plugin that is not there. At the
 # end of part 5, with him at plan's window, idle, and a line half typed, a
-# message of news's starts a turn there by itself (ADR 0180), recorded as
+# message of news's starts a turn there by itself (ADR 0181), recorded as
 # the message's and not his. Not yet
 # on Codex: the model part, auto mode (A7: Codex's sandbox does not start
 # in a pod).
@@ -763,7 +763,7 @@ on_screen a 120 "LEAD-CHILD-DONE"  # its latest turn: the conversation resumed
 step "one's pod ended for it ${early}s after he left it, before its grace; he was at plan $(apart "$asked" "$(at "$back")")s after he asked, on its conversation: $(breakdown "$session" "$asked" "$back")"
 if [ "$HARNESS" = codex ]; then
     # Idle, he at its window with a line half typed and nothing sent since
-    # it was opened (ADR 0180): another agent's message starts a turn there
+    # it was opened (ADR 0181): another agent's message starts a turn there
     # by itself, which is that message's and not his words (ADR 0127), and
     # his line stays as he left it.
     script "A message came for this session from" 'dispatcher send owner "WOKEN-AT-HIS-WINDOW"'

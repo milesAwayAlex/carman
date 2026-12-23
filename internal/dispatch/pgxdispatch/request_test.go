@@ -309,7 +309,7 @@ func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 	}
 }
 
-// TestR9APlatformsLineAtHisTerminalIsTheMessages (ADR 0127, ADR 0180):
+// TestR9APlatformsLineAtHisTerminalIsTheMessages (ADR 0127, ADR 0181):
 // the turn a pod's queued line starts in a Codex idle at his terminal, a
 // key of his pressed as it does, is the message's that came: its hook takes
 // as a wake and then as at a prompt the harness submits of itself. The turn
@@ -355,7 +355,7 @@ func TestR9APlatformsLineAtHisTerminalIsTheMessages(t *testing.T) {
 	}
 }
 
-// TestR9AnIdleWordEndsNoTurnBegunSince (ADR 0127, ADR 0180): the word a
+// TestR9AnIdleWordEndsNoTurnBegunSince (ADR 0127, ADR 0181): the word a
 // pod says in the place of a hook Codex did not call carries since when it
 // is so. The prompt his key confirmed, taken after that and before the word
 // came, is still his: its turn is not ended, and the session stays busy; so
@@ -402,6 +402,15 @@ func TestR9AnIdleWordEndsNoTurnBegunSince(t *testing.T) {
 	}
 	if got := word(time.Now()); got != message.Idle {
 		t.Errorf("a word of now left the session %s", got)
+	}
+	// A turn on record whose busy never came (its hook stopped): the
+	// session is idle already, and the word ends the turn, so that the next
+	// line is a turn of its own.
+	time.Sleep(message.Contested)
+	take(t, s, a, sess.ID, "prompt")
+	word(time.Now())
+	if x, _, err := s.Store.GetSession(ctx, sess.ID); err != nil || x.Turn == nil || x.Turn.Open {
+		t.Errorf("the turn stays open under an idle session: %+v, %v", x.Turn, err)
 	}
 }
 

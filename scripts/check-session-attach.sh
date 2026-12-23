@@ -33,7 +33,7 @@
 # at his terminal, in bypass, resumed. Codex runs its hooks once a turn
 # begins, so the start at his terminal is recorded (and checked) after the
 # line he types; the rest is as above. Before he leaves, idle with him at
-# its window: a message starts a turn by itself (ADR 0180), with a line of
+# its window: a message starts a turn by itself (ADR 0181), with a line of
 # his half typed and with a menu open, both left as they are; after a turn
 # he stopped he is told once, and his next line brings the message. The dreamer is on that tier too, its
 # rung a restricted routine (C7: a `codex exec` in bypass under the managed
@@ -287,7 +287,7 @@ if [ "$HARNESS" = codex ]; then
 fi
 
 if [ "$HARNESS" = codex ]; then
-    # Idle, with him at its window (ADR 0180): a message starts a turn by
+    # Idle, with him at its window (ADR 0181): a message starts a turn by
     # itself, no key pressed. First with a line of his half typed, which
     # stays and is not sent; then with a menu of Codex's open, which stays
     # open.

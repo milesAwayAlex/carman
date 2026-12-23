@@ -36,7 +36,7 @@
 # names a Codex tier, released from auto mode for it, and its session is
 # Codex's TUI. No hook of Codex's waits, so it never has a listener: peers
 # shows it idle and not listening from its first turn's end, and the line
-# the pod's watcher queues in Codex (ADR 0180) is its wake, at once (part
+# the pod's watcher queues in Codex (ADR 0181) is its wake, at once (part
 # 1, with no listener to end), with a client at its window and a line half
 # typed there too, which stays. Parts 2 and 3 are then as above for where
 # Codex starts no turn by itself, after a turn that was stopped: the
@@ -245,7 +245,7 @@ for _ in $(seq 30); do [ -n "$(in_pod "$tmux_pod"'; t list-clients' 2>/dev/null)
 window() { in_pod "$tmux_pod"'; t capture-pane -p -t main:=notes' 2>/dev/null | grep -v '^ *$' | tail -n "${1:-15}"; }
 if [ "$HARNESS" = codex ]; then
     # On Codex a person at the window and a line half typed there hold
-    # nothing back (ADR 0180): the queued line starts the turn, and the
+    # nothing back (ADR 0181): the queued line starts the turn, and the
     # half-typed one stays.
     by=wake
     in_pod "$tmux_pod"'; t send-keys -t main:=notes -l "half a line a person left"'

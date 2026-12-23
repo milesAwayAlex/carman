@@ -314,7 +314,7 @@ func quickQueue(t *testing.T, queued time.Duration) {
 
 const abortedLine = `{"timestamp":"2026-12-15T08:00:05.000Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t-x","reason":"interrupted"}}`
 
-// M8, R2 (slice C3; ADR 0180): no hook of Codex's waits for a message, so
+// M8, R2 (slice C3; ADR 0181): no hook of Codex's waits for a message, so
 // an idle Codex at the terminal that messages wait for is given a turn by a
 // line queued in it, once, a person at its window or not, whose they are in
 // it; nothing is typed and nobody is told anything while Codex may still
@@ -360,7 +360,7 @@ func TestM8AMessageStartsATurnOfCodexAtTheTerminal(t *testing.T) {
 	wait(t, done, 5*time.Second)
 }
 
-// M8, R2 (ADR 0180): where Codex starts no turn of its queue, it is as
+// M8, R2 (ADR 0181): where Codex starts no turn of its queue, it is as
 // before: a line is typed where nobody is at the window, and a person there
 // is told once for each message, whose it is and that their next line
 // brings it. So after a turn they interrupted (nothing is queued then),
@@ -517,7 +517,7 @@ func TestM8AnInterruptedTurnAtTheTerminalEnds(t *testing.T) {
 	wait(t, done, 5*time.Second)
 }
 
-// M8 (ADR 0180, review): a turn begun with a line that did not take the
+// M8 (ADR 0181, review): a turn begun with a line that did not take the
 // message (its hook out of time) is not begun again at every look: once a
 // codexTell, and less often each time.
 func TestM8ATurnThatTakesNothingIsNotBegunAtEveryLook(t *testing.T) {
@@ -552,7 +552,7 @@ func TestM8ATurnThatTakesNothingIsNotBegunAtEveryLook(t *testing.T) {
 	wait(t, done, 5*time.Second)
 }
 
-// M8, R2 (ADR 0180): the dispatcher lists what waits for a session it has
+// M8, R2 (ADR 0181): the dispatcher lists what waits for a session it has
 // as idle at a terminal, and Codex calls no hook when it is opened (its
 // first comes with the first turn) nor for a turn a person interrupts: the
 // supervisor says it in both, again until it was heard, and once.

@@ -525,7 +525,7 @@ and has a message waiting, is given a turn by the watcher: `agent-wake`
 types one line into its window, only when no client looks at the window
 and its prompt is empty, and the turn's hooks take the message and start
 a listener; on Codex, which has none, the line is its only wake, and is
-queued in Codex first (`codex queue`, ADR 0180, proposed), which starts the
+queued in Codex first (`codex queue`, ADR 0181, proposed), which starts the
 turn with a person at the window too and leaves what they typed as it is;
 otherwise the message says why and the watcher looks again.
 A message not delivered after `dispatcher.messages.waitNotice` (ten
@@ -1305,7 +1305,7 @@ the window, a Codex one of the session's commands starts, and the threads
 Codex's TUI runs beside the session (its title, a `/review`, a side chat:
 by their `session_meta`) are headless or nothing, and take no name. No hook of Codex's waits,
 so a session on Codex never listens (`peers`: idle, not listening): the
-pod's watcher queues its line in Codex (`codex queue`; ADR 0180, proposed)
+pod's watcher queues its line in Codex (`codex queue`; ADR 0181, proposed)
 at its first pass, its only wake, a person at the window or not. The
 prompt's hook knows the line, takes the messages as `wake`, so the turn is
 theirs (ADR 0127), and refuses it where nothing waits any more. Where
@@ -1356,7 +1356,7 @@ end in the conversation carries an error was cut (told once, the session
 idle; a cut already there when it opened is not told), and an idle Codex
 that messages wait for (the dispatcher's look for the pod, `/v1/attend`)
 is given a turn by the platform's line queued in Codex, a person at its
-window or not (ADR 0180, as in a standing pod above; the typed line and
+window or not (ADR 0181, as in a standing pod above; the typed line and
 the word to the person where Codex starts none); a message that comes before his first line waits for
 it, or for his leaving. `check-session-attach.sh`, `check-attended.sh` and
 `check-attended-director.sh` try it with `HARNESS=codex`, but for auto

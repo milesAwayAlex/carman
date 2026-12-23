@@ -362,7 +362,7 @@ type Unheard struct {
 	Name     string   `json:"name,omitempty"`
 	Messages []string `json:"messages"`
 	// From is whose each of Messages is, in a few words, for the line that
-	// starts its turn and for a person at its window (ADR 0180).
+	// starts its turn and for a person at its window (ADR 0181).
 	From []string `json:"from,omitempty"`
 }
 

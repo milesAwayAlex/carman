@@ -10,7 +10,7 @@ import (
 
 const queueConv = "01a2a15d-cf86-71a3-9e77-28a100d38356"
 
-// M8 (ADR 0180): a line is queued for a conversation with Codex's own
+// M8 (ADR 0181): a line is queued for a conversation with Codex's own
 // command, in the CODEX_HOME given and from it, the line one word whatever
 // it begins with; what Codex says of a failure is given; an id that is not
 // Codex's is not handed to it.
@@ -48,7 +48,7 @@ func TestM8ALineIsQueuedInCodex(t *testing.T) {
 	}
 }
 
-// M8 (ADR 0180): a conversation whose last turn a person interrupted, and
+// M8 (ADR 0181): a conversation whose last turn a person interrupted, and
 // none since, is told from one whose turn ended, was cut or runs.
 func TestM8AnInterruptedConversationIsTold(t *testing.T) {
 	read := func(name string) string {

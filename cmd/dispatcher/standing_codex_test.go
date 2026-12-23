@@ -350,7 +350,7 @@ func TestR2ACodexInAStandingWindowThatIsNotItsSession(t *testing.T) {
 
 // R2: the pod's watcher and a session on Codex (by its record's kind): a
 // line of the watcher's is its only wake (no hook of Codex's can listen),
-// so it is queued in Codex (ADR 0180) at the first look, not held back for
+// so it is queued in Codex (ADR 0181) at the first look, not held back for
 // a listener away for a moment; and a turn cut by an error, which Codex says to no hook, is
 // read from its conversation and told the dispatcher once, as the first
 // harness's StopFailure tells it (idle, with the error), even by a watcher
@@ -424,7 +424,7 @@ func fakeQueue(t *testing.T) (queued func() []string, fail func(bool)) {
 		}
 }
 
-// R2 (ADR 0180): the watcher gives an idle session on Codex its messages
+// R2 (ADR 0181): the watcher gives an idle session on Codex its messages
 // by a line queued in Codex: once for them, with nothing typed and no
 // person told while Codex may still start it, by a watcher started again
 // too; afresh for messages that come once those are taken. Where Codex
@@ -568,7 +568,7 @@ func TestR2TheWatcherQueuesALineInCodex(t *testing.T) {
 	}
 }
 
-// R2 (ADR 0180): a turn a person stopped (Esc) at a standing session on
+// R2 (ADR 0181): a turn a person stopped (Esc) at a standing session on
 // Codex, which calls no hook then, is told as over by the watcher at its
 // second look, once, so that a message that waits is not held for a turn
 // that does not run; not where a turn has begun since, nor for a session

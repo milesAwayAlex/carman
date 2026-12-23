@@ -342,9 +342,9 @@ type Presence struct {
 	// 0161).
 	Waiting []string `json:"waiting,omitempty"`
 	// AsOf, with idle: since when that is so, where a pod says it in the
-	// place of a hook its harness did not call (ADR 0180). A prompt taken
+	// place of a hook its harness did not call (ADR 0181). A prompt taken
 	// or a turn begun since makes it old, and it changes nothing; nor does
-	// it where the session is idle already.
+	// it where the session is idle already with no turn open on record.
 	AsOf time.Time `json:"as_of,omitzero"`
 }
 
@@ -378,9 +378,10 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		return fmt.Errorf("%w: a session is started, busy, idle or ended", ErrInvalid)
 	}
 	since := state == Idle && !p.AsOf.IsZero() && found && known.PodUID == c.PodUID
-	if since && (known.notBefore(p.AsOf).After(p.AsOf) || known.State == Idle && known.Kind == or(p.Kind, known.Kind)) {
+	if since && (known.notBefore(p.AsOf).After(p.AsOf) || known.State == Idle && known.Kind == or(p.Kind, known.Kind) && (known.Turn == nil || !known.Turn.Open)) {
 		// A turn has begun since, whose hooks say what the session does;
-		// or it is known already, with what its hook said of it besides.
+		// or it is known already, its turn over, with what its hook said
+		// of it besides.
 		return nil
 	}
 	// A pod's session that becomes interactive: its prompts are then read

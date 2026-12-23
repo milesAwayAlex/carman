@@ -14,7 +14,7 @@ import (
 const codexQueueWithin = 15 * time.Second
 
 // CodexQueue puts a line into the queue Codex keeps for a conversation (ADR
-// 0180): `codex queue`, which writes it to a database in home, the
+// 0181): `codex queue`, which writes it to a database in home, the
 // CODEX_HOME of the Codex the conversation is open in, and asks nothing of
 // a model. That Codex looks there every ten seconds and, once the
 // conversation is idle, starts a turn with the line by itself, its hooks run

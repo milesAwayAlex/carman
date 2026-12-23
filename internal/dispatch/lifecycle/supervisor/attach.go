@@ -79,7 +79,7 @@ type attachState struct {
 	// began); busyGen counts the turns begun, so that an end read before
 	// one began does not end it; said is the conversation the hooks last
 	// named; lookedAt when its conversation, and what waits for it, were
-	// last looked at. Of the messages that wait for it idle (ADR 0180):
+	// last looked at. Of the messages that wait for it idle (ADR 0181):
 	// queuedAt when the line for them was queued in Codex, until they are
 	// taken or a turn begins; typedAt when a line was last typed for them;
 	// told those a person at its window was told of; heldAt when it was
@@ -376,7 +376,7 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 // a standing pod's watcher is for its sessions (C2): Codex calls no hook
 // for a turn an error cut, and none of its hooks waits for a message, so
 // that an idle Codex hears nothing until a turn is started for it (ADR
-// 0180).
+// 0181).
 
 // codexLook is how often, at most, the conversation and what waits for the
 // session are looked at; codexTell how long after a line was typed for
@@ -600,7 +600,7 @@ func (a *attachState) queueAgain(messages []string) time.Duration {
 }
 
 // codexWaits starts a turn of the idle Codex at a person's terminal for the
-// messages that wait for the session (ADR 0180): by a line queued in Codex,
+// messages that wait for the session (ADR 0181): by a line queued in Codex,
 // which its person need do nothing for and which changes nothing of what
 // they type. Where that starts none (a conversation Codex has not begun or
 // whose last turn was interrupted, a queue that failed, or a line not

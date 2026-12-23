@@ -7,7 +7,7 @@ import (
 )
 
 // The line a pod puts into an idle Codex for a message that waits (ADR
-// 0180): Codex has no hook that waits, so a turn has to be started for its
+// 0181): Codex has no hook that waits, so a turn has to be started for its
 // hooks to take the message. The line is queued in Codex (harness.
 // CodexQueue) or, where that starts none, typed into its window. It says
 // whose message it is for and that nobody typed it, since Codex shows it as

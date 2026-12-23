@@ -1,4 +1,4 @@
-# 0180: A message starts a turn in an idle Codex, by Codex's own queue
+# 0181: A message starts a turn in an idle Codex, by Codex's own queue
 
 Status: Proposed (2026-12-23). Changes ADR 0148's row on waking an idle
 session and its slices C2 and C3 where they type a line into Codex's

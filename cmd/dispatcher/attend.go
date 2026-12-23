@@ -237,7 +237,7 @@ type attempt struct {
 	Outcome  string    `json:"outcome"` // opened, not-remembered, busy, failed
 	Messages []string  `json:"messages"`
 	// Queued is when a line for them was queued in the session's Codex
-	// (ADR 0180), and Told those a person at its window was told of.
+	// (ADR 0181), and Told those a person at its window was told of.
 	Queued time.Time `json:"queued,omitzero"`
 	Told   []string  `json:"told,omitempty"`
 	// Lines is how many were queued in a row for messages that still wait,
@@ -384,7 +384,7 @@ func (a *attender) pass(ctx context.Context) error {
 	// for: each is given a turn by a line typed into its window.
 	unheard := map[string]bool{}
 	// A session on Codex never has a listener (no hook of Codex's can wait
-	// for a message): the line the watcher queues there (ADR 0180), or
+	// for a message): the line the watcher queues there (ADR 0181), or
 	// types, is its only wake, not the fallback, and is not held back for
 	// one. It is given for a message that never waits too (ADR 0117, told
 	// apart: at.IfRunning), which a listener would have taken; the first
@@ -563,7 +563,7 @@ const codexQueued = 30 * time.Second
 
 // queueCodex starts a turn of an idle session on Codex for the messages
 // that wait for it, by a line queued in Codex (harness.CodexQueue; ADR
-// 0180): Codex starts it by itself, a person at its window or not, and
+// 0181): Codex starts it by itself, a person at its window or not, and
 // nothing they typed is changed. It says whether that is under way: not
 // where Codex starts nothing of its queue (its last turn was interrupted),
 // where the line could not be queued, and where one queued for these
@@ -964,7 +964,7 @@ func (a *attender) cutCodex(ctx context.Context, session, name string) {
 // a turn is idle, its last turn over and none begun since: a person stopped
 // it (Esc), for which Codex calls no hook, or a command that outlived it
 // ended, whose hook said the session busy. One believed busy would be
-// started no turn for what waits (ADR 0180), and nobody told that it does.
+// started no turn for what waits (ADR 0181), and nobody told that it does.
 // Said at the second look that finds the same turn over, as of the first; a
 // turn an error cut is cutCodex's.
 func (a *attender) stoppedCodex(ctx context.Context, x message.Session) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R2 (ADR 0180): the line a pod gives an idle Codex for a message says
+// R2 (ADR 0181): the line a pod gives an idle Codex for a message says
 // whose it is and that nobody typed it, and is known again by the hook,
 // whole; what a person is told says whose it is and what brings it; both in
 // plain words that can be typed and shown, whatever a sender is called.

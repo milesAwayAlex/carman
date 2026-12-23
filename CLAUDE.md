@@ -526,7 +526,7 @@ Built so far:
   again is recorded once and shown, a session idle with no listener is
   given a turn by a line the watcher types into its window when nobody
   is at it (`agent-wake`; on Codex queued in Codex itself, a person there
-  or not: ADR 0180, proposed), and a message that has waited ten minutes is
+  or not: ADR 0181, proposed), and a message that has waited ten minutes is
   told to its sender (ADR 0075,
   proposed; `scripts/check-unheard.sh CONTEXT`). A turn that ends on an
   error of the model's API runs the harness's `StopFailure` hook, not
@@ -912,7 +912,7 @@ Built so far:
   record of the process (a third field, the harness) and which
   conversation the named session is (`~/.config/agent/codex-sessions/NAME`).
   It never listens: the line the watcher queues in Codex (`codex queue`,
-  `harness.CodexQueue`; ADR 0180, proposed) is its only wake, and starts a
+  `harness.CodexQueue`; ADR 0181, proposed) is its only wake, and starts a
   turn of the message's, not of who is at the window, whose half-typed
   line stays; where Codex starts none (after a turn a person stopped) the
   line is typed where nobody is there, the empty prompt asked of the seam
@@ -939,7 +939,7 @@ Built so far:
   entry needs its tier released), the hook tells it busy, idle and the
   conversation Codex chose, and the supervisor reads a cut turn from the
   conversation, says an idle Codex idle where no hook does, and starts
-  its turn for a message that waits (ADR 0180) (`check-session-attach.sh`, `check-attended.sh`,
+  its turn for a message that waits (ADR 0181) (`check-session-attach.sh`, `check-attended.sh`,
   `check-attended-director.sh` with `HARNESS=codex`).
   A tier's optional `split: {tier: work-codex, share: 0.4}` shares new
   tasks and queue items, once at creation (ADR 0172, proposed).

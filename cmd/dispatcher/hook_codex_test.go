@@ -609,7 +609,7 @@ func TestR2ANestedCodexClaimsNoTask(t *testing.T) {
 }
 
 // TestR2TheCodexHookAtThePlatformsLine: the line the platform queued or
-// typed for a message that waits (ADR 0180) is not typing (ADR 0127): the
+// typed for a message that waits (ADR 0181) is not typing (ADR 0127): the
 // hook takes what waits as a wake, then at the prompt as the harness's own,
 // and the turn goes on with both. Where nothing waits any more (a turn
 // before the line took the message) the line is refused, with why, and the

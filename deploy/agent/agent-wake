@@ -3,7 +3,7 @@
 # typing one line into its window (ADR 0053's watcher, dispatcher attend):
 # for a session that a message waits for and that has no listener, since
 # only a turn's hooks take the message and start a listener again. For a
-# session on Codex a line is queued in Codex itself first (ADR 0180), and
+# session on Codex a line is queued in Codex itself first (ADR 0181), and
 # this is for where that starts no turn.
 #
 #   agent-wake PID 'LINE'    PID: the session's harness process
