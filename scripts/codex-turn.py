@@ -9,22 +9,27 @@ that turn did, then for each subagent with a turn of its own under it (by
 the turn Codex says it came from) its path (`-` where it has none) and what
 those turns did. The words, in the order of the file:
 
-- a tool's name for a call that was answered; NAME-aborted for one that was
-  cut, NAME-unanswered for one with no answer, and NAME-nothing for a call
-  on a subagent that reached none;
+- a tool's name for a call that did what it is for: sleep, wait_agent and
+  the calls on a subagent by their own answer or mark, any other where it
+  was answered. A call that names a subagent is NAME>PATH, by the one that
+  Codex says it reached. NAME-late is a wait that ran out, NAME-aborted a
+  call that was cut, NAME-unanswered one with no answer, and NAME-nothing
+  one whose answer is another;
 - `refused`: the Stop's refusal; `forked`: the subagent has the
   conversation's earlier turns before its own;
 - `began` for each of a subagent's turns, and how a turn ended: `complete`,
   `failed` or `aborted`.
 
-Each LINE is a line of that, in any order, `...` at its end standing for
-whatever follows. It exits 1, and says what it found, where they differ.
+Each LINE is a line of that, in any order. A word that ends in `*` stands
+for every word that begins so, and `...` at the end for whatever follows. It
+exits 1, and says what it found, where they differ.
 """
 import glob
 import json
 import sys
 
-ON_A_SUBAGENT = ("spawn_agent", "send_message", "followup_task", "interrupt_agent")
+# v2's calls on one subagent, and the mark Codex leaves of each.
+ON_A_SUBAGENT = {"spawn_agent": "started", "send_message": "interacted", "followup_task": "interacted", "interrupt_agent": "interrupted"}
 
 
 def read(path):
@@ -41,11 +46,28 @@ def attributed(p):
     return p.get("root_turn_id") or (p.get("turn_attribution") or {}).get("root_turn_id")
 
 
+def how(call, out, reached):
+    """How a call went, to stand after its tool's name."""
+    tool, out = (call.get("namespace"), call["name"]), out if out is None else str(out)
+    if out is None:
+        return "-unanswered"
+    if out.startswith("aborted"):
+        return "-aborted"
+    if tool[0] == "collaboration" and tool[1] in ON_A_SUBAGENT:
+        path = reached.get((call["call_id"], ON_A_SUBAGENT[tool[1]]))
+        return ">" + path if path else "-nothing"
+    if tool == ("collaboration", "wait_agent"):
+        return "" if '"timed_out":false' in out else "-late" if '"timed_out":true' in out else "-nothing"
+    if tool == ("clock", "sleep"):
+        return "" if "Sleep completed" in out else "-nothing"
+    return ""
+
+
 def words(records, within):
     """What the turns within took to do, in words."""
     outputs = {p["call_id"]: p["output"] for _, p in records if p.get("type") in ("function_call_output", "custom_tool_call_output")}
     items = [p["item"] for _, p in records if p.get("type") == "item_completed"]
-    reached = {i["id"] for i in items if i["type"] == "SubAgentActivity"}
+    reached = {(i["id"], i["kind"]): i["agent_path"] for i in items if i["type"] == "SubAgentActivity"}
     calls = {p["call_id"] for _, p in records if "call_id" in p}
     said, at = [], False
     for _, p in records:
@@ -57,15 +79,7 @@ def words(records, within):
         if not at:
             continue
         if kind in ("function_call", "custom_tool_call"):
-            out = outputs.get(p["call_id"])
-            how = ""
-            if out is None:
-                how = "-unanswered"
-            elif str(out).startswith("aborted"):
-                how = "-aborted"
-            elif p.get("namespace") == "collaboration" and p["name"] in ON_A_SUBAGENT and p["call_id"] not in reached:
-                how = "-nothing"
-            said.append(p["name"] + how)
+            said.append(p["name"] + how(p, outputs.get(p["call_id"]), reached))
         elif kind == "item_completed" and p["item"]["type"] == "CollabAgentToolCall" and p["item"]["id"] not in calls:
             # v1's, called by a script; v2's say the same as their calls.
             done = p["item"].get("status") == "completed"
@@ -111,8 +125,9 @@ def turn(sessions, case):
 
 def same(want, got):
     if want[-1:] == ["..."]:
-        return got[:len(want) - 1] == want[:-1]
-    return got == want
+        want = want[:-1]
+        got = got[:len(want)]
+    return len(got) == len(want) and all(g.startswith(w[:-1]) if w[-1] == "*" else g == w for w, g in zip(want, got))
 
 
 if __name__ == "__main__":

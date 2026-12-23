@@ -79,8 +79,8 @@ fifth reason, `message_user.request_user_input`.
    or closed). It also says of each task that it was taken up: v2 by an
    `inter_agent_communication_metadata` whose `trigger_turn` is true, v1 by
    the message from the user it came as. A subagent works while its last
-   turn has not ended, or while it was given more tasks than its file says
-   it took up: the one it was made with, v2's `followup_task` (told from
+   turn has not ended, or while a task it was given is still to be taken
+   up: the one it was made with, v2's `followup_task` (told from
    `send_message` by the call's id) and v1's `send_input`. The session's
    file is read for the subagents it called, and each subagent's for those
    it called or gave work in turn; all are read before anything is decided.
@@ -89,24 +89,31 @@ fifth reason, `message_user.request_user_input`.
    stand in only where a subagent has no turn of its own on file, since
    they are not enough: a v2 subagent that failed has none, and a
    subagent's subagent is not named in the session's file at all.
-   - Tasks are counted, and no times compared: work given while a turn runs
-     may be taken in by that turn or begin the next, however long after.
-     An interruption does not drop work that waits (Codex begins the next
-     turn on it); closing the agent does.
+   - The tasks given are set against those taken up, in their order and by
+     their words, which Codex writes on both sides (v2's sealed, the same
+     on both): work given while a turn runs may be taken in by that turn or
+     begin the next, however long after. One taken up settles those given
+     before it, and a turn that took up none settles what was given before
+     it began, since a turn begins with all that waits and an interruption
+     drops what it had. What still waits then begins the next turn, and
+     holds. Closing the agent drops all.
    - A conversation is known by its own id, not by its file's name: one a
      person took back to an earlier prompt has a second file, and both are
      read. A forked subagent's file begins with its caller's marks, which
-     are passed over (the file says where its own begin; one that does not
-     is told by the turns' ids, where those say a time).
+     are passed over: the file says where its own begin, by an ordinal, or in
+     the older shape by its own settings, which Codex writes at once with
+     what it copied. Until it says so, the subagent has not begun.
    - A subagent that no file read names is found by its own first line,
      which says the session it is of: a session begun by an older Codex
-     keeps no mark of v1's calls.
+     keeps no mark of v1's calls. One written since the process began
+     whose first line does not say whose it is could not be read.
    - The supervisor keeps what it read, so that a Stop reads only what is
-     new; a file replaced or written anew is read again. A Stop waits for
-     the reading at most 400 ms, which is within the hook's time, and the
+     new; a file replaced or written anew is read again, and one that is
+     gone says what it said, until its subagent's callers are told that it
+     ended. A Stop waits for the reading at most 400 ms, which is within the hook's time, and the
      reading goes on behind it. What could not be read (not in that time, a
-     line that does not read or is cut short, a file gone, a directory that
-     does not open) holds the turn's end once, said as such and apart from
+     line that does not read or is cut short, a directory that does not
+     open) holds the turn's end once, said as such and apart from
      the subagents known to work; at the second Stop it is on record as
      left (`gate.left`), not as ended.
    - A harness at a person's terminal goes on after the turn, and so do its
@@ -174,6 +181,13 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
 - In a session begun by an older Codex, whose file keeps no mark of v1's
   calls, a `send_input` that no turn has taken up yet is not seen; a
   subagent at work there is.
+- Codex only appends to a conversation's file, and puts another in its
+  place by a new one: the reader rests on that. A file that something else
+  wrote over, longer than before and with the same last kilobyte where it
+  had been read to, is read on from there.
+- A follow-up that v2 had read in and not yet put on file as its turn was
+  interrupted, a matter of milliseconds, is taken to wait still if nothing
+  is given after it: it holds each turn's end once until the process ends.
 - Other readers of Codex's conversations (what the session last said, its
   use, its model) still find a conversation's file by the name an ordinary
   one has, and so do not find the file of one a person took back to an

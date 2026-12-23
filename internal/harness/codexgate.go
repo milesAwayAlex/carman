@@ -36,13 +36,19 @@ package harness
 //     time a person at the terminal took it back to an earlier prompt
 //     (rollout-TIME-THREAD_ROLLOUT.jsonl). One forked from another begins
 //     with that one's marks, given the time of the fork: session_meta's
-//     subagent_history_start_ordinal says where a subagent's own begin;
+//     subagent_history_start_ordinal says where a subagent's own begin, and
+//     in the older shape of file the fork's own thread_settings_applied,
+//     written at once with what was copied;
 //   - a task given to a subagent is on its own file once it takes it up: v2
-//     by an inter_agent_communication_metadata whose trigger_turn is true,
-//     v1 by a message from the user. One given while a turn of its runs may
-//     be taken up by that turn, or begin the next, however long after: so
-//     tasks are counted, given and taken up, and no times compared. An
-//     interruption does not drop one that waits; closing the agent does;
+//     by an inter_agent_communication_metadata whose trigger_turn is true
+//     and the agent_message after it, v1 by a message from the user, each
+//     with the words of the call. One given while a turn of its runs may be
+//     taken up by that turn, or begin the next, however long after: so the
+//     tasks given are set against those taken up, and no end is taken for
+//     theirs. A turn begins with all the tasks that wait, and one
+//     interrupted drops those it had and had not said it took up (v1's
+//     send_input to an agent at work is had at once); one that still waits
+//     begins the next turn. Closing the agent drops all;
 //   - session_meta, the first line of each file, says the session a
 //     subagent is of (session_id). In a conversation begun by an older
 //     Codex and kept in its shape of file, that is the only link to v1's;
@@ -55,6 +61,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"os"
@@ -118,8 +125,10 @@ type (
 		once sync.Once
 		// reads is held by the one reading at a time; the rest is its.
 		reads chan struct{}
+		// files are those of the conversation whose file was path, one
+		// that is gone since as it was last read.
+		path  string
 		files map[string]*codexFile
-		heads map[string]codexHead
 	}
 	// codexFile is a conversation's file as far as it was read.
 	codexFile struct {
@@ -134,9 +143,11 @@ type (
 		// at the time it says, or that of its reading.
 		torn   bool
 		tornAt time.Time
-		// begun is that a turn of its own began: in a fork that does not
-		// say where its own marks begin, the messages before are another's.
-		begun bool
+		// own is that its own marks began: what a fork's file has before
+		// them is another conversation's (see mark).
+		own bool
+		// takes is that the last mark is of a task whose words come next.
+		takes bool
 	}
 	// codexHead is what a file's first line says of its conversation.
 	codexHead struct {
@@ -157,6 +168,9 @@ type (
 		// agent is the subagent it is about, with its name and prompt;
 		// call, the call's id, or the turn's.
 		agent, name, prompt, call string
+		// text stands for the words of a task given or taken up, the same
+		// for the same words; 0 where they are not known.
+		text uint64
 	}
 	codexMarkKind int
 )
@@ -166,12 +180,12 @@ const (
 	codexExecBegan                       // a turn of a codex exec began, in a process of its own
 	codexBegan                           // a turn of the conversation's own began
 	codexEnded                           // and ended
-	codexTook                            // it took up a task (v2)
-	codexTookItem                        // or a message (v1), as an item
-	codexTookEvent                       // or as an event, in the older shape of file
+	codexTook                            // it took up a task (v2), or a message (v1)
+	codexTookEvent                       // or a message as an event, in the older shape of file
 	codexGiven                           // a subagent was given a task: made with it, or v1's send_input
 	codexInteracted                      // v2: a message reached a subagent, by the call
-	codexFollowup                        // v2: the call was of followup_task
+	codexAsked                           // v2: a call that gives a task, with its words
+	codexFollowup                        // v2: the same, of followup_task
 	codexTold                            // the caller was told that a subagent ended
 	codexClosed                          // v1: the caller closed it
 	codexUnread                          // a line that is a mark and does not read
@@ -206,7 +220,7 @@ func CodexSubagentsInFlight(path string, since time.Time) ([]CodexSubagent, erro
 // flight when an earlier process ended is told ended nowhere.
 //
 // One works where the last turn its own file says began has not ended, or
-// where it was given more tasks than its file says it took up. One whose
+// where a task it was given is still to be taken up (see waits). One whose
 // file says no turn of its own, or that has none, is taken to work from
 // when it was given a task until a conversation that called it is told it
 // ended. An error says that something could not be read, and comes with
@@ -253,32 +267,76 @@ func (g *CodexGate) InFlight(path string, since time.Time, within time.Duration)
 }
 
 // codexAgent is what the files say of one subagent: the tasks it was
-// given, and when the last; when its callers were told it ended, or closed
-// it; the tasks it took up; and its last turn, and whether that runs.
+// given; when its callers were told it ended, or closed it; and its turns,
+// whether the last one runs, and that its file is gone.
 type codexAgent struct {
 	CodexSubagent
-	given                 int
-	last, told, closed    time.Time
-	took, items, events   int
-	turn                  string
-	began, working        bool
-	found, blind, partial bool
+	given                []codexMark
+	told, closed         time.Time
+	turns                []codexTurn
+	working              bool
+	found, partial, gone bool
+}
+
+// codexTurn is one turn of a subagent's: when it began, and the tasks it
+// took up, as v2 and v1 say it and as v1's older shape of file does.
+type codexTurn struct {
+	id           string
+	at           time.Time
+	took, events []uint64
 }
 
 // works says whether the subagent works, by what the files say.
 func (a *codexAgent) works() bool {
-	if !a.began {
-		if a.given == 0 {
+	last := time.Time{}
+	for _, m := range a.given {
+		last = latest(last, m.at)
+	}
+	if len(a.turns) == 0 {
+		if len(a.given) == 0 {
 			// Its file alone says there is one, made since: about to begin.
 			return a.found && a.told.IsZero() && a.closed.IsZero()
 		}
-		return !a.told.After(a.last) && !a.closed.After(a.last)
+		return !a.told.After(last) && !a.closed.After(last)
 	}
-	took := a.took + max(a.items, a.events)
-	if took == 0 && !a.blind {
-		took = 1 // a turn of its own is one on a task, said or not
+	if a.gone && a.told.After(last) {
+		return false // its file ended before it did
 	}
-	return a.working || a.given > took && !a.closed.After(a.last)
+	return a.working || a.waits() && !a.closed.After(last)
+}
+
+// waits says whether a task given is still to be taken up. Codex hands a
+// subagent its tasks in the order they were given, and a turn begins with
+// all that wait; an interruption drops what the turn had and did not say
+// it took up. So one taken up settles those given before it, and a turn
+// that took up none settles what was given before it began. A task is known
+// by its words; where they are not known, one taken up settles the next.
+func (a *codexAgent) waits() bool {
+	slices.SortStableFunc(a.given, func(x, y codexMark) int { return x.at.Compare(y.at) })
+	settled := 0
+	for _, t := range a.turns {
+		took := t.took
+		if len(t.events) > len(took) {
+			took = t.events
+		}
+		if len(took) == 0 {
+			settled++
+			for settled < len(a.given) && !a.given[settled].at.After(t.at) {
+				settled++
+			}
+		}
+		for _, text := range took {
+			next := settled + 1
+			for i := settled; text != 0 && i < len(a.given); i++ {
+				if a.given[i].text == text {
+					next = i + 1
+					break
+				}
+			}
+			settled = next
+		}
+	}
+	return len(a.given) > settled
 }
 
 // look reads what the files say now.
@@ -289,16 +347,22 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 			bad = err // one that another look cannot mend is said first
 		}
 	}
+	if g.path != path {
+		g.path, g.files = path, nil // what is kept of a conversation is cut to its own process
+	}
 	root, err := g.file(path)
 	if err != nil {
 		return nil, err
 	}
 	own, session := root.meta.thread, root.meta.session
 	tree := codexTree(path, note)
-	for p := range g.files {
+	// One that is gone says what it said: what its subagent was given since
+	// is in its callers' files, and those it called have their own.
+	gone := map[string]bool{}
+	for p, f := range g.files {
 		if _, there := tree.at[p]; !there && p != path {
-			delete(g.files, p)
-			note(fmt.Errorf("a conversation's file that was there is gone (%s)", filepath.Base(p)))
+			gone[p] = true
+			tree.of[f.meta.thread] = append(tree.of[f.meta.thread], p)
 		}
 	}
 	mine := tree.of[own]
@@ -307,7 +371,12 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 	}
 	// All that is written is read before anything is decided: one may be
 	// given a task by any other, whichever was named first.
-	said, _ := g.thread(mine, note)
+	said, _ := g.thread(mine, gone, note)
+	for _, p := range mine {
+		if f := g.files[p]; f != nil && f.inherits() && !f.own {
+			note(fmt.Errorf("%s does not say where its own part begins", filepath.Base(p)))
+		}
+	}
 	cut := since
 	for _, m := range said {
 		if m.kind == codexExecBegan && m.at.After(cut) {
@@ -325,17 +394,20 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 		}
 		return a
 	}
-	seen := map[string]bool{} // the tasks given, by agent and call: a fork's file may say one again
+	asked := map[string]uint64{} // the words of the tasks v2's calls give, by the call
+	seen := map[string]bool{}    // the tasks given, by agent and call: a fork's file may say one again
 	give := func(m codexMark) {
 		if key := m.agent + " " + m.call; m.call == "" || !seen[key] {
 			seen[key] = true
 			a := agents[m.agent]
-			a.given++
-			a.last = latest(a.last, m.at)
+			if m.text == 0 {
+				m.text = asked[m.call]
+			}
+			a.given = append(a.given, m)
 		}
 	}
 	followups := map[string]bool{}
-	var interacted []codexMark
+	var given, interacted []codexMark
 	take := func(marks []codexMark, a *codexAgent) {
 		for _, m := range marks {
 			if m.at.Before(cut) {
@@ -352,13 +424,15 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 			}
 			switch m.kind {
 			case codexGiven:
-				give(m)
+				given = append(given, m)
 			case codexTold:
 				agents[m.agent].told = latest(agents[m.agent].told, m.at)
 			case codexClosed:
 				agents[m.agent].closed = latest(agents[m.agent].closed, m.at)
+			case codexAsked:
+				asked[m.call] = m.text
 			case codexFollowup:
-				followups[m.call] = true
+				asked[m.call], followups[m.call] = m.text, true
 			case codexInteracted:
 				interacted = append(interacted, m)
 			case codexUnread:
@@ -369,17 +443,21 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 			}
 			switch m.kind {
 			case codexBegan, codexExecBegan:
-				a.began, a.working, a.turn = true, true, m.call
+				a.turns, a.working = append(a.turns, codexTurn{id: m.call, at: m.at}), true
+				continue
+			}
+			if len(a.turns) == 0 {
+				continue
+			}
+			switch turn := &a.turns[len(a.turns)-1]; m.kind {
 			case codexEnded:
-				if m.call == "" || a.turn == "" || m.call == a.turn {
+				if m.call == "" || turn.id == "" || m.call == turn.id {
 					a.working = false
 				}
 			case codexTook:
-				a.took++
-			case codexTookItem:
-				a.items++
+				turn.took = append(turn.took, m.text)
 			case codexTookEvent:
-				a.events++
+				turn.events = append(turn.events, m.text)
 			}
 		}
 	}
@@ -392,15 +470,13 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 				continue // the session itself, which a subagent wrote to
 			}
 			a := agents[id]
-			marks, whole := g.thread(tree.of[id], note)
+			marks, whole := g.thread(tree.of[id], gone, note)
 			a.partial = !whole
 			for _, p := range tree.of[id] {
-				if f := g.files[p]; f != nil {
-					a.blind = a.blind || f.meta.forked && f.meta.begins == nil
-					if a.Name == "" {
-						a.Name = f.meta.name
-					}
+				if f := g.files[p]; f != nil && a.Name == "" {
+					a.Name = f.meta.name
 				}
+				a.gone = a.gone || gone[p]
 			}
 			take(marks, a)
 		}
@@ -408,10 +484,10 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 	follow()
 	// And those that no file read names, by what theirs say of themselves.
 	for _, p := range tree.paths {
-		if tree.at[p].Before(cut) || agents[codexThreadOf(p)] != nil || slices.Contains(mine, p) {
+		if tree.at[p].Before(cut.Add(-codexClocks)) || agents[codexThreadOf(p)] != nil || slices.Contains(mine, p) {
 			continue // nothing written since, or known
 		}
-		meta, err := g.head(p)
+		meta, err := codexHeadIn(p)
 		if err != nil {
 			note(err)
 			continue
@@ -422,13 +498,22 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 			follow()
 		}
 	}
+	for _, m := range given {
+		give(m)
+	}
 	for _, m := range interacted {
 		if followups[m.call] {
 			give(m)
 		}
 	}
 	// What is of a process that ended is not kept.
-	for _, f := range g.files {
+	for p, f := range g.files {
+		if gone[p] {
+			if f.info.ModTime().Before(cut.Add(-codexClocks)) {
+				delete(g.files, p)
+			}
+			continue
+		}
 		f.marks = slices.DeleteFunc(f.marks, func(m codexMark) bool { return m.at.Before(cut) })
 		if f.torn && !f.tornAt.Before(cut) {
 			note(errCodexTorn)
@@ -445,6 +530,10 @@ func (g *CodexGate) look(path string, since time.Time) ([]CodexSubagent, error) 
 	return working, bad
 }
 
+// codexClocks is how far the time a file was last written may be from the
+// times in it: the kernel's own is a coarser one.
+const codexClocks = time.Minute
+
 func latest(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b
@@ -452,11 +541,16 @@ func latest(a, b time.Time) time.Time {
 	return a
 }
 
-// thread are the marks of a conversation's files, in their order in time.
-// What does not read is noted, and they are then not whole.
-func (g *CodexGate) thread(paths []string, note func(error)) (marks []codexMark, whole bool) {
+// thread are the marks of a conversation's files, in their order in time,
+// those of one that is gone as last read. What does not read is noted, and
+// they are then not whole.
+func (g *CodexGate) thread(paths []string, gone map[string]bool, note func(error)) (marks []codexMark, whole bool) {
 	whole = true
 	for _, p := range paths {
+		if gone[p] {
+			marks = append(marks, g.files[p].marks...)
+			continue
+		}
 		f, err := g.file(p)
 		if err != nil {
 			note(err)
@@ -537,14 +631,9 @@ func codexTree(path string, note func(error)) codexFiles {
 	return out
 }
 
-// head is what the first line of a file says of its conversation.
-func (g *CodexGate) head(path string) (codexHead, error) {
-	if f := g.files[path]; f != nil {
-		return f.meta, nil
-	}
-	if m, ok := g.heads[path]; ok {
-		return m, nil
-	}
+// codexHeadIn is what the first line of a file says of its conversation. It
+// is read each time: another file may have taken the place.
+func codexHeadIn(path string) (codexHead, error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return codexHead{}, err
@@ -557,11 +646,10 @@ func (g *CodexGate) head(path string) (codexHead, error) {
 	if err != nil {
 		return codexHead{}, err
 	}
-	m, _ := codexHeadOf(line)
-	if g.heads == nil {
-		g.heads = map[string]codexHead{}
+	m, ok := codexHeadOf(line)
+	if !ok || m.thread != codexThreadOf(path) {
+		return codexHead{}, fmt.Errorf("the first line of %s does not say whose it is", filepath.Base(path))
 	}
-	g.heads[path] = m
 	return m, nil
 }
 
@@ -653,8 +741,11 @@ func (g *CodexGate) file(path string) (*codexFile, error) {
 }
 
 // goesOn says whether the file opened is the one that was read, gone on.
+// Codex only ever appends to one, and puts another in its place by a new
+// file: one written with nothing added is not of its writing, and is read
+// anew.
 func (f *codexFile) goesOn(in *os.File, now fs.FileInfo) bool {
-	if !os.SameFile(f.info, now) || now.Size() < f.read {
+	if !os.SameFile(f.info, now) || now.Size() < f.read || now.Size() == f.info.Size() && !now.ModTime().Equal(f.info.ModTime()) {
 		return false
 	}
 	tail := make([]byte, len(f.tail))
@@ -735,12 +826,13 @@ func codexGateLine(line []byte) bool {
 	}
 	if m := codexLineStart.FindSubmatch(line); m != nil {
 		switch string(m[3]) + " " + string(m[4]) {
-		case "event_msg task_started", "event_msg task_complete", "event_msg turn_aborted", "event_msg sub_agent_activity", "event_msg user_message":
+		case "event_msg task_started", "event_msg task_complete", "event_msg turn_aborted", "event_msg sub_agent_activity", "event_msg user_message",
+			"event_msg thread_settings_applied", "response_item agent_message":
 			return true
 		case "event_msg item_completed":
 			return has(`"CollabAgentToolCall"`, `"SubAgentActivity"`, `"UserMessage"`)
 		case "response_item function_call":
-			return has(`"followup_task"`)
+			return has(`"followup_task"`, `"spawn_agent"`)
 		case "response_item message":
 			return has("<subagent_notification>")
 		}
@@ -751,7 +843,7 @@ func codexGateLine(line []byte) bool {
 		return false
 	}
 	return has(`"session_meta"`, `"task_started"`, `"task_complete"`, `"turn_aborted"`, `"CollabAgentToolCall"`, `"SubAgentActivity"`,
-		`"sub_agent_activity"`, `"followup_task"`, "<subagent_notification>", `"trigger_turn"`)
+		`"sub_agent_activity"`, `"followup_task"`, `"spawn_agent"`, "<subagent_notification>", `"trigger_turn"`, `"thread_settings_applied"`, `"agent_message"`)
 }
 
 // codexMayBeGateLine says whether a line cut short, which began so
@@ -764,7 +856,7 @@ func codexMayBeGateLine(start [][]byte) bool {
 	case "event_msg":
 		return kind == "" || kind == "item_completed"
 	case "response_item":
-		return kind == "" || kind == "function_call" || kind == "message"
+		return kind == "" || kind == "function_call" || kind == "message" || kind == "agent_message"
 	}
 	return false
 }
@@ -788,15 +880,15 @@ func (f *codexFile) mark(line []byte) bool {
 		if rec.Ordinal != nil && *rec.Ordinal < *f.meta.begins {
 			return true // of the conversation this one was forked from
 		}
-	} else if f.meta.forked && codexOlder(p.TurnID, f.meta.thread) {
+	} else if f.inherits() && !f.own {
+		// Codex writes what it copied and the fork's own settings at once,
+		// in that order.
+		f.own = rec.Type+" "+p.Type == "event_msg thread_settings_applied" && p.ThreadID == f.meta.thread
 		return true
 	}
 	add := func(m codexMark) {
-		f.begun = f.begun || m.kind == codexBegan || m.kind == codexExecBegan
-		if (m.kind == codexTookItem || m.kind == codexTookEvent) && f.meta.forked && f.meta.begins == nil && !f.begun {
-			return
-		}
 		m.at = at
+		f.takes = m.kind == codexTook && m.text == 0
 		f.marks = append(f.marks, m)
 	}
 	switch rec.Type + " " + p.Type {
@@ -809,14 +901,14 @@ func (f *codexFile) mark(line []byte) bool {
 	case "event_msg task_complete", "event_msg turn_aborted":
 		add(codexMark{kind: codexEnded, call: p.TurnID})
 	case "event_msg user_message":
-		add(codexMark{kind: codexTookEvent})
+		add(codexMark{kind: codexTookEvent, text: codexTextOf(p.Message)})
 	case "event_msg item_completed":
 		if f.meta.thread != "" && p.ThreadID != "" && p.ThreadID != f.meta.thread {
 			return true // of the conversation this one was forked from
 		}
 		switch p.Item.Type {
 		case "UserMessage":
-			add(codexMark{kind: codexTookItem})
+			add(codexMark{kind: codexTook, text: codexTextOf(p.Item.Content)})
 		case "CollabAgentToolCall":
 			p.Item.collab(p.Item.ID, add)
 		case "SubAgentActivity":
@@ -826,9 +918,22 @@ func (f *codexFile) mark(line []byte) bool {
 		// The same in a conversation kept in Codex's older shape.
 		p.activity(p.EventID, add)
 	case "response_item function_call":
-		if p.Name == "followup_task" {
-			add(codexMark{kind: codexFollowup, call: p.CallID})
+		var args struct {
+			Message string `json:"message"`
 		}
+		_ = json.Unmarshal([]byte(p.Arguments), &args) // its words are not known then
+		switch p.Name {
+		case "followup_task":
+			add(codexMark{kind: codexFollowup, call: p.CallID, text: codexText(args.Message)})
+		case "spawn_agent":
+			add(codexMark{kind: codexAsked, call: p.CallID, text: codexText(args.Message)})
+		}
+	case "response_item agent_message":
+		// The words of the task taken up on the line before.
+		if f.takes {
+			f.marks[len(f.marks)-1].text = codexTextOf(p.Content)
+		}
+		f.takes = false
 	case "response_item message":
 		var content []struct {
 			Text string `json:"text"`
@@ -847,19 +952,57 @@ func (f *codexFile) mark(line []byte) bool {
 			}
 		}
 	default:
-		if strings.HasPrefix(rec.Type, "inter_agent_communication") && p.Trigger {
-			add(codexMark{kind: codexTook})
+		if strings.HasPrefix(rec.Type, "inter_agent_communication") {
+			f.takes = false
+			if p.Trigger {
+				add(codexMark{kind: codexTook})
+			}
 		}
 	}
 	return true
 }
 
-// codexOlder says whether a turn was made before a conversation was, by
-// ids that say when (UUIDs of version 7, which sort by time). One of
-// another version does not say, and is taken for the conversation's own.
-func codexOlder(turn, thread string) bool {
-	dated := func(id string) bool { return codexThreadID.MatchString(id) && id[14] == '7' }
-	return dated(turn) && dated(thread) && turn < thread
+// inherits says that the file begins with another conversation's lines, and
+// does not say by an ordinal where its own begin.
+func (f *codexFile) inherits() bool { return f.meta.forked && f.meta.begins == nil }
+
+// codexText stands for the words of a task.
+func codexText(words string) uint64 {
+	if words == "" {
+		return 0
+	}
+	h := fnv.New64a()
+	io.WriteString(h, words)
+	return h.Sum64()
+}
+
+// codexTextOf stands for the words of a task as they come to the subagent:
+// v1's as a message of texts, v2's sealed as the call gave them, after an
+// address, or in one text with that.
+func codexTextOf(content json.RawMessage) uint64 {
+	var one string
+	if json.Unmarshal(content, &one) == nil {
+		return codexText(one) // the older shape's event
+	}
+	var parts []struct {
+		Text   string `json:"text"`
+		Sealed string `json:"encrypted_content"`
+	}
+	if json.Unmarshal(content, &parts) != nil {
+		return 0
+	}
+	var texts []string
+	for _, p := range parts {
+		if p.Sealed != "" {
+			return codexText(p.Sealed)
+		}
+		texts = append(texts, p.Text)
+	}
+	words := strings.Join(texts, "\n")
+	if _, after, ok := strings.Cut(words, "\nPayload:\n"); ok && strings.HasPrefix(words, "Message Type: ") {
+		words = after
+	}
+	return codexText(words)
 }
 
 // codexActivity is v2's mark of what became of a subagent.
@@ -901,7 +1044,7 @@ type codexCollab struct {
 // collab notes the subagents the call id was about.
 func (c codexCollab) collab(id string, add func(codexMark)) {
 	for _, agent := range c.Receivers {
-		m := codexMark{agent: agent, call: id}
+		m := codexMark{agent: agent, call: id, text: codexText(c.Prompt)}
 		for _, a := range c.Agents {
 			if a.ID == agent {
 				m.name = a.Nickname
@@ -935,17 +1078,20 @@ type codexGateRecord struct {
 		} `json:"turn_attribution"`
 		Trigger bool `json:"trigger_turn"`
 		Item    struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
+			Type    string          `json:"type"`
+			ID      string          `json:"id"`
+			Content json.RawMessage `json:"content"`
 			codexCollab
 			codexActivity
 		} `json:"item"`
 		ThreadID string `json:"thread_id"`
 		EventID  string `json:"event_id"`
 		codexActivity
-		Name    string          `json:"name"`
-		CallID  string          `json:"call_id"`
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
+		Name      string          `json:"name"`
+		CallID    string          `json:"call_id"`
+		Arguments string          `json:"arguments"`
+		Message   json.RawMessage `json:"message"`
+		Role      string          `json:"role"`
+		Content   json.RawMessage `json:"content"`
 	} `json:"payload"`
 }
