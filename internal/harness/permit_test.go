@@ -2,8 +2,11 @@ package harness
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -705,25 +708,119 @@ prefix_rules = [
 	}
 }
 
-// The record of the tools the pinned release offers (testdata), written
-// where no requirement switches one off, holds every tool the table says
-// a requirement switches off: a record written anew where one was would
-// lose it unseen, as the check of the release holds the turn to the
-// record less those tools.
-func TestCodexRecordHoldsWhatIsSwitchedOff(t *testing.T) {
-	raw, err := os.ReadFile("testdata/codex-release-tools")
+// codexToolsRecord is the record of the tools the pinned release offers
+// (testdata), by the model each section is of, in their order. A line that
+// is of no section, or a model named twice, fails.
+func codexToolsRecord(t *testing.T, raw string) (models []string, tools map[string][]string, err error) {
+	t.Helper()
+	tools = map[string][]string{}
+	for i, line := range strings.Split(raw, "\n") {
+		name, isModel := strings.CutPrefix(line, "model ")
+		switch {
+		case line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "tag "):
+		case isModel:
+			if _, twice := tools[name]; twice {
+				return nil, nil, fmt.Errorf("line %d names the model %s again", i+1, name)
+			}
+			models, tools[name] = append(models, name), []string{}
+		case len(models) == 0:
+			return nil, nil, fmt.Errorf("line %d, %q, is of no model", i+1, line)
+		default:
+			m := models[len(models)-1]
+			tools[m] = append(tools[m], line)
+		}
+	}
+	return models, tools, nil
+}
+
+// codexRecordFaults says what a record lacks: a model of each kind the
+// release lists (its entry's tool_mode and multi_agent_version, which
+// decide the tools it is given), each with the tools such a model has, and
+// every tool the table says a requirement switches off.
+func codexRecordFaults(t *testing.T, raw string) []string {
+	t.Helper()
+	models, tools, err := codexToolsRecord(t, raw)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	list, err := os.ReadFile("../../cmd/dispatcher/codex-release-models.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorded := map[string]bool{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line != "" && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "tag ") && !strings.HasPrefix(line, "model ") {
-			recorded[strings.TrimSpace(line)] = true
+	var listed []struct {
+		Slug   string
+		Mode   string `json:"tool_mode"`
+		Agents string `json:"multi_agent_version"`
+	}
+	if err := json.Unmarshal(list, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var faults []string
+	kinds, slugs, recorded := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, m := range listed {
+		slugs[m.Slug] = true
+		kind := fmt.Sprintf("tool_mode %q, multi_agent_version %q", m.Mode, m.Agents)
+		offered, asked := tools[m.Slug]
+		kinds[kind] = kinds[kind] || asked
+		if !asked {
+			continue
+		}
+		has := func(name string) bool { return slices.Contains(offered, name) }
+		if !has("exec_command") || !has("apply_patch") || has("exec") != strings.HasPrefix(m.Mode, "code_mode") ||
+			has("collaboration__spawn_agent") != (m.Agents == "v2") || has("exec") && has("multi_agent_v1__spawn_agent") != (m.Agents == "v1") {
+			faults = append(faults, fmt.Sprintf("the tools of %s are not those of its kind (%s): %q", m.Slug, kind, offered))
+		}
+		for _, name := range offered {
+			recorded[name] = true
+		}
+	}
+	for kind, asked := range kinds {
+		if !asked {
+			faults = append(faults, "no model asked of the kind "+kind)
+		}
+	}
+	for _, m := range models {
+		if !slugs[m] {
+			faults = append(faults, m+" is no model the release lists")
 		}
 	}
 	for _, tool := range CodexTools() {
 		if tool.Off != "" && !recorded[tool.Name] {
-			t.Errorf("the record has no %s, which a requirement switches off (%s): write it anew where none is", tool.Name, tool.Off)
+			faults = append(faults, fmt.Sprintf("no %s, which a requirement switches off (%s): write it anew where none is", tool.Name, tool.Off))
+		}
+	}
+	return faults
+}
+
+// The record of the tools the pinned release offers (testdata), written
+// where no requirement switches one off, has a section for each kind of
+// model the release lists and every tool the table says a requirement
+// switches off: a record written anew without either would lose it unseen,
+// as the check of the release asks the models the record names, and holds
+// each turn to its section less what is switched off.
+func TestCodexRecordHoldsEachKindOfModelAndWhatIsSwitchedOff(t *testing.T) {
+	b, err := os.ReadFile("testdata/codex-release-tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(b)
+	for _, fault := range codexRecordFaults(t, raw) {
+		t.Errorf("the record: %s", fault)
+	}
+	v2 := strings.Index(raw, "model gpt-6.3-astra\n")
+	if v2 < 0 {
+		t.Fatal("no section of gpt-6.3-astra")
+	}
+	for what, broken := range map[string]string{
+		"with no sections":         regexp.MustCompile(`(?m)^model .*\n`).ReplaceAllString(raw, ""),
+		"without v2's":             raw[:v2],
+		"with v2's empty":          raw[:v2] + "model gpt-6.3-astra\n",
+		"with one of another list": raw + "model gpt-0\nexec_command\n",
+		"with one twice":           raw + raw[v2:],
+		"with no web_search":       strings.Replace(raw, "\nweb_search\n", "\n", 1),
+	} {
+		if len(codexRecordFaults(t, broken)) == 0 {
+			t.Errorf("a record %s passes", what)
 		}
 	}
 }

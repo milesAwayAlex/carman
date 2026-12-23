@@ -514,6 +514,9 @@ func TestM8_TheStandInScriptsCodexsSubagents(t *testing.T) {
 	if got := ask(200, parent, got, map[string]any{"type": "function_call_output", "call_id": got["call_id"], "output": "{}"}, task("FINAL_ANSWER", "ok")); got["type"] != "message" {
 		t.Errorf("after a subagent's answer: %v", got)
 	}
+	if got := ask(200, parent, got, map[string]any{"type": "function_call_output", "call_id": got["call_id"], "output": "{}"}, task("FINAL_ANSWER", "Message Type: NEW_TASK\nstand-in: fail")); got["type"] != "message" {
+		t.Errorf("after an answer that quotes a task: %v", got)
+	}
 	ask(400, task("NEW_TASK", "stand-in: fail"))
 }
 

@@ -22,7 +22,7 @@ func TestCodexRequirementsSwitchOff(t *testing.T) {
 	}{
 		{"a rule on fetching", []string{"--set-json", `tiers={"work":{"model":"m"}}`, "--set-json", `agent.deniedTools=["WebFetch"]`,
 			"--set-json", `agents=[{"name":"plain","routines":["x"],"tools":"all"},{"name":"lead","routines":["x"],"tools":"all","permissionMode":"auto"}]`},
-			map[string]string{"plain.toml": "web_search write_stdin", "_refused.toml": ""}},
+			map[string]string{"plain.toml": "web__run web_search write_stdin", "_refused.toml": ""}},
 		{"a rule on commands", []string{"--set-json", `agents=[{"name":"plain","routines":["x"],"tools":"all","permissions":{"deny":["Bash(git push *)"]}}]`},
 			map[string]string{"plain.toml": "write_stdin"}},
 	} {

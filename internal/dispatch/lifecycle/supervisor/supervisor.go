@@ -794,6 +794,7 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	p := s.reply.Profile
 	s.logf("the routine %s runs, as the session's first turn", name)
 	s.turnRuns(true)
+	s.gate.reset()
 	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
 		Cwd: s.cwd(), Name: s.reply.Task.SessionName(), Harness: s.kind(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)

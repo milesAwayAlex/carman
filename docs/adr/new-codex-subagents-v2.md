@@ -8,11 +8,13 @@ corrects it.
 
 ## Context
 
-Codex 0.177.4 has two forms of subagents. Which one a session has is not
-decided by its configuration but by the model's own entry in the model
-list (`multi_agent_version`): `multi_agent_v2 = false` in `config.toml`
-only means that v2 is not forced on a model that does not name it. The
-newer models name it, and a tier may name such a model (`gpt-6.3-astra`).
+Codex 0.177.4 has two forms of subagents for the models it lists. Which
+one a new session has is decided by the model's own entry in the model
+list (`multi_agent_version`), unless agents are switched off whole:
+`multi_agent_v2 = false` in `config.toml` only means that v2 is not forced
+on a model that does not name it. A resumed conversation keeps the form it
+began with, whatever model goes on with it, so both forms stay in use. The
+newer models name v2, and a tier may name such a model (`gpt-6.3-astra`).
 A session on one found:
 
 - **its subagent tools refused**, under any deny rule: the hook refuses a
@@ -75,29 +77,44 @@ fifth reason, `message_user.request_user_input`.
    of its turns that it began (`task_started`) and ended (`task_complete`,
    with the error where it failed; `turn_aborted` where it was interrupted
    or closed). A subagent works where its last turn has not ended, or where
-   it was given more work (`followup_task`, told from `send_message` by the
-   call's id) since the last one that ended. A forked subagent's file begins
-   with copies of its parent's turns, which are known by their ids (older
-   than the subagent's own) and passed over. The session's file is read for
-   the subagents it called, and each subagent's for those it called in
-   turn. One rule covers both forms. The marks of an end in the caller's
+   it was given more work (v2's `followup_task`, told from `send_message` by
+   the call's id; v1's `send_input`) that no turn has taken up. The
+   session's file is read for the subagents it called, and each subagent's
+   for those it called or gave work in turn; all are read before anything is
+   decided. One rule covers both forms. The marks of an end in the caller's
    file (v2's `completed` and `interrupted`, v1's
-   `<subagent_notification>`) stand in only where a subagent has no file,
-   since they are not enough: a v2 subagent that failed has none, and a
-   subagent's subagent is not named in the session's file at all.
+   `<subagent_notification>`) stand in only where a subagent has no turn of
+   its own on file, since they are not enough: a v2 subagent that failed has
+   none, and a subagent's subagent is not named in the session's file at
+   all.
+   - Work given in the moment a turn ends was either taken in by that turn
+     or begins another within milliseconds: the gate looks again for up to
+     225 ms, and then takes it as done.
+   - A conversation is known by its own id, not by its file's name: one a
+     person took back to an earlier prompt has a second file, and both are
+     read. A forked subagent's file begins with its caller's marks, which
+     are passed over (the file says where its own begin).
+   - The supervisor keeps what it read, so that a Stop reads only what is
+     new, for at most 400 ms, which is within the hook's time. What could
+     not be read (not in that time, or not at all) holds the turn's end
+     once, said as such.
+   - A harness at a person's terminal goes on after the turn, and so do its
+     subagents: the second Stop records those as left at work
+     (`gate.left`), not as ended, and the next turn's end is refused for
+     them again.
 6. **Only the process at work counts.** Subagents run inside the codex
-   process. What was written before that process started (from `/proc`), or
+   process. What was written before the supervisor started that process, or
    before the last turn a `codex exec` began, is of one that is gone.
 7. **The check asks as the tiers do.** The stand-in answers with the
    release's own model list (`cmd/dispatcher/codex-release-models.json`,
    printed by the binary, held to it by `scripts/test.sh`). The record of
    the tools (`internal/harness/testdata/codex-release-tools`) has a
-   section for each kind of model: no code mode (`gpt-5.5`), code mode
+   section for each kind of model the list has, which a test holds it to: no code mode (`gpt-5.5`), code mode
    with v1 (`gpt-5.6-luna`), code mode with v2 (`gpt-6.3-astra`). All five
    places are read, `ALL_TOOLS` by a script the turn runs.
 
-What cannot be told holds the turn's end once: a subagent with no file and
-no mark of an end is taken to work. The gate's second Stop lets the turn
+What cannot be told holds the turn's end once: a subagent with no turn on
+file and no mark of an end is taken to work. The gate's second Stop lets the turn
 end, as before, so that no reading of a file can hold a session for good.
 
 ## Tried
@@ -142,6 +159,12 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
 - A rule on `Agent` refuses v2's tools one call at a time, by the hook. The
   hook's own limit (ADR 0148, decision 9: the hold is of the honest path)
   stands.
+
+- Other readers of Codex's conversations (what the session last said, its
+  use, its model) still find a conversation's file by the name an ordinary
+  one has, and so do not find the file of one a person took back to an
+  earlier prompt at a terminal. That was so before, and is not changed
+  here.
 
 ## Rejected
 

@@ -191,7 +191,8 @@ func codexConversation(input []codexItem) []standInMsg {
 		case "agent_message":
 			// Between a conversation and its subagents (multi_agent v2),
 			// its text partly in encrypted_content, which the stand-in
-			// wrote in the clear. A task given to a subagent begins its
+			// wrote in the clear. A task given to a subagent (its header says
+			// so, not what is quoted after it) begins its
 			// script anew: a fork carries the conversation it was made
 			// from, script and all, and a follow-up comes after one done.
 			var parts []struct {
@@ -203,7 +204,7 @@ func codexConversation(input []codexItem) []standInMsg {
 			for _, p := range parts {
 				text += p.Text + p.Encrypted + "\n"
 			}
-			if strings.Contains(text, "Message Type: NEW_TASK\n") {
+			if strings.HasPrefix(text, "Message Type: NEW_TASK\n") {
 				msgs = nil
 			}
 			add("user").text += text

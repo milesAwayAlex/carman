@@ -4071,7 +4071,11 @@ $all_tools
 stand-in: tell results" >"$tools/$1.events" 2>"$tools/$1.stderr" </dev/null) || true
         kill "$door_pid" 2>/dev/null || true
     }
+    # The record has a model of each kind the release lists
+    # (internal/harness, TestCodexRecordHoldsEachKindOfModelAndWhatIsSwitchedOff).
     asked_models="$(awk '$1 == "model" { print $2 }' "$record")"
+    [ "$(wc -w <<<"$asked_models")" -ge 3 ] ||
+        { echo "$record names fewer than three models to ask for their tools: $asked_models" >&2; rm -rf "$child"; exit 1; }
     ask_pids=()
     for model in $asked_models; do ask_tools "$model" "$(free_port)" & ask_pids+=($!); done
     for pid in "${ask_pids[@]}"; do wait "$pid" || true; done
@@ -4116,6 +4120,11 @@ print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "bod
             { echo "the pinned Codex ($codex_pin, $model) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/$model.stderr" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
         [ -z "$asked" ] || [ "$offered" = "$expected" ] ||
             { echo "$record, less what root's requirements here switch off (${off:-nothing}), is not what the pinned Codex ($codex_pin) offers $model here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
+        # A model in code mode was asked what a script may call, too: the
+        # script's own output, not the line that asked for it.
+        if [ -n "$asked" ] && grep -qw exec <<<"$offered" && ! grep -q 'code-mode-tools: [a-z]' "$tools/$model.requests"; then
+            echo "the pinned Codex ($model) did not run the script that names what code mode may call: $(tail -c 300 "$tools/$model.stderr" | tr '\n' ' ')" >&2; rm -rf "$child"; exit 1
+        fi
         for need in exec_command apply_patch; do
             grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools ($model) and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
         done

@@ -14,6 +14,12 @@ import (
 
 // The gate on a session on Codex (ADR 0148, decision 7; slice B3b).
 
+// afresh reads a conversation's subagents with nothing kept, and no time
+// known at which the harness started.
+func afresh(transcript string) []string {
+	return codexInFlight(new(harness.CodexGate), transcript, time.Time{})
+}
+
 // M8: the processes as /proc had them at a Codex turn's Stop (recorded on
 // Codex 0.177.4 against the stand-in, the environments cut to Codex's and
 // the dispatcher's variables): codex (66397) under its parent (66396, here
@@ -32,7 +38,7 @@ func TestM8TheGateFindsWhatACodexTurnLeftRunning(t *testing.T) {
 		t.Fatalf("the recorded /proc reads as %+v", procs)
 	}
 	running := "../../../harness/testdata/codex-gate/rollout-subagent-running.jsonl"
-	r := whatRuns(procs, 66396, 66397, nil, running, harness.Codex)
+	r := whatRuns(procs, 66396, 66397, nil, running, harness.Codex, afresh)
 	if len(r.Shells) != 1 || r.Shells[0].PID != 66528 || r.Shells[0].Cmd != "sleep 600" {
 		t.Errorf("shells %+v; want the command left running, 66528", r.Shells)
 	}
@@ -46,10 +52,10 @@ func TestM8TheGateFindsWhatACodexTurnLeftRunning(t *testing.T) {
 		t.Errorf("words %v", w)
 	}
 	ended := "../../../harness/testdata/codex-gate/rollout-subagent-ended.jsonl"
-	if r := whatRuns(procs, 66396, 66397, nil, ended, harness.Codex); len(r.Subagents) != 0 {
+	if r := whatRuns(procs, 66396, 66397, nil, ended, harness.Codex, afresh); len(r.Subagents) != 0 {
 		t.Errorf("a subagent whose end was told: %v", r.Subagents)
 	}
-	if r := whatRuns(procs, 66396, 66397, nil, "", ""); len(r.Shells) != 0 {
+	if r := whatRuns(procs, 66396, 66397, nil, "", "", nil); len(r.Shells) != 0 {
 		t.Errorf("the first harness's mark took %+v for its shells", r.Shells)
 	}
 }
@@ -127,5 +133,56 @@ func TestM8WhenTheHarnessStartedIsReadFromProc(t *testing.T) {
 	procRoot = old
 	if got := procStarted(os.Getpid()); got.After(time.Now()) || time.Since(got) > time.Hour {
 		t.Errorf("this process started %v", got)
+	}
+}
+
+// M8: at a person's terminal the harness goes on after the turn, and a
+// subagent in it: the second refusal says it is left at work, on record as
+// that (gate.left) and not as ended, and the next turn's end is refused
+// for it again.
+func TestM8TheGateAtATerminalLeavesASubagentAtWork(t *testing.T) {
+	s, d, _ := newSupervisor(t, runner.Start)
+	s.reply.Profile.HarnessName = string(harness.Codex)
+	s.cmds = newCommands(t.TempDir(), nil)
+	s.attach.open = true
+	listProcs = func() map[int]Proc { return nil }
+	t.Cleanup(func() { listProcs = Procs })
+	ask := func() Response {
+		return s.Handle(Request{Op: "gate", Session: sid, Transcript: "../../../harness/testdata/codex-gate/rollout-subagent-running.jsonl"})
+	}
+	if first := ask(); !first.Block {
+		t.Fatalf("first = %+v", first)
+	}
+	if second := ask(); second.Block || !strings.Contains(second.Reason, "Left at work") || strings.Contains(second.Reason, "Ended") {
+		t.Fatalf("second = %+v", second)
+	}
+	if next := ask(); !next.Block {
+		t.Fatalf("the next turn's end = %+v", next)
+	}
+	s.settle(5 * time.Second)
+	if got := strings.Join(d.kinds(), ","); got != "gate.refused,gate.left,gate.refused" {
+		t.Errorf("reports %s", got)
+	}
+}
+
+// M8: a conversation's file that cannot be read holds the turn's end once,
+// said as such: its subagents' work is not lost unsaid.
+func TestM8AConversationThatDoesNotReadHoldsTheTurnOnce(t *testing.T) {
+	if got := codexInFlight(new(harness.CodexGate), filepath.Join(t.TempDir(), "gone.jsonl"), time.Time{}); len(got) != 1 || !strings.Contains(got[0], "cannot be told") {
+		t.Errorf("a file that is not there: %q", got)
+	}
+	if got := codexInFlight(new(harness.CodexGate), "", time.Time{}); len(got) != 0 {
+		t.Errorf("a turn with no conversation on file: %q", got)
+	}
+}
+
+// M8: a harness's start is put on the gate as it is about to start, so
+// that what a process before it left, however shortly before, is not its.
+func TestM8TheGateCountsFromTheHarnesssStart(t *testing.T) {
+	s, _, _ := newSupervisor(t, runner.Start)
+	before := time.Now()
+	s.gate.reset()
+	if s.gate.since.Before(before) || s.gate.since.After(time.Now()) {
+		t.Errorf("since %v", s.gate.since)
 	}
 }

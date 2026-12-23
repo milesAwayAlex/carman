@@ -41,9 +41,9 @@ tool_suggest = false
 # platform's.
 daemon_auto_start = false
 daemon_updates = false
-# Which form of subagents a session has is said by its model's entry in
-# the model list (multi_agent_version), and false here does not change
-# that: it says only that the second form is not forced on a model whose
+# Which form of subagents a new session has is said by its model's entry
+# in the model list (multi_agent_version; a resumed one keeps the form it
+# began with), and false here does not change that: it says only that the second form is not forced on a model whose
 # entry names none, whatever a home or a command line says. Both forms are
 # held to the deny rules and seen by the gate at a turn's Stop, which reads
 # each subagent's own conversation file (ADR new-codex-subagents-v2).

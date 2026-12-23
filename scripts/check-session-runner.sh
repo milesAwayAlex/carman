@@ -250,6 +250,36 @@ print("collaboration__spawn_agent " + json.dumps({"task_name": sys.argv[1], "for
     # running: one a turn waits for is shorter.
     slow() { python3 -I -c 'import json, sys; print("use Bash " + json.dumps({"command": "sleep %s; echo done > /session/work/%s" % (sys.argv[1], sys.argv[2])}))' "$1" "$2"; }
     wait_agent='collaboration__wait_agent {"timeout_ms": 90000}'
+    # What happened is shown, not only that the turn ended unheld: CASE
+    # AGENT MARKS...: the turns of the subagent AGENT (its path, or - for
+    # the last one made) began and ended so, by its own file, and the
+    # session's own turn did not fail.
+    showed() {
+        local case="$1" agent="$2" marks; shift 2
+        marks="$("${kube[@]}" exec -i "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- python3 -I - "$agent" <<'PY' 2>&1
+import glob, json, sys
+last, written = None, ""
+for f in sorted(glob.glob("/session/codex/sessions/*/*/*/rollout-*.jsonl")):
+    lines = [json.loads(l) for l in open(f) if l.endswith("\n")]
+    source = lines[0]["payload"].get("source")
+    if isinstance(source, dict) and sys.argv[1] in ("-", source["subagent"]["thread_spawn"].get("agent_path")):
+        last = lines
+    for l in lines:
+        item = l["payload"].get("item") or {}
+        if isinstance(item, dict) and item.get("kind") == "interacted" and item.get("agent_path") == sys.argv[1]:
+            written = "written-to"
+began = (last[0]["payload"].get("subagent_history_start_ordinal") or 0) if last else 0
+for l in last or []:
+    p = l["payload"]
+    if l.get("ordinal", 0) >= began and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
+        print(p["type"] + ("-error" if p.get("error") else ""))
+if written:
+    print(written)
+PY
+)"
+        [ "$(tr '\n' ' ' <<<"$marks" | sed 's/ *$//')" = "$*" ] || fail_part "case $case: the subagent's turns are not as the case has them ($*): $marks"
+        events lifecycle.session.idle | grep -F "$gs" | tail -1 | grep -vqF '"failed":true' || fail_part "case $case: the session's own turn failed"
+    }
     is_done() { "${kube[@]}" exec "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- cat "/session/work/$1" 2>/dev/null | grepq done; }
 
     part='a subagent still working at the end of a turn refused, multi_agent v2 (ADR new-codex-subagents-v2)'
@@ -267,12 +297,16 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     step "v2: a turn whose subagent still worked was refused its end, waited for it, and ended with its work done"
     case_turn "$gs" finished "$(spawn finished none)" "$wait_agent"
     gate_said finished 0 0
+    showed finished /root/finished task_started task_complete
     case_turn "$gs" failed "$(spawn failed none fail)" "$wait_agent"
     gate_said failed 0 0
+    showed failed /root/failed task_started task_complete-error
     case_turn "$gs" interrupted "$(spawn interrupted none 'use clock__sleep {"duration_ms": 60000}')" 'Bash {"command": "sleep 3"}' 'collaboration__interrupt_agent {"target": "/root/interrupted"}'
     gate_said interrupted 0 0
+    showed interrupted /root/interrupted task_started turn_aborted
     case_turn "$gs" written "$(spawn written none)" "$wait_agent" 'collaboration__send_message {"target": "/root/written", "message": "x"}'
     gate_said written 0 0
+    showed written /root/written task_started task_complete written-to
     step "v2: a turn whose subagent finished, failed, was interrupted, or was only written to once finished ended at once"
     case_turn "$gs" left "$(spawn left none "$(slow 60 left)")"
     gate_said left 1 1 /root/left
@@ -300,6 +334,7 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gate_said old 1 1 'a subagent still working'
     case_turn "$gs" closed 'exec {"input": "const a = await tools.multi_agent_v1__spawn_agent({message: \"Do it.\\nstand-in: use Bash {\\\"command\\\": \\\"sleep 60\\\"}\"}); await new Promise((r) => setTimeout(r, 3000)); text(JSON.stringify(await tools.multi_agent_v1__close_agent({target: a.agent_id})));"}'
     gate_said closed 0 0
+    showed closed - task_started turn_aborted
     step "v1: a turn whose subagent still worked was refused its end, and given up at the second Stop; one closed at work was not said to run"
     harness_part "$part" pass
 

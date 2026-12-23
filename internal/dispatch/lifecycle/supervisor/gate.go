@@ -26,9 +26,20 @@ func contextBackground() context.Context { return context.Background() }
 type gate struct {
 	mu       sync.Mutex
 	refusals int
+	// since is when the harness at work was about to start; codex, what
+	// was read of Codex's conversations, kept from Stop to Stop.
+	since time.Time
+	codex harness.CodexGate
 }
 
-func (g *gate) reset() { g.mu.Lock(); g.refusals = 0; g.mu.Unlock() }
+// reset is called as a harness is about to start.
+func (g *gate) reset() { g.mu.Lock(); g.refusals, g.since = 0, time.Now(); g.mu.Unlock() }
+
+// gateReads is how long a Stop reads Codex's conversations at most: its
+// hook lets the turn end where the gate does not answer in time (750 ms at
+// the least). What is not read then holds the turn's end once, and is read
+// on at the next.
+const gateReads = 400 * time.Millisecond
 
 // Proc is a process as /proc says it.
 type Proc struct {
@@ -124,8 +135,9 @@ func procEnviron(pid int) []byte {
 }
 
 // whatRuns finds what runs, the harness (of kind k) being pid harness and
-// the supervisor self; registered are the registered commands' groups.
-func whatRuns(procs map[int]Proc, self, harnessPID int, registered map[int]bool, transcript string, k harness.Kind) Running {
+// the supervisor self; registered are the registered commands' groups, and
+// subagents says which of Codex's work.
+func whatRuns(procs map[int]Proc, self, harnessPID int, registered map[int]bool, transcript string, k harness.Kind, subagents func(transcript string) []string) Running {
 	var r Running
 	children := map[int][]int{}
 	for pid, p := range procs {
@@ -165,7 +177,7 @@ func whatRuns(procs map[int]Proc, self, harnessPID int, registered map[int]bool,
 	sort.Slice(r.Shells, func(i, j int) bool { return r.Shells[i].PID < r.Shells[j].PID })
 	sort.Slice(r.Strays, func(i, j int) bool { return r.Strays[i].PID < r.Strays[j].PID })
 	if k == harness.Codex {
-		r.Subagents = codexInFlight(transcript, procStarted(harnessPID))
+		r.Subagents = subagents(transcript)
 	} else {
 		r.Subagents = inFlight(transcript)
 	}
@@ -178,7 +190,9 @@ func whatRuns(procs map[int]Proc, self, harnessPID int, registered map[int]bool,
 // A standing pod's session says it at each turn's end, so that the pod's
 // next start knows it was at work (ADR 0161).
 func Behind(harnessPID int, transcript string, k harness.Kind) []string {
-	return whatRuns(Procs(), -1, harnessPID, nil, transcript, k).words()
+	return whatRuns(Procs(), -1, harnessPID, nil, transcript, k, func(transcript string) []string {
+		return codexInFlight(new(harness.CodexGate), transcript, procStarted(harnessPID))
+	}).words()
 }
 
 // procStarted is when a process started, as /proc says it (in ticks of a
@@ -207,15 +221,19 @@ func procStarted(pid int) time.Time {
 // codexInFlight are the subagents of a Codex conversation still working,
 // as its file and theirs say (the seam's reading), each in words. They run
 // inside the codex process, which started at since: one that worked when
-// an earlier one ended works no more, whatever its file says.
-func codexInFlight(transcript string, since time.Time) []string {
+// an earlier one ended works no more, whatever its file says. Where the
+// files could not be read whole, that is said as one that may work.
+func codexInFlight(g *harness.CodexGate, transcript string, since time.Time) []string {
 	if transcript == "" {
 		return nil
 	}
-	as, _ := harness.CodexSubagentsInFlight(transcript, since)
+	as, err := g.InFlight(transcript, since, time.Now().Add(gateReads))
 	var out []string
 	for _, a := range as {
 		out = append(out, a.Words())
+	}
+	if err != nil {
+		out = append(out, "one may be, which cannot be told: "+err.Error())
 	}
 	return out
 }
@@ -290,9 +308,11 @@ func (s *Supervisor) check(transcript string) Response {
 		own[pid] = true // the tmux of the harness at a person's terminal
 	}
 	kind := s.kind()
-	run := whatRuns(procs, os.Getpid(), pid, own, transcript, kind)
 	s.gate.mu.Lock()
 	defer s.gate.mu.Unlock()
+	run := whatRuns(procs, os.Getpid(), pid, own, transcript, kind, func(transcript string) []string {
+		return codexInFlight(&s.gate.codex, transcript, s.gate.since)
+	})
 	if run.empty() {
 		s.gate.refusals = 0
 		return Response{}
@@ -309,6 +329,26 @@ func (s *Supervisor) check(transcript string) Response {
 	}
 	s.gate.refusals = 0
 	end(run, procs)
+	s.mu.Lock()
+	attended := s.attach.open
+	s.mu.Unlock()
+	if attended && len(run.Subagents) > 0 {
+		// The harness at a person's terminal goes on after the turn, and
+		// its subagents in it: they are not ended, and hold the next
+		// turn's end again.
+		left := Running{Subagents: run.Subagents}.words()
+		s.report(contextBackground(), runner.Report{Kind: runner.KindGateLeft, What: left})
+		s.logf("left at work at the second refusal, the harness going on at the terminal: %s", strings.Join(left, "; "))
+		reason := "Left at work in this session, which goes on at the terminal: " + strings.Join(left, "; ") + "."
+		run.Subagents = nil
+		if run.empty() {
+			return Response{Reason: reason}
+		}
+		what = run.words()
+		s.report(contextBackground(), runner.Report{Kind: runner.KindEnded, What: what})
+		s.logf("ended at the second refusal: %s", strings.Join(what, "; "))
+		return Response{Reason: "Ended at the second refusal: " + strings.Join(what, "; ") + ". " + reason}
+	}
 	s.report(contextBackground(), runner.Report{Kind: runner.KindEnded, What: what})
 	s.logf("ended at the second refusal: %s", strings.Join(what, "; "))
 	reason := "Ended at the second refusal: " + strings.Join(what, "; ") + "."

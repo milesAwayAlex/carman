@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -280,5 +281,196 @@ func TestM8TheSubagentsInFlightAreReadFromTheConversation(t *testing.T) {
 	}
 	if got := inFlight(t, codexFiles(t, [2]string{own, later + two}), time.Time{}); got != "Bo" {
 		t.Errorf("the later turn's own: %q", got)
+	}
+}
+
+// A made-up conversation's lines, in Codex's own order of keys, at
+// thousandths of a second after an hour.
+type codexLines struct{ of string }
+
+func (c codexLines) line(ms int, kind, payload string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-23T05:00:%02d.%03dZ","type":%q,"payload":%s}`+"\n", ms/1000, ms%1000, kind, payload)
+}
+func (c codexLines) meta(more string) string {
+	return c.line(0, "session_meta", fmt.Sprintf(`{"id":%q%s}`, c.of, more))
+}
+func (c codexLines) began(ms int) string {
+	return c.line(ms, "event_msg", `{"type":"task_started","turn_attribution":{"turn_trigger":"exec"}}`)
+}
+func (c codexLines) ended(ms int) string { return c.line(ms, "event_msg", `{"type":"task_complete"}`) }
+func (c codexLines) activity(ms int, call, kind, id, path string) string {
+	return c.line(ms, "event_msg", fmt.Sprintf(`{"type":"item_completed","thread_id":%q,"item":{"type":"SubAgentActivity","id":%q,"kind":%q,"agent_thread_id":%q,"agent_path":%q}}`, c.of, call, kind, id, path))
+}
+func (c codexLines) call(ms int, tool, id string) string {
+	return c.line(ms, "response_item", fmt.Sprintf(`{"type":"function_call","namespace":"collaboration","name":%q,"call_id":%q}`, tool, id))
+}
+
+// M8: found in review: work given as a subagent's turn ends. The gate
+// reads every file before it decides (a sibling may have given the work,
+// whichever was named first), holds for work that no turn has taken up,
+// and does not for work that a turn began on and ended, or that the turn
+// that ended had taken in; nor for a call that was refused.
+func TestM8WorkGivenAsASubagentsTurnEnds(t *testing.T) {
+	r, a, b := codexLines{"01a2a152-0000-7000-8000-000000000001"}, codexLines{"01a2a152-0000-7000-8000-000000000002"}, codexLines{"01a2a152-0000-7000-8000-000000000003"}
+	spawnA, spawnB := r.activity(1, "c1", "started", a.of, "/root/a"), r.activity(1, "c2", "started", b.of, "/root/b")
+	sibling := b.began(2) + b.call(10, "followup_task", "c3") + b.activity(11, "c3", "interacted", a.of, "/root/a") + b.ended(12)
+	input := func(ms, from int, status string) string {
+		at := time.Date(2026, 12, 23, 5, 0, 0, from*1e6, time.UTC).UnixMilli()
+		return r.line(ms, "event_msg", fmt.Sprintf(`{"type":"item_completed","thread_id":%q,"item":{"type":"CollabAgentToolCall","tool":"send_input","status":%q,"receiver_thread_ids":[%q],"receiver_agents":[{"thread_id":%q,"agent_nickname":"Ada"}],"agents_states":{%q:"running"}},"started_at_ms":%d}`, r.of, status, a.of, a.of, a.of, at))
+	}
+	for _, c := range []struct {
+		what    string
+		threads [][2]string
+		want    string
+	}{
+		{"by a sibling named after it", [][2]string{{r.of, r.began(0) + spawnA + spawnB}, {a.of, a.began(2) + a.ended(4)}, {b.of, sibling}}, "/root/a"},
+		{"by a sibling named before it", [][2]string{{r.of, r.began(0) + spawnB + spawnA}, {a.of, a.began(2) + a.ended(4)}, {b.of, sibling}}, "/root/a"},
+		{"after the turn ended", [][2]string{{r.of, r.began(0) + spawnA + r.call(5, "followup_task", "c3") + r.activity(6, "c3", "interacted", a.of, "/root/a")}, {a.of, a.began(2) + a.ended(4)}}, "/root/a"},
+		{"as the turn ended, which had taken it in", [][2]string{{r.of, r.began(0) + spawnA + r.call(3, "followup_task", "c3") + r.activity(5, "c3", "interacted", a.of, "/root/a")}, {a.of, a.began(2) + a.ended(4)}}, ""},
+		{"a turn began on it and ended before the call was on file", [][2]string{{r.of, r.began(0) + spawnA + r.call(5, "followup_task", "c3") + r.activity(9, "c3", "interacted", a.of, "/root/a")}, {a.of, a.began(2) + a.ended(4) + a.began(6) + a.ended(8)}}, ""},
+		{"by a call that was refused", [][2]string{{r.of, r.began(0) + spawnA + r.call(5, "followup_task", "c3")}, {a.of, a.began(2) + a.ended(4)}}, ""},
+		{"v1's send_input, its turn not begun", [][2]string{{r.of, r.began(0) + spawnA + input(6, 5, "completed")}, {a.of, a.began(2) + a.ended(4)}}, "Ada"},
+		{"v1's send_input, its turn ended", [][2]string{{r.of, r.began(0) + spawnA + input(6, 5, "completed")}, {a.of, a.began(2) + a.ended(4) + a.began(5) + a.ended(7)}}, ""},
+		{"v1's send_input that failed", [][2]string{{r.of, r.began(0) + spawnA + input(6, 5, "failed")}, {a.of, a.began(2) + a.ended(4)}}, ""},
+	} {
+		if got := inFlight(t, codexFiles(t, c.threads...), time.Time{}); got != c.want {
+			t.Errorf("%s: in flight %q; want %q", c.what, got, c.want)
+		}
+	}
+	// As the turn ended, and the next one's start comes on file while the
+	// gate looks again.
+	path := codexFiles(t, [2]string{r.of, r.began(0) + spawnA + r.call(3, "followup_task", "c3") + r.activity(5, "c3", "interacted", a.of, "/root/a")},
+		[2]string{a.of, a.began(2) + a.ended(4)})
+	done := make(chan error)
+	go func() {
+		time.Sleep(codexSettle / 2)
+		f, err := os.OpenFile(filepath.Join(filepath.Dir(path), "rollout-2026-12-23T05-00-00-"+a.of+".jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.WriteString(a.began(6))
+			f.Close()
+		}
+		done <- err
+	}()
+	got := inFlight(t, path, time.Time{})
+	if err := <-done; err != nil || got != "/root/a" {
+		t.Errorf("a turn that begins as the gate looks: in flight %q, %v", got, err)
+	}
+}
+
+// M8: found in review: a person at the terminal who takes the conversation
+// back to an earlier prompt gives it another file, named by the
+// conversation and by itself. Its subagents are read, and those the file
+// before it named.
+func TestM8AConversationTakenBackToAnEarlierPrompt(t *testing.T) {
+	r, a, b := codexLines{"01a2a152-0000-7000-8000-000000000001"}, codexLines{"01a2a152-0000-7000-8000-000000000002"}, codexLines{"01a2a152-0000-7000-8000-000000000003"}
+	path := codexFiles(t, [2]string{r.of, r.meta("") + r.activity(1, "c1", "started", a.of, "/root/a")}, [2]string{a.of, a.began(2)}, [2]string{b.of, b.began(12)})
+	back := filepath.Join(filepath.Dir(path), "rollout-2026-12-23T05-00-09-"+r.of+"_01a2a152-0000-7000-8000-00000000000f.jsonl")
+	if err := os.WriteFile(back, []byte(r.meta("")+r.activity(11, "c2", "started", b.of, "/root/b")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := codexThreadOf(back); got != r.of {
+		t.Errorf("the file is of %q", got)
+	}
+	if got := inFlight(t, back, time.Time{}); got != "/root/a /root/b" {
+		t.Errorf("in flight %q; want both", got)
+	}
+}
+
+// M8: found in review: a forked subagent whose file has its caller's marks
+// alone, that one's open turn ended as the fork was made, is one that has
+// not begun: it holds. Where its own marks begin is said by the file; and
+// where it is not, by the turns' ids.
+func TestM8AForkWithItsCallersMarksAlone(t *testing.T) {
+	r, a := codexLines{"01a2a152-0000-7000-8000-000000000001"}, codexLines{"01a2a152-0000-7000-8000-000000000002"}
+	mark := func(ordinal int, kind, turn string) string {
+		return fmt.Sprintf(`{"timestamp":"2026-12-23T05:00:00.002Z","ordinal":%d,"type":"event_msg","payload":{"type":%q,"turn_id":%q}}`+"\n", ordinal, kind, turn)
+	}
+	root := r.began(0) + r.activity(1, "c1", "started", a.of, "/root/a")
+	for what, begins := range map[string]string{"said by the file": `,"subagent_history_start_ordinal":3`, "by the turns' ids": ""} {
+		turn := "01a2a152-0000-7000-8000-000000000001" // the caller's, older than the fork
+		if begins != "" {
+			turn = "not an id"
+		}
+		copied := a.meta(begins) + mark(1, "task_started", turn) + mark(2, "turn_aborted", turn)
+		if got := inFlight(t, codexFiles(t, [2]string{r.of, root}, [2]string{a.of, copied}), time.Time{}); got != "/root/a" {
+			t.Errorf("%s: a fork that has not begun: %q", what, got)
+		}
+		own := "01a2a152-0000-7000-8000-000000000005"
+		if got := inFlight(t, codexFiles(t, [2]string{r.of, root}, [2]string{a.of, copied + mark(3, "task_started", own) + mark(4, "task_complete", own)}), time.Time{}); got != "" {
+			t.Errorf("%s: a fork that began and ended: %q", what, got)
+		}
+	}
+}
+
+// M8: found in review: a line of any length that is no mark (a picture in
+// the conversation) hides nothing after it; one that may be a mark and is
+// too long to read is an error, and what the rest says comes with it.
+func TestM8ALongLineHidesNoSubagent(t *testing.T) {
+	r, a := codexLines{"01a2a152-0000-7000-8000-000000000001"}, codexLines{"01a2a152-0000-7000-8000-000000000002"}
+	long := strings.Repeat("x", codexLongest+codexChunk)
+	picture := r.line(0, "response_item", `{"type":"message","role":"user","content":[{"type":"input_text","text":"`+long+`"}]}`)
+	spawn := r.activity(1, "c1", "started", a.of, "/root/a")
+	if got := inFlight(t, codexFiles(t, [2]string{r.of, picture + spawn}, [2]string{a.of, a.began(2)}), time.Time{}); got != "/root/a" {
+		t.Errorf("after a long line: in flight %q", got)
+	}
+	mark := r.line(0, "event_msg", `{"type":"task_complete","last_agent_message":"`+long+`"}`)
+	got, err := CodexSubagentsInFlight(codexFiles(t, [2]string{r.of, mark + spawn}, [2]string{a.of, a.began(2)}), time.Time{})
+	if err == nil || len(got) != 1 || got[0].Name != "/root/a" {
+		t.Errorf("a mark too long to read: %+v, %v", got, err)
+	}
+	// One line longer than what is read at once, and a mark, is read.
+	call := r.line(3, "response_item", `{"type":"function_call","name":"followup_task","arguments":"`+strings.Repeat("y", 3*codexChunk)+`","call_id":"c3"}`)
+	path := codexFiles(t, [2]string{r.of, spawn + call + r.activity(4, "c3", "interacted", a.of, "/root/a")}, [2]string{a.of, a.began(1) + a.ended(2)})
+	if got := inFlight(t, path, time.Time{}); got != "/root/a" {
+		t.Errorf("a long follow-up: in flight %q", got)
+	}
+}
+
+// M8: found in review: a gate reads only what was written since it last
+// did, a line not written to its end left for the next time; and one with
+// no time to read says so, and goes on from there.
+func TestM8TheGateReadsOnFromStopToStop(t *testing.T) {
+	r, a := codexLines{"01a2a152-0000-7000-8000-000000000001"}, codexLines{"01a2a152-0000-7000-8000-000000000002"}
+	spawn := r.activity(1, "c1", "started", a.of, "/root/a")
+	path := codexFiles(t, [2]string{r.of, r.meta("") + spawn[:40]}, [2]string{a.of, a.began(2)})
+	child := filepath.Join(filepath.Dir(path), "rollout-2026-12-23T05-00-00-"+a.of+".jsonl")
+	var g CodexGate
+	look := func(want string) {
+		t.Helper()
+		got, err := g.InFlight(path, time.Time{}, time.Time{})
+		var names []string
+		for _, s := range got {
+			names = append(names, s.Name)
+		}
+		if err != nil || strings.Join(names, " ") != want {
+			t.Errorf("in flight %q, %v; want %q", names, err, want)
+		}
+	}
+	more := func(file, text string) {
+		t.Helper()
+		f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.InFlight(path, time.Time{}, time.Now().Add(-time.Second)); !errors.Is(err, ErrCodexGateLate) {
+		t.Errorf("with no time to read: %v", err)
+	}
+	look("")
+	more(path, spawn[40:])
+	look("/root/a")
+	more(child, a.ended(3)[:20])
+	if got, err := g.InFlight(path, time.Time{}, time.Now().Add(-time.Second)); !errors.Is(err, ErrCodexGateLate) || len(got) != 0 {
+		t.Errorf("one whose file there was no time to read is said to work: %+v, %v", got, err)
+	}
+	read := g.files[child].read
+	more(child, a.ended(3)[20:])
+	look("")
+	if now := g.files[child].read; now != read+int64(len(a.ended(3))) || len(g.files[child].marks) != 2 {
+		t.Errorf("read to %d with %d marks, from %d", now, len(g.files[child].marks), read)
 	}
 }
