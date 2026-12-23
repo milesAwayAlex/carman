@@ -545,8 +545,8 @@ func TestM8ATurnThatTakesNothingIsNotBegunAtEveryLook(t *testing.T) {
 	if begun < 2 || begun > 3 {
 		t.Fatalf("%d turns begun in a second, of a message none took", begun)
 	}
-	// Another message is not held for it.
-	d.wait("m2")
+	// Another message is not held for it, which still waits.
+	d.wait("m1", "m2")
 	until(t, "queued for the next", 200*time.Millisecond, func() bool { return len(h.queues()) > begun })
 	s.sessionEnded("test")
 	wait(t, done, 5*time.Second)
@@ -604,6 +604,17 @@ func TestM8AnIdleCodexAtTheTerminalIsTold(t *testing.T) {
 	d.cm.Unlock()
 	if since.Before(at) {
 		t.Fatalf("told as of %s, before the word it corrects", since)
+	}
+	// A turn stopped before its hook had told the supervisor it began.
+	appendLine(t, p, strings.ReplaceAll(abortedLine, "t-x", "t-y"))
+	until(t, "told after a turn no hook told of", 3*time.Second, func() bool { return len(d.idled()) == 4 })
+	// Not while another conversation of the window is in a turn, which a
+	// refused line's end here would end on record.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: cutConv})
+	appendLine(t, p, strings.ReplaceAll(abortedLine, "t-x", "t-z"))
+	time.Sleep(100 * time.Millisecond)
+	if got := d.idled(); len(got) != 4 {
+		t.Fatalf("told idle while another conversation of the window is in a turn: %q", got)
 	}
 	s.sessionEnded("test")
 	wait(t, done, 5*time.Second)

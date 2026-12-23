@@ -88,12 +88,16 @@ type attachState struct {
 	// when the last was (queueAgain). idleTold: the dispatcher has the
 	// session as idle at a terminal, where no hook said so, since idleAsOf
 	// (idleAtTerminal). staleAt is when a busy session was first seen with
-	// no turn since the one last ended.
+	// no turn since the one last ended; overKey a turn seen over at an idle
+	// one since overAt, whose end no hook may have said; elsewhere: another
+	// conversation of the window (after a /new) is in a turn.
 	ended, said                         string
 	busyGen                             int
 	lookedAt, queuedAt, typedAt, heldAt time.Time
 	told                                map[string]bool
-	lineAt, idleAsOf, staleAt           time.Time
+	lineAt, idleAsOf, staleAt, overAt   time.Time
+	overKey                             string
+	elsewhere                           bool
 	lineFor                             []string
 	lines                               int
 	idleTold                            bool
@@ -189,6 +193,9 @@ func (s *Supervisor) turnSaid(state, conversation string) {
 			// A /new or /resume typed in the TUI: not the session's
 			// conversation, whose turns alone hold the pod (decision 8:
 			// a session has one conversation).
+			s.mu.Lock()
+			s.attach.elsewhere = busy
+			s.mu.Unlock()
 			s.logf("a turn in Codex's conversation %s, not the session's %s (a /new or /resume at the terminal): not the session's turn", conversation, known)
 			return
 		}
@@ -277,6 +284,7 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 		s.mu.Lock()
 		t.Harness, t.Conversation, t.Mode = harness.Codex, s.conversation, s.mode
 		s.attach.said, s.attach.lookedAt, s.attach.idleTold = "", time.Time{}, false
+		s.attach.overKey, s.attach.elsewhere = "", false
 		s.attach.taken()
 		s.mu.Unlock()
 		end := s.codexEnd()
@@ -522,8 +530,29 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 		}
 		return
 	}
+	s.overUnsaid(now)
 	s.idleAtTerminal(ctx)
 	s.codexWaits(ctx, ih, now)
+}
+
+// overUnsaid sees that a turn of the idle session is over, at the second
+// look that finds it so, for idleAtTerminal to tell as of the first: one
+// stopped before its prompt's hook had told the supervisor it began, or
+// whose line was refused, has only its SessionStart's busy at the
+// dispatcher. Where a Stop told it, telling it again changes nothing.
+func (s *Supervisor) overUnsaid(now time.Time) {
+	key, cut, ended := s.codexTurnEnd()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !ended || cut != "" || key == s.attach.ended || s.attach.busy || s.attach.elsewhere:
+		s.attach.overKey = ""
+	case s.attach.overKey != key:
+		s.attach.overKey, s.attach.overAt = key, now
+	default:
+		s.attach.ended, s.attach.overKey = key, ""
+		s.attach.idleAsOf, s.attach.idleTold = s.attach.overAt, false
+	}
 }
 
 // idleAtTerminal tells the dispatcher, until it has heard, that the session
@@ -561,8 +590,8 @@ func (a *attachState) taken() {
 // codexTell, twice as long for each line, an hour at most. A turn is a
 // model's work, and one that brings nothing is not repeated at every look.
 func (a *attachState) queueAgain(messages []string) time.Duration {
-	if !slices.ContainsFunc(messages, func(m string) bool { return slices.Contains(a.lineFor, m) }) {
-		a.lines = 0 // those the lines were for were taken
+	if slices.ContainsFunc(messages, func(m string) bool { return !slices.Contains(a.lineFor, m) }) {
+		a.lines = 0 // a new message is not held back by one before it
 	}
 	if a.lines == 0 {
 		return 0

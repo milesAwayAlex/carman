@@ -552,12 +552,18 @@ func TestR2TheWatcherQueuesALineInCodex(t *testing.T) {
 	if q := queued(); len(q) != 5 || len(tells()) != 0 {
 		t.Errorf("not begun again after a while: %q", q)
 	}
+	turn()
+	waits("m7", "m8") // a new one is not held back by one before it
+	pass()
+	if q := queued(); len(q) != 6 {
+		t.Errorf("a new message is held back by one before it: %q", q)
+	}
 	waits()
 	pass()
 	appendTo(t, harness.CodexFile(codexHome, c2Conv), `{"timestamp":"2026-12-23T05:34:37.538Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t-x"}}`)
 	waits("m6")
 	pass()
-	if q := queued(); len(q) != 5 || strings.Join(tells(), "|") != message.WakeTell([]string{"lead/m6"}) {
+	if q := queued(); len(q) != 6 || strings.Join(tells(), "|") != message.WakeTell([]string{"lead/m6"}) {
 		t.Errorf("after an interrupted turn: %q", q)
 	}
 }

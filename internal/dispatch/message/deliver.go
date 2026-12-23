@@ -343,7 +343,8 @@ type Presence struct {
 	Waiting []string `json:"waiting,omitempty"`
 	// AsOf, with idle: since when that is so, where a pod says it in the
 	// place of a hook its harness did not call (ADR 0180). A prompt taken
-	// or a turn begun since makes it old, and it changes nothing.
+	// or a turn begun since makes it old, and it changes nothing; nor does
+	// it where the session is idle already.
 	AsOf time.Time `json:"as_of,omitzero"`
 }
 
@@ -376,8 +377,11 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if state != Busy && state != Idle && state != Ended {
 		return fmt.Errorf("%w: a session is started, busy, idle or ended", ErrInvalid)
 	}
-	if state == Idle && !p.AsOf.IsZero() && found && known.PodUID == c.PodUID && known.notBefore(p.AsOf).After(p.AsOf) {
-		return nil // a turn has begun since: its hooks say what the session does
+	since := state == Idle && !p.AsOf.IsZero() && found && known.PodUID == c.PodUID
+	if since && (known.notBefore(p.AsOf).After(p.AsOf) || known.State == Idle && known.Kind == or(p.Kind, known.Kind)) {
+		// A turn has begun since, whose hooks say what the session does;
+		// or it is known already, with what its hook said of it besides.
+		return nil
 	}
 	// A pod's session that becomes interactive: its prompts are then read
 	// as typed (ADR 0127), so the lifecycle is asked whether a
@@ -453,11 +457,20 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	case state == Busy:
 		x.Cuts, x.CutAt = known.Cuts, known.CutAt // a turn began: it may be cut again
 	}
-	if found && known.Turn != nil && known.Turn.Open && (state == Idle || state == Ended || starts) {
+	if since || found && known.Turn != nil && known.Turn.Open && (state == Idle || state == Ended || starts) {
 		// Its turn is over: it said so, or its harness started again (ADR
-		// 0127). On record before the word is, or neither is.
-		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) { y.endTurn() }); err != nil {
+		// 0127). On record before the word is, or neither is. A word of
+		// the past is looked at again here, under the record's lock.
+		old := false
+		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) {
+			if old = since && y.notBefore(p.AsOf).After(p.AsOf); !old {
+				y.endTurn()
+			}
+		}); err != nil {
 			return err
+		}
+		if old {
+			return nil
 		}
 	}
 	prev, had, err := s.Store.PutSession(ctx, x)

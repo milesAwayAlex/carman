@@ -66,7 +66,8 @@ stand-in, with the release the image pins (0.177.4) and no model:
    and no turn runs. Where the dispatcher does not answer, the turn goes on
    and its `Stop` asks again. A turn that did not take the messages is begun
    again after a minute (in a standing pod two), then after twice as long
-   each time, an hour at most.
+   each time, an hour at most; a new message is not held back by one before
+   it.
    A line left in the queue (the person took the message with a line of
    theirs and stopped that turn) is also run by a later headless turn's
    Codex, as it ends, and cut there: in a headless turn the hook refuses
@@ -84,7 +85,9 @@ stand-in, with the release the image pins (0.177.4) and no model:
    the conversation, and the supervisor or the watcher (at its second look)
    tells the dispatcher the session is idle; until then a message was held
    for a turn that did not run. A session said busy by the hook of a
-   command that outlived its turn is told as idle in the same way. The word
+   command that outlived its turn, or by the first hook of a turn stopped
+   or refused at once, is told as idle in the same way; not while another
+   conversation of the window (after `/new`) is in a turn. The word
    says since when it is so, and changes nothing where a prompt was taken
    or a turn began after that, so that it does not end a turn just begun
    (ADR 0127). For a window just opened on a session, whose

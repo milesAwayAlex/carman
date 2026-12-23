@@ -656,7 +656,7 @@ func TestR2TheCodexHookAtThePlatformsLine(t *testing.T) {
 	if json.Unmarshal([]byte(out), &said) != nil || said["decision"] != "block" || said["reason"] != message.WakeTaken {
 		t.Errorf("a line whose message was taken is not refused: %q", out)
 	}
-	if got := strings.Join(hows(d.since(n)), ", "); got != "wake, says idle" {
+	if got := strings.Join(hows(d.since(n)), ", "); got != "wake" {
 		t.Errorf("a refused line: %s", got)
 	}
 	// In a headless turn (a line left in the queue, come to as its Codex

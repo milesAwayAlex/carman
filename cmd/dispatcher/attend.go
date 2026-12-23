@@ -454,9 +454,9 @@ func (a *attender) wakeUp(ctx context.Context, u message.Unheard) {
 	key := wakeKey(u.Session)
 	t := a.tries[key]
 	if t != nil && !subset(u.Messages, t.Messages) {
-		t.Tries, t.Outcome = 0, ""
+		t.Tries, t.Outcome, t.Lines = 0, "", 0 // a new one is not held back by one before it
 		if !slices.ContainsFunc(t.Messages, func(m string) bool { return slices.Contains(u.Messages, m) }) {
-			t.Queued, t.Lines = time.Time{}, 0 // those the line was for were taken
+			t.Queued = time.Time{} // those the line was for were taken
 		}
 		t.Messages = u.Messages
 	}
@@ -573,14 +573,19 @@ func (a *attender) queueCodex(ctx context.Context, u message.Unheard, t *attempt
 		return a.now().Sub(t.Queued) < codexQueued
 	}
 	// Said on the messages where a line is typed, or cannot be.
-	t.why = "where Codex starts no turn by itself after one a person stopped"
+	t.why = "where Codex starts no turn by itself (a person stopped its last one, or it has no conversation yet)"
 	home := codexHome(os.Getenv)
 	if file := harness.CodexFile(home, u.Session); file == "" || harness.CodexInterrupted(file) {
 		return false
 	}
 	t.why = "where Codex did not start the line queued there"
 	if t.Lines > 0 && a.now().Sub(t.LineAt) < backoff(t.Lines) {
-		return true // a turn was begun for them and did not take them
+		// A turn was begun for them and did not take them.
+		if t.Outcome != "held-back" {
+			a.hold(ctx, u.Messages, "wake-held-back", fmt.Sprintf("session %s in pod %s was started a turn for it that did not take it; it is started another later, or gets it at its next turn", name, a.pod))
+		}
+		t.Outcome = "held-back"
+		return true
 	}
 	t.Queued, t.LineAt = a.now(), a.now()
 	t.Lines++
