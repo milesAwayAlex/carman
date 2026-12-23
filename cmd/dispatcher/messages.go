@@ -394,7 +394,7 @@ const intro = "You can be written to, and can write to other sessions, to agents
 	"sends at that time (15:40, a UTC clock time, or 90m from now; TO may be your own session's address), and `dispatcher timed` lists and cancels them; nothing else wakes an idle session at a time. " +
 	"A message reaches its addressee whether it is running or not. Messages for you arrive in this conversation as <message> blocks, " +
 	"between your tool calls or when you are idle; each says who it is from. You are %s." +
-	" If you clone or enter a repository after this session starts, its instructions may be missing. Before working there, read the applicable project instructions (including CLAUDE.md or AGENTS.md) in full."
+	" If you clone or enter a repository after this session starts, its instructions may be missing. Before working there, read the applicable project instructions (including CLAUDE.md or AGENTS.md) in full, in parts if the output is cut."
 
 // childNote tells a session in an agent's pod how to start a harness of its own.
 func childNote() string {

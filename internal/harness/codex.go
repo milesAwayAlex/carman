@@ -255,26 +255,31 @@ func CodexProjectWarning(dir string) string {
 		for _, name := range []string{"AGENTS.override.md", "AGENTS.md", "CLAUDE.md"} {
 			path := filepath.Join(dirs[i], name)
 			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
+			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			if info.Size() > remaining {
+			unreadable := "project instructions Codex could not read (" + name + ")"
+			if err != nil {
+				return unreadable
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				return unreadable
+			}
+			b, err := io.ReadAll(io.LimitReader(f, remaining+1))
+			f.Close()
+			if err != nil {
+				return unreadable
+			}
+			if int64(len(b)) > remaining {
 				return fmt.Sprintf("project instructions beyond Codex's %d-byte limit (%d of %d bytes fit from %s)", codexProjectBytes, remaining, info.Size(), name)
 			}
 			// A blank file wins its directory but consumes no budget.
-			if i > 0 {
-				f, err := os.Open(path)
-				if err != nil {
-					return ""
-				}
-				b, err := io.ReadAll(io.LimitReader(f, remaining))
-				f.Close()
-				if err != nil {
-					return ""
-				}
-				if len(bytes.TrimSpace(b)) > 0 {
-					remaining -= int64(len(b))
-				}
+			if len(bytes.TrimSpace(b)) > 0 {
+				remaining -= int64(len(b))
 			}
 			break
 		}

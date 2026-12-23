@@ -352,3 +352,18 @@ func TestM8CodexProjectWarning(t *testing.T) {
 	write("sub/AGENTS.override.md", strings.Repeat("x", codexProjectBytes+1))
 	check("131072 of 131073 bytes fit")
 }
+
+// M8: an unreadable file can cost the entire project chain.
+func TestM8CodexUnreadableProjectFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "CLAUDE.md")
+	if err := os.WriteFile(path, []byte("private"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("this user can read a mode 000 file")
+	}
+	if got := CodexProjectWarning(dir); got != "project instructions Codex could not read (CLAUDE.md)" {
+		t.Fatalf("warning %q", got)
+	}
+}

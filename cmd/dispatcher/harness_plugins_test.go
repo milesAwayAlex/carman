@@ -62,3 +62,24 @@ func TestM8CodexHomeGivesTheEntrysPlugins(t *testing.T) {
 		t.Errorf("with no plugins named, the plugin is still given: %v\n%s", err, stderr.String())
 	}
 }
+
+// M8: standing sessions and child-harness lay out the home where Codex
+// starts. In a supervised pod only the child does so.
+func TestM8CodexHomeWarnsAtStandaloneStarts(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("CLAUDE.md", []byte(strings.Repeat("x", 131073)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		supervised, hook string
+		want             bool
+	}{{"", "", true}, {"1", "off", true}, {"1", "", false}} {
+		env := map[string]string{"HOME": dir, "DISPATCHER_SUPERVISED": tc.supervised, "CMEM_HOOK": tc.hook}
+		var stdout, stderr bytes.Buffer
+		err := harnessCmd([]string{"codex-home", "--placeholder", "none"}, func(k string) string { return env[k] }, strings.NewReader(""), &stdout, &stderr)
+		if err != nil || strings.Contains(stderr.String(), "131072 of 131073 bytes fit from CLAUDE.md") != tc.want {
+			t.Errorf("start %+v: %v, stderr %q", tc, err, stderr.String())
+		}
+	}
+}

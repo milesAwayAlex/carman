@@ -1732,8 +1732,13 @@ Outside a repository only the starting directory counts. The home's
 `~/.claude/CLAUDE.md` linked as `$CODEX_HOME/AGENTS.md` is separate.
 
 If the project files exceed this limit the session still starts. Its
-supervisor logs the cut and lists it on the session's record with the
-plugins it could not install. Keep essential rules first. Codex does
+supervisor logs the cut or an unreadable file and lists it on the
+session's record with the plugins it could not install. A standing
+session or a child started by `child-harness` gets a warning on standard
+error. The check uses the physical starting directory and the generated
+settings. A terminal opened through a symlink can have different
+ancestors, and a trusted repository's `.codex/config.toml` can override the limit.
+Keep essential rules first. Codex does
 not expand `@` imports or add `CLAUDE.local.md`. When you clone or
 enter a repository later, read its instructions in full before working
 there, on either harness.
