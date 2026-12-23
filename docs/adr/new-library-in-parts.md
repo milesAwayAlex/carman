@@ -30,7 +30,11 @@ with no word of it, or the run fails.
    other half is for its instructions, for looking things up and for the
    changes. The client tells the service the window (`CMEM_WINDOW`, from
    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`); where none is said, 200,000 tokens.
-   A larger window makes the share larger with nothing else to change. The
+   A larger window makes the share larger with nothing else to change. Three
+   is a guess on the large side for text of names and numbers: in a trial
+   (2026-12-23), entries of made-up words came to some 2.3 characters a
+   token, two thirds of the smallest window the harness takes (100,000),
+   and the runs ended without compacting. The
    share is read in one conversation, so entries of different parts of one
    run are compared as before.
 3. **What was given is kept, entry by entry, and a mark says it was dealt
@@ -68,6 +72,12 @@ with no word of it, or the run fails.
    routine's failure is a notice already (ADR 0103), in the same words each
    night. From the second in a row the notice says how many, since which
    run, and which last finished, and is of high importance.
+
+In that trial a library of 426 entries, larger than its window, was read in
+two runs, each entry once. The first, on the work tier's model, merged two
+planted duplicates whose halves lay in different parts, one of them beyond
+what that run was given, and asked the owner about two entries that
+disagreed. It cost $0.97.
 
 What the dreamer may do, and the rules for merging, retiring, the cap and
 reverting, stay as they are.
