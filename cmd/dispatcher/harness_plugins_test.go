@@ -52,6 +52,18 @@ func TestM8CodexHomeGivesTheEntrysPlugins(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(codex, "config.toml")); !strings.Contains(string(b), `command = "`+root+`/ping.py"`) {
 		t.Errorf("config.toml:\n%s", b)
 	}
+	// A restricted entry, whose hook does not let it read a plugin's files,
+	// is given no skill of one: the link is gone, and that is said.
+	stdout.Reset()
+	stderr.Reset()
+	held := map[string]string{"HOME": home, "AGENT_PLUGINS": "trial@market", "AGENT_EFFECTIVE_MODE": "dontAsk", "CMEM_ROUTINE_TOOLS": "named"}
+	if err := harnessCmd([]string{"codex-home", "--home", codex, "--placeholder", "none"}, func(k string) string { return held[k] }, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(codex, "skills", "trial:note")); !os.IsNotExist(err) || !strings.Contains(stdout.String(), "plugin_trial_ping") ||
+		!strings.Contains(stderr.String(), "the plugin trial@market goes without its hooks, skill trial:note (ADR 0148, decision 10)\n") {
+		t.Errorf("a restricted entry: %v\n%s%s", err, stdout.String(), stderr.String())
+	}
 	// --plugins names them over AGENT_PLUGINS: none.
 	stdout.Reset()
 	stderr.Reset()

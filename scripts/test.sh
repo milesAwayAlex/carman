@@ -4202,7 +4202,7 @@ PY
             return 1
         }
         cp "$OLDPWD/deploy/agent/codex-managed-config.toml" "$CODEX_HOME/config.toml" &&
-            grep -qx 'omit_skill_descriptions = false' "$CODEX_HOME/config.toml" || exit 1
+            awk '/^\[/ { t = $0 } t == "[features]" && $0 == "omit_skill_descriptions = false" { set = 1 } END { exit !set }' "$CODEX_HOME/config.toml" || exit 1
         asked "$listed/managed.json" || { [ $? = 3 ] || exit 1; echo "the pinned Codex cannot render a prompt here (local sessions disabled): the skills it lists are not looked at" >&2; exit 0; }
         AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory "$child/dispatcher" harness codex-home --placeholder none &&
             asked "$listed/restricted.json" || exit 1

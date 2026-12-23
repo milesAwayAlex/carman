@@ -992,8 +992,8 @@ name, description and path: the pinned release leaves the descriptions
 out by default (`omit_skill_descriptions`), which the managed settings
 switch off. Codex cuts a description at 1,024 characters, and all of them
 evenly where the list passes 2% of the model's window. A restricted entry
-is not listed Codex's bundled skills, which its hook does not let it
-read. An entry's plugins (slice C5,
+is not listed Codex's bundled skills or its plugins', which its hook does
+not let it read (the plugins' are said as below). An entry's plugins (slice C5,
 decision 10) are installed by the first harness's CLI as for any start,
 and Codex's home is laid out after them: of each plugin the entry names
 (`AGENT_PLUGINS`), as `installed_plugins.json` records it, its skills

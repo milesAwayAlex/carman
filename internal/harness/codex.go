@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,8 +62,8 @@ type CodexHome struct {
 	Plugins    []string
 	PluginsDir string
 	// Restricted says the entry is held to what its tools name, whose hook
-	// lets it read the installation's skills and not Codex's bundled ones:
-	// those are then not listed to it.
+	// lets it read the installation's skills alone: Codex's bundled ones
+	// and the plugins' are then not listed to it, the plugins' said.
 	Restricted bool
 }
 
@@ -385,6 +387,14 @@ func (h CodexHome) Write() (CodexWritten, error) {
 		return CodexWritten{}, errors.New("no CODEX_HOME")
 	}
 	plugins, said, read := CodexPlugins(h.PluginsDir, h.Plugins)
+	if h.Restricted {
+		for i := range plugins {
+			for _, name := range slices.Sorted(maps.Keys(plugins[i].Skills)) {
+				plugins[i].NotGiven = append(plugins[i].NotGiven, "skill "+name)
+			}
+			plugins[i].Skills = nil
+		}
+	}
 	config, w, err := h.configTOML(plugins)
 	w.PluginSkipped = append(said, w.PluginSkipped...)
 	if err != nil {
