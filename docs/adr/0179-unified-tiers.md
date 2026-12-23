@@ -1,4 +1,4 @@
-# new-unified-tiers: One tier with a configuration and weight per harness
+# 0179: One tier with a configuration and weight per harness
 
 Status: Proposed (2026-12-22). Replaces the configuration and selection
 rule of ADR 0172. Its scope, holds and grant rules still apply.

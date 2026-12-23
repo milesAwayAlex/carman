@@ -2507,7 +2507,7 @@ already, unless the owner names it. A task that ran on the strongest
 model keeps `ran_strong` when it goes below it, and the counts of work
 on that model count it still.
 
-A tier shares new tasks and items across harnesses (ADR new-unified-tiers,
+A tier shares new tasks and items across harnesses (ADR 0179,
 proposed). Each harness has a config with model and optional effort,
 and a separate relative weight. The dispatcher checks each harness's
 permissions and room, then chooses the largest shortfall among those

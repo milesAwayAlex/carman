@@ -939,7 +939,7 @@ Built so far:
   that waits (`check-session-attach.sh`, `check-attended.sh`,
   `check-attended-director.sh` with `HARNESS=codex`).
   A tier can give each harness a config and a relative weight for new
-  tasks and queue items, chosen once at creation (ADR new-unified-tiers).
+  tasks and queue items, chosen once at creation (ADR 0179).
   Legacy splits (ADR 0172) still work.
   `--fixed-tier` skips it. `dispatcher tiers split-report [--since 168h]`
   compares outcomes. `scripts/check-tier-split.sh CONTEXT` tries both

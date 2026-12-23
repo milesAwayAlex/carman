@@ -509,7 +509,7 @@ dispatcher:
       requests: {cpu: 20m, memory: 64Mi}
       limits: {memory: 512Mi}
 
-# Tiers (ADR 0106, ADR new-unified-tiers) name a fixed model or a set
+# Tiers (ADR 0106, ADR 0179) name a fixed model or a set
 # of weighted harness configurations. A tier's name can stand for a
 # model in an agent's model or ladder, the
 # dreamer's models and modelsFor, the queue's model and strongest,
@@ -551,7 +551,7 @@ dispatcher:
 #   hard    a decision the work tier did not settle, before the owner;
 #           a further review before a costly switch-on
 # The single-model defaults in files/default-tiers.yaml apply only to
-# flat entries. A harness map supplies the whole tier (ADR new-unified-tiers).
+# flat entries. A harness map supplies the whole tier (ADR 0179).
 # Example for installations with both harnesses enabled
 #   work:
 #     claude: {config: {model: MODEL_A, effort: high}, weight: 60}
