@@ -46,7 +46,7 @@ whose="${there#*/}"
 [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an agent image for Codex to be laid over"
 
 TRIAL_HARNESS=codex TRIAL_CODEX_SIGNIN=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_HOSTS=chatgpt.com TRIAL_VALUES=deploy/codex-trial/values.yaml scripts/trial.sh "$context" up | tail -1
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=240s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "statefulset/${pre}cmem" --timeout=240s >/dev/null
 for _ in $(seq 60); do
     "${kube[@]}" logs "deployment/${pre}egress" -c renew-codex --tail=50 2>/dev/null | grepq "renewed at" && break

@@ -70,7 +70,7 @@ egress:
 YAML
     TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
     rm -f "$values"
-    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+    proxy_rolled
     "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
     image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
     for p in "caller caller" "reader usage"; do
@@ -193,7 +193,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="second first" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
 pod() {  # NAME AGENT

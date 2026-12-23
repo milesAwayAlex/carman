@@ -1480,6 +1480,11 @@ egress:
     image: ""            # dispatcher.image unless set
     idle: 2m
     longest: 5m
+    # Minutes, 1 to 20: how long the meter, told to end (a deploy that
+    # changes the proxy, a restart), waits for the answers under way before
+    # it cuts them (ADR 0178). A new pod serves meanwhile, so a
+    # deploy does not wait for it.
+    drainMinutes: 15
     # Log the names of what passes (headers, events, fields of usage),
     # never their values.
     shapes: false

@@ -3347,6 +3347,14 @@ which are the weakest parts. Three things are meant to keep that manageable:
   (`proxyLimit`, the owner's `dispatcher limit`), a call over it refused
   with a 402 the harness shows as it is (ADR
   0064, proposed).
+  A roll of the proxy cuts no answer (ADR 0178, proposed): the
+  new pod serves before the old one is told to end, whose meter goes on
+  until nothing is under way (`egress.model.drainMinutes`, 15 at most), the
+  proxy beside it closing each connection as its answer ends. The renewals
+  of the two take turns by a lock in the home they share; the meter told to
+  end leaves the account held, the bindings' table and the renewal's ask to
+  the next, which hears what it still does; and the dispatcher knows it as
+  the meter until it has ended. No work is held for a deploy.
   A restart of the meter loses no tally: told to end, it lets its answers
   finish and sends what it holds, a long session's use is written every
   five minutes, and the trials' day is read back from the log (ADR

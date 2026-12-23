@@ -75,7 +75,7 @@ egress:
 YAML
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="second first" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 image="$("${kube[@]}" get deployment "${pre}dispatcher" -o 'jsonpath={.spec.template.spec.containers[0].image}')"
 "${kube[@]}" apply -f - >/dev/null <<YAML
@@ -197,10 +197,14 @@ step "a binding lapsed after its time, and its session was placed anew at its ne
 message kept >/dev/null
 kept_on="$(to "$(told kept placed)")"
 sleep 8   # the table is kept every five seconds here
-"${kube[@]}" delete pod -l "app=egress,trial=$name" --wait=true >/dev/null
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
-sleep 6
+# Asked of the new pod while the one before drains (ADR 0178):
+# past that a binding of 45 seconds would have lapsed.
+"${kube[@]}" delete pod -l "app=egress,trial=$name" --wait=false >/dev/null
+sleep 3
+"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=60s >/dev/null
+sleep 3
 out="$(message kept)"; has "$out" "status 200"
+proxy_rolled
 sleep 6
 [ "$(count kept placed)" = 1 ] || die "after the meter's restart the session was placed again: $(would | grep '"session":"kept"')"
 has "$("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=-1 2>&1)" "sessions are bound to accounts in shadow"
@@ -234,7 +238,7 @@ YAML
 sleep 8   # its use is recorded: the meter's tallies close after five seconds here
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="second first" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 sleep 8
 records=model.binding
 now="$(date +%s)"
@@ -292,7 +296,7 @@ step "live: told to hold the first account, every session came to it; an account
 # 10. The meter restarts: nothing is placed again, and requests go where they did.
 sleep 8
 "${kube[@]}" delete pod -l "app=egress,trial=$name" --wait=true >/dev/null
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 sleep 8
 [ "$(goes message fresh)" = first ] || die "after the meter's restart the session's request went out elsewhere"
 sleep 6
@@ -327,7 +331,7 @@ egress:
 YAML
     TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="second first" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
     rm -f "$values"
-    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+    proxy_rolled
     sleep 8
 }
 turn off

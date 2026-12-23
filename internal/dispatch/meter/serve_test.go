@@ -53,7 +53,7 @@ func TestR10MeterEndSendsWhatItHolds(t *testing.T) {
 	ctx, end := context.WithCancel(context.Background())
 	ended := make(chan error)
 	go func() {
-		ended <- Serve(ctx, s, 5*time.Second, 5*time.Second, Listener{Server: &http.Server{Handler: p}, Listener: ln})
+		ended <- Serve(ctx, s, &Drain{Most: 5 * time.Second}, 5*time.Second, Listener{Server: &http.Server{Handler: p}, Listener: ln})
 	}()
 	front := "http://" + ln.Addr().String()
 	ask := func(path string) *http.Response {
@@ -110,7 +110,7 @@ func TestR10MeterEndGivesUpInTime(t *testing.T) {
 	ctx, end := context.WithCancel(context.Background())
 	end()
 	start := time.Now()
-	must(t, Serve(ctx, s, time.Second, 200*time.Millisecond, Listener{Server: &http.Server{}, Listener: ln}))
+	must(t, Serve(ctx, s, &Drain{Most: time.Second}, 200*time.Millisecond, Listener{Server: &http.Server{}, Listener: ln}))
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("took %s", d)
 	}

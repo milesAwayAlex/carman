@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -77,6 +78,30 @@ func TestR10AMeterTakesUpTheBindingsTheLogKeeps(t *testing.T) {
 	if code != 200 || json.Unmarshal([]byte(body), &kept) != nil || kept.Table == nil || len(kept.Table.Bindings) != 1 || kept.Table.Rests["a"]["five_hour"] == 0 ||
 		len(kept.Since) != 2 || kept.Since[0].Kind != "moved" || kept.Since[1].Session != "late" {
 		t.Fatalf("the table and what was told since: %d %s", code, body)
+	}
+	// A meter that hears another go on asks past what it has heard: it is
+	// told what was said before another table as well as after it, once
+	// (ADR 0178).
+	seq := kept.Seq
+	emit("m", meter.TypeBindingWould, meter.Would{Kind: "placed", Meter: "first", Session: "between", To: "b", At: now})
+	emit("m", meter.TypeBindingTable, meter.BindingTable{At: now, Meter: "next"})
+	emit("m", meter.TypeBindingWould, meter.Would{Kind: "placed", Meter: "first", Session: "after", To: "b", At: now})
+	for range 2 {
+		kept = KeptBindings{}
+		code, body = call("m", "GET", fmt.Sprintf("/v1/meter/bindings?after=%d", seq), nil)
+		if code != 200 || json.Unmarshal([]byte(body), &kept) != nil {
+			t.Fatalf("past event %d: %d %s", seq, code, body)
+		}
+		if seq != 0 && kept.Table != nil && (len(kept.Since) != 2 || kept.Since[0].Session != "between" || kept.Table.Meter != "next") {
+			t.Errorf("past event %d: %s", seq, body)
+		}
+		if kept.Seq < seq {
+			t.Errorf("heard up to %d, then %d", seq, kept.Seq)
+		}
+		seq = kept.Seq
+	}
+	if kept.Table != nil || len(kept.Since) != 0 {
+		t.Errorf("the same is told twice: %s", body)
 	}
 	if code, _ := call("o", "GET", "/v1/meter/bindings", nil); code != 200 {
 		t.Errorf("the owner: %d", code)

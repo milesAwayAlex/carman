@@ -475,7 +475,9 @@ def refs(v):
         elif services and ("//" in val or n.endswith("HOST")):
             v["value"] = host.sub(lambda m: m.group(1) + pre + m.group(2), val)
     for k, x in v.items():
-        if k not in ("metadata", "selector", "matchLabels"):
+        if k == "labelSelector" and "matchLabels" in x:
+            x["matchLabels"]["trial"] = name  # its own pods, no other trials
+        elif k not in ("metadata", "selector", "matchLabels"):
             refs(x)
 kept = []
 for o in out:

@@ -50,7 +50,7 @@ values="$(mktemp)"
 printf 'egress:\n  model:\n    idle: 5s\n    longest: 20s\n' > "$values"
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_CLOSED='["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]' TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
-"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+proxy_rolled
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 
 for agent in one two; do

@@ -50,6 +50,14 @@
 # `skipped<TAB>WHY`, and,
 # asked first, `built<TAB>HARNESS`.
 
+# For a check with a trial of its own that has a proxy (TRIAL_PROXY), after
+# each start or change of it, with the check's own kube, pre and name set:
+#
+#   proxy_rolled                            waits until the trial's proxy serves and no pod
+#                                           from before goes on beside it (it drains, ADR
+#                                           0178), so that `deployment/...egress`
+#                                           names the one the check means
+
 harness_check_name="$(basename "$0")"
 harness_bad_part=""
 
@@ -179,3 +187,15 @@ harness_skip() {
 # SIGPIPE and, under pipefail, the pipeline fails whenever the timing says so.
 # After a pipe, use grepq where a check would use grep -q.
 grepq() { grep "$@" >/dev/null; }
+
+proxy_rolled() {
+    local n
+    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=240s >/dev/null || return 1
+    for _ in $(seq 120); do
+        n="$("${kube[@]}" get pods -l "app=egress,trial=$name" -o name | wc -l)"
+        [ "$n" -gt 1 ] || return 0
+        sleep 1
+    done
+    echo "$harness_check_name: the proxy's pod from before goes on for two minutes: $("${kube[@]}" get pods -l "app=egress,trial=$name" 2>&1)" >&2
+    return 1
+}

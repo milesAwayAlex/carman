@@ -50,7 +50,10 @@ type Would struct {
 	// or past its line: Line).
 	Kind string `json:"kind"`
 	// Live says it was done, not only worked out.
-	Live    bool   `json:"live,omitempty"`
+	Live bool `json:"live,omitempty"`
+	// Meter is the meter that says it: two run while one hands over to the
+	// next (ADR 0178).
+	Meter   string `json:"meter,omitempty"`
 	Session string `json:"session"`
 	Agent   string `json:"agent,omitempty"`
 	Model   string `json:"model,omitempty"`
@@ -233,6 +236,8 @@ const (
 // BindingTable is the bindings as kept between two meters.
 type BindingTable struct {
 	At time.Time `json:"at"`
+	// Meter is the meter whose table it is.
+	Meter string `json:"meter,omitempty"`
 	// Live says the bindings decided where requests went: a table kept in
 	// shadow says only where sessions would have been.
 	Live     bool                        `json:"live,omitempty"`
@@ -383,6 +388,7 @@ type Bindings struct {
 	// heldSeen is the latest word on which account to hold that the
 	// bindings have followed; pending one told before they were taken up.
 	heldSeen    time.Time
+	heldTo      string // the account it named, where these bindings heard it
 	pendingHold string
 	pendingAt   time.Time
 }
@@ -2318,6 +2324,113 @@ func (b *Bindings) Resume(t *BindingTable, since []Would, last map[string]time.T
 	b.sweepNoRoom(b.now())
 }
 
+// Join takes in what another meter did after these bindings took up what
+// was kept (ADR 0178): the meter before this one goes on until
+// its answers are done, and places and moves sessions meanwhile. A session
+// these bindings do not know is taken as the other has it; one they know
+// is theirs, but for a move off the very account they have it on. Of the
+// accounts, the rests the other met are kept. t is the other's table, if
+// it kept one since, and told what it did, each given once. It says
+// whether anything was new.
+func (b *Bindings) Join(t *BindingTable, told []Would) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.Wait && !b.taken {
+		return false
+	}
+	now, news := b.now(), false
+	take := func(s Bound) {
+		if s.Session == "" || s.Account == "" || s.Account == skipped || b.byID[s.Session] != nil || now.Sub(s.Last) > b.lapse() {
+			return
+		}
+		b.claim(s.Session, s.Agent)
+		s.by = map[string]int64{}
+		if s.Model != "" {
+			s.by[s.Model] = 1000 // as its main thread's one request would
+		}
+		if b.byID == nil {
+			b.byID = map[string]*Bound{}
+		}
+		b.byID[s.Session] = &s
+		news = true
+	}
+	// What the other said before the last word on which account to hold: that
+	// word put every session on its account, whose rests it ended.
+	gathered := func(before bool, account string) string {
+		if !before {
+			return account
+		} else if b.heldTo == "" {
+			return skipped
+		}
+		return b.heldTo
+	}
+	rest := func(account, limit string, until int64, began time.Time, over, before bool) {
+		if before && account == b.heldTo || account == "" || limit == "" || until <= now.Unix() || until <= b.standing(account).Rests[limit] {
+			return
+		}
+		b.rests(account, limit, until, began, over, now)
+		news = true
+	}
+	if t != nil && t.Live == b.Live {
+		before := t.Held.Before(b.heldSeen)
+		for _, s := range t.Bindings {
+			s.Account = gathered(before, s.Account)
+			take(s)
+		}
+		for n, rs := range t.Rests {
+			for k, u := range rs {
+				rest(n, k, u, t.At, t.Over[n][k], before)
+			}
+		}
+	}
+	for _, w := range told {
+		if w.Live != b.Live {
+			continue
+		}
+		switch w.Kind {
+		case "placed":
+			take(Bound{Session: w.Session, Account: gathered(w.At.Before(b.heldSeen), w.To), Agent: w.Agent, Model: w.Model, Turns: w.Turns, Placed: w.At, Last: w.At})
+		case "moved":
+			if !w.Line {
+				rest(w.From, w.Limit, w.Until, w.At, w.Over, w.At.Before(b.heldSeen))
+			}
+			if s := b.byID[w.Session]; s != nil && w.To != "" && s.Account == w.From && !s.Last.After(w.At) && !w.At.Before(b.heldSeen) {
+				s.Account, s.Leaving, s.aside, s.trying, news = w.To, nil, nil, false, true
+			}
+		case "rested":
+			rest(w.From, w.Limit, w.Until, w.At, w.Over, w.At.Before(b.heldSeen))
+		}
+	}
+	if news {
+		b.bound()
+		// Kept at the next occasion as these bindings have it now.
+		b.changed = true
+	}
+	return news
+}
+
+// skipped is no account's name: a session put on it is not taken in.
+const skipped = "\x00"
+
+// rests puts an account to rest for a limit; the caller holds mu.
+func (b *Bindings) rests(account, limit string, until int64, began time.Time, over bool, now time.Time) {
+	b.standing(account).Rests[limit] = until
+	b.setOver(account, limit, over)
+	if b.since == nil {
+		b.since = map[string]map[string]time.Time{}
+	}
+	if b.since[account] == nil {
+		b.since[account] = map[string]time.Time{}
+	}
+	if began.IsZero() || began.After(now) {
+		began = now
+	}
+	b.since[account][limit] = began
+}
+
 func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.Time) {
 	now := b.now()
 	// When a session last asked: as kept, or later by the records of use.
@@ -2334,18 +2447,7 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 		if account == "" || limit == "" || until <= now.Unix() || until <= b.standing(account).Rests[limit] {
 			return
 		}
-		b.standing(account).Rests[limit] = until
-		b.setOver(account, limit, over)
-		if b.since == nil {
-			b.since = map[string]map[string]time.Time{}
-		}
-		if b.since[account] == nil {
-			b.since[account] = map[string]time.Time{}
-		}
-		if began.IsZero() || began.After(now) {
-			began = now
-		}
-		b.since[account][limit] = began
+		b.rests(account, limit, until, began, over, now)
 	}
 	weigh := func(s *Bound) {
 		s.by = map[string]int64{}
@@ -2450,7 +2552,7 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 				said = *w.Said
 			}
 			if said.After(b.heldSeen) {
-				b.heldSeen = said
+				b.heldSeen, b.heldTo = said, w.To
 			}
 		}
 	}
@@ -2527,7 +2629,7 @@ func (b *Bindings) Adopt(sessions map[string]Adopted) {
 	// followed again, and one said after it is.
 	if b.pendingHold != "" {
 		if b.pendingAt.After(b.heldSeen) {
-			b.heldSeen = b.pendingAt
+			b.heldSeen, b.heldTo = b.pendingAt, b.pendingHold
 		}
 		b.pendingHold = ""
 	}
@@ -2592,7 +2694,7 @@ func (b *Bindings) gatherIfAfter(account string, at time.Time) {
 	if !at.After(b.heldSeen) {
 		return
 	}
-	b.heldSeen = at
+	b.heldSeen, b.heldTo = at, account
 	n := int64(0)
 	for _, s := range b.byID {
 		if s.Account != account {

@@ -516,7 +516,7 @@ header value, and gets there by a pipe:
     printf 'Bearer %s' "$(PROGRAM-THAT-PRINTS-THE-TOKEN)" | scripts/deploy.sh CONTEXT secret egress-credentials KEY
 
 Each such pipe restarts the proxy, which reads its credentials as it
-starts; it waits for the rollout before it and tries again where kubectl
+starts (no answer is cut: "When the proxy is replaced", below); it waits for the rollout before it and tries again where kubectl
 refuses a second restart within the same second.
 
 **A credential whose source is on this machine** (ADR 0167),
@@ -586,6 +586,20 @@ by hand, in that container:
 
 and watch it with `kubectl ... logs deploy/egress -c renew-KEY`.
 
+**When the proxy is replaced** (a deploy that changes it, a restart), no
+answer of a model is cut and no request refused (ADR 0178): the
+new pod serves first, and the old one, shown as `Terminating`, goes on until
+what is under way through it is done, `egress.model.drainMinutes` (15) at
+most. Nothing need be held or waited for, and the deploy does not wait for
+the old pod. If the new pod does not start (`kubectl ...
+describe pod`; with several nodes, the renewals' volume held by the old
+pod's node, which has no room for a second), the old one serves on and the
+deploy fails at its wait: make room, or delete the old pod, which drains.
+While both run `deploy/egress` may name either; to name the one that
+serves, take from `kubectl ... get pods -l app=egress` the pod that is not
+`Terminating`. The first deploy onto a proxy from before this
+replaces it once more with a gap, and says so.
+
 A service that signs people in by OAuth in a browser, as remote MCP servers
 do, needs no tool of its own. Give the renewal the command the image has for
 it, and the host its key:
@@ -620,8 +634,9 @@ answer in flight is cut), writes the choice to `model-account` in the
 definition (commit it), records the change in the dispatcher's log as
 `model.account`, and takes a usage reading of every model on it. If the
 meter does not take it within three minutes (`CARMAN_METER_WAIT`) it says
-so and records nothing; `--restart` restarts the proxy instead, refused
-while an agent's job runs unless `--now` follows.
+so and records nothing; `--restart` restarts the proxy instead (refused
+while an agent's job runs unless `--now` follows, for a proxy from before
+ADR 0178 alone, whose restart cuts answers).
 Readings from before the latest change are of another account: `dispatch
 status` and the admission rule leave them out. A deploy says when the
 proxy holds another account than the definition chooses, and changes
