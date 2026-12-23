@@ -1332,6 +1332,10 @@ func (c *command) routine(args []string) (err error) {
 			report = stated
 			fmt.Fprintf(c.stdout, "\nThe routine stated its result:\n\n%s\n", stated)
 		}
+		if err == nil && len(used.Left) > 0 {
+			report = strings.TrimSpace(report) + "\n\n" + leftText(used.Left)
+			fmt.Fprintf(c.stdout, "\n%s\n", leftText(used.Left))
+		}
 		c.emitUsage(used)
 		c.emitReport(used, report)
 		// Where whoever runs it asks (a lifecycle session's supervisor), the
@@ -1375,6 +1379,7 @@ func (c *command) routine(args []string) (err error) {
 	// its window.
 	full := ""
 	window, _ := strconv.ParseInt(c.getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), 10, 64)
+	made := 0 // attempts
 	for rung := 0; rung < len(ladder); rung++ {
 		model := ladder[rung].model
 		c.rung = ladder[rung]
@@ -1404,6 +1409,7 @@ func (c *command) routine(args []string) (err error) {
 			os.Remove(c.resultFile)
 		}
 		a := runHarness(c, model, prompt)
+		made++
 		last = a.report
 		refused = ""
 		if !c.resume {
@@ -1455,6 +1461,7 @@ func (c *command) routine(args []string) (err error) {
 			}
 			waitLeft -= need
 			rung--
+			made--
 			continue
 		}
 
@@ -1477,7 +1484,14 @@ func (c *command) routine(args []string) (err error) {
 			open = append(open, run.Unresolved...)
 		}
 		if !a.failed && len(open) == 0 {
-			fmt.Fprintf(c.stdout, "\nDone in %d attempt(s), $%.2f. Runs: %s\n", rung+1, spent, strings.Join(opened, ", "))
+			fmt.Fprintf(c.stdout, "\nDone in %d attempt(s), $%.2f. Runs: %s\n", made, spent, strings.Join(opened, ", "))
+			return nil
+		}
+		if left := leftOver(runs, open, *budget > 0 && spent >= *budget); !a.failed && left != nil {
+			// The attempt did what it could: what is left was refused for
+			// what its text lacked, and there is no room to make it again.
+			used.Left = left
+			fmt.Fprintf(c.stdout, "\nDone in %d attempt(s), $%.2f, with %d refused write(s) left for the next run. Runs: %s\n", made, spent, len(left), strings.Join(opened, ", "))
 			return nil
 		}
 		carried = carryOver(a, open, opened)
@@ -1503,7 +1517,7 @@ func (c *command) routine(args []string) (err error) {
 		}
 		fmt.Fprintf(c.stdout, "\nNot finished: %s.\n", why)
 	}
-	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f%s; what is still undone is in `cmem consolidate log`", len(ladder), spent, refused)
+	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f%s; what is still undone is in `cmem consolidate log`", made, spent, refused)
 }
 
 // stateResult is what a routine is told of stating its result.
@@ -1605,6 +1619,49 @@ func (c *command) conversationBegun() bool {
 	return len(found) > 0
 }
 
+// leftWrite is a write memory refused a run that ended with no room to
+// make it again.
+type leftWrite struct {
+	Run     string   `json:"run"`
+	Entries []string `json:"entries"` // those it would have replaced
+	Why     string   `json:"why"`     // why it was not made again
+	Reason  string   `json:"-"`       // why it was refused, in the entries' words
+}
+
+// leftOver returns the refused writes that are not made and that this
+// night has no room for: their run has changed as many entries as it may,
+// or the night's budget is spent. None unless that is so of every one: a
+// write that can still be made is a further attempt's.
+func leftOver(runs []memory.Run, open []memory.Refusal, spent bool) (left []leftWrite) {
+	for _, refusal := range open {
+		w := leftWrite{Run: refusal.Run, Entries: refusal.Entries, Reason: refusal.Reason}
+		for _, run := range runs {
+			if run.ID == refusal.Run && run.Size+len(refusal.Entries) > run.Cap {
+				w.Why = fmt.Sprintf("its run has changed %d of at most %d entries", run.Size, run.Cap)
+			}
+		}
+		if w.Why == "" && spent {
+			w.Why = "the run has spent its budget"
+		}
+		if w.Why == "" {
+			return nil
+		}
+		left = append(left, w)
+	}
+	return left
+}
+
+// leftText names them, for the report.
+func leftText(left []leftWrite) string {
+	var b strings.Builder
+	b.WriteString("# Left for the next run\n")
+	for _, w := range left {
+		fmt.Fprintf(&b, "\n- Replacing %s was refused and not made: %s. It was not made again: %s. Those entries stand as they were.",
+			strings.Join(w.Entries, ", "), w.Reason, w.Why)
+	}
+	return b.String()
+}
+
 // carryOver is what the next attempt is told about the one before: exactly
 // what was refused and why, so that it starts from the failure and not from
 // the beginning.
@@ -1702,9 +1759,12 @@ type runUsage struct {
 	Basis     string          `json:"basis,omitempty"`
 	RateLimit json.RawMessage `json:"rate_limit,omitempty"`
 	Outcome   string          `json:"outcome"`
-	Error     string          `json:"error,omitempty"`
-	Started   time.Time       `json:"started"`
-	Ended     time.Time       `json:"ended"`
+	// Left are the writes memory refused that the run, done, had no room to
+	// make again: left for the next.
+	Left    []leftWrite `json:"left,omitempty"`
+	Error   string      `json:"error,omitempty"`
+	Started time.Time   `json:"started"`
+	Ended   time.Time   `json:"ended"`
 }
 
 func (u *runUsage) add(model string, a attempt) {

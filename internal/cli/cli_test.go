@@ -959,15 +959,76 @@ func TestM4_ARefusedWriteIsRetriedWithItsReasonUpALadderOfModels(t *testing.T) {
 		t.Errorf("a refusal that was put right is still listed as undone:\n%s", log)
 	}
 
-	// A ladder that ends, or a budget that runs out, says what is left.
+	// A ladder that ends with room left has not finished, and says how many
+	// attempts were made.
 	other := strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "--separate", "The cache holds 512 items at most."))[1]
 	port = other
 	calls = nil
-	stdout, stderr, code := dreamer.run("", "routine", "--models", "small,small,small", "--budget", "2", file)
-	if code == 0 || len(calls) != 2 || !strings.Contains(stdout, "Stopped before attempt 3: $2.00 spent") || !strings.Contains(stderr, "not finished") {
-		t.Errorf("a budget of two attempts: exit %d, %d attempts\n%s\n%s", code, len(calls), stdout, stderr)
+	_, stderr, code := dreamer.run("", "routine", "--models", "small,small", "--budget", "9", file)
+	if code == 0 || len(calls) != 2 || !strings.Contains(stderr, "not finished after 2 attempt(s) and $2.00") {
+		t.Errorf("a ladder that ended: exit %d, %d attempts\n%s", code, len(calls), stderr)
 	}
+	// Where the budget is spent the write is left for the next run: named
+	// in the report and the record, and the routine is done.
+	calls = nil
+	reported := filepath.Join(t.TempDir(), "report.md")
+	dreamer.env["CMEM_ROUTINE_REPORT"] = reported
+	out = dreamer.ok("", "routine", "--models", "small,small,small", "--budget", "2", file)
+	said, _ := os.ReadFile(reported)
+	if len(calls) != 2 {
+		t.Errorf("a budget of two attempts: %d attempts", len(calls))
+	}
+	expectContains(t, out, "Done in 2 attempt(s), $2.00, with ")
+	expectContains(t, string(said), "small: exit 1", "# Left for the next run", "Replacing "+other, "512", "the run has spent its budget")
 	expectContains(t, dreamer.ok("", "consolidate", "log"), "refused, and not done since: replacing "+other)
+	// An attempt that failed in itself is not made done by a spent budget.
+	real := runHarness
+	runHarness = func(c *command, model, prompt string) attempt {
+		a := real(c, model, prompt)
+		a.failed = true
+		return a
+	}
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small,small", "--budget", "1", file); code == 0 || !strings.Contains(stderr, "not finished after 1 attempt(s)") {
+		t.Errorf("a failed attempt with its budget spent: exit %d %s", code, stderr)
+	}
+}
+
+// M4: a refused write whose run is full is left for the next run too; one
+// whose run has room is tried again.
+func TestM4_ARefusedWriteItsFullRunCannotTakeIsLeftForTheNext(t *testing.T) {
+	laptop, _, dreamer := newService(t)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	var ids []string
+	for i := range 2*memory.DefaultRunCap + 1 {
+		ids = append(ids, strings.Fields(laptop.ok("", "note", "--kind", "fact", "--human", "alex", "--separate", fmt.Sprintf("Shelf %d holds what box%d held.", i, i)))[1])
+	}
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	attempts, changes := 0, memory.DefaultRunCap
+	runHarness = func(_ *command, _, _ string) attempt {
+		attempts++
+		run := strings.Fields(dreamer.ok("", "consolidate", "start", "Tidy"))[1]
+		if _, _, code := dreamer.run("", "supersede", ids[0], "--run", run, "--kind", "fact", "--from", ids[0], "A shelf."); code == 0 {
+			t.Fatal("a rewrite that lost its number was taken")
+		}
+		for range changes {
+			dreamer.ok("", "retire", ids[len(ids)-1], "--run", run, "Not needed")
+			ids = ids[:len(ids)-1]
+		}
+		return attempt{report: "Retired what was not needed.\n\nQuestions for the owner\n\n1. Which shelf?", cost: 1}
+	}
+	reported := filepath.Join(t.TempDir(), "report.md")
+	dreamer.env["CMEM_ROUTINE_REPORT"] = reported
+	dreamer.ok("", "routine", "--models", "small,small", "--budget", "9", file)
+	said, _ := os.ReadFile(reported)
+	expectContains(t, string(said), "# Left for the next run", "Replacing "+ids[0], "its run has changed 20 of at most 20 entries")
+	if attempts != 1 || !strings.HasSuffix(Questions(string(said)), "1. Which shelf?") {
+		t.Errorf("%d attempts; its questions read %q", attempts, Questions(string(said)))
+	}
+	attempts, changes = 0, 1
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small", "--budget", "9", file); code == 0 || attempts != 2 {
+		t.Errorf("with room in its run: exit %d after %d attempts: %s", code, attempts, stderr)
+	}
 }
 
 // A subscription's usage limit is not a failure of the routine: the run waits
