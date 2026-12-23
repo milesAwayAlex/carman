@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Vets a candidate of the harness (ADR new-harness-vetting): runs the rows
+# Vets a candidate of the harness (ADR 0174): runs the rows
 # the dispatcher asked on the candidate's image, each row in a trial of its
 # own, PARALLEL at once, and gives the dispatcher the verdict itself
 # (dispatcher harness vetted), from the vetting task's session. Run by

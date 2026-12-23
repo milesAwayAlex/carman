@@ -814,7 +814,7 @@ CURL
     else
         skip "warm-harness with a channel the installer refuses, and the minimum: no jq"
     fi
-    # The vetting (ADR new-harness-vetting): the warm tag holds what the
+    # The vetting (ADR 0174): the warm tag holds what the
     # dispatcher says is promoted, and a newer version of the channel is
     # built onto the candidate tag and reported, not given to pods; the
     # same candidate is not built again; a promoted candidate's build is

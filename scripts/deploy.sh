@@ -1360,7 +1360,7 @@ EOF
     # make the warm one at the end.
     # (awk reads to the end: one that stops early fails the pipe.)
     warm_ref="$(printf '%s\n' "$rendered" | awk '$1 == "image:" {image = $2} $1 == "imagePullPolicy:" && $2 == "Always" && found == "" {found = image} END {print found}')"
-    # Where the harness's versions are vetted (ADR new-harness-vetting) the
+    # Where the harness's versions are vetted (ADR 0174) the
     # tag stays on the promoted version's build until the warm job builds it
     # on the new image: pods keep the version promoted.
     if [ -n "$warm_ref" ] && ! printf '%s\n' "$rendered" | grep -q 'name: WARM_VETTING$'; then

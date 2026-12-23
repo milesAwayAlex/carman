@@ -37,7 +37,7 @@ imagePullPolicy: {{ ternary "Always" "IfNotPresent" (default false .Values.agent
 {{- end -}}
 
 {{- /* The image a standing or attended agent's pod runs: the warm image
-where the harness's versions are vetted (ADR new-harness-vetting), so
+where the harness's versions are vetted (ADR 0174), so
 that it takes the promoted version at its next start; agent.image
 otherwise. */ -}}
 {{- define "agent.standingImage" -}}
@@ -50,7 +50,7 @@ imagePullPolicy: IfNotPresent
 {{- end -}}
 
 {{- /* "on" where the harness's versions are vetted before pods get them
-(agent.harness.vetting, ADR new-harness-vetting), checked; nothing
+(agent.harness.vetting, ADR 0174), checked; nothing
 otherwise. */ -}}
 {{- define "harness.vetting" -}}
 {{- $v := ((.Values.agent.harness | default dict).vetting | default dict) }}
@@ -255,7 +255,7 @@ account to compare. */ -}}
 {{- with ((.Values.agent.harness | default dict).smallModel | default "" | toString) }}
 {{- if not (regexMatch "^[a-z0-9][a-z0-9.-]{2,63}$" .) }}{{ fail (printf "agent.harness.smallModel: %q is not a model's name" .) }}{{ end }}
 # The model the harness asks for its own background requests (ADR
-# new-harness-vetting): the installation's, not the harness's choice.
+# 0174): the installation's, not the harness's choice.
 - name: ANTHROPIC_DEFAULT_HAIKU_MODEL
   value: {{ . | quote }}
 {{- end }}

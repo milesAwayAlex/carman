@@ -246,7 +246,7 @@ spec:
               value: {{ include "dispatcher.schedules" . | quote }}
             {{- if (include "harness.vetting" .) }}
             # The harness's versions are vetted before pods get them (ADR
-            # new-harness-vetting).
+            # 0174).
             - name: DISPATCHER_HARNESS_VETTING
               value: {{ include "harness.vettingJson" . | quote }}
             {{- end }}

@@ -233,7 +233,7 @@ dispatcher harness codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE]
                                           lay a start on Codex's config.toml (MCP servers from the first harness's
                                           JSON), placeholder sign-in and instructions in its CODEX_HOME (decision 5),
                                           and of the plugins (AGENT_PLUGINS) their skills and MCP servers (decision 10)
-dispatcher harness show [--json]          the harness's versions (ADR new-harness-vetting): the one promoted, the
+dispatcher harness show [--json]          the harness's versions (ADR 0174): the one promoted, the
                                           channel's, the candidate and its state, since when pods are behind the channel
 dispatcher harness promote|hold VERSION 'WHY'
                                           the owner's: promote a version (the warm tag is moved to it at once) or hold
@@ -402,7 +402,7 @@ func run(ctx context.Context, args []string) error {
 		return standInCmd(ctx, args[1:])
 	}
 	if args[0] == "harness" && len(args) > 1 && slices.Contains([]string{"show", "promote", "hold", "promotion", "report", "vetted"}, args[1]) {
-		// The harness's vetting (ADR new-harness-vetting): what the
+		// The harness's vetting (ADR 0174): what the
 		// dispatcher keeps, by the caller's own token.
 		pos, flags, err := parse(args[2:])
 		if err != nil {
@@ -1595,7 +1595,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, diskGate, logger); err != nil {
 		return err
 	}
-	// The harness's versions and their vetting (ADR new-harness-vetting).
+	// The harness's versions and their vetting (ADR 0174).
 	harnessVet := harnessVetting(work, d, lifecycle, logger)
 	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, NoticeReaders: noticeReaders, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d, Maintenance: windows, Harness: harnessVet,
 		Dump: func(ctx context.Context, f *os.File) error {
@@ -1688,7 +1688,7 @@ func withPlacement(s *api.Server, l *meter.Logged) {
 // retentionByType is how long the log keeps the types with a period of
 // their own: messages, their value's; the records a state is read from,
 // as long as the log is (0): the list of improvements (ADR 0058), and the
-// harness's versions (ADR new-harness-vetting), whose promotion, holds and
+// harness's versions (ADR 0174), whose promotion, holds and
 // candidates' numbers would otherwise be lost with their records.
 func retentionByType(messagesKept time.Duration) map[string]time.Duration {
 	by := map[string]time.Duration{"message.task": messagesKept}

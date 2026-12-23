@@ -43,7 +43,7 @@
 #                    channel is behind it (agent.harness.minimumVersion)
 #
 #   WARM_VETTING     1 where new versions are vetted first (ADR
-#                    new-harness-vetting): the warm tag holds the version the
+#                    0174): the warm tag holds the version the
 #                    dispatcher says is promoted (dispatcher harness
 #                    promotion), on this agent image, moved to the promoted
 #                    build or built; a version the channel or the minimum
@@ -296,7 +296,7 @@ prune() {
 }
 
 if [ "${WARM_VETTING:-}" = 1 ]; then
-    # The vetting (ADR new-harness-vetting): the warm tag holds the version
+    # The vetting (ADR 0174): the warm tag holds the version
     # the dispatcher says is promoted, and another version the channel (or
     # the minimum) names is built onto the candidate tag and reported, for
     # the dispatcher to vet. Pods keep starting from warm.

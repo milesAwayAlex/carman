@@ -91,7 +91,7 @@ func TestR2Identity(t *testing.T) {
 		t.Errorf("a pod made for no session names one: %+v", who)
 	}
 	// A pod the session runner made says its session, for a harness
-	// candidate's verdict (ADR new-harness-vetting).
+	// candidate's verdict (ADR 0174).
 	if who, err := v.Verify(ctx, token(t, key, "k1", podClaims("dispatcher", "carman", "pod-sess", "u-s", soon))); err != nil || who.Agent != "lead" || who.PodSession != "s-1" {
 		t.Errorf("a session's pod: %+v, %v", who, err)
 	}

@@ -80,7 +80,7 @@ spec:
                 - name: WARM_KEEP
                   value: {{ .keep | quote }}
                 {{- if $vetting }}
-                # The vetting (ADR new-harness-vetting): a new version is
+                # The vetting (ADR 0174): a new version is
                 # built onto the candidate tag and reported, by this pod's
                 # own token for the dispatcher, as the warm job.
                 - name: WARM_VETTING

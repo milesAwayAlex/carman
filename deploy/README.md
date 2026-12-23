@@ -1070,7 +1070,7 @@ The deploy's own pushes are made by the machine's container tool, which is
 given the key by whatever the machine uses for that; the script holds none.
 Agents are given no key: what they build goes to repositories of their own.
 
-To vet a new harness version before pods get it (ADR new-harness-vetting),
+To vet a new harness version before pods get it (ADR 0174),
 set `agent.harness.vetting.enabled: true`, `agent: NAME` (a lifecycle agent
 whose sessions can run trials: a checkout, the sandbox's context) and
 `repository:` (the platform's repository, which its session checks out at

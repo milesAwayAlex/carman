@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A new version of the harness vetted before pods get it (ADR
-# new-harness-vetting), end to end in a trial on the stand-in for the
+# 0174), end to end in a trial on the stand-in for the
 # model, with no model: the trial's warm job, the dispatcher, a lifecycle
 # agent `lead` whose task runs harness-vet, a registry of the trial's.
 # The vendor's channel and installer are stand-ins served in the trial

@@ -21,7 +21,7 @@ import (
 	"carman/internal/dispatch/pgxdispatch"
 )
 
-// harnessVetting is the harness's vetting (ADR new-harness-vetting),
+// harnessVetting is the harness's vetting (ADR 0174),
 // where the values switch it on (DISPATCHER_HARNESS_VETTING): nil where
 // they do not, or where it cannot run, said in the log.
 func harnessVetting(work context.Context, d *pgxdispatch.Dispatcher, lifecycle *records.Service, logger *slog.Logger) *harnessvet.Service {

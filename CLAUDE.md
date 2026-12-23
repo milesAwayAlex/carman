@@ -377,7 +377,7 @@ Built so far:
   every pod runs the image's copy, the warm build's or the Dockerfile's
   pin (2.1.356), linked into its home, and installs nothing at its start
   where the image has one; a harness so linked does not update itself.
-  A new version vetted first (ADR new-harness-vetting, proposed;
+  A new version vetted first (ADR 0174, proposed;
   `agent.harness.vetting`, off by default): the warm job keeps warm on
   the version the dispatcher says is promoted and builds another onto the
   candidate tag (`harness.report`); the dispatcher gives it to a task of

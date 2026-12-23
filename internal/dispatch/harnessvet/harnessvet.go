@@ -1,5 +1,5 @@
 // Package harnessvet keeps the harness's versions as the installation
-// takes them (ADR new-harness-vetting): the version promoted, which the
+// takes them (ADR 0174): the version promoted, which the
 // warm tag holds and pods start from; a candidate the warm job built
 // when the channel (or the minimum) named another; the vetting of that
 // candidate by an agent's task, which runs the check matrix's rows of the
@@ -817,7 +817,7 @@ func (s *Service) task(c Candidate) Task {
 	checkRows := slices.ContainsFunc(c.Rows, func(r string) bool { return r != SmokeRow })
 	cmd := fmt.Sprintf("harness-vet --candidate %s --image %s --parallel %d --rows '%s'", c.Key, c.Image, cfg.Parallel, rows)
 	var b strings.Builder
-	fmt.Fprintf(&b, "Vet the harness candidate %s (%s) before pods get it (ADR new-harness-vetting). The warm job built it on the installation's agent image as %s; pods keep starting from the promoted version, %s, until it passes.\n\n",
+	fmt.Fprintf(&b, "Vet the harness candidate %s (%s) before pods get it (ADR 0174). The warm job built it on the installation's agent image as %s; pods keep starting from the promoted version, %s, until it passes.\n\n",
 		c.Version, c.Key, c.Image, or(s.state.PromotedVersion(), "the image's own"))
 	step := 1
 	if checkRows {
