@@ -124,3 +124,33 @@ func TestR7SmallWeightGetsItsTurn(t *testing.T) {
 		t.Fatal(counts)
 	}
 }
+
+func TestM8WeightedTemplateDenyRules(t *testing.T) {
+	tiers, err := Parse(unified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []harness.Start{harness.TaskSession, harness.Job} {
+		for _, tc := range []struct{ tools, permissions, want string }{
+			{"NotebookRead", "", "work"},
+			{"", `{"deny":["NotebookRead"]}`, "work"},
+			{"", "{", "work"},
+			{"Artifact", `{"deny":["Bash(example *)"],"allow":["Read(/example)"]}`, "work-codex"},
+		} {
+			env := map[string]string{"AGENT_EFFECTIVE_MODE": "bypassPermissions", "AGENT_DENIED_TOOLS": tc.tools, "AGENT_PERMISSIONS": tc.permissions}
+			r := Router{Tiers: tiers, Entry: func(context.Context, string) (map[string]string, error) { return env, nil },
+				Held: func(context.Context, string) (bool, string) { return false, "" },
+				Counts: func(_ context.Context, asked, pool string, limit int) (map[string]int, error) {
+					if pool != "work-codex" || limit != 99 {
+						t.Fatalf("pool %s limit %d", pool, limit)
+					}
+					return map[string]int{asked: 1}, nil
+				}}
+			c, unlock, err := r.Choose(t.Context(), "worker", "work", "", start, "")
+			unlock()
+			if err != nil || c == nil || c.Answered != tc.want || c.Own != 1 || (tc.want == "work") != (c.Why != "share") {
+				t.Fatalf("%s %+v: %v %v", start, tc, c, err)
+			}
+		}
+	}
+}

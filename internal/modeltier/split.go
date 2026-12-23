@@ -2,6 +2,7 @@ package modeltier
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -56,6 +57,31 @@ type Router struct {
 	Counts func(ctx context.Context, asked, pool string, limit int) (map[string]int, error)
 }
 
+// Check the template's copy of the rules before committing a draw.
+// The pod still checks its mounted file independently at start.
+func checkCodexRules(env map[string]string) error {
+	var permissions struct {
+		Deny []string `json:"deny"`
+	}
+	if raw := strings.TrimSpace(env["AGENT_PERMISSIONS"]); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &permissions); err != nil {
+			return fmt.Errorf("cannot read entry permissions")
+		}
+	}
+	rules := harness.PermitRules{Deny: permissions.Deny}
+	if tools := strings.TrimSpace(env["AGENT_DENIED_TOOLS"]); tools != "" {
+		rules.DeniedTools = strings.Split(tools, ",")
+	}
+	raw, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	if _, err := harness.ReadPermit(raw); err != nil {
+		return fmt.Errorf("entry has deny rules Codex cannot enforce")
+	}
+	return nil
+}
+
 // Choose takes one step, never a split of a split. The caller defers
 // release until the creation has committed or failed.
 func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start harness.Start, forbidden string) (*Choice, func(), error) {
@@ -83,6 +109,11 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 		}
 		if effort != "" && !k.TakesEffort(effort) {
 			return fmt.Errorf("%s does not take effort %s", k, effort)
+		}
+		if k == harness.Codex && pod.DenyRules {
+			if err := checkCodexRules(env); err != nil {
+				return err
+			}
 		}
 		if start == harness.Job {
 			_, err := harness.JobMode(k, name, pod, false)
@@ -132,17 +163,21 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 			c.Answered = eligible[0]
 		}
 		c.Why = strings.Join(excluded, ", ")
-		return c, noop, nil
+		if len(names) > 2 {
+			return c, noop, nil
+		}
 	}
+	history := names
 	pool := c.Tier
 	if len(names) > 2 {
 		// A reduced set of available harnesses has its own history.
+		history = eligible
 		c.Pool = strings.Join(eligible, ",")
 		c.Excluded = strings.Join(excluded, ", ")
 		pool = c.Pool
 	}
 	r.mu.Lock()
-	counts, err := r.Counts(ctx, asked, pool, window(eligible, rule.Weights)-1)
+	counts, err := r.Counts(ctx, asked, pool, window(history, rule.Weights)-1)
 	if err != nil {
 		r.mu.Unlock()
 		return nil, noop, err
@@ -151,6 +186,9 @@ func (r *Router) Choose(ctx context.Context, agent, asked, effort string, start 
 		c.Own, c.Other = counts[asked], counts[c.Tier]
 	} else {
 		c.Prior = counts
+	}
+	if len(eligible) < 2 {
+		return c, r.mu.Unlock, nil
 	}
 	if rule.Split != nil {
 		if otherBehind(c.Share, c.Own, c.Other) {

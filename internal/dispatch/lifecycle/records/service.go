@@ -820,10 +820,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		return Task{}, fmt.Errorf("%w: a task needs a title of one line, at most 200 bytes; the rest goes in its brief", ErrInvalid)
 	case len(in.Brief) > 32<<10 || len(in.Done) > 4<<10:
 		return Task{}, fmt.Errorf("%w: a brief is at most 32 KiB and a done-criterion 4 KiB; put more in a file or a repository and name it", ErrInvalid)
-	case in.Split != nil && !kind.TakesEffort(in.Effort):
+	case (in.Split != nil || in.Resolved || explicitEffort == "") && !kind.TakesEffort(in.Effort):
 		return Task{}, fmt.Errorf("%w: effort on %s must be one of %s", ErrInvalid, kind, strings.Join(harness.Efforts[kind], ", "))
-	case in.Split == nil && !budget.Efforts[in.Effort]:
-		// Only a routed item's assigned tier may supply a harness-specific default.
+	case in.Split == nil && !in.Resolved && explicitEffort != "" && !budget.Efforts[explicitEffort]:
+		// Explicit overrides use the shared vocabulary. Tier defaults use the harness's.
 		return Task{}, fmt.Errorf("%w: effort is low, medium, high, xhigh or max", ErrInvalid)
 	case in.Budget < 0:
 		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)

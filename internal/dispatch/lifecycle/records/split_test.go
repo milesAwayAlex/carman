@@ -226,3 +226,16 @@ func TestProbeAHardTaskHandedDownCountsAsOnMain(t *testing.T) {
 		})
 	}
 }
+
+func TestM8FixedTierUsesCodexDefaultEffort(t *testing.T) {
+	s, _, _, _ := newService(t)
+	splitService(s)
+	s.Tiers = must[modeltier.Set](t)(modeltier.Parse(`{"work":{"claude":{"config":{"model":"plain"},"weight":1},"codex":{"config":{"model":"gpt-example","effort":"ultra"},"weight":1}}}`))
+	s.Router.Tiers = s.Tiers
+	for _, fixed := range []bool{false, true} {
+		a := must[Task](t)(s.Create(t.Context(), owner, NewTask{Title: "fixed", Agent: "worker", Done: "ok", Tier: "work-codex", FixedTier: fixed}))
+		if a.Effort != "ultra" || a.Split != nil || a.HarnessName != "codex" {
+			t.Fatal(a)
+		}
+	}
+}
