@@ -249,7 +249,8 @@ if [ "$HARNESS" = codex ]; then
     # half-typed one stays.
     by=wake
     in_pod "$tmux_pod"'; t send-keys -t main:=notes -l "half a line a person left"'
-    sent="$(send 'Say ok with a person there.')"
+    sent="$(send 'Say ok with a person there.
+stand-in: when "STOPPED-TURN" use Bash {"command":"sleep 40"}')"
     id="${sent%% *}"
     await_message "$id" '"how":"wake"' 60 >/dev/null
     await_peer "idle" >/dev/null
@@ -258,7 +259,7 @@ if [ "$HARNESS" = codex ]; then
     step "with a client at its window and a line half typed there, the message started a turn by itself ($id); the line is as it was"
     # What follows is for where Codex starts no turn by itself: after a
     # turn a person stopped.
-    in_pod "$tmux_pod"'; t send-keys -t main:=notes C-u; sleep 1; t send-keys -t main:=notes -l "stand-in: when \"stopped turn\" use Bash {\"command\":\"sleep 40\"} "; t send-keys -t main:=notes -l "a stopped turn"; sleep 1; t send-keys -t main:=notes Enter'
+    in_pod "$tmux_pod"'; t send-keys -t main:=notes C-u; sleep 1; t send-keys -t main:=notes -l "STOPPED-TURN: a turn a person stops"; sleep 1; t send-keys -t main:=notes Enter'
     await_peer "busy" >/dev/null
     sleep 3
     in_pod "$tmux_pod"'; t send-keys -t main:=notes Escape'

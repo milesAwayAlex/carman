@@ -82,11 +82,13 @@ type attachState struct {
 	// queuedAt when the line for them was queued in Codex, until they are
 	// taken or a turn begins; typedAt when a line was last typed for them;
 	// told those a person at its window was told of; heldAt when it was
-	// last logged that nothing could be typed.
+	// last logged that nothing could be typed. idleTold: the dispatcher has
+	// the session as idle at a terminal, where no hook said so (idleAtTerminal).
 	ended, said                         string
 	busyGen                             int
 	lookedAt, queuedAt, typedAt, heldAt time.Time
 	told                                map[string]bool
+	idleTold                            bool
 	// missing are the plugins this pod's set-up could not install.
 	missing []string
 }
@@ -195,6 +197,7 @@ func (s *Supervisor) turnSaid(state, conversation string) {
 			// A turn begins: an end already in the conversation is the
 			// turn's before.
 			s.attach.busyGen++
+			s.attach.idleTold = true // its hooks say it from here
 			s.attach.ended = end
 			s.attach.queuedAt = time.Time{}
 		}
@@ -264,7 +267,7 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 		// terminal's.
 		s.mu.Lock()
 		t.Harness, t.Conversation, t.Mode = harness.Codex, s.conversation, s.mode
-		s.attach.said, s.attach.lookedAt = "", time.Time{}
+		s.attach.said, s.attach.lookedAt, s.attach.idleTold = "", time.Time{}, false
 		s.attach.taken()
 		s.mu.Unlock()
 		end := s.codexEnd()
@@ -397,6 +400,12 @@ type CutTeller interface {
 	PresentCut(ctx context.Context, words string) error
 }
 
+// IdleTeller tells the dispatcher that the session is idle at a person's
+// terminal, resumed or begun there on that model.
+type IdleTeller interface {
+	PresentIdle(ctx context.Context, model string, resumed bool) error
+}
+
 // learnAtTerminal keeps the conversation Codex's hook named, where its
 // file is under the session's CODEX_HOME (a conversation whose file is not
 // there is none a later turn can go on in).
@@ -467,6 +476,7 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 			return
 		}
 		s.attach.ended = key
+		s.attach.idleTold = cut != ""
 		s.mu.Unlock()
 		if cut == "" {
 			s.logf("the turn %s at the terminal ended with no Stop (interrupted): the session is idle", key)
@@ -481,7 +491,31 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 		}
 		return
 	}
+	s.idleAtTerminal(ctx)
 	s.codexWaits(ctx, ih, now)
+}
+
+// idleAtTerminal tells the dispatcher, until it has heard, that the session
+// on Codex is idle at a person's terminal, where no hook of Codex's says
+// so: once it was opened there, since Codex calls its first hook with the
+// first turn, and after a turn a person interrupted, which calls none. The
+// dispatcher has it headless, or busy, until then, and says of neither that
+// a message waits for it (Unheard).
+func (s *Supervisor) idleAtTerminal(ctx context.Context) {
+	it, ok := s.D.(IdleTeller)
+	s.mu.Lock()
+	due := ok && !s.attach.idleTold && !s.attach.busy
+	s.mu.Unlock()
+	if !due {
+		return
+	}
+	if err := it.PresentIdle(ctx, s.reply.Profile.Model, s.begun()); err != nil {
+		s.logf("the session's idling at the terminal could not be told: %v", err)
+		return
+	}
+	s.mu.Lock()
+	s.attach.idleTold = true
+	s.mu.Unlock()
 }
 
 // taken forgets what was done for messages that wait: none do.

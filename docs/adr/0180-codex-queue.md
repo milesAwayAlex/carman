@@ -72,11 +72,15 @@ stand-in, with the release the image pins (0.177.4) and no model:
    person who is there is told, once for each message: "A message from X
    waits for this session. It comes with the next line you send."
    (`message.WakeTell`.)
-5. **A stopped turn is over.** Codex calls no hook for a turn a person
-   stops. A session's pod read that from the conversation already; the
-   standing pod's watcher now does too, at its second look, and tells the
-   dispatcher the session is idle. Until then a message for it was held for
-   a turn that did not run.
+5. **An idle Codex is told as idle.** The dispatcher says that a message
+   waits only of a session it has as idle at a terminal, and Codex calls no
+   hook in two cases. For a turn a person stops, the pod reads the end from
+   the conversation, and the supervisor or the watcher (at its second look)
+   tells the dispatcher the session is idle; until then a message was held
+   for a turn that did not run. For a window just opened on a session, whose
+   first hook comes with its first turn, the supervisor says it is idle
+   there; until then the message waited for the person's first line. (Every
+   opening in a standing pod is a turn.)
 6. **Whom the message is from** comes with the dispatcher's look for the
    pod (`from` beside `messages` in `/v1/attend`). From a dispatcher that
    does not say it the words name nobody.

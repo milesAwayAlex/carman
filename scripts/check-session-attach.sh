@@ -321,7 +321,7 @@ if [ "$HARNESS" = codex ]; then
     # the status line, once, whose message waits and what brings it; the
     # next line he sends brings it.
     typed "STOPPED-TURN: a turn he stops."
-    on_screen 30 "sleep 40"
+    on_screen 10 "esc to interrupt"  # within the ten seconds Codex waits for its command
     t send-keys -t go Escape
     on_screen 20 "interrupted"
     three="$(to_him 'AFTER-A-STOP: written after he stopped a turn')"

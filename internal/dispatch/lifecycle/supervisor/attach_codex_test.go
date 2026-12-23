@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,6 +88,25 @@ type codexD struct {
 	cm      sync.Mutex
 	waiting []string // the messages that wait, each from agent/ID
 	cuts    []string
+	idles   []string // the model and whether resumed, of each PresentIdle
+	noIdle  int      // so many of them fail first
+}
+
+func (d *codexD) PresentIdle(_ context.Context, model string, resumed bool) error {
+	d.cm.Lock()
+	defer d.cm.Unlock()
+	if d.noIdle > 0 {
+		d.noIdle--
+		return errors.New("no dispatcher")
+	}
+	d.idles = append(d.idles, fmt.Sprintf("%s %v", model, resumed))
+	return nil
+}
+
+func (d *codexD) idled() []string {
+	d.cm.Lock()
+	defer d.cm.Unlock()
+	return append([]string(nil), d.idles...)
 }
 
 func (d *codexD) Unheard(context.Context) (message.Unheard, error) {
@@ -491,6 +511,39 @@ func TestM8AnInterruptedTurnAtTheTerminalEnds(t *testing.T) {
 	if _, closed := h.state(); closed != 0 {
 		t.Fatal("closed while its turn runs")
 	}
+	s.sessionEnded("test")
+	wait(t, done, 5*time.Second)
+}
+
+// M8, R2 (ADR 0180): the dispatcher lists what waits for a session it has
+// as idle at a terminal, and Codex calls no hook when it is opened (its
+// first comes with the first turn) nor for a turn a person interrupts: the
+// supervisor says it in both, again until it was heard, and once.
+func TestM8AnIdleCodexAtTheTerminalIsTold(t *testing.T) {
+	quickAttach(t, time.Second, 5*time.Second)
+	quickQueue(t, time.Minute)
+	s, d, h := codexTermSupervisor(t, runner.Attach)
+	d.reply.HarnessConversation = conv
+	p := putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
+	d.noIdle = 2
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	until(t, "told at its opening", 3*time.Second, func() bool { return len(d.idled()) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if got := d.idled(); len(got) != 1 || got[0] != "gpt-5.6-luna true" {
+		t.Fatalf("told %q", got)
+	}
+	// A turn with its Stop: its hooks say both.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle, Conversation: conv})
+	time.Sleep(100 * time.Millisecond)
+	if got := d.idled(); len(got) != 1 {
+		t.Fatalf("told after a turn its hooks ended: %q", got)
+	}
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	appendLine(t, p, abortedLine)
+	until(t, "told after the interrupted turn", 3*time.Second, func() bool { return len(d.idled()) == 2 })
 	s.sessionEnded("test")
 	wait(t, done, 5*time.Second)
 }
