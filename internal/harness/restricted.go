@@ -440,8 +440,8 @@ var heldQuiet = words("cd pwd echo printf true false : basename dirname")
 // heldPlain are Codex's tools that act on nothing outside the
 // conversation: its plan, its goals, its list of models.
 func heldPlain(tool string) bool {
-	n := plainName(tool)
-	return n == "updateplan" || n == "listagentmodels" || strings.HasPrefix(n, "goals")
+	n := codexToolRow(tool).Name
+	return n == "update_plan" || n == "list_agent_models" || strings.HasPrefix(n, "goals__")
 }
 
 // toolPath holds a path the patch tool or the viewer is given. Codex joins
@@ -516,6 +516,14 @@ func (p *Permit) heldDecide(tool string, input json.RawMessage, dir, home string
 			return no(why)
 		}
 		return ""
+	case "refused":
+		// Told what to use instead, where the entry may use it.
+		for _, p := range h.prefixes {
+			if strings.Join(p, " ") == "dispatcher send" {
+				return no(fmt.Sprintf("the tool %s is not used here: %s", tool, codexToolRow(tool).Why))
+			}
+		}
+		return no(fmt.Sprintf("the tool %s is not used here: what it says goes where nobody may be reading. Say it in your result, or in your answer to who wrote to you", tool))
 	default:
 		return no(fmt.Sprintf("the tool %s (%s) is not among those it may call", tool, kind))
 	}

@@ -131,6 +131,14 @@ func TestM8TheSubagentsInFlightOnMultiAgentV2(t *testing.T) {
 		{"a subagent's subagent at work, both", "nest2", "05:15:26.000", nil, "/root/outer /root/outer/inner"},
 		{"a subagent's subagent at work, its caller finished", "nest2", "05:15:32.052", map[int]string{2: "05:15:26.000"}, "/root/outer/inner"},
 		{"both finished", "nest2", "05:15:32.052", nil, ""},
+		// One session's turns one after another (the gate's cases of
+		// scripts/check-session-runner.sh, in a pod).
+		{"failed, its caller told nothing of it", "session", "05:53:50.000", nil, ""},
+		{"only written to once finished", "session", "05:55:39.900", nil, ""},
+		{"waits on the clock", "session", "05:55:27.000", nil, "/root/interrupted"},
+		{"forked with the conversation, its own turn not begun", "session", "05:56:41.538", nil, "/root/forked"},
+		{"forked with the conversation, at work", "session", "05:56:41.600", nil, "/root/forked"},
+		{"the session's end, none at work", "session", "05:57:10.000", nil, ""},
 	} {
 		if got := inFlight(t, codexAt(t, c.recorded, c.at, c.earlier), time.Time{}); got != c.want {
 			t.Errorf("%s: in flight %q; want %q", c.what, got, c.want)

@@ -63,14 +63,22 @@ fifth reason, `message_user.request_user_input`.
    Either way it goes past the dispatcher, which would neither record nor
    deliver it. The words point to `dispatcher send owner`, whose answer
    wakes the session, and for a person in the conversation to the answer
-   itself. A pod under no rule at all is refused nothing, as ever.
+   itself; a restricted entry that may send no message is told to say it in
+   its result. A pod under no rule at all is refused nothing, as ever.
+   A hook's name is matched to the letter, as Codex makes it (the namespace
+   joined to the name with nothing between, or the bare name it keeps for
+   some, the table's `hook`): before, any tool that shared a row's name
+   without its namespace was taken for it, so that one called `run` or
+   `sleep` would have passed as `web.run` or `clock.sleep`.
 5. **The gate reads each subagent's own file.** Codex keeps a conversation
    file for every subagent beside the session's, and that file says of each
    of its turns that it began (`task_started`) and ended (`task_complete`,
    with the error where it failed; `turn_aborted` where it was interrupted
    or closed). A subagent works where its last turn has not ended, or where
    it was given more work (`followup_task`, told from `send_message` by the
-   call's id) since the last one that ended. The session's file is read for
+   call's id) since the last one that ended. A forked subagent's file begins
+   with copies of its parent's turns, which are known by their ids (older
+   than the subagent's own) and passed over. The session's file is read for
    the subagents it called, and each subagent's for those it called in
    turn. One rule covers both forms. The marks of an end in the caller's
    file (v2's `completed` and `interrupted`, v1's
@@ -94,7 +102,32 @@ end, as before, so that no reading of a file can hold a session for good.
 
 ## Tried
 
-TRIED
+On Codex 0.177.4 in the sandbox, each against the stand-in, in bypass: the
+hold by `scripts/check-codex-permit.sh`, the gate by
+`scripts/check-session-runner.sh` with `HARNESS=codex` (a session's pod,
+its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
+`gpt-6.3-astra`.
+
+| Try | v1 | v2 |
+|---|---|---|
+| a denied command in a subagent | refused, told the rule (before this change, by the same hook) | refused, told the rule |
+| a patch to a denied path in a subagent | the same | refused, told the rule |
+| an allowed command, an allowed patch in a subagent | a command runs (before this change) | run |
+| a denied command in a subagent's subagent | not tried | refused, told the rule |
+| a rule on `Agent` | AGENTV1 | AGENTV2 |
+| a restricted entry (`tools: memory`; the map by unit tests) | refused (by unit tests) | the six, the clock, `web.run` and the three that speak to a person refused; no subagent began; the memory runs |
+| under no deny rule, the denied line in a subagent | not tried | runs |
+| a subagent working at the turn's Stop | refused once, given up at the second | refused once; the session waited, and the turn ended with the work done |
+| one left working at the second Stop | given up, on record | given up, on record; the next turn's end not refused for it |
+| one that finished | not held (by unit tests, on Codex's own file) | not held |
+| one that failed | not tried | not held. `wait_agent` is not woken by a failure: the session waited out its 90 seconds |
+| one interrupted (v1: closed) at work | not held | not held |
+| `send_message` to a finished one | not tried | not held |
+| `followup_task` to a finished one | v1 has none | refused at the Stop, by its name |
+| a finished subagent's own, still working | not tried | refused at the Stop, by its name |
+| one forked with the conversation, waiting on the clock | not tried | refused at the Stop, by its name |
+| a command a finished subagent left running | not tried | refused at the Stop, ended at the second |
+| `clock.sleep` in the session's own turn | v1 has none | ends within the turn, not held |
 
 ## Limits
 

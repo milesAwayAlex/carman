@@ -223,6 +223,9 @@ func (p *Permit) Notes() []string {
 type CodexTool struct {
 	// Name is the tool's name as the model is given it.
 	Name string `json:"name"`
+	// Hook is the name the hook is given for it, where that is not the
+	// namespace and the name joined with nothing between.
+	Hook string `json:"hook,omitempty"`
 	// Kind is how a call of it is held: shell, patch, read (a path it is
 	// given), mcp-resource, agent, fetch, plain (no rule is about it);
 	// refused, whatever the rules say, Why being what the model is told
@@ -240,21 +243,8 @@ type CodexTool struct {
 // CodexTools is the table.
 func CodexTools() []CodexTool { return append([]CodexTool(nil), seam.Permit.CodexTools...) }
 
-// plainName is a tool's name with nothing but its letters and digits: the
-// hook is given a nested tool's name with its namespace joined on.
-func plainName(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
 // codexToolKind is the kind of the tool a hook names: by the hook's own
-// names for the shell and the patch tool, else by the table, with or
-// without the namespace.
+// names for the shell and the patch tool, else by the table.
 func codexToolKind(hookName string) string {
 	switch hookName {
 	case "Bash":
@@ -269,16 +259,17 @@ func codexToolKind(hookName string) string {
 }
 
 // codexToolRow is the table's row of the tool a hook names, one that
-// runs the hook; an empty row where there is none.
+// runs the hook; an empty row where there is none. The name is Codex's
+// to the letter (its function_hook_tool_name), or the table's own: a tool
+// whose name only resembles one's, or is one's without its namespace, is
+// another tool (one a client or a later release brings), and unnamed.
 func codexToolRow(hookName string) CodexTool {
-	want := plainName(hookName)
+	if hookName == "" {
+		return CodexTool{}
+	}
 	for _, t := range seam.Permit.CodexTools {
-		full := plainName(t.Name)
-		short := t.Name
-		if i := strings.LastIndex(short, "__"); i >= 0 {
-			short = short[i+2:]
-		}
-		if t.Kind != "none" && (want == full || want == plainName(short)) {
+		joined := strings.Replace(t.Name, "__", "", 1)
+		if t.Kind != "none" && (hookName == t.Name || hookName == joined || hookName == t.Hook) {
 			return t
 		}
 	}

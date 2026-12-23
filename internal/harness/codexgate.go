@@ -230,6 +230,9 @@ func readCodexThread(path string, since time.Time, name func(id string) *codexAg
 			continue
 		}
 		p, at := rec.Payload, rec.Timestamp
+		if p.copiedTurn(own) {
+			continue
+		}
 		switch rec.Type + " " + p.Type {
 		case "event_msg task_started":
 			if exec != nil && p.Attribution.Trigger == "exec" {
@@ -348,27 +351,38 @@ func (c codexCollab) collab(at time.Time, name func(string) *codexAgent) {
 
 // codexGateRecord is a line of a conversation's file, as the gate reads it.
 type codexGateRecord struct {
-	Timestamp time.Time `json:"timestamp"`
-	Type      string    `json:"type"`
-	Payload   struct {
-		Type        string `json:"type"`
-		Attribution struct {
-			Trigger string `json:"turn_trigger"`
-		} `json:"turn_attribution"`
-		Item struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-			codexCollab
-			codexActivity
-		} `json:"item"`
-		ThreadID string `json:"thread_id"`
-		EventID  string `json:"event_id"`
+	Timestamp time.Time        `json:"timestamp"`
+	Type      string           `json:"type"`
+	Payload   codexGatePayload `json:"payload"`
+}
+
+// copiedTurn says whether a mark is of a turn of the conversation this one
+// (own) was forked from: a fork's file begins with that one's marks, given
+// the time of the fork. Its turns began before the fork did, and Codex's
+// ids say when each was made (UUIDs of version 7, which sort by time).
+func (p codexGatePayload) copiedTurn(own string) bool {
+	return codexThreadID.MatchString(own) && codexThreadID.MatchString(p.TurnID) && p.TurnID < own
+}
+
+type codexGatePayload struct {
+	Type        string `json:"type"`
+	TurnID      string `json:"turn_id"`
+	Attribution struct {
+		Trigger string `json:"turn_trigger"`
+	} `json:"turn_attribution"`
+	Item struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+		codexCollab
 		codexActivity
-		Name    string `json:"name"`
-		CallID  string `json:"call_id"`
-		Role    string `json:"role"`
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	} `json:"payload"`
+	} `json:"item"`
+	ThreadID string `json:"thread_id"`
+	EventID  string `json:"event_id"`
+	codexActivity
+	Name    string `json:"name"`
+	CallID  string `json:"call_id"`
+	Role    string `json:"role"`
+	Content []struct {
+		Text string `json:"text"`
+	} `json:"content"`
 }

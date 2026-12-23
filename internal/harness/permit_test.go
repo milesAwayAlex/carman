@@ -561,6 +561,19 @@ func TestM8TheToolsOfTheReleasesNewerModelsAreHeld(t *testing.T) {
 			t.Errorf("%s under a rule on a command alone: %q", tool, why)
 		}
 	}
+	// The hook's name to the letter: a tool of another namespace, or of
+	// none, that shares one's own name is one the table does not name.
+	for _, tool := range []string{"run", "sleep", "curr_time", "send_message", "followup_task", "list_agents", "interrupt_agent", "wait_agent", "close_agent",
+		"imagegen", "Run", "web_run", "WebRun", "clock_sleep", "agentsspawn_agent", ""} {
+		if why := commands.Decide(tool, json.RawMessage(`{}`), "/", "/"); !strings.Contains(why, "not in the table") {
+			t.Errorf("%q, which is no tool of the table's by the hook's name: %q", tool, why)
+		}
+	}
+	for _, tool := range []string{"create_goal", "get_goal", "update_goal", "spawn_agent"} {
+		if why := commands.Decide(tool, json.RawMessage(`{}`), "/", "/"); why != "" {
+			t.Errorf("%s, which Codex names so in the hook, under a rule on a command alone: %q", tool, why)
+		}
+	}
 	for _, tool := range []string{"request_user_input", "request_user_input_async", "send_message_to_user_async"} {
 		if why := commands.Decide(tool, json.RawMessage(`{}`), "/", "/"); !strings.Contains(why, "`dispatcher send owner '") {
 			t.Errorf("%s: %q; want it refused, and what to use instead", tool, why)

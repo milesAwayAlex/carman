@@ -279,6 +279,22 @@ func TestM8ARestrictedEntrysOtherToolsAreHeldToWhatItNames(t *testing.T) {
 			}
 		}
 	}
+	// The model is told what to use for a word to a person: the
+	// dispatcher where the entry may send, else its own result.
+	sends := permitOf(t, `{"restricted":{"memory":true,"messages":true}}`)
+	for _, tool := range []string{"request_user_input", "request_user_input_async", "send_message_to_user_async"} {
+		if why := sends.Decide(tool, json.RawMessage(`{}`), read, home); !strings.Contains(why, "`dispatcher send owner '") {
+			t.Errorf("%s, of an entry that may send: %q", tool, why)
+		}
+		if why := none.Decide(tool, json.RawMessage(`{}`), read, home); !strings.Contains(why, "in your result") || strings.Contains(why, "dispatcher send") {
+			t.Errorf("%s, of an entry that may not send: %q", tool, why)
+		}
+	}
+	for _, tool := range []string{"create_goal", "get_goal", "update_goal"} {
+		if why := none.Decide(tool, json.RawMessage(`{}`), read, home); why != "" {
+			t.Errorf("a goal of the conversation's own, %s: %q", tool, why)
+		}
+	}
 	// With no directory to write, the patch tool is refused whole.
 	if why := none.Decide("apply_patch", patch(read+"/x"), read, home); why == "" {
 		t.Error("a patch was let through for an entry that may write nothing")
