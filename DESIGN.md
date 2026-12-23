@@ -508,7 +508,7 @@ router's sweep sends it as a message from the dispatcher (`message.ReopenNote`:
 when the pod restarted, a turn cut or what it waited on, what is kept)
 once a session of that name has spoken in the pod again, or three minutes
 after to the one that went (`session.reopen.noted`); its listener, or the
-watcher's typed line, starts the turn. A note not delivered within
+watcher's line, starts the turn. A note not delivered within
 `dispatcher.messages.waitNotice` (ten minutes) is told to the owner once,
 by the session's name (`session.reopen.stalled`). A session idle with
 nothing it waited on is opened and left idle: `--start-one` gives no first
@@ -535,8 +535,10 @@ no refusal. A session of a standing pod that is idle with no listener,
 and has a message waiting, is given a turn by the watcher: `agent-wake`
 types one line into its window, only when no client looks at the window
 and its prompt is empty, and the turn's hooks take the message and start
-a listener (on Codex, which has none, the line is its only wake: ADR
-0148); otherwise the message says why and the watcher looks again.
+a listener; on Codex, which has none, the line is its only wake, and is
+queued in Codex first (`codex queue`, ADR 0181, proposed), which starts the
+turn with a person at the window too and leaves what they typed as it is;
+otherwise the message says why and the watcher looks again.
 A message not delivered after `dispatcher.messages.waitNotice` (ten
 minutes) is told to its sender once, with the latest reason
 (`message.waited`); on the owner's machine, where nothing types into a
@@ -1331,8 +1333,16 @@ the window, a Codex one of the session's commands starts, and the threads
 Codex's TUI runs beside the session (its title, a `/review`, a side chat:
 by their `session_meta`) are headless or nothing, and take no name. No hook of Codex's waits,
 so a session on Codex never listens (`peers`: idle, not listening): the
-pod's watcher types its line (`agent-wake`) at its first pass, its only
-wake, for a message that never waits too (ADR 0117: a listener takes
+pod's watcher queues its line in Codex (`codex queue`; ADR 0181, proposed)
+at its first pass, its only wake, a person at the window or not. The
+prompt's hook knows the line, takes the messages as `wake`, so the turn is
+theirs (ADR 0127), and refuses it where nothing waits any more. Where
+Codex starts no turn of its queue (its last turn was interrupted, or none
+began in 30 seconds) the watcher types the line (`agent-wake`) where
+nobody is at the window, and a person there is told once for each message
+whom it is from. A turn a person stops calls no hook either: the watcher
+reads it from the conversation and says the session is idle. The line is
+given for a message that never waits too (ADR 0117: a listener takes
 that one; `/v1/attend` lists it apart, in `ifRunning`, which an older
 watcher does not read), after asking the seam whether the window's prompt is empty
 (`dispatcher harness empty-prompt PID`, the cursor's line on its input:
@@ -1373,9 +1383,9 @@ his attach (ADR 0127). The supervisor is the watcher there: a turn whose
 end in the conversation carries an error was cut (told once, the session
 idle; a cut already there when it opened is not told), and an idle Codex
 that messages wait for (the dispatcher's look for the pod, `/v1/attend`)
-is given a turn by a line typed into its window where nobody is at it
-(`agent-wake`), a person who is there told on its status line instead, at
-most once a minute; a message that comes before his first line waits for
+is given a turn by the platform's line queued in Codex, a person at its
+window or not (ADR 0181, as in a standing pod above; the typed line and
+the word to the person where Codex starts none); a message that comes before his first line waits for
 it, or for his leaving. `check-session-attach.sh`, `check-attended.sh` and
 `check-attended-director.sh` try it with `HARNESS=codex`, but for auto
 mode (A7) and a restricted routine's session (C7); the plugins are

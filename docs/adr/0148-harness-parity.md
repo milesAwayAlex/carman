@@ -502,7 +502,7 @@ worked in the trial and is what M8 asks for.
 | A cut turn | Headless: the stream's `turn.failed`, read by the supervisor. At a terminal: inferred by the hook from the failed request Codex reports with no `Stop` after it, recorded as `session.cut` |
 | Compaction counted | `PostCompact`, and `SessionStart` with `source: compact` |
 | The end | `SessionEnd`, inside the three seconds Codex gives it |
-| Waking an idle session | No hook can. Headless: the supervisor starts a turn, as today. At a terminal: the watcher types the line (`agent-wake`, ADR 0075), which becomes the only wake there and not the fallback |
+| Waking an idle session | No hook can. Headless: the supervisor starts a turn, as today. At a terminal: the watcher types the line (`agent-wake`, ADR 0075), which becomes the only wake there and not the fallback; since ADR 0181 the line is queued in Codex first, a person at the window or not |
 | A model changed | Not from the conversation: the meter's record (decision 3) |
 | A wake the session armed itself | The tools' names and the prompts' marks are the first harness's; for Codex the seam says which exist, and none is assumed |
 
@@ -987,7 +987,9 @@ owner's conversations (ADR 0104, 0118) on a Codex tier, and took
   where nobody is at its window, and a person who is there is told on its
   status line, at most once a minute. A message that comes before his
   first line waits for it or for his leaving, after which the supervisor
-  takes it headless, as any. Reversible.
+  takes it headless, as any. Reversible. (Changed by ADR 0181: the line is
+  queued in Codex first, which starts the turn with a person there too, and
+  they are told only where it starts none, once for each message.)
 - **Not here:** the plugins at his terminal (C5); a restricted routine's
   session he goes to (the dreamer's, C7); auto mode (A7). The modes that
   ask a person: decision 9, "What slice C3 found".

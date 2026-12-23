@@ -53,7 +53,7 @@ import (
 // it registers at SessionStart, which Codex runs at the first turn, takes
 // nothing there, and records the harness's process for the pod's watcher
 // and the conversation the named session is in for agent-open; its wake is
-// the watcher's typed line, and a turn cut by an error is read by the
+// the line the watcher queues in Codex or types (ADR 0181), and a turn cut by an error is read by the
 // watcher from the conversation (attend, cutCodex), since no hook runs
 // then. Nothing else is read from Codex's conversation file: the model that
 // answered is the meter's (decision 3), and the wakes a turn arms for
@@ -230,7 +230,7 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		if kind == "interactive" && found {
 			// Which process is this session's harness, and that it is
 			// Codex's, for the pod's watcher (ADR 0053): to know when it
-			// has gone, that its only wake is a typed line, and to read
+			// has gone, that its only wake is the watcher's line, and to read
 			// its turns cut at a terminal.
 			if place != "" || os.Getenv("AGENT_INTERACTIVE") != "" {
 				writeHarnessRecord(session, proc)
@@ -286,8 +286,34 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	case "UserPromptSubmit":
 		// The take first: what it hands is what must not run out of time.
 		// A busy not said (the time gone) is said at the first tool call.
-		t, _ := take("prompt")
-		say(t.Text)
+		if message.IsWakeLine(in.Prompt) {
+			// The platform's line for a message that waits (ADR 0181),
+			// queued or typed: taken as an idle session's listener takes
+			// on the first harness, and the turn begun with it is the
+			// message's, not typing (ADR 0127). Where nothing waits any
+			// more (a turn before it took the message), the line is
+			// refused: no turn is run for it. Nothing is said of the
+			// session: another conversation of the window (after /new) may
+			// be in a turn, and where a SessionStart said it busy just
+			// before, the pod reads the end from the conversation. Where the dispatcher did not answer, the turn goes on, and
+			// its Stop asks again. In a headless turn, whose Codex came to
+			// a line left in the queue as it ends, the line is refused and
+			// nothing taken: that turn would be cut, the message with it.
+			if kind != "interactive" {
+				stdout.Write(harness.CodexRefusePrompt(message.WakeHeadless))
+				return nil
+			}
+			t, err := take("wake")
+			if err == nil && len(t.Messages) == 0 {
+				stdout.Write(harness.CodexRefusePrompt(message.WakeTaken))
+				return nil
+			}
+			more, _ := take(message.TakeHarness)
+			say(strings.TrimSpace(t.Text + "\n\n" + more.Text))
+		} else {
+			t, _ := take("prompt")
+			say(t.Text)
+		}
 		// At a person's terminal in a session's pod (slice C3): its
 		// supervisor keeps the pod while the turn runs, and learns the
 		// conversation Codex chose.

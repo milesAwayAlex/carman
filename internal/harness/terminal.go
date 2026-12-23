@@ -58,7 +58,7 @@ var codexValued = map[string]bool{
 var codexHeadless = map[string]bool{
 	"exec": true, "e": true, "review": true, "app-server": true, "mcp-server": true, "exec-server": true,
 	"mcp": true, "login": true, "logout": true, "apply": true, "a": true, "sandbox": true, "debug": true,
-	"completion": true, "cloud": true, "features": true, "help": true,
+	"completion": true, "cloud": true, "features": true, "help": true, "queue": true,
 }
 
 // codexTerminal says whether Codex's arguments start its TUI: the first

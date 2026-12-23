@@ -622,7 +622,8 @@ Built so far:
   (`--again-after-limit`; ADR 0067). A pod's client refused again and
   again is recorded once and shown, a session idle with no listener is
   given a turn by a line the watcher types into its window when nobody
-  is at it (`agent-wake`), and a message that has waited ten minutes is
+  is at it (`agent-wake`; on Codex queued in Codex itself, a person there
+  or not: ADR 0181, proposed), and a message that has waited ten minutes is
   told to its sender (ADR 0075,
   proposed; `scripts/check-unheard.sh CONTEXT`). A turn that ends on an
   error of the model's API runs the harness's `StopFailure` hook, not
@@ -1015,8 +1016,13 @@ Built so far:
   hooks only once one begins). Its hook at a terminal writes the pod's
   record of the process (a third field, the harness) and which
   conversation the named session is (`~/.config/agent/codex-sessions/NAME`).
-  It never listens: the watcher's typed line is its only wake, the empty
-  prompt asked of the seam (`dispatcher harness empty-prompt`), and a turn
+  It never listens: the line the watcher queues in Codex (`codex queue`,
+  `harness.CodexQueue`; ADR 0181, proposed) is its only wake, and starts a
+  turn of the message's, not of who is at the window, whose half-typed
+  line stays; where Codex starts none (after a turn a person stopped) the
+  line is typed where nobody is there, the empty prompt asked of the seam
+  (`dispatcher harness empty-prompt`), and a person there is told once a
+  message; the supervisor does the same in a session's pod. A turn
   cut by an error, which Codex tells no hook, the watcher reads from the
   conversation and says, once. `dispatcher harness conversation ID` reads
   either harness's conversation (`scripts/check-unheard.sh`,
@@ -1037,8 +1043,8 @@ Built so far:
   conversation on record in bypass (`harness.CodexTUI`; an attended
   entry needs its tier released), the hook tells it busy, idle and the
   conversation Codex chose, and the supervisor reads a cut turn from the
-  conversation and types (or tells a person at the window) for a message
-  that waits (`check-session-attach.sh`, `check-attended.sh`,
+  conversation, says an idle Codex idle where no hook does, and starts
+  its turn for a message that waits (ADR 0181) (`check-session-attach.sh`, `check-attended.sh`,
   `check-attended-director.sh` with `HARNESS=codex`).
   A tier can give each harness a config and a relative weight for new
   tasks and queue items, chosen once at creation (ADR 0179).

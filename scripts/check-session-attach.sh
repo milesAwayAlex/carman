@@ -32,7 +32,10 @@
 # own, kept on the session's record, and carman go opens Codex's TUI on it
 # at his terminal, in bypass, resumed. Codex runs its hooks once a turn
 # begins, so the start at his terminal is recorded (and checked) after the
-# line he types; the rest is as above. The dreamer is on that tier too, its
+# line he types; the rest is as above. Before he leaves, idle with him at
+# its window: a message starts a turn by itself (ADR 0181), with a line of
+# his half typed and with a menu open, both left as they are; after a turn
+# he stopped he is told once, and his next line brings the message. The dreamer is on that tier too, its
 # rung a restricted routine (C7: a `codex exec` in bypass under the managed
 # hook, held to its allowance); carman go opens its session in Codex's TUI
 # in bypass, and his line there, the first of its hooks, is what makes the
@@ -216,7 +219,9 @@ if [ "$HARNESS" = codex ]; then
 else
     during='sleep 25'
 fi
+long='sleep 40'
 brief="The trial of going into a session, scripted for the stand-in.
+$(printf '%s\n' "$long" | use "STOPPED-TURN")
 $(printf '%s\n' 'set -e' 'echo "begun in $DISPATCHER_SESSION_KIND" > /session/work/mark' | use "given a task by the dispatcher")
 $(printf '%s\n' 'set -e' "$during" 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")"
 owner send news "$brief" >/dev/null
@@ -281,6 +286,60 @@ if [ "$HARNESS" = codex ]; then
     step "the turn typed at his terminal went on in the conversation Codex began headless ($conv), the one on record"
 fi
 
+if [ "$HARNESS" = codex ]; then
+    # Idle, with him at its window (ADR 0181): a message starts a turn by
+    # itself, no key pressed. First with a line of his half typed, which
+    # stays and is not sent; then with a menu of Codex's open, which stays
+    # open.
+    to_him() {  # TEXT: a message of the owner's, sent now; its id
+        owner send "session/$session" "$1" | sed -n 's/^\([^ ]*\) .*/\1/p' | head -1
+    }
+    woken() {  # ID: taken as a wake; the seconds it waited
+        local sent taken
+        taken="$(await 90 message.delivered "$1")"
+        grep -qF '"how":"wake"' <<<"$taken" || die "message $1 was not taken as a wake: $taken"
+        sent="$(events message.sent | grep -F "$1" | head -1)"
+        apart "$(at "$sent")" "$(at "$taken")"
+    }
+    pod_log() { "${kube[@]}" logs "$pod" --all-containers 2>/dev/null || true; }
+    t send-keys -t go -l "half a line of his"
+    sleep 1
+    one="$(to_him 'IDLE-DRAFT: written while he has a line half typed')"
+    waited="$(woken "$one")"
+    on_screen 30 "A message came for this session from the owner"
+    on_screen 10 "half a line of his"
+    step "idle with him at its window and a line half typed, the message $one started a turn by itself ${waited}s after it was sent; his line is as he left it"
+    t send-keys -t go C-u; sleep 1
+    t send-keys -t go -l "/model"; sleep 1; t send-keys -t go Enter
+    on_screen 20 "Select Model"
+    two="$(to_him 'IDLE-MENU: written while he has a menu open')"
+    waited="$(woken "$two")"
+    on_screen 10 "Select Model"
+    t send-keys -t go Escape; sleep 1
+    step "with Codex's menu of models open, the message $two started a turn ${waited}s after it was sent; the menu stayed"
+    # After a turn he stopped, Codex starts none by itself: he is told on
+    # the status line, once, whose message waits and what brings it; the
+    # next line he sends brings it.
+    typed "STOPPED-TURN: a turn he stops."
+    on_screen 10 "esc to interrupt"  # within the ten seconds Codex waits for its command
+    t send-keys -t go Escape
+    on_screen 20 "interrupted"
+    three="$(to_him 'AFTER-A-STOP: written after he stopped a turn')"
+    on_screen 60 "A message from the owner waits for this session. It comes with the next line you send."
+    sleep 75  # more than a minute: once it was told again each
+    [ "$(pod_log | grep -cF 'a person is at its window: told there')" = 1 ] || die "he was not told once: $(pod_log | grep -F 'a message waits' | tail -5)"
+    ! events message.delivered | grep -F "$three" | grepq . || die "the message was taken with no line of his: $(events message.delivered | grep -F "$three")"
+    ! pod_log | grepq -iF "listener" || die "the pod's log speaks of a listener: $(pod_log | grep -iF listener | tail -2)"
+    typed "GO-ON: the next line he sends."
+    await 60 message.delivered "$three" '"how":"prompt"' >/dev/null
+    on_screen 30 "GO-ON"
+    for m in "$one" "$two" "$three"; do
+        [ "$(events message.delivered | grep -cF "$m")" = 1 ] || die "message $m was not handed over once: $(events message.delivered | grep -F "$m")"
+    done
+    in_pod "$pod" '! grep -rhF "half a line of his" "${CODEX_HOME:-$HOME/.codex}/sessions"' || die "his half-typed line went into the conversation"
+    step "after a turn he stopped he was told once whose message waits, and his next line brought it ($three); each message was handed over once, and his half-typed line never sent"
+fi
+
 # 4. He leaves; the pod says so; a grace later it is suspended.
 closed="$(date -u +%FT%TZ)"
 t kill-server
@@ -298,7 +357,7 @@ grep -qF '"kind":"headless"' <<<"$last" && grep -qF '"reopened":{"by":"dispatche
 gone "$session" || die "the session is hot and its pod still runs"
 step "he left (his terminal closed at $closed); the pod recorded it at $(at "$left"), and the session was suspended ${waited}s after he left, its pod gone; its start then the dispatcher's again"
 
-[ "$HARNESS" != codex ] || harness_part 'carman go to a task'\''s session at the owner'\''s terminal, a message in mid-turn, the grace (C3)' pass
+[ "$HARNESS" != codex ] || harness_part 'carman go to a task'\''s session at the owner'\''s terminal, a message in mid-turn and while he is idle there, the grace (C3)' pass
 
 # 5. The dreamer: its scheduled consolidate cites the owner and is refused.
 # (A consolidate from before the routine was mounted is passed over.)

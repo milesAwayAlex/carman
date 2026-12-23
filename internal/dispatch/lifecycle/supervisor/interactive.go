@@ -348,6 +348,11 @@ func (e *Exec) codexTerminal(b *strings.Builder, t Turn) error {
 	return nil
 }
 
+// Queue puts line into the queue Codex keeps for the conversation (Queuer).
+func (e *Exec) Queue(ctx context.Context, conversation, line string) error {
+	return harness.CodexQueue(ctx, e.codexHome(), conversation, line)
+}
+
 // Wake types line into the harness's window with agent-wake, which types
 // only where no client is at the window and it is at an empty prompt; a
 // client there is told tell on its status line, where tell is not empty

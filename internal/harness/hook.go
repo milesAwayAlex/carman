@@ -56,6 +56,14 @@ func (k Kind) HookOutput(event, text string) []byte {
 	return append(out, '\n')
 }
 
+// CodexRefusePrompt is what Codex's UserPromptSubmit hook prints to have a
+// prompt not run: the turn ends there, no model asked and no Stop called,
+// and the terminal shows why.
+func CodexRefusePrompt(why string) []byte {
+	out, _ := json.Marshal(map[string]string{"decision": "block", "reason": why})
+	return append(out, '\n')
+}
+
 // HookText is the text an output adds at the event, as HookOutput puts it
 // there: a hook's additionalContext, and at an event where text makes the
 // turn go on a block's reason before it, so that an output in either

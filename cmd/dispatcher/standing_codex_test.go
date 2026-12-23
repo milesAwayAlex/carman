@@ -13,6 +13,7 @@ import (
 
 	"carman/internal/dispatch/lifecycle/supervisor"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 )
 
 // Standing sessions on Codex (ADR 0148, slice C2): which harness agent-open
@@ -348,9 +349,9 @@ func TestR2ACodexInAStandingWindowThatIsNotItsSession(t *testing.T) {
 }
 
 // R2: the pod's watcher and a session on Codex (by its record's kind): a
-// typed line is its only wake (no hook of Codex's can listen), so it is
-// typed at the first look, not held back for a listener away for a
-// moment; and a turn cut by an error, which Codex says to no hook, is
+// line of the watcher's is its only wake (no hook of Codex's can listen),
+// so it is queued in Codex (ADR 0181) at the first look, not held back for
+// a listener away for a moment; and a turn cut by an error, which Codex says to no hook, is
 // read from its conversation and told the dispatcher once, as the first
 // harness's StopFailure tells it (idle, with the error), even by a watcher
 // started again in a new pod, the mark of what it told being in the home.
@@ -366,16 +367,17 @@ func TestR2TheWatcherAndACodexSession(t *testing.T) {
 	fakeProc(t, procRoot, 200, 1, "777", "codex --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna resume "+c2Conv)
 	os.WriteFile(filepath.Join(harnessDir(), c2Conv), []byte("200 777 codex\n"), 0o600)
 	wake, calls, _ := fakeWake(t, dir)
+	queued, _ := fakeQueue(t)
 	f := &fakeAttend{attend: message.Attend{Running: []message.Session{{ID: c2Conv, Name: "notes"}},
-		Unheard: []message.Unheard{{Session: c2Conv, Name: "notes", Messages: []string{"m1"}}}}}
+		Unheard: []message.Unheard{{Session: c2Conv, Name: "notes", Messages: []string{"m1"}, From: []string{"aide/plan"}}}}}
 	now := time.Now()
 	a := newAttender(t, f, []string{"true"}, filepath.Join(dir, "attend.json"), &now)
 	a.wake = wake
 	if err := a.pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := calls(); len(got) != 1 || !strings.HasPrefix(got[0], "200 tell=1 ") {
-		t.Errorf("a Codex session is not woken at the first look: %v", got)
+	if q := queued(); len(q) != 1 || q[0] != c2Conv+" "+codexHome+" --message="+message.WakeLine([]string{"aide/plan"}) || len(calls()) != 0 {
+		t.Errorf("a Codex session is not given its line at the first look: queued %q, typed %v", q, calls())
 	}
 	f.mu.Lock()
 	ps := append([]message.Presence(nil), f.presences...)
@@ -398,6 +400,261 @@ func TestR2TheWatcherAndACodexSession(t *testing.T) {
 	if len(f.presences) != 1 {
 		t.Errorf("the cut is told again: %+v", f.presences)
 	}
+}
+
+// fakeQueue is a codex that keeps what is queued with it (the
+// conversation, its CODEX_HOME, the message) and fails where told to.
+func fakeQueue(t *testing.T) (queued func() []string, fail func(bool)) {
+	t.Helper()
+	dir := t.TempDir()
+	log, no := filepath.Join(dir, "log"), filepath.Join(dir, "no")
+	os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\n[ \"$1 $2\" = 'queue --thread' ] || exit 9\necho \"$3 $CODEX_HOME $4\" >> "+log+"\n[ ! -e "+no+" ] || { echo refused; exit 1; }\n"), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	return func() []string {
+			b, _ := os.ReadFile(log)
+			if len(b) == 0 {
+				return nil
+			}
+			return strings.Split(strings.TrimSpace(string(b)), "\n")
+		}, func(on bool) {
+			os.Remove(no)
+			if on {
+				os.WriteFile(no, nil, 0o600)
+			}
+		}
+}
+
+// R2 (ADR 0181): the watcher gives an idle session on Codex its messages
+// by a line queued in Codex: once for them, with nothing typed and no
+// person told while Codex may still start it, by a watcher started again
+// too; afresh for messages that come once those are taken. Where Codex
+// starts none (the line not started in time, the queue refusing it, the
+// last turn interrupted), the window is as before: a person at it is told
+// once for each message, whose it is, and the sender why.
+func TestR2TheWatcherQueuesALineInCodex(t *testing.T) {
+	dir := t.TempDir()
+	procRoot = filepath.Join(dir, "proc")
+	t.Cleanup(func() { procRoot = "/proc" })
+	t.Setenv("DISPATCHER_HARNESS_DIR", filepath.Join(dir, "harness"))
+	os.MkdirAll(harnessDir(), 0o700)
+	home, codexHome := c2Homes(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", codexHome)
+	fakeProc(t, procRoot, 200, 1, "777", "codex --dangerously-bypass-approvals-and-sandbox resume "+c2Conv)
+	os.WriteFile(filepath.Join(harnessDir(), c2Conv), []byte("200 777 codex\n"), 0o600)
+	wake := filepath.Join(dir, "agent-wake")
+	told := filepath.Join(dir, "told")
+	os.WriteFile(wake, []byte("#!/bin/sh\necho \"${AGENT_WAKE_TELL_TEXT:-nothing}\" >> "+told+"\nexit 4\n"), 0o755)
+	tells := func() []string {
+		b, _ := os.ReadFile(told)
+		os.Remove(told)
+		if len(b) == 0 {
+			return nil
+		}
+		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
+	queued, refuse := fakeQueue(t)
+	f := &fakeAttend{}
+	waits := func(ids ...string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.attend.Unheard = nil
+		if len(ids) > 0 {
+			u := message.Unheard{Session: c2Conv, Name: "notes", Messages: ids}
+			for _, id := range ids {
+				u.From = append(u.From, "lead/"+id)
+			}
+			f.attend.Unheard = []message.Unheard{u}
+		}
+	}
+	now := time.Now()
+	state := filepath.Join(dir, "attend.json")
+	a := newAttender(t, f, []string{"true"}, state, &now)
+	a.wake = []string{wake}
+	pass := func() {
+		t.Helper()
+		if err := a.pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits("m1")
+	pass()
+	a = newAttender(t, f, []string{"true"}, state, &now)
+	a.wake = []string{wake}
+	now = now.Add(10 * time.Second)
+	pass()
+	waits("m1", "m2")
+	pass()
+	if q := queued(); len(q) != 1 || !strings.HasSuffix(q[0], message.WakeLine([]string{"lead/m1"})) || len(tells()) != 0 || len(f.holdKeys()) != 0 {
+		t.Fatalf("queued %q", q)
+	}
+	// Not started in time: a person there is told, once for each.
+	now = now.Add(codexQueued)
+	pass()
+	pass()
+	waits("m1", "m2", "m3")
+	pass()
+	pass()
+	want := message.WakeTell([]string{"lead/m1", "lead/m2"}) + "|nothing|" + message.WakeTell([]string{"lead/m3"}) + "|nothing"
+	if got := strings.Join(tells(), "|"); got != want {
+		t.Errorf("a person is told\n%s\nwant\n%s", got, want)
+	}
+	if keys := strings.Join(f.holdKeys(), " "); !strings.HasPrefix(keys, "m1:wake-attended m2:wake-attended") {
+		t.Errorf("the senders are told: %s", keys)
+	}
+	if q := queued(); len(q) != 1 {
+		t.Errorf("queued again while one stands: %q", q)
+	}
+	// Taken, and another comes, seen in one look: afresh.
+	waits("m4")
+	pass()
+	if q := queued(); len(q) != 2 || len(tells()) != 0 {
+		t.Errorf("a message after those were taken: queued %q", q)
+	}
+	// The queue refuses it: the window at once.
+	waits()
+	pass()
+	refuse(true)
+	waits("m5")
+	pass()
+	pass()
+	if q := queued(); len(q) != 3 || strings.Join(tells(), "|") != message.WakeTell([]string{"lead/m5"})+"|nothing" {
+		t.Errorf("a queue that refuses: %q", q)
+	}
+	refuse(false)
+	// The last turn interrupted: nothing is queued.
+	waits()
+	pass()
+	waits("m7")
+	f.attend.Running = []message.Session{{ID: c2Conv, Name: "notes", State: message.Idle}}
+	turn := func() { // the session in a turn, then idle with m7 as before
+		f.mu.Lock()
+		f.attend.Running[0].State, f.attend.Unheard = message.Busy, nil
+		f.mu.Unlock()
+		pass()
+		f.mu.Lock()
+		f.attend.Running[0].State = message.Idle
+		f.mu.Unlock()
+		waits("m7")
+	}
+	// A turn begun with the line and not taking the message is not begun
+	// again at every pass: after a while, longer each time.
+	pass()
+	for i := 0; i < 5; i++ {
+		turn()
+		pass()
+	}
+	if q := queued(); len(q) != 4 {
+		t.Errorf("turns begun again and again: %q", q)
+	}
+	now = now.Add(firstBackoff)
+	pass()
+	if q := queued(); len(q) != 5 || len(tells()) != 0 {
+		t.Errorf("not begun again after a while: %q", q)
+	}
+	turn()
+	waits("m7", "m8") // a new one is not held back by one before it
+	pass()
+	if q := queued(); len(q) != 6 {
+		t.Errorf("a new message is held back by one before it: %q", q)
+	}
+	waits()
+	pass()
+	appendTo(t, harness.CodexFile(codexHome, c2Conv), `{"timestamp":"2026-12-23T05:34:37.538Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t-x"}}`)
+	waits("m6")
+	pass()
+	if q := queued(); len(q) != 6 || strings.Join(tells(), "|") != message.WakeTell([]string{"lead/m6"}) {
+		t.Errorf("after an interrupted turn: %q", q)
+	}
+}
+
+// R2 (ADR 0181): a turn a person stopped (Esc) at a standing session on
+// Codex, which calls no hook then, is told as over by the watcher at its
+// second look, once, so that a message that waits is not held for a turn
+// that does not run; not where a turn has begun since, nor for a session
+// not believed busy.
+func TestR2AStoppedCodexTurnIsToldIdle(t *testing.T) {
+	dir := t.TempDir()
+	procRoot = filepath.Join(dir, "proc")
+	t.Cleanup(func() { procRoot = "/proc" })
+	t.Setenv("DISPATCHER_HARNESS_DIR", filepath.Join(dir, "harness"))
+	os.MkdirAll(harnessDir(), 0o700)
+	home, codexHome := c2Homes(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", codexHome)
+	fakeProc(t, procRoot, 200, 1, "777", "codex --dangerously-bypass-approvals-and-sandbox resume "+c2Conv)
+	os.WriteFile(filepath.Join(harnessDir(), c2Conv), []byte("200 777 codex\n"), 0o600)
+	file := harness.CodexFile(codexHome, c2Conv)
+	event := func(kind, turn string) {
+		appendTo(t, file, `{"timestamp":"2026-12-23T05:34:37.538Z","type":"event_msg","payload":{"type":"`+kind+`","turn_id":"`+turn+`"}}`)
+	}
+	event("turn_aborted", "t-1")
+	f := &fakeAttend{attend: message.Attend{Running: []message.Session{{ID: c2Conv, Name: "notes", State: message.Busy}}}}
+	now := time.Now()
+	a := newAttender(t, f, []string{"true"}, "", &now)
+	pass := func() int {
+		t.Helper()
+		if err := a.pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, p := range f.presences {
+			if p.Session != c2Conv || p.State != message.Idle || p.Cut != "" {
+				t.Fatalf("told %+v", p)
+			}
+		}
+		return len(f.presences)
+	}
+	if n := pass(); n != 0 {
+		t.Fatal("told at the first look")
+	}
+	if n := pass(); n != 1 {
+		t.Fatalf("told %d times at the second look", n)
+	}
+	f.mu.Lock()
+	f.attend.Running[0].State = message.Idle
+	f.mu.Unlock()
+	pass()
+	pass()
+	// Busy again, in a turn begun since; then that one stopped.
+	event("task_started", "t-2")
+	f.mu.Lock()
+	f.attend.Running[0].State = message.Busy
+	f.mu.Unlock()
+	pass()
+	if n := pass(); n != 1 {
+		t.Fatalf("told %d times: a turn that runs is told as stopped", n)
+	}
+	event("turn_aborted", "t-2")
+	seen := now
+	pass()
+	now = now.Add(10 * time.Second)
+	if n := pass(); n != 2 {
+		t.Fatalf("told %d times: the next stopped turn is not", n)
+	}
+	f.mu.Lock()
+	if at := f.presences[1].AsOf; !at.Equal(seen) {
+		t.Errorf("told as of %s, not of the first look %s", at, seen)
+	}
+	f.mu.Unlock()
+	// Over by itself, and busy by the hook of a command that outlived it.
+	event("task_started", "t-3")
+	event("task_complete", "t-3")
+	pass()
+	if n := pass(); n != 3 {
+		t.Fatalf("told %d times: a session busy with its turn over stays so", n)
+	}
+}
+
+// appendTo adds a line to a conversation's file.
+func appendTo(t *testing.T, file, line string) {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(file, []byte(strings.TrimRight(string(b), "\n")+"\n"+line+"\n"), 0o600)
 }
 
 // R2: a message that never waits (ADR 0117, a task's end told to the

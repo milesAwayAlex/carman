@@ -236,6 +236,16 @@ type attempt struct {
 	Last     time.Time `json:"last"`
 	Outcome  string    `json:"outcome"` // opened, not-remembered, busy, failed
 	Messages []string  `json:"messages"`
+	// Queued is when a line for them was queued in the session's Codex
+	// (ADR 0181), and Told those a person at its window was told of.
+	Queued time.Time `json:"queued,omitzero"`
+	Told   []string  `json:"told,omitempty"`
+	// Lines is how many were queued in a row for messages that still wait,
+	// the last at LineAt: a turn that did not take them is not begun again
+	// at every pass.
+	Lines  int       `json:"lines,omitempty"`
+	LineAt time.Time `json:"line_at,omitzero"`
+	why    string    // why a line is typed on Codex, and not queued
 }
 
 // attender is the watcher's state between its passes.
@@ -252,6 +262,9 @@ type attender struct {
 	tries map[string]*attempt
 	// limited is, by session, the stop at the plan's limit last told.
 	limited map[string]string
+	// stopped are the sessions on Codex believed busy whose last turn was
+	// seen over at the last look (stoppedCodex).
+	stopped map[string]stoppedTurn
 	// host: this is the owner's machine, not a pod; notify is its command
 	// for a message that waits (attend_host.go).
 	host   bool
@@ -315,7 +328,9 @@ func (a *attender) pass(ctx context.Context) error {
 		return err
 	}
 	believed := map[string]bool{}
+	inTurn := map[string]bool{}
 	for _, x := range at.Running {
+		inTurn[x.ID] = x.State == message.Busy
 		believed[x.ID] = true
 		known, alive := harnessAlive(x.ID)
 		if alive && !a.host {
@@ -324,6 +339,7 @@ func (a *attender) pass(ctx context.Context) error {
 			// terminal, from Codex's.
 			if harnessKind(x.ID) == harness.Codex {
 				a.cutCodex(ctx, x.ID, or(x.Name, "no name"))
+				a.stoppedCodex(ctx, x)
 			} else {
 				a.limit(ctx, x.ID, or(x.Name, "no name"))
 			}
@@ -368,11 +384,11 @@ func (a *attender) pass(ctx context.Context) error {
 	// for: each is given a turn by a line typed into its window.
 	unheard := map[string]bool{}
 	// A session on Codex never has a listener (no hook of Codex's can wait
-	// for a message): the typed line is its only wake, not the fallback,
-	// and is not held back for one. It is typed for a message that never
-	// waits too (ADR 0117, told apart: at.IfRunning), which a listener
-	// would have taken; the first harness's session is left to its
-	// listener for those.
+	// for a message): the line the watcher queues there (ADR 0181), or
+	// types, is its only wake, not the fallback, and is not held back for
+	// one. It is given for a message that never waits too (ADR 0117, told
+	// apart: at.IfRunning), which a listener would have taken; the first
+	// harness's session is left to its listener for those.
 	sessions := append([]message.Unheard{}, at.Unheard...)
 	for _, r := range at.IfRunning {
 		if harnessKind(r.Session) != harness.Codex {
@@ -384,6 +400,7 @@ func (a *attender) pass(ctx context.Context) error {
 			continue
 		}
 		sessions[i].Messages = append(append([]string{}, sessions[i].Messages...), r.Messages...)
+		sessions[i].From = append(append([]string{}, sessions[i].From...), r.From...)
 	}
 	for _, u := range sessions {
 		codex := harnessKind(u.Session) == harness.Codex
@@ -404,6 +421,12 @@ func (a *attender) pass(ctx context.Context) error {
 	}
 	for n := range a.tries {
 		if !waiting[n] {
+			if id, wake := strings.CutPrefix(n, wakeKey("")); wake && inTurn[id] && a.tries[n].Lines > 0 {
+				// In a turn, which may be its line's: whether it took the
+				// messages is seen once it is idle.
+				a.tries[n].Queued = time.Time{}
+				continue
+			}
 			// Taken, or no longer waited for: start afresh next time.
 			delete(a.tries, n)
 		}
@@ -420,7 +443,9 @@ const deafAfter = 2
 func wakeKey(session string) string { return "wake:" + session }
 
 // wakeUp gives an idle session with no listener, that messages wait for, a
-// turn: a line typed into its window, where nobody is at it. Where it
+// turn: on Codex by a line queued there (queueCodex), and where that starts
+// none, and on the first harness, by a line typed into its window, where
+// nobody is at it; a person there is told once for each message. Where it
 // cannot, it says why on the messages, once for each reason, and looks
 // again at the next pass; a line that was typed and did not have the
 // messages taken is typed again after a while, a few times.
@@ -429,7 +454,10 @@ func (a *attender) wakeUp(ctx context.Context, u message.Unheard) {
 	key := wakeKey(u.Session)
 	t := a.tries[key]
 	if t != nil && !subset(u.Messages, t.Messages) {
-		t.Tries, t.Outcome = 0, ""
+		t.Tries, t.Outcome, t.Lines = 0, "", 0 // a new one is not held back by one before it
+		if !slices.ContainsFunc(t.Messages, func(m string) bool { return slices.Contains(u.Messages, m) }) {
+			t.Queued = time.Time{} // those the line was for were taken
+		}
 		t.Messages = u.Messages
 	}
 	if t == nil {
@@ -459,9 +487,27 @@ func (a *attender) wakeUp(ctx context.Context, u message.Unheard) {
 		}
 		return
 	}
-	cmd := exec.CommandContext(ctx, a.wake[0], append(append([]string{}, a.wake[1:]...), strconv.Itoa(pid), wakeLine)...)
-	if t.Outcome != "attended" {
-		cmd.Env = append(os.Environ(), "AGENT_WAKE_TELL=1")
+	line, why := wakeLine, "with no listener"
+	if harnessKind(u.Session) == harness.Codex {
+		if a.queueCodex(ctx, u, t, name) {
+			return
+		}
+		line, why = message.WakeLine(u.From), or(t.why, "where Codex did not start the line queued there")
+	}
+	var fresh []string // whose the messages no person was told of are
+	untold := false
+	for i, m := range u.Messages {
+		if slices.Contains(t.Told, m) {
+			continue
+		}
+		untold = true
+		if i < len(u.From) {
+			fresh = append(fresh, u.From[i])
+		}
+	}
+	cmd := exec.CommandContext(ctx, a.wake[0], append(append([]string{}, a.wake[1:]...), strconv.Itoa(pid), line)...)
+	if untold {
+		cmd.Env = append(os.Environ(), "AGENT_WAKE_TELL=1", "AGENT_WAKE_TELL_TEXT="+message.WakeTell(fresh))
 	}
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -485,29 +531,72 @@ func (a *attender) wakeUp(ctx context.Context, u message.Unheard) {
 		a.logf("%s: idle with no listener and %d message(s) waiting; a line was typed into its window: %s", name, len(u.Messages), said)
 	case wakeNoPane:
 		if t.Outcome != "no-pane" {
-			a.hold(ctx, u.Messages, "wake-no-pane", fmt.Sprintf("session %s is idle in pod %s with no listener, and runs in no window of the pod's tmux, "+
-				"so nothing can be typed to start its turn; it gets the message at its next turn", name, a.pod))
+			a.hold(ctx, u.Messages, "wake-no-pane", fmt.Sprintf("session %s is idle in pod %s %s, and runs in no window of the pod's tmux, "+
+				"so nothing can be typed to start its turn; it gets the message at its next turn", name, a.pod, why))
 			a.logf("%s: idle with no listener, in no window of the pod's tmux: %s", name, said)
 		}
 		t.Outcome = "no-pane"
 	case wakeAttended:
 		if t.Outcome != "attended" {
-			a.hold(ctx, u.Messages, "wake-attended", fmt.Sprintf("session %s is idle in pod %s with no listener, and a person's terminal is at its window, so nothing is typed into it "+
+			a.hold(ctx, u.Messages, "wake-attended", fmt.Sprintf("session %s is idle in pod %s %s, and a person's terminal is at its window, so nothing is typed into it "+
 				"(a line typed over one a person is typing would be sent off with theirs). The person is told there; it gets the message with the next line they type, "+
-				"or the pod's watcher types one once they have left", name, a.pod))
+				"or the pod's watcher types one once they have left", name, a.pod, why))
 			a.logf("%s: idle with no listener; a client is at its window, nothing typed", name)
 		}
-		t.Outcome = "attended"
+		t.Outcome, t.Told = "attended", append([]string{}, u.Messages...)
 	case wakeNotEmpty:
 		if t.Outcome != "not-empty" {
-			a.hold(ctx, u.Messages, "wake-not-empty", fmt.Sprintf("session %s is idle in pod %s with no listener, and its window is not at an empty prompt (a line half typed and left, or a menu), "+
-				"so nothing is typed into it; it gets the message at its next turn, or the pod's watcher types a line once the prompt is empty", name, a.pod))
+			a.hold(ctx, u.Messages, "wake-not-empty", fmt.Sprintf("session %s is idle in pod %s %s, and its window is not at an empty prompt (a line half typed and left, or a menu), "+
+				"so nothing is typed into it; it gets the message at its next turn, or the pod's watcher types a line once the prompt is empty", name, a.pod, why))
 			a.logf("%s: idle with no listener; its window is not at an empty prompt, nothing typed: %s", name, said)
 		}
 		t.Outcome = "not-empty"
 	default:
 		a.logf("%s: agent-wake failed (%d): %s", name, code, said)
 	}
+}
+
+// codexQueued is how long a line queued in Codex, which looks every ten
+// seconds, is given to start its turn before the watcher does what it does
+// for a session that starts none.
+const codexQueued = 30 * time.Second
+
+// queueCodex starts a turn of an idle session on Codex for the messages
+// that wait for it, by a line queued in Codex (harness.CodexQueue; ADR
+// 0181): Codex starts it by itself, a person at its window or not, and
+// nothing they typed is changed. It says whether that is under way: not
+// where Codex starts nothing of its queue (its last turn was interrupted),
+// where the line could not be queued, and where one queued for these
+// messages has not been started within codexQueued.
+func (a *attender) queueCodex(ctx context.Context, u message.Unheard, t *attempt, name string) bool {
+	if !t.Queued.IsZero() {
+		return a.now().Sub(t.Queued) < codexQueued
+	}
+	// Said on the messages where a line is typed, or cannot be.
+	t.why = "where Codex starts no turn by itself (a person stopped its last one, or it has no conversation yet)"
+	home := codexHome(os.Getenv)
+	if file := harness.CodexFile(home, u.Session); file == "" || harness.CodexInterrupted(file) {
+		return false
+	}
+	t.why = "where Codex did not start the line queued there"
+	if t.Lines > 0 && a.now().Sub(t.LineAt) < backoff(t.Lines) {
+		// A turn was begun for them and did not take them.
+		if t.Outcome != "held-back" {
+			a.hold(ctx, u.Messages, "wake-held-back", fmt.Sprintf("session %s in pod %s was started a turn for it that did not take it; it is started another later, or gets it at its next turn", name, a.pod))
+		}
+		t.Outcome = "held-back"
+		return true
+	}
+	t.Queued, t.LineAt = a.now(), a.now()
+	t.Lines++
+	if err := harness.CodexQueue(ctx, home, u.Session, message.WakeLine(u.From)); err != nil {
+		t.Queued = t.Queued.Add(-codexQueued)
+		t.why = "where no line could be queued in Codex"
+		a.logf("%s: idle on Codex with %d message(s) waiting, and no line could be queued there: %v", name, len(u.Messages), err)
+		return false
+	}
+	a.logf("%s: idle on Codex with %d message(s) waiting; a line was queued there, which starts its turn", name, len(u.Messages))
+	return true
 }
 
 // What the watcher types into a session's window to have its harness
@@ -869,6 +958,46 @@ func (a *attender) cutCodex(ctx context.Context, session, name string) {
 		a.logf("which cut turn of session %s (%s) was told could not be kept: %v", session, name, err)
 	}
 	a.logf("session %s (%s): its turn %s was cut by an error (%s); the dispatcher is told", session, name, key, words)
+}
+
+// stoppedCodex tells the dispatcher that a session on Codex it believes in
+// a turn is idle, its last turn over and none begun since: a person stopped
+// it (Esc), for which Codex calls no hook, or a command that outlived it
+// ended, whose hook said the session busy. One believed busy would be
+// started no turn for what waits (ADR 0181), and nobody told that it does.
+// Said at the second look that finds the same turn over, as of the first; a
+// turn an error cut is cutCodex's.
+func (a *attender) stoppedCodex(ctx context.Context, x message.Session) {
+	file := harness.CodexFile(codexHome(os.Getenv), x.ID)
+	key, cut, over := "", "", false
+	if x.State == message.Busy && file != "" {
+		key, cut, over = harness.CodexTurnEnd(file)
+	}
+	if !over || cut != "" {
+		delete(a.stopped, x.ID)
+		return
+	}
+	first, seen := a.stopped[x.ID]
+	if !seen || first.key != key {
+		if a.stopped == nil {
+			a.stopped = map[string]stoppedTurn{}
+		}
+		a.stopped[x.ID] = stoppedTurn{key, a.now()}
+		return
+	}
+	name := or(x.Name, "no name")
+	if err := a.c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: x.ID, State: message.Idle, AsOf: first.at}, nil); err != nil {
+		a.logf("could not say session %s (%s) is idle, its turn over: %v", x.ID, name, err)
+		return
+	}
+	delete(a.stopped, x.ID)
+	a.logf("session %s (%s): its turn %s is over with no word of it (a person stopped it, or a command outlived it); the dispatcher is told it is idle", x.ID, name, key)
+}
+
+// stoppedTurn is a turn seen over at a session believed busy, and when.
+type stoppedTurn struct {
+	key string
+	at  time.Time
 }
 
 // limit tells the dispatcher, once, that a running session stopped at the

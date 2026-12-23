@@ -2,7 +2,9 @@
 # Gives an open, idle harness session of a standing agent's pod a turn, by
 # typing one line into its window (ADR 0053's watcher, dispatcher attend):
 # for a session that a message waits for and that has no listener, since
-# only a turn's hooks take the message and start a listener again.
+# only a turn's hooks take the message and start a listener again. For a
+# session on Codex a line is queued in Codex itself first (ADR 0181), and
+# this is for where that starts no turn.
 #
 #   agent-wake PID 'LINE'    PID: the session's harness process
 #
@@ -49,14 +51,17 @@ done
 
 # A client that looks at the window: a person is there, or may come back to
 # the line they left.
-looking="$(t list-clients -F '#{window_id} #{client_name}' 2>/dev/null | awk -v w="$window" '$1 == w {print $2}')"
+clients() { t list-clients -F '#{window_id} #{client_name}' 2>/dev/null | awk -v w="$window" '$1 == w {print $2}'; }
+tell() {  # CLIENTS
+    [ "${AGENT_WAKE_TELL:-}" = 1 ] || return 0
+    for c in $1; do
+        # After "--": words that begin with "-" are no flags of tmux's.
+        t display-message -c "$c" -d "${AGENT_WAKE_TELL_MS:-10000}" -- "${AGENT_WAKE_TELL_TEXT:-A message waits for this session. It comes with the next line you send.}" 2>/dev/null || true
+    done
+}
+looking="$(clients)"
 if [ -n "$looking" ]; then
-    if [ "${AGENT_WAKE_TELL:-}" = 1 ]; then
-        for c in $looking; do
-            # After "--": words that begin with "-" are no flags of tmux's.
-            t display-message -c "$c" -d "${AGENT_WAKE_TELL_MS:-10000}" -- "${AGENT_WAKE_TELL_TEXT:-A message waits for this session, which has no listener: it comes with the next line typed here.}" 2>/dev/null || true
-        done
-    fi
+    tell "$looking"
     echo "agent-wake: a client is looking at the window" >&2
     exit 4
 fi
@@ -76,6 +81,7 @@ t send-keys -t "$pane" -l "$line"
 sleep 0.3
 # A client that came meanwhile may have typed into the line: it is theirs
 # to send.
-[ -z "$(t list-clients -F '#{window_id}' 2>/dev/null | grep -Fx -- "$window" || true)" ] || { echo "agent-wake: a client came to the window; the line is left unsent" >&2; exit 4; }
+looking="$(clients)"
+[ -z "$looking" ] || { tell "$looking"; echo "agent-wake: a client came to the window; the line is left unsent" >&2; exit 4; }
 t send-keys -t "$pane" Enter
 echo "agent-wake: typed into $pane"

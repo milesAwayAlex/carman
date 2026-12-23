@@ -2,8 +2,11 @@ package supervisor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -41,9 +44,30 @@ func putRollout(t *testing.T, s *Supervisor, file, id string) string {
 // waits (Unheard) and takes a cut (CutTeller).
 type codexTerm struct {
 	*termHarness
-	wm    sync.Mutex
-	woken []string // line, then what a person was told
-	code  int
+	wm      sync.Mutex
+	woken   []string // line, then what a person was told
+	code    int
+	queued  []string // conversation, then line
+	noQueue error
+}
+
+func (h *codexTerm) Queue(_ context.Context, conversation, line string) error {
+	h.wm.Lock()
+	defer h.wm.Unlock()
+	h.queued = append(h.queued, conversation+" | "+line)
+	return h.noQueue
+}
+
+func (h *codexTerm) queues() []string {
+	h.wm.Lock()
+	defer h.wm.Unlock()
+	return append([]string(nil), h.queued...)
+}
+
+func (h *codexTerm) set4(code int, noQueue error) {
+	h.wm.Lock()
+	defer h.wm.Unlock()
+	h.code, h.noQueue = code, noQueue
 }
 
 func (h *codexTerm) Wake(line, tell string) (int, string) {
@@ -62,14 +86,45 @@ func (h *codexTerm) wakes() []string {
 type codexD struct {
 	*fakeD
 	cm      sync.Mutex
-	waiting bool
+	waiting []string // the messages that wait, each from agent/ID
 	cuts    []string
+	idles   []string // the model and whether resumed, of each PresentIdle
+	since   time.Time
+	noIdle  int // so many of them fail first
 }
 
-func (d *codexD) Unheard(context.Context) (bool, error) {
+func (d *codexD) PresentIdle(_ context.Context, model string, resumed bool, since time.Time) error {
 	d.cm.Lock()
 	defer d.cm.Unlock()
-	return d.waiting, nil
+	if d.noIdle > 0 {
+		d.noIdle--
+		return errors.New("no dispatcher")
+	}
+	d.idles = append(d.idles, fmt.Sprintf("%s %v", model, resumed))
+	d.since = since
+	return nil
+}
+
+func (d *codexD) idled() []string {
+	d.cm.Lock()
+	defer d.cm.Unlock()
+	return append([]string(nil), d.idles...)
+}
+
+func (d *codexD) Unheard(context.Context) (message.Unheard, error) {
+	d.cm.Lock()
+	defer d.cm.Unlock()
+	u := message.Unheard{Messages: append([]string(nil), d.waiting...)}
+	for _, m := range d.waiting {
+		u.From = append(u.From, "lead/"+m)
+	}
+	return u, nil
+}
+
+func (d *codexD) wait(ids ...string) {
+	d.cm.Lock()
+	defer d.cm.Unlock()
+	d.waiting = ids
 }
 
 func (d *codexD) PresentCut(_ context.Context, words string) error {
@@ -248,44 +303,117 @@ func TestM8ACutTurnAtTheTerminalIsTold(t *testing.T) {
 	wait(t, done, 5*time.Second)
 }
 
-// M8, R2 (slice C3; ADR 0075): no hook of Codex's waits for a message, so
-// an idle Codex at the terminal that a message waits for (the dispatcher's
-// look) is given a turn by a line typed into its window, where nobody is
-// at it (agent-wake); a person at it is told there instead, at most once
-// a minute. Nothing is typed while its turn runs, or with nothing waiting.
-func TestM8AMessageWaitsForCodexAtTheTerminal(t *testing.T) {
+// quickQueue has the supervisor look, and give up on a queued line, in no
+// time.
+func quickQueue(t *testing.T, queued time.Duration) {
+	t.Helper()
+	look, q := codexLook, codexQueued
+	codexLook, codexQueued = 10*time.Millisecond, queued
+	t.Cleanup(func() { codexLook, codexQueued = look, q })
+}
+
+const abortedLine = `{"timestamp":"2026-12-15T08:00:05.000Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t-x","reason":"interrupted"}}`
+
+// M8, R2 (slice C3; ADR 0181): no hook of Codex's waits for a message, so
+// an idle Codex at the terminal that messages wait for is given a turn by a
+// line queued in it, once, a person at its window or not, whose they are in
+// it; nothing is typed and nobody is told anything while Codex may still
+// start it. Nothing is queued while a turn runs, or with nothing waiting;
+// once the messages are taken, another is queued for afresh.
+func TestM8AMessageStartsATurnOfCodexAtTheTerminal(t *testing.T) {
 	quickAttach(t, time.Second, 5*time.Second)
-	codexLook = 10 * time.Millisecond
-	t.Cleanup(func() { codexLook = 5 * time.Second })
+	quickQueue(t, time.Minute)
 	s, d, h := codexTermSupervisor(t, runner.Attach)
 	d.reply.HarnessConversation = conv
 	putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
+	h.set4(4, nil) // a person is at its window
 	done := run(t, s)
 	askUntilOpen(t, s)
 	h.set(1, true)
 	time.Sleep(100 * time.Millisecond)
-	if w := h.wakes(); len(w) != 0 {
-		t.Fatalf("woken with nothing waiting: %v", w)
+	if q := h.queues(); len(q) != 0 {
+		t.Fatalf("queued with nothing waiting: %v", q)
 	}
 	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
-	d.cm.Lock()
-	d.waiting = true
-	d.cm.Unlock()
+	d.wait("m1")
 	time.Sleep(100 * time.Millisecond)
-	if w := h.wakes(); len(w) != 0 {
-		t.Fatalf("woken in a turn: %v", w)
+	if q := h.queues(); len(q) != 0 {
+		t.Fatalf("queued in a turn: %v", q)
 	}
-	h.wm.Lock()
-	h.code = 4 // a person is at its window
-	h.wm.Unlock()
 	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle, Conversation: conv})
-	until(t, "asked to wake", 3*time.Second, func() bool { return len(h.wakes()) >= 3 })
-	w := h.wakes()
-	if !strings.HasPrefix(w[0], codexWakeLine+" | "+codexWakeTell) || !strings.HasSuffix(w[1], " | ") {
-		t.Fatalf("a person at it told more than once a minute: %v", w)
+	until(t, "queued", 3*time.Second, func() bool { return len(h.queues()) > 0 })
+	time.Sleep(200 * time.Millisecond)
+	if q := h.queues(); len(q) != 1 || q[0] != conv+" | "+message.WakeLine([]string{"lead/m1"}) {
+		t.Fatalf("queued %q", q)
+	}
+	// Its turn takes the message; the next is queued for at once.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	d.wait()
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle, Conversation: conv})
+	time.Sleep(100 * time.Millisecond)
+	d.wait("m2")
+	until(t, "queued again", 3*time.Second, func() bool { return len(h.queues()) == 2 })
+	if w := h.wakes(); len(w) != 0 {
+		t.Fatalf("typed, or a person told, for a line that was queued: %v", w)
 	}
 	s.sessionEnded("test")
 	wait(t, done, 5*time.Second)
+}
+
+// M8, R2 (ADR 0181): where Codex starts no turn of its queue, it is as
+// before: a line is typed where nobody is at the window, and a person there
+// is told once for each message, whose it is and that their next line
+// brings it. So after a turn they interrupted (nothing is queued then),
+// where the queue fails, where the line queued is not started in time, and
+// where the session's conversation is not known yet.
+func TestM8WhereCodexStartsNoTurnAPersonIsToldOnce(t *testing.T) {
+	quickAttach(t, time.Second, 5*time.Second)
+	quickQueue(t, 80*time.Millisecond)
+	for _, c := range []struct {
+		what    string
+		prepare func(p string, d *codexD, h *codexTerm)
+		queued  int
+	}{
+		{"interrupted", func(p string, _ *codexD, _ *codexTerm) { appendLine(t, p, abortedLine) }, 0},
+		{"the queue fails", func(_ string, _ *codexD, h *codexTerm) { h.set4(4, errors.New("no such command")) }, 1},
+		{"not started", func(string, *codexD, *codexTerm) {}, 1},
+		{"no conversation", func(_ string, d *codexD, _ *codexTerm) { d.reply.HarnessConversation = "" }, 0},
+	} {
+		s, d, h := codexTermSupervisor(t, runner.Attach)
+		if c.what != "no conversation" {
+			d.reply.HarnessConversation = conv
+		}
+		p := putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
+		if c.what == "no conversation" {
+			os.Remove(p)
+		}
+		h.set4(4, nil)
+		c.prepare(p, d, h)
+		d.wait("m1")
+		done := run(t, s)
+		askUntilOpen(t, s)
+		h.set(1, true)
+		until(t, c.what+": told", 3*time.Second, func() bool { return len(h.wakes()) >= 4 })
+		d.wait("m1", "m2")
+		until(t, c.what+": told of the second", 3*time.Second, func() bool {
+			return slices.ContainsFunc(h.wakes(), func(w string) bool { return strings.Contains(w, " | A message from lead/m2 waits") })
+		})
+		time.Sleep(100 * time.Millisecond)
+		var told []string
+		for _, w := range h.wakes() {
+			if _, tell, _ := strings.Cut(w, " | "); tell != "" {
+				told = append(told, tell)
+			}
+		}
+		if len(told) != 2 || told[0] != "A message from lead/m1 waits for this session. It comes with the next line you send." {
+			t.Errorf("%s: a person is told %q", c.what, told)
+		}
+		if q := h.queues(); len(q) != c.queued {
+			t.Errorf("%s: queued %d times: %v", c.what, len(q), q)
+		}
+		s.sessionEnded("test")
+		wait(t, done, 5*time.Second)
+	}
 }
 
 // M8 (slice C3): the script that opens Codex's TUI for a person: the
@@ -389,16 +517,118 @@ func TestM8AnInterruptedTurnAtTheTerminalEnds(t *testing.T) {
 	wait(t, done, 5*time.Second)
 }
 
+// M8 (ADR 0181, review): a turn begun with a line that did not take the
+// message (its hook out of time) is not begun again at every look: once a
+// codexTell, and less often each time.
+func TestM8ATurnThatTakesNothingIsNotBegunAtEveryLook(t *testing.T) {
+	quickAttach(t, time.Second, 5*time.Second)
+	quickQueue(t, time.Minute)
+	tell := codexTell
+	codexTell = 300 * time.Millisecond
+	t.Cleanup(func() { codexTell = tell })
+	s, d, h := codexTermSupervisor(t, runner.Attach)
+	d.reply.HarnessConversation = conv
+	putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
+	d.wait("m1")
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	begun, end := 0, time.Now().Add(time.Second)
+	for time.Now().Before(end) {
+		if n := len(h.queues()); n > begun {
+			begun = n
+			Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+			Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle, Conversation: conv})
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if begun < 2 || begun > 3 {
+		t.Fatalf("%d turns begun in a second, of a message none took", begun)
+	}
+	// Another message is not held for it, which still waits.
+	d.wait("m1", "m2")
+	until(t, "queued for the next", 200*time.Millisecond, func() bool { return len(h.queues()) > begun })
+	s.sessionEnded("test")
+	wait(t, done, 5*time.Second)
+}
+
+// M8, R2 (ADR 0181): the dispatcher lists what waits for a session it has
+// as idle at a terminal, and Codex calls no hook when it is opened (its
+// first comes with the first turn) nor for a turn a person interrupts: the
+// supervisor says it in both, again until it was heard, and once.
+func TestM8AnIdleCodexAtTheTerminalIsTold(t *testing.T) {
+	quickAttach(t, time.Second, 5*time.Second)
+	quickQueue(t, time.Minute)
+	s, d, h := codexTermSupervisor(t, runner.Attach)
+	d.reply.HarnessConversation = conv
+	p := putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
+	d.noIdle = 2
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	until(t, "told at its opening", 3*time.Second, func() bool { return len(d.idled()) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if got := d.idled(); len(got) != 1 || got[0] != "gpt-5.6-luna true" {
+		t.Fatalf("told %q", got)
+	}
+	// A turn with its Stop: its hooks say both.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle, Conversation: conv})
+	time.Sleep(100 * time.Millisecond)
+	if got := d.idled(); len(got) != 1 {
+		t.Fatalf("told after a turn its hooks ended: %q", got)
+	}
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	appendLine(t, p, abortedLine)
+	until(t, "told after the interrupted turn", 3*time.Second, func() bool { return len(d.idled()) == 2 })
+	d.cm.Lock()
+	since := d.since
+	d.cm.Unlock()
+	if want := time.Date(2026, 12, 15, 8, 0, 5, 0, time.UTC); !since.Equal(want) {
+		t.Fatalf("told as of %s, not of the turn's end", since)
+	}
+	// A command that outlived the turn ends, and its hook says busy; no
+	// turn begins: idle again after codexStale, as of when it was seen.
+	stale := codexStale
+	codexStale = 200 * time.Millisecond
+	t.Cleanup(func() { codexStale = stale })
+	at := time.Now()
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	time.Sleep(80 * time.Millisecond)
+	if !s.isBusy() {
+		t.Fatal("idle at once: a turn's record may not be written yet")
+	}
+	until(t, "told after a busy with no turn", 3*time.Second, func() bool { return !s.isBusy() && len(d.idled()) == 3 })
+	d.cm.Lock()
+	since = d.since
+	d.cm.Unlock()
+	if since.Before(at) {
+		t.Fatalf("told as of %s, before the word it corrects", since)
+	}
+	// A turn stopped before its hook had told the supervisor it began.
+	appendLine(t, p, strings.ReplaceAll(abortedLine, "t-x", "t-y"))
+	until(t, "told after a turn no hook told of", 3*time.Second, func() bool { return len(d.idled()) == 4 })
+	// Not while another conversation of the window is in a turn, which a
+	// refused line's end here would end on record.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: cutConv})
+	appendLine(t, p, strings.ReplaceAll(abortedLine, "t-x", "t-z"))
+	time.Sleep(100 * time.Millisecond)
+	if got := d.idled(); len(got) != 4 {
+		t.Fatalf("told idle while another conversation of the window is in a turn: %q", got)
+	}
+	s.sessionEnded("test")
+	wait(t, done, 5*time.Second)
+}
+
 // M8 (slice C3, review): a line typed for a message that waits, whose turn
 // did not take it, is not typed again at every look: once a codexTell.
 func TestM8ALineIsTypedForAWaitingMessageOnceAWhile(t *testing.T) {
 	quickAttach(t, time.Second, 5*time.Second)
-	codexLook = 10 * time.Millisecond
-	t.Cleanup(func() { codexLook = 5 * time.Second })
+	quickQueue(t, 50*time.Millisecond)
 	s, d, h := codexTermSupervisor(t, runner.Attach)
 	d.reply.HarnessConversation = conv
 	putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
-	d.waiting = true
+	d.wait("m1")
 	done := run(t, s)
 	askUntilOpen(t, s)
 	h.set(1, true)

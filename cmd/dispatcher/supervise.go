@@ -297,21 +297,23 @@ func (p *podDispatcher) Present(ctx context.Context, state string) error {
 		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT")}, nil)
 }
 
-// Unheard says whether messages wait for the pod's session that no
-// listener of its harness takes (the dispatcher's look for the pod, as a
-// standing pod's watcher asks it): for Codex at a person's terminal, which
-// has none (ADR 0148, slice C3; supervisor.Unheard).
-func (p *podDispatcher) Unheard(ctx context.Context) (bool, error) {
+// Unheard are the messages that wait for the pod's session and that no
+// listener of its harness takes, and whose they are (the dispatcher's look
+// for the pod, as a standing pod's watcher asks it): for Codex at a
+// person's terminal, which has none (ADR 0148, slice C3;
+// supervisor.Unheard).
+func (p *podDispatcher) Unheard(ctx context.Context) (message.Unheard, error) {
 	var at message.Attend
+	out := message.Unheard{Session: p.session}
 	if err := p.quick().Do(ctx, http.MethodGet, "/v1/attend", nil, nil, &at); err != nil {
-		return false, err
+		return out, err
 	}
 	for _, u := range append(at.Unheard, at.IfRunning...) {
-		if u.Session == p.session && len(u.Messages) > 0 {
-			return true, nil
+		if u.Session == p.session {
+			out.Messages, out.From = append(out.Messages, u.Messages...), append(out.From, u.From...)
 		}
 	}
-	return false, nil
+	return out, nil
 }
 
 // PresentCut says the session at a person's terminal is idle, its turn cut
@@ -321,6 +323,15 @@ func (p *podDispatcher) Unheard(ctx context.Context) (bool, error) {
 func (p *podDispatcher) PresentCut(ctx context.Context, words string) error {
 	return p.quick().Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: p.session, State: message.Idle,
 		Kind: "interactive", Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd, Cut: words}, nil)
+}
+
+// PresentIdle says the session is idle at a person's terminal, in the place
+// of a hook Codex does not call (supervisor.IdleTeller), as its hook there
+// says it.
+func (p *podDispatcher) PresentIdle(ctx context.Context, model string, resumed bool, since time.Time) error {
+	return p.quick().Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: p.session, State: message.Idle,
+		Kind: "interactive", Attended: true, Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd,
+		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Model: model, Resumed: resumed, AsOf: since}, nil)
 }
 
 func (p *podDispatcher) Take(ctx context.Context, how string, ids []string, wait time.Duration) (message.Taken, error) {
