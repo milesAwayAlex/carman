@@ -2872,7 +2872,7 @@ repository a session is in.
 | Open a consolidation run | `cmem consolidate start PURPOSE` | dreamer |
 | Read the current entries with sources and flags, a part at a time | `cmem consolidate entries [--from PLACE]` | all |
 | List the long entries, for distilling | `cmem consolidate entries --long [--from ID]` | all |
-| Mark how far a run read the library | `cmem consolidate read PLACE` | dreamer |
+| Mark what a run was given as dealt with | `cmem consolidate read PLACE` | dreamer |
 | Add a curated entry | `cmem add --run RUN ...` | dreamer |
 | Replace or merge entries, whatever backs them | `cmem supersede ID --run RUN [--absorb ID] [--from ID] ...` | dreamer |
 | Withdraw an entry | `cmem retire ID --run RUN REASON` | dreamer |
@@ -2936,13 +2936,14 @@ Rules the service enforces:
   about one command's output of entries and the command for the next part.
   One run is given entries for half of its window
   (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which the client sends as
-  `CMEM_WINDOW`), then told that its reading is done and how many are left. What is new
-  or newly flagged since the last mark comes first, then the older entries
-  from where the last run stopped, round and round. Under each entry stand
-  the up to three entries closest to it that lie outside the part, so a
-  duplicate shows from either half. The run marks how far it read
-  (`cmem consolidate read PLACE`, kept in `.cmem/readings.jsonl` beside the
-  library, not in it); what it does not mark is read again.
+  `CMEM_WINDOW`), then told that its reading is done and how many are left.
+  Memory keeps what each run was given, each entry as it was then
+  (`.cmem/readings.json` beside the library, not in it); once its changes
+  are made the run marks that as read (`cmem consolidate read PLACE`). The
+  next is given first what is unread, or written or flagged since, and then
+  the rest, the longest unread first; what no run marked is given again.
+  Under each entry stand the up to three entries closest to it that lie
+  outside the part, so a duplicate shows from either half.
 - The consolidation routine settles two entries that rest on agents'
   observations and disagree only by evidence it can check itself: a line
   of the definition it quotes, or a check it can run again with what it

@@ -42,11 +42,11 @@ func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 	}
 
 	seen, parts, last := read("400000")
-	if len(seen) != 60 || parts < 2 || !strings.Contains(last, "READING IS DONE: it was given the whole library") {
+	if len(seen) != 60 || parts < 2 || !strings.Contains(last, "READING IS DONE: it was given every current entry") {
 		t.Errorf("a large window: %d of 60 entries in %d parts, ending %q", len(seen), parts, last[max(0, len(last)-300):])
 	}
 	small, _, last := read("20000")
-	expectContains(t, last, "READING IS DONE: this is as much as one run reads", "Say in the report that", "of 60 entries were not read this time")
+	expectContains(t, last, "READING IS DONE: this is as much as one run is given", "Say in the report that", "of 60 entries were not read this time")
 	if len(small) >= 60 || len(small) < 20 {
 		t.Errorf("a window of 20,000 tokens is given %d of 60 entries", len(small))
 	}
@@ -54,14 +54,14 @@ func TestM4_ARunReadsTheLibraryAsItsWindowAllows(t *testing.T) {
 		t.Error("a worker marked the library as read")
 	}
 	dreamer.ok("", "consolidate", "read", markIt.FindStringSubmatch(last)[1])
-	expectContains(t, dreamer.ok("", "consolidate", "entries"), "It was last marked as read on")
+	expectContains(t, dreamer.ok("", "consolidate", "entries"), "The last run that marked what it read did on")
 	after, _, _ := read("20000")
 	for i := range 60 {
 		if s := fmt.Sprintf("Subject%d.", i); !small[s] && !after[s] {
 			t.Errorf("neither night read %s", s)
 		}
 	}
-	if _, stderr, code := dreamer.run("", "consolidate", "entries", "--from", "somewhere"); code == 0 || !strings.Contains(stderr, "is not a place in the library") {
+	if _, stderr, code := dreamer.run("", "consolidate", "entries", "--from", "somewhere"); code == 0 || !strings.Contains(stderr, "is not a place in a reading of the library") {
 		t.Errorf("a made-up place: %d %s", code, stderr)
 	}
 	// With no window said, the smallest a harness here works in.
@@ -84,4 +84,59 @@ func TestM4_DistillingIsGivenTheLongEntriesOnly(t *testing.T) {
 	}
 	m := regexp.MustCompile(`--long --from (\S+)`).FindStringSubmatch(first)
 	expectContains(t, dreamer.ok("", "consolidate", "entries", "--long", "--from", m[1]), "Document39.", "That was the last of them.")
+}
+
+// However long the lines around the texts are, a part is no longer than the
+// store counts it: the harness keeps a longer output in a file, and the
+// line that says what to do next, at its end, is not seen.
+func TestM4_APartIsNoLongerThanItSays(t *testing.T) {
+	laptop, _, dreamer := newService(t)
+	run := regexp.MustCompile(`Run (\S+) is open`).FindStringSubmatch(dreamer.ok("", "consolidate", "start", "a merge"))[1]
+	add := func(i int) string {
+		args := []string{"note", "--kind", "procedure", "--separate"}
+		for n := range 4 {
+			args = append(args, "--scope", fmt.Sprintf("repo:git.example.org/%s/%d-%d", strings.Repeat("x", 60), i%2, n))
+		}
+		if i%3 == 0 {
+			args = append(args, "--evidence", "seen")
+		} else {
+			args = append(args, "--human", strings.Repeat("n", 60))
+		}
+		return strings.Fields(laptop.ok("", append(args, fmt.Sprintf("Step of the same job about the shared archive, as before, in place %d. %s", i, strings.Repeat("And so on. ", i)))...))[1]
+	}
+	var ids []string
+	for i := range 45 {
+		ids = append(ids, add(i))
+		if i%4 == 0 {
+			laptop.ok("", "flag", ids[i], strings.Repeat("It is not so. ", i+1))
+		}
+	}
+	merge := []string{"supersede", ids[1], "--run", run, "--kind", "procedure", "--from", ids[1], "--drops", "1: one", "--drops", "5: one", "--drops", "7: one", "--drops", "11: one", "--drops", "13: one"}
+	for _, i := range []int{5, 7, 11, 13} {
+		merge = append(merge, "--absorb", ids[i], "--from", ids[i])
+	}
+	if _, stderr, code := dreamer.run("", append(merge, "Step of the same job about the shared archive, as before, in places.")...); code != 0 {
+		t.Fatalf("merge: %s", stderr)
+	}
+	for _, window := range []string{"20000", "400000"} {
+		dreamer.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window
+		share, size := (&command{getenv: func(k string) string { return dreamer.env[k] }}).share()
+		total, parts := 0, 0
+		for args := []string{"consolidate", "entries"}; ; {
+			out := dreamer.ok("", args...)
+			n := len([]rune(out))
+			parts++
+			if total += n; n > size {
+				t.Errorf("window %s: a part is %d characters, over %d", window, n, size)
+			}
+			m := regexp.MustCompile(`cmem consolidate entries --from (\S+)`).FindStringSubmatch(out)
+			if m == nil {
+				break
+			}
+			args = []string{"consolidate", "entries", "--from", m[1]}
+		}
+		if total > share+parts*aroundPart {
+			t.Errorf("window %s: a run is given %d characters, over its share of %d", window, total, share)
+		}
+	}
 }

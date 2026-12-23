@@ -111,9 +111,16 @@ Consolidation role only. Every change belongs to a run, which is logged,
 capped, and can be reverted as a unit:
   cmem consolidate start PURPOSE...
         Open a run. Prints its ID, which the commands below take as --run.
-  cmem consolidate entries [--from PLACE] [--long]
+  cmem consolidate entries [--from PLACE]
+        The current entries, a part at a time, with their sources, the flags
+        against them and the entries closest to each. The last line gives
+        the command for the next part, or says that this is as much as one
+        run is given.
+  cmem consolidate entries --long [--from ID]
+        The long entries alone, shortest first, for distilling.
   cmem consolidate read PLACE
-        Every current entry, with its sources and the flags against it.
+        Mark what the run was given, up to the part PLACE, as dealt with;
+        prints no entry. The next run is given the others first.
   cmem add --run RUN --kind KIND [--scope TAG]... --source EPISODE_ID... TEXT...
         A new entry resting on episodes.
   cmem add --run RUN --kind KIND --from ID TEXT...
@@ -1095,12 +1102,13 @@ func (c *command) consolidate(args []string) error {
 		if len(words) != 2 {
 			return errors.New("give the place the last part you read ended with")
 		}
-		var mark memory.Reading
-		if err := c.call(http.MethodPost, "/v1/reading", server.ReadRequest{Place: words[1]}, &mark); err != nil {
+		var mark memory.Mark
+		if err := c.call(http.MethodPost, "/v1/reading/mark", server.ReadRequest{Place: words[1]}, &mark); err != nil {
 			return err
 		}
 		return c.print(mark, func() {
-			fmt.Fprintln(c.stdout, "Marked as read up to there. The next run reads what is new since, and then goes on from there.")
+			fmt.Fprintf(c.stdout, "Marked as read: %d entries. Of the %d current entries, %d are still to be read, or were written or flagged since; the next run begins with them.\n",
+				mark.Entries, mark.Total, mark.Unread)
 		})
 	case "log":
 		var runs []memory.Run

@@ -92,8 +92,8 @@ func (s *Server) Routes() []Route {
 		{http.MethodGet, "/v1/entries/{id}", everyone, false, s.getEntry},
 		{http.MethodPost, "/v1/entries/{id}/flag", everyone, true, s.flag},
 		{http.MethodGet, "/v1/entries", everyone, false, s.listEntries},
-		{http.MethodGet, "/v1/reading", everyone, false, s.readPart},
-		{http.MethodPost, "/v1/reading", dreamer, true, s.markRead},
+		{http.MethodPost, "/v1/reading", everyone, false, s.readPart},
+		{http.MethodPost, "/v1/reading/mark", dreamer, false, s.markRead},
 		{http.MethodPost, "/v1/entries", dreamer, true, s.addEntry},
 		{http.MethodPost, "/v1/entries/{id}/supersede", dreamer, true, s.supersede},
 		{http.MethodPost, "/v1/entries/{id}/retire", dreamer, true, s.retire},
@@ -675,30 +675,35 @@ func (s *Server) listEntries(_ *http.Request, _ Role) (any, error) {
 	return parts(s.store.CurrentEntries(time.Time{}), browseText), nil
 }
 
-// readPart returns one part of the library as consolidation reads it: from
-// is where it begins (a place an earlier part ended at), size about how many
-// characters it may take. With over, it lists only entries longer than that,
-// shortest first, for distilling.
-func (s *Server) readPart(r *http.Request, _ Role) (any, error) {
-	q := r.URL.Query()
-	size, err := strconv.Atoi(q.Get("size"))
-	if err != nil || size <= 0 {
-		return nil, fmt.Errorf("%w: say how many characters the part may take (size)", memory.ErrInvalid)
-	}
-	if q.Has("over") {
-		over, err := strconv.Atoi(q.Get("over"))
-		if err != nil || over < 0 {
-			return nil, fmt.Errorf("%w: over is a number of characters", memory.ErrInvalid)
-		}
-		return s.store.LongEntries(over, q.Get("from"), size, browseText)
-	}
-	return s.store.LibraryPart(q.Get("from"), size, browseText)
+// ReadRequest is the body of POST /v1/reading, which gives one part of the
+// library as consolidation reads it and keeps what it gave (hence POST), and
+// of POST /v1/reading/mark, which takes the place alone.
+type ReadRequest struct {
+	// Place names the part, as the part before it said; empty: the first of
+	// a new reading.
+	Place string `json:"place,omitempty"`
+	// Share and Size are how many characters the whole reading, and this
+	// part of it, may take as they are listed.
+	Share int `json:"share,omitempty"`
+	Size  int `json:"size,omitempty"`
+	// Over asks for the entries longer than so many characters instead,
+	// shortest first, for distilling: no reading, and Place is the entry the
+	// part begins after.
+	Over int `json:"over,omitempty"`
 }
 
-// ReadRequest is the body of POST /v1/reading: the place the library is read
-// up to, as the last part read gave it.
-type ReadRequest struct {
-	Place string `json:"place"`
+func (s *Server) readPart(r *http.Request, _ Role) (any, error) {
+	var req ReadRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Size <= 0 || req.Over < 0 || req.Share <= 0 {
+		return nil, fmt.Errorf("%w: say how many characters the reading and the part may take (share, size)", memory.ErrInvalid)
+	}
+	if req.Over > 0 {
+		return s.store.LongEntries(req.Over, req.Place, req.Share, req.Size, browseText)
+	}
+	return s.store.LibraryPart(req.Place, req.Share, req.Size, browseText)
 }
 
 func (s *Server) markRead(r *http.Request, _ Role) (any, error) {

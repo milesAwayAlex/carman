@@ -16,7 +16,8 @@ history, where `cmem get ID` still reads all of it.
 1. Run `cmem consolidate entries --long`. It lists the candidates, the
    entries longer than 2,500 characters, shortest first, each cut, with a
    line giving its length. Where its last line gives a command for more,
-   run it too, unless you already have three finished documents (step 3).
+   run it too, unless you already have three finished documents (step 3);
+   where it says the list ends, go on with what you were given.
    Do not list the whole library: the rest of it is another routine's.
 2. Sort each candidate into one of three kinds, from its opening and, where
    that does not settle it, its outline (`cmem get --outline ID`):

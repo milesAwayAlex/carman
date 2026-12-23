@@ -2,8 +2,13 @@ package memory
 
 import (
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,89 +20,69 @@ import (
 )
 
 // Consolidation reads the library in parts, and over as many nights as it
-// takes (ADR new-library-in-parts). A night reads first what is new since
-// the last one (entries written, or flagged, after the last it read), and
-// then the older entries from where the last night stopped, round and round.
-// Where a night stopped is a place, which it marks as read when it is done:
-// what is not marked is read again, so nothing is passed over in silence.
+// takes (ADR new-library-in-parts). What a night was given is kept, entry
+// by entry, as its reading; when the night has dealt with it, it marks the
+// reading, and those entries are read. The next night is given what is not
+// read first (never given, or written or flagged since), and then the rest,
+// the longest unread first. So what is left is always a count of entries
+// this night was not given, whatever changed meanwhile and whoever else
+// reads.
 
-// place is how far the library has been read. New is the newest of the new
-// entries read (its newKey), Old the last of the older ones (its ID). While
-// a night reads, the place also says that every older entry has been read
-// (All: the round ends at the entry it began after, so Old alone does not
-// tell), and how many characters the night has been given (Read).
-type place struct {
-	New, Old string
-	All      bool
-	Read     int
-}
-
-func (p place) String() string {
-	if p == (place{}) {
-		return ""
-	}
-	s := p.New + "," + p.Old
-	if p.All {
-		s += ",all"
-	}
-	if p.Read > 0 {
-		s += "+" + strconv.Itoa(p.Read)
-	}
-	return s
-}
-
-// mark is the place without what only the night that reads needs.
-func (p place) mark() place { return place{New: p.New, Old: p.Old} }
-
-var placeForm = regexp.MustCompile(`^(\d{8}T\d{6}\.\d{9}\.(\d{8}-\d{6}-[0-9a-z]+))?,(\d{8}-\d{6}-[0-9a-z]+)?(,all)?(?:\+(\d{1,12}))?$`)
-
-// parsePlace reads a place. One that names an entry the library does not
-// have is refused: marked as read, it would pass over whatever lies before.
-func (s *Store) parsePlace(text string) (place, error) {
-	if text == "" {
-		return place{}, nil
-	}
-	m := placeForm.FindStringSubmatch(text)
-	if m == nil {
-		return place{}, fmt.Errorf("%w: %q is not a place in the library: give it as `cmem consolidate entries` printed it", ErrInvalid, text)
-	}
-	if _, ok := s.entries[m[3]]; m[3] != "" && !ok {
-		return place{}, fmt.Errorf("%w: %q is not a place in the library: it has no entry %s", ErrInvalid, text, m[3])
-	}
-	if e, ok := s.entries[m[2]]; m[2] != "" {
-		// Its time too: a digit mistyped there would pass over a month.
-		known := ok && m[1] == keyAt(e.CreatedAt, e.ID)
-		for _, f := range s.flags[m[2]] {
-			known = known || ok && m[1] == keyAt(f.CreatedAt, e.ID)
-		}
-		if !known {
-			return place{}, fmt.Errorf("%w: %q is not a place in the library: no entry %s was written or flagged at that time", ErrInvalid, text, m[2])
-		}
-	}
-	read, _ := strconv.Atoi(m[5])
-	return place{New: m[1], Old: m[3], All: m[4] != "", Read: read}, nil
-}
-
-// newKey orders entries by when they last gave consolidation something to
-// look at: when they were written, or last flagged.
-func newKey(e Entry) string {
+// version tells an entry as it was given from the same entry flagged since,
+// and orders entries by when they last gave consolidation something to look
+// at: when they were written, or last flagged.
+func version(e Entry) string {
 	at := e.CreatedAt
 	for _, f := range e.Flags {
 		if f.CreatedAt.After(at) {
 			at = f.CreatedAt
 		}
 	}
-	return keyAt(at, e.ID)
+	return at.UTC().Format("20060102T150405.000000000") + "." + e.ID
 }
 
-func keyAt(at time.Time, id string) string {
-	return at.UTC().Format("20060102T150405.000000000") + "." + id
+// given is an entry as a reading was given it.
+type given struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
 }
 
-// Reading is a night's mark: the library is read up to Place.
-type Reading struct {
-	At    time.Time `json:"at"`
-	Place string    `json:"place"`
+// reading is what one night was given, part by part.
+type reading struct {
+	Parts []readingPart `json:"parts"`
+	Chars int           `json:"chars"` // about how many characters, as listed
+	Done  bool          `json:"done"`  // it is given no more
+}
+
+type readingPart struct {
+	At      time.Time `json:"at"`
+	Entries []given   `json:"entries"`
+}
+
+// readings is the working file of it all, beside the library as the
+// refusals are, and not part of it: it says what was read, not what is
+// known. Without it, every entry is unread.
+type readings struct {
+	Marked *Mark               `json:"marked,omitempty"` // the latest mark
+	Read   map[string]seen     `json:"read"`             // by entry
+	Open   map[string]*reading `json:"open"`             // by reading, the latest keptReadings
+}
+
+// seen is when a marked reading was last given an entry, and as what.
+type seen struct {
+	At      time.Time `json:"at"`
+	Version string    `json:"version"`
+}
+
+const keptReadings = 20
+
+// Mark is a reading marked as dealt with.
+type Mark struct {
+	At      time.Time `json:"at"`
+	Place   string    `json:"place"`
+	Entries int       `json:"entries"` // how many it was given
+	Unread  int       `json:"unread"`  // current entries no marked reading was given, as they are now
+	Total   int       `json:"total"`   // current entries
 }
 
 // LibraryPart is one part of the library, in the order a night reads it.
@@ -106,144 +91,405 @@ type LibraryPart struct {
 	// Near are, for an entry of the part, the current entries closest to it
 	// that are not in the part, closest first, with the opening of each.
 	Near map[string][]Entry `json:"near,omitempty"`
-	// Place is where this part ends: what the next part begins from, and
-	// what a night that stops here marks as read.
+	// Place names this part (READING.PART): what is marked once all up to it
+	// is dealt with. Next names the part after it; none when Done.
 	Place string `json:"place"`
-	Read  int    `json:"read"` // about how many characters the night has been given, with this part
-	// Since is the last night's mark; none where nothing was marked yet.
-	Since *Reading `json:"since,omitempty"`
-	Total int      `json:"total"` // current entries
-	New   int      `json:"new"`   // how many of this part are new since the last mark
-	Left  int      `json:"left"`  // how many entries this night has not been given
+	Next  string `json:"next,omitempty"`
+	Done  bool   `json:"done"` // the night is given no more
+	Since *Mark  `json:"since,omitempty"`
+	Total int    `json:"total"` // current entries
+	New   int    `json:"new"`   // how many of this part no marked reading was given, as they are now
+	Left  int    `json:"left"`  // current entries this night was not given, as they are now
 }
 
-// LibraryPart returns the part of the library that begins at from (empty:
-// where the last night stopped), of about size characters as it is listed,
-// with at most limit characters of each entry's text; at least one entry,
-// where any is left. Beside each stand the closest entries that lie outside
-// the part, so that two that say the same thing, or disagree, are seen
-// together wherever they are.
-func (s *Store) LibraryPart(from string, size, limit int) (LibraryPart, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	at, err := s.parsePlace(from)
-	if err != nil {
-		return LibraryPart{}, fmt.Errorf("memory: read: %w", err)
-	}
-	var start place
-	out := LibraryPart{Near: map[string][]Entry{}}
-	if s.reading != nil {
-		start, _ = s.parsePlace(s.reading.Place)
-		mark := *s.reading
-		out.Since = &mark
-	}
-	if from == "" {
-		at = start
-	}
-	// Once the older entries are begun, what came in meanwhile is the next
-	// night's.
-	begun := at.All || at.Old != start.Old
-	var fresh, older []Entry
-	for _, e := range s.entries {
-		if !s.current(e, time.Time{}) {
-			continue
-		}
-		out.Total++
-		e = s.view(e)
-		switch key := newKey(e); {
-		case key <= start.New:
-			older = append(older, e)
-		case key > at.New && !begun:
-			fresh = append(fresh, e)
+var placeForm = regexp.MustCompile(`^([a-z2-7]{6})\.([1-9][0-9]{0,4})$`)
+
+// LibraryPart returns a part of the library: with no place, the first of a
+// new reading; else the part named, which is the next one, or one given
+// before (an answer that was lost is asked for again). A part takes at most
+// size characters as it is listed, and a reading share, with at most limit
+// characters of each entry's text; but at least one entry. Beside each
+// stand the closest entries that lie outside the part, so that two that say
+// the same thing, or disagree, are seen together wherever they are.
+func (s *Store) LibraryPart(place string, share, size, limit int) (LibraryPart, error) {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	id, number, r := "", 1, &reading{}
+	if place != "" {
+		var err error
+		if id, number, r, err = s.placed(place, 1); err != nil {
+			return LibraryPart{}, fmt.Errorf("memory: read: %w", err)
 		}
 	}
-	slices.SortFunc(fresh, func(a, b Entry) int { return cmp.Compare(newKey(a), newKey(b)) })
-	// The older entries begin after the last night's last, and end with it.
-	turn := func(id string) string {
-		if id > start.Old {
-			return "0" + id
+	lib := s.look()
+	out := LibraryPart{Total: len(lib.entries), Since: s.readings.Marked, Near: map[string][]Entry{}}
+	was := map[given]bool{}
+	for _, p := range r.Parts {
+		for _, g := range p.Entries {
+			was[g] = true
 		}
-		return "1" + id
 	}
-	slices.SortFunc(older, func(a, b Entry) int { return cmp.Compare(turn(a.ID), turn(b.ID)) })
-	if begun {
-		older = slices.DeleteFunc(older, func(e Entry) bool { return at.All || turn(e.ID) <= turn(at.Old) })
-	}
-	queue := append(fresh, older...)
-	in := map[string]bool{}
-	used := 0
-	for i, whole := range queue {
-		e := whole.Part(0, limit)
-		n := listed(e) + len(s.near(e.ID, nil))*(nearText+90)
-		if i > 0 && used+n > size {
-			break
+	unread := func(i int) bool { return s.readings.Read[lib.entries[i].ID].Version != lib.versions[i] }
+	var part []int // into lib.entries
+	if number <= len(r.Parts) {
+		for _, g := range r.Parts[number-1].Entries {
+			if i, ok := lib.at[g.ID]; ok {
+				part = append(part, i)
+			}
 		}
-		used += n
-		in[e.ID] = true
+	} else {
+		if r.Done {
+			return LibraryPart{}, fmt.Errorf("memory: read: %w: this reading is done; what is left is the next run's", ErrInvalid)
+		}
+		var queue []int
+		for i := range lib.entries {
+			if !was[given{lib.entries[i].ID, lib.versions[i]}] {
+				queue = append(queue, i)
+			}
+		}
+		slices.SortFunc(queue, func(a, b int) int {
+			switch ua, ub := unread(a), unread(b); {
+			case ua && ub:
+				return cmp.Compare(lib.versions[a], lib.versions[b])
+			case ua:
+				return -1
+			case ub:
+				return 1
+			}
+			ea, eb := lib.entries[a].ID, lib.entries[b].ID
+			return cmp.Or(s.readings.Read[ea].At.Compare(s.readings.Read[eb].At), cmp.Compare(ea, eb))
+		})
+		size, used, now := min(size, share-r.Chars), 0, []given{}
+		full := false
+		for _, i := range queue {
+			n := lib.cost(i, limit)
+			if used+n > size && len(part) > 0 {
+				full = r.Chars+used+n > share
+				break
+			}
+			used += n
+			part = append(part, i)
+			now = append(now, given{lib.entries[i].ID, lib.versions[i]})
+		}
+		for _, g := range now {
+			was[g] = true
+		}
+		if id == "" {
+			b := make([]byte, 6)
+			rand.Read(b)
+			for i := range b {
+				b[i] = "abcdefghijklmnopqrstuvwxyz234567"[b[i]%32]
+			}
+			id = string(b)
+		}
+		// The reading is charged for what it is shown, not for the bound.
+		used = 0
+		in := map[int]bool{}
+		for _, i := range part {
+			in[i] = true
+		}
+		for _, i := range part {
+			used += listed(lib.entries[i].Part(0, limit))
+			for _, j := range lib.beside(i, in) {
+				used += nearLine(lib.entries[j])
+			}
+		}
+		next := &reading{Parts: append(slices.Clone(r.Parts), readingPart{At: time.Now().UTC(), Entries: now}), Chars: r.Chars + used}
+		next.Done = full || len(part) == len(queue) || next.Chars >= share
+		r = next
+		if err := s.keepReadings(func(st *readings) { st.Open[id] = r }); err != nil {
+			return LibraryPart{}, fmt.Errorf("memory: read: %w", err)
+		}
+	}
+	in := map[int]bool{}
+	for _, i := range part {
+		in[i] = true
+	}
+	for _, i := range part {
+		e := lib.entries[i].Part(0, limit)
 		out.Entries = append(out.Entries, e)
-		if i < len(fresh) {
-			at.New = newKey(whole)
+		if unread(i) {
 			out.New++
-		} else {
-			at.Old = e.ID
+		}
+		for _, j := range lib.beside(i, in) {
+			out.Near[e.ID] = append(out.Near[e.ID], lib.entries[j].Part(0, nearText))
 		}
 	}
-	for _, e := range out.Entries {
-		for _, n := range s.near(e.ID, in) {
-			out.Near[e.ID] = append(out.Near[e.ID], n.Part(0, nearText))
+	for i := range lib.entries {
+		if !was[given{lib.entries[i].ID, lib.versions[i]}] {
+			out.Left++
 		}
 	}
-	out.Left = len(queue) - len(out.Entries)
-	at.All, at.Read = out.Left == 0, at.Read+used
-	out.Place, out.Read = at.String(), at.Read
+	out.Place = id + "." + strconv.Itoa(number)
+	if out.Done = r.Done && number == len(r.Parts); !out.Done {
+		out.Next = id + "." + strconv.Itoa(number+1)
+	}
 	return out, nil
 }
 
+// placed finds the reading a place names, and the part: one it was given,
+// or up to beyond after the last.
+func (s *Store) placed(place string, beyond int) (string, int, *reading, error) {
+	if m := placeForm.FindStringSubmatch(place); m != nil {
+		number, _ := strconv.Atoi(m[2])
+		if r := s.readings.Open[m[1]]; r != nil && number <= len(r.Parts)+beyond {
+			return m[1], number, r, nil
+		}
+	}
+	return "", 0, nil, fmt.Errorf("%w: %q is not a place in a reading of the library: give it as `cmem consolidate entries` printed it, or begin again with that command alone", ErrInvalid, place)
+}
+
+// MarkRead records that a reading was dealt with, up to and with the part
+// the place names. Marked again, or after a later reading, it takes nothing
+// back.
+func (s *Store) MarkRead(place string) (Mark, error) {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	_, number, r, err := s.placed(place, 0)
+	if err != nil {
+		return Mark{}, fmt.Errorf("memory: mark as read: %w", err)
+	}
+	lib := s.look()
+	mark := Mark{At: time.Now().UTC(), Place: place, Total: len(lib.entries)}
+	err = s.keepReadings(func(st *readings) {
+		for _, p := range r.Parts[:number] {
+			for _, g := range p.Entries {
+				mark.Entries++
+				if !p.At.Before(st.Read[g.ID].At) {
+					st.Read[g.ID] = seen{p.At, g.Version}
+				}
+			}
+		}
+		for i, e := range lib.entries {
+			if st.Read[e.ID].Version != lib.versions[i] {
+				mark.Unread++
+			}
+		}
+		st.Marked = &mark
+	})
+	if err != nil {
+		return Mark{}, fmt.Errorf("memory: mark as read: %w", err)
+	}
+	return mark, nil
+}
+
+func (s *Store) readingsFile() string { return filepath.Join(s.lib.dir, ".cmem", "readings.json") }
+
+// keepReadings changes the state and writes it, whole and in one step, so
+// that a stop in the middle leaves the one before. A change that could not
+// be written is not made.
+func (s *Store) keepReadings(change func(*readings)) error {
+	next := readings{Marked: s.readings.Marked, Read: maps.Clone(s.readings.Read), Open: maps.Clone(s.readings.Open)}
+	change(&next)
+	last := func(id string) time.Time { p := next.Open[id].Parts; return p[len(p)-1].At }
+	for len(next.Open) > keptReadings {
+		delete(next.Open, slices.MinFunc(slices.Collect(maps.Keys(next.Open)), func(a, b string) int { return last(a).Compare(last(b)) }))
+	}
+	data, err := json.Marshal(next)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(s.readingsFile()), 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(s.readingsFile()+".new", data, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(s.readingsFile()+".new", s.readingsFile())
+	}
+	if err == nil {
+		s.readings = next
+	}
+	return err
+}
+
+// loadReadings reads the state. A file that cannot be read is said, and
+// taken as none: everything is then read again.
+func (s *Store) loadReadings() {
+	st := readings{}
+	data, err := os.ReadFile(s.readingsFile())
+	if err == nil {
+		err = json.Unmarshal(data, &st)
+	}
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.problems = append(s.problems, fmt.Sprintf("how far consolidation read (%s) cannot be read, so it begins again: %v", s.readingsFile(), err))
+		}
+		st = readings{}
+	}
+	if st.Read == nil {
+		st.Read = map[string]seen{}
+	}
+	if st.Open == nil {
+		st.Open = map[string]*reading{}
+	}
+	maps.DeleteFunc(st.Open, func(_ string, r *reading) bool { return r == nil || len(r.Parts) == 0 })
+	s.readings = st
+}
+
 const (
-	nearBar     = 0.15 // how alike two entries' openings are, at least
-	nearLimit   = 3    // how many close entries are shown beside one
-	nearText    = 200  // how much of each
-	nearListed  = 90   // the rest of its line
-	entryListed = 250  // an entry's heading and sources
+	nearLimit = 3   // how many close entries are shown beside one
+	nearText  = 200 // how much of each
+	// Two entries are close when their openings share this much of all
+	// either says, or this much of what the shorter says (a rule, and the
+	// same rule with its reasons), in at least so many words. The bars are
+	// under the one a new note is held at (closeEnough): there a needless
+	// question costs an agent a turn, here a line; and two entries that
+	// disagree share their subject and not all their words.
+	nearShare    = 0.15
+	nearCovered  = 0.6
+	nearCoveredN = 3
 )
 
-// near returns the current entries closest to one, closest first, but for
-// those in without. The bar is under the one a new note is held at (similar):
-// there a needless question costs an agent a turn, here a line; and two
-// entries that disagree share their subject and not all their words. Scope
-// does not count: the same lesson in two repositories is one of the things
+// looked is the current library as it stood at one moment, for reading it
+// and finding what is close without holding up who writes to it. Scope does
+// not count: the same lesson in two repositories is one of the things
 // consolidation looks for.
-func (s *Store) near(id string, without map[string]bool) []Entry {
-	type hit struct {
-		entry Entry
-		score float64
+type looked struct {
+	entries  []Entry
+	versions []string
+	at       map[string]int // by ID
+	heads    []map[string]int
+	weight   map[string]float64 // of a stem: more, the rarer it is
+	total    []float64          // of each head
+	holds    map[string][]int   // the entries whose head has a stem
+	nears    map[int][]int
+}
+
+func (s *Store) look() *looked {
+	l := &looked{at: map[string]int{}, weight: map[string]float64{}, holds: map[string][]int{}, nears: map[int][]int{}}
+	s.mu.RLock()
+	for _, e := range s.entries {
+		if s.current(e, time.Time{}) {
+			l.entries = append(l.entries, s.view(e))
+			l.heads = append(l.heads, s.corpus.documents[e.ID].head)
+		}
 	}
-	var hits []hit
-	for other, e := range s.entries {
-		if other == id || without[other] || !s.current(e, time.Time{}) {
-			continue
+	frequency, n := maps.Clone(s.corpus.frequency), float64(len(s.corpus.documents))
+	s.mu.RUnlock()
+	for i, e := range l.entries {
+		l.at[e.ID] = i
+		l.versions = append(l.versions, version(e))
+		total := 0.0
+		for stem := range l.heads[i] {
+			w, ok := l.weight[stem]
+			if !ok {
+				df := float64(frequency[stem])
+				w = math.Log(1 + (n-df+0.5)/(df+0.5))
+				l.weight[stem] = w
+			}
+			total += w
+			l.holds[stem] = append(l.holds[stem], i)
 		}
-		if score := s.corpus.alike(id, other); score >= nearBar {
-			hits = append(hits, hit{e, score})
+		l.total = append(l.total, total)
+	}
+	return l
+}
+
+// near returns the entries close to one, the closest first.
+func (l *looked) near(i int) []int {
+	if hits, ok := l.nears[i]; ok {
+		return hits
+	}
+	shared, words := map[int]float64{}, map[int]int{}
+	for stem := range l.heads[i] {
+		for _, j := range l.holds[stem] {
+			if j != i {
+				shared[j] += l.weight[stem]
+				words[j]++
+			}
 		}
 	}
-	slices.SortFunc(hits, func(a, b hit) int {
-		if a.score != b.score {
-			return cmp.Compare(b.score, a.score)
+	score := map[int]float64{}
+	hits := []int{}
+	for j, both := range shared {
+		how := both / (l.total[i] + l.total[j] - both) / nearShare
+		if words[j] >= nearCoveredN {
+			how = max(how, both/min(l.total[i], l.total[j])/nearCovered)
 		}
-		return newestFirst(a.entry, b.entry)
+		if how >= 1 {
+			score[j] = how
+			hits = append(hits, j)
+		}
+	}
+	slices.SortFunc(hits, func(a, b int) int {
+		return cmp.Or(cmp.Compare(score[b], score[a]), newestFirst(l.entries[a], l.entries[b]))
 	})
-	var out []Entry
-	for _, h := range hits[:min(nearLimit, len(hits))] {
-		out = append(out, s.view(h.entry))
+	l.nears[i] = hits
+	return hits
+}
+
+// beside returns the entries shown beside one: the closest that are not in
+// the part.
+func (l *looked) beside(i int, in map[int]bool) (out []int) {
+	for _, j := range l.near(i) {
+		if len(out) < nearLimit && !in[j] {
+			out = append(out, j)
+		}
 	}
 	return out
 }
 
+// cost is the most characters an entry takes in a part, with what is close
+// to it: which of those lie in the part is not known yet, so the longest
+// lines are counted.
+func (l *looked) cost(i, limit int) int {
+	var lines []int
+	for _, j := range l.near(i) {
+		lines = append(lines, nearLine(l.entries[j]))
+	}
+	slices.SortFunc(lines, func(a, b int) int { return b - a })
+	n := listed(l.entries[i].Part(0, limit))
+	for _, line := range lines[:min(nearLimit, len(lines))] {
+		n += line
+	}
+	return n
+}
+
+// heading, listed and nearLine are how many characters `cmem consolidate
+// entries` takes for an entry's first line, for all of the entry, and for
+// the line of one that is close; never fewer than it takes (held to it by
+// TestM4_APartIsNoLongerThanItSays, in internal/cli).
+func heading(e Entry) int {
+	n := len(e.ID) + len(e.Kind) + 45 + utf8.RuneCountInString(strings.Join(e.Scope, ", "))
+	if e.Status == StatusUnverified {
+		n += 12
+	}
+	if len(e.Flags) > 0 {
+		n += 20
+	}
+	return n
+}
+
+func nearLine(e Entry) int {
+	return 45 + heading(e) + min(utf8.RuneCountInString(e.Text), nearText)
+}
+
+func listed(e Entry) int {
+	n := heading(e) + utf8.RuneCountInString(e.Text) + 25
+	for _, f := range e.Flags {
+		n += utf8.RuneCountInString(f.Reason) + 80
+		if f.Relabelled != nil {
+			n += 80
+		}
+	}
+	for _, src := range e.Sources {
+		if n += 10 + utf8.RuneCountInString(src.Human); src.Human == "" {
+			n += 45
+		}
+	}
+	if e.Supersedes != nil {
+		n += 40 + 22*len(e.Absorbs)
+	}
+	if len(e.From) > 0 {
+		n += 60 + 22*len(e.From)
+	}
+	return n
+}
+
 // LongEntries returns, in parts, the current entries of more than over
 // characters, shortest first: the documents distilling chooses from. A part
-// begins after the entry from, and is of about size characters as listed.
-func (s *Store) LongEntries(over int, from string, size, limit int) (LibraryPart, error) {
+// begins after the entry from, and takes at most size characters as listed,
+// but at least one entry; the parts together take at most share.
+func (s *Store) LongEntries(over int, from string, share, size, limit int) (LibraryPart, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	after, ok := s.entries[from]
@@ -251,89 +497,35 @@ func (s *Store) LongEntries(over int, from string, size, limit int) (LibraryPart
 		return LibraryPart{}, fmt.Errorf("memory: read: %w: there is no entry %s", ErrInvalid, from)
 	}
 	order := func(a, b Entry) int {
-		if d := cmp.Compare(utf8.RuneCountInString(a.Text), utf8.RuneCountInString(b.Text)); d != 0 {
-			return d
-		}
-		return cmp.Compare(a.ID, b.ID)
+		return cmp.Or(cmp.Compare(utf8.RuneCountInString(a.Text), utf8.RuneCountInString(b.Text)), cmp.Compare(a.ID, b.ID))
 	}
 	var out LibraryPart
 	var long []Entry
 	for _, e := range s.entries {
 		if s.current(e, time.Time{}) && utf8.RuneCountInString(e.Text) > over {
 			out.Total++
-			if from == "" || order(e, after) > 0 {
-				long = append(long, s.view(e))
-			}
+			long = append(long, s.view(e))
 		}
 	}
 	slices.SortFunc(long, order)
-	for i, e := range long {
-		e = e.Part(0, limit)
-		if out.Read += listed(e); i > 0 && out.Read > size {
-			break
+	used, whole := 0, 0 // of this part, and of all from the shortest
+	for _, e := range long {
+		n := listed(e.Part(0, limit))
+		whole += n
+		switch {
+		case from != "" && order(e, after) <= 0:
+		case out.Left > 0:
+			out.Left++
+		case len(out.Entries) > 0 && (used+n > size || whole > share):
+			out.Left, out.Done = 1, whole > share
+		default:
+			used += n
+			out.Entries = append(out.Entries, e.Part(0, limit))
+			out.Place = e.ID
 		}
-		out.Entries = append(out.Entries, e)
-		out.Place = e.ID
 	}
-	out.Left = len(long) - len(out.Entries)
+	if out.Done = out.Done || out.Left == 0; !out.Done {
+		out.Next = out.Place
+	}
 	return out, nil
-}
-
-// listed is about how many characters an entry takes in a listing.
-func listed(e Entry) int {
-	n := utf8.RuneCountInString(e.Text) + 250 // its heading and sources
-	for _, f := range e.Flags {
-		n += utf8.RuneCountInString(f.Reason) + 80
-	}
-	return n
-}
-
-// The marks are a working file beside the library, as the refusals are, and
-// not part of it: they say what was read, not what is known. Without the
-// file, reading begins at the oldest entry.
-func (s *Store) readingLog() string { return filepath.Join(s.lib.dir, ".cmem", "readings.jsonl") }
-
-// MarkRead records that the library is read up to a place.
-func (s *Store) MarkRead(at string) (Reading, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, err := s.parsePlace(at)
-	if err == nil && p.mark() == (place{}) {
-		err = fmt.Errorf("%w: give the place `cmem consolidate entries` printed at the end of the last part read", ErrInvalid)
-	}
-	if err != nil {
-		return Reading{}, fmt.Errorf("memory: mark as read: %w", err)
-	}
-	r := Reading{At: time.Now().UTC(), Place: p.mark().String()}
-	if err := os.MkdirAll(filepath.Dir(s.readingLog()), 0o755); err != nil {
-		return Reading{}, fmt.Errorf("memory: mark as read: %w", err)
-	}
-	f, err := os.OpenFile(s.readingLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err == nil {
-		err = json.NewEncoder(f).Encode(r)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-	}
-	if err != nil {
-		return Reading{}, fmt.Errorf("memory: mark as read: %w", err)
-	}
-	s.reading = &r
-	return r, nil
-}
-
-func (s *Store) loadReading() {
-	data, err := os.ReadFile(s.readingLog())
-	if err != nil {
-		return
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		var r Reading
-		if json.Unmarshal([]byte(line), &r) != nil {
-			continue
-		}
-		if _, err := s.parsePlace(r.Place); err == nil && r.Place != "" {
-			s.reading = &r
-		}
-	}
 }

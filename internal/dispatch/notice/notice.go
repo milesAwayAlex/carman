@@ -667,16 +667,19 @@ func (n *Notifier) inARow(ctx context.Context, r dispatch.Record, no *Notice) er
 	if _, err := n.Log.Mark(ctx, name, &st); err != nil {
 		return err
 	}
+	// By their times: one not after the last counted was taken in before.
+	tick := func(run string) string { return run[strings.LastIndexByte(run, '@')+1:] }
 	switch {
+	case tick(f.Scheduled) <= tick(st.Run):
 	case f.State == "done":
 		st = failing{Run: f.Scheduled, Done: f.Scheduled}
-	case st.Run != f.Scheduled: // else taken in before a restart
+	default:
 		if st.Runs == 0 {
 			st.First = f.Scheduled
 		}
 		st.Runs, st.Run = st.Runs+1, f.Scheduled
 	}
-	if st.Runs > 1 {
+	if f.State == "failed" && st.Runs > 1 {
 		no.Importance = "high"
 		no.Title = fmt.Sprintf("The routine %s of %s has failed %d runs in a row", line(f.Routine, 60), line(f.Agent, 60), st.Runs)
 		done := ""

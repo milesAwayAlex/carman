@@ -3,10 +3,10 @@ package cli
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	"carman/internal/memory"
+	"carman/internal/server"
 )
 
 // How much of the library one night reads, and in what parts (ADR
@@ -25,6 +25,8 @@ const (
 	// oneOutput is the most characters one command's output is shown whole:
 	// over 30,000 the harness keeps it in a file and shows its beginning.
 	oneOutput = 28_000
+	// aroundPart is what a part's first and last lines take.
+	aroundPart = 1000
 	// distilOver is what makes an entry a document to distil.
 	distilOver = 2500
 )
@@ -48,12 +50,12 @@ func (c *command) share() (share, part int) {
 // next part, or stop and mark what was read.
 func (c *command) readLibrary(from string, long bool) error {
 	share, size := c.share()
-	query := url.Values{"from": {from}, "size": {strconv.Itoa(size)}}
+	req := server.ReadRequest{Place: from, Share: share, Size: size - aroundPart}
 	if long {
-		query.Set("over", strconv.Itoa(distilOver))
+		req.Over = distilOver
 	}
 	var part memory.LibraryPart
-	if err := c.call(http.MethodGet, "/v1/reading?"+query.Encode(), nil, &part); err != nil {
+	if err := c.call(http.MethodPost, "/v1/reading", req, &part); err != nil {
 		return err
 	}
 	return c.print(part, func() {
@@ -61,15 +63,13 @@ func (c *command) readLibrary(from string, long bool) error {
 		if long {
 			fmt.Fprintf(w, "%d current entries are longer than %d characters; %d of them here, shortest first.\n", part.Total, distilOver, len(part.Entries))
 		} else {
-			if from == "" {
-				if part.Since == nil {
-					fmt.Fprintf(w, "The library has %d current entries. No run has marked any as read yet: this one begins with the oldest.\n", part.Total)
-				} else {
-					fmt.Fprintf(w, "The library has %d current entries. It was last marked as read on %s: this run reads what is new since, then the older ones from where that run stopped.\n",
-						part.Total, part.Since.At.Format("2006-01-02 15:04 MST"))
-				}
+			if from == "" && part.Since == nil {
+				fmt.Fprintln(w, "No run has marked any entry as read yet.")
+			} else if from == "" {
+				fmt.Fprintf(w, "The last run that marked what it read did on %s. This one is given what is unread or changed since first, then the rest, the longest unread first.\n",
+					part.Since.At.Format("2006-01-02 15:04 MST"))
 			}
-			fmt.Fprintf(w, "%d entries in this part, %d of them new since the last mark.\n", len(part.Entries), part.New)
+			fmt.Fprintf(w, "%d of %d current entries in this part, %d of them not read before as they are now.\n", len(part.Entries), part.Total, part.New)
 		}
 		for _, e := range part.Entries {
 			printEntry(w, e)
@@ -79,18 +79,20 @@ func (c *command) readLibrary(from string, long bool) error {
 		}
 		fmt.Fprintln(w)
 		switch {
+		case long && part.Done && part.Left > 0:
+			fmt.Fprintf(w, "THIS RUN'S LIST ENDS HERE: this is as much as one run is given. Say in the report that %d longer entries were not looked at.\n", part.Left)
 		case long && part.Left > 0:
-			fmt.Fprintf(w, "%d more, longer than these: cmem consolidate entries --long --from %s\n", part.Left, part.Place)
+			fmt.Fprintf(w, "%d more, longer than these: cmem consolidate entries --long --from %s\n", part.Left, part.Next)
 		case long:
 			fmt.Fprintln(w, "That was the last of them.")
+		case !part.Done:
+			fmt.Fprintf(w, "This run's reading is not done. Read the next part now, before you decide anything: cmem consolidate entries --from %s\n", part.Next)
 		case part.Left == 0:
-			fmt.Fprintf(w, "THIS RUN'S READING IS DONE: it was given the whole library. Now decide and make the changes, then mark how far it read: cmem consolidate read %s\n", part.Place)
-		case part.Read >= share:
-			fmt.Fprintf(w, "THIS RUN'S READING IS DONE: this is as much as one run reads. The %d entries left are the next run's, not this one's. "+
-				"Now decide and make the changes for what was read, then mark how far it read: cmem consolidate read %s\n"+
-				"Say in the report that %d of %d entries were not read this time.\n", part.Left, part.Place, part.Left, part.Total)
+			fmt.Fprintf(w, "THIS RUN'S READING IS DONE: it was given every current entry. Now decide and make the changes, then mark what it read: cmem consolidate read %s\n", part.Place)
 		default:
-			fmt.Fprintf(w, "This run's reading is not done. Read the next part now, before you decide anything: cmem consolidate entries --from %s\n", part.Place)
+			fmt.Fprintf(w, "THIS RUN'S READING IS DONE: this is as much as one run is given. The %d entries left are the next run's, not this one's. "+
+				"Now decide and make the changes for what was read, then mark what it read: cmem consolidate read %s\n"+
+				"Say in the report that %d of %d entries were not read this time.\n", part.Left, part.Place, part.Left, part.Total)
 		}
 	})
 }

@@ -18,11 +18,12 @@ func TestR10ARoutineThatFailsNightAfterNightSaysSo(t *testing.T) {
 	f := &fakeLog{}
 	n := &Notifier{Log: f, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	n.Pass(ctx)
+	agent := "dreamer"
 	end := func(day, routine, state string) (told []Notice) {
 		t.Helper()
 		before := len(f.withheld())
 		run := "dreamer@2026-12-" + day + "T10:17:00Z"
-		f.add(TypeTaskFinished, "tr-"+day+"-"+routine, map[string]string{"state": state, "first": "it broke", "routine": routine, "agent": "dreamer", "scheduled": run})
+		f.add(TypeTaskFinished, "tr-"+day+"-"+routine, map[string]string{"state": state, "first": "it broke", "routine": routine, "agent": agent, "scheduled": run})
 		for range 2 {
 			if err := n.Pass(ctx); err != nil {
 				t.Fatal(err)
@@ -41,6 +42,11 @@ func TestR10ARoutineThatFailsNightAfterNightSaysSo(t *testing.T) {
 	if no := end("19", "distill", "failed"); len(no) != 1 || strings.Contains(no[0].Title, "in a row") {
 		t.Errorf("another routine's failure counts: %+v", no)
 	}
+	agent = "another"
+	if no := end("19", "consolidate", "failed"); len(no) != 1 || strings.Contains(no[0].Title, "in a row") {
+		t.Errorf("another agent's failure counts: %+v", no)
+	}
+	agent = "dreamer"
 	end("20", "consolidate", "cancelled")
 	for i, want := range []string{"2 runs in a row", "3 runs in a row"} {
 		no := end([]string{"21", "22"}[i], "consolidate", "failed")
@@ -60,7 +66,11 @@ func TestR10ARoutineThatFailsNightAfterNightSaysSo(t *testing.T) {
 		t.Errorf("a run that finished is told: %+v", no)
 	}
 	first(end("24", "consolidate", "failed"))
-	// Its end taken in again (a restart between the count and the notice)
-	// does not count twice.
+	// An end taken in again (a restart between the count and the notice)
+	// does not count twice, and an older one changes nothing.
 	first(end("24", "consolidate", "failed"))
+	end("23", "consolidate", "done")
+	if no := end("25", "consolidate", "failed"); len(no) != 1 || !strings.Contains(no[0].Title, "2 runs in a row") {
+		t.Errorf("after an older end taken in again: %+v", no)
+	}
 }

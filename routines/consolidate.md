@@ -23,11 +23,13 @@ it with one command, so make changes they would agree with on sight.
 
    Each entry is shown with its scope in square brackets, its sources, and
    the flags raised against it. "Close to it, not in this part" names an
-   entry elsewhere in the library that is about much the same thing: read it
-   (`cmem get ID`) and compare the two, as you would two entries of one
-   part. It may be a duplicate, a disagreement, or only a neighbour. Act on
-   it in this run, wherever the other entry lies: once both are read, nothing
-   more is to be waited for.
+   entry elsewhere in the library that shares many of its words, with how it
+   begins. Most are only neighbours. Where its beginning leaves open that the
+   two say the same thing, or disagree, read it (`cmem get ID`) and compare
+   them as you would two entries of one part, and act on it in this run,
+   wherever the other entry lies: once both are read, nothing more is to be
+   waited for. If there are more such pairs than you have room to read, take
+   the likeliest and say in your report which you did not compare.
 
    A long entry is shown cut, with a line saying so; read the whole of it
    with `cmem get ID` before you merge or retire it. An entry shown without
@@ -59,13 +61,12 @@ it with one command, so make changes they would agree with on sight.
    the whole text you intended. If anything is cut short or wrong, undo the
    run with `cmem consolidate revert RUN 'REASON'`, start a new run, and do it
    again.
-7. Mark how far you read, with the command the last part you read ended with
+7. Mark what you read, with the command the last part you read ended with
    (`cmem consolidate read PLACE`): once your changes are made, or once you
    know there are none to make. Do it in every run, entries left over or
-   not: what is not marked is read again by the next run, which then never
-   gets further. Never mark a part you did not read. If you stopped early (an error,
-   your budget), mark the place the last part you did read gives for the
-   next.
+   not: what is not marked is given to the next run again, which then never
+   gets further. Marking says that you went through these steps for all you
+   were given. If you could not (an error, your budget), do not mark.
 8. Report (see the end).
 
 ## What to change

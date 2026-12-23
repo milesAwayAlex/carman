@@ -18,46 +18,56 @@ with no word of it, or the run fails.
 
 ## Decision
 
-1. **Parts by the order of a round, not by kind or scope.** A scope or a
-   kind can itself outgrow a window (in one installation one repository
-   holds four entries in ten), and the same lesson written for two
-   repositories is one of the things the routine looks for. `cmem
-   consolidate entries` prints one part and the command for the next. A
-   part is at most what one command's output is shown whole (28,000
-   characters), less in a small window.
-2. **A night's share follows from the window.** A run is given entries for
+1. **Parts of what is unread, not by kind or scope.** A scope or a kind can
+   itself outgrow a window (in one installation one repository holds four
+   entries in ten), and the same lesson written for two repositories is one
+   of the things the routine looks for. `cmem consolidate entries` prints
+   one part and the command for the next. A part is at most what one
+   command's output is shown whole (28,000 characters, counted as it is
+   printed), less in a small window.
+2. **A run's share follows from its window.** A run is given entries for
    half of the window it has, counted at three characters a token; the
    other half is for its instructions, for looking things up and for the
    changes. The client tells the service the window (`CMEM_WINDOW`, from
    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`); where none is said, 200,000 tokens.
    A larger window makes the share larger with nothing else to change. The
-   whole share is read in one conversation that does not compact, so
-   entries of different parts of one night are compared as before.
-3. **What a night does not reach is the next night's.** What was written or
-   flagged since the last mark comes first, oldest first; then the older
-   entries from where the last run stopped, and round to the beginning.
-   While the library fits the share, every night reads all of it, as
-   before. When it does not, the run is told that its reading is done, how many are
-   left, and to say so in its report.
-4. **The run marks how far it read, when its changes are made**
-   (`cmem consolidate read PLACE`). A run that fails or forgets marks
-   nothing, and the next reads the same again: the error is towards reading
-   twice. A place that was not given (an entry the library does not have, a
-   time at which it was not written or flagged) is refused. The mark is a
-   working file beside the library, as the refusals are. It is not in the
-   backup: without it, the round begins at the oldest entry.
-5. **Entries of other parts stand beside each entry.** Under each are the
-   up to three current entries outside the part whose openings share most
-   with its own, each stem weighing by how rare it is in the library. That
-   is how a duplicate, or a disagreement, is found when its halves are not
-   given to one run: from whichever half is read. The bar is low (0.15 of
-   the weight of both), because a neighbour that is none costs a line and
-   one left out is missed. On the 607 entries it shows some 300 lines, a
-   fifth of the listing.
-6. **Distilling lists only what it chooses from**: `cmem consolidate entries
+   share is read in one conversation, so entries of different parts of one
+   run are compared as before.
+3. **What was given is kept, entry by entry, and a mark says it was dealt
+   with.** Each run's reading has a name, and memory keeps what each part of
+   it held, each entry as it was then (written, or last flagged). `cmem
+   consolidate read PLACE`, made when the run's changes are, marks all up to
+   that part as read. The next run is given first what no marked reading was
+   given as it is now (never read, or written or flagged since), oldest
+   first, and then the rest, the longest unread first. While the library
+   fits the share, every run is given all of it, as before.
+   So what is left is a count: the current entries this run was not given.
+   It holds whatever is written, flagged, retired or restored between two
+   parts, and whoever else reads. A part asked for twice is the same part,
+   and a mark can name only what was given. When the share is used the run
+   is told that its reading is done, how many are left, and to say so.
+   A run that fails, or forgets, marks nothing, and the next is given the
+   same again: the error is towards reading twice.
+   The record is a working file beside the library, as the refusals are,
+   and not in the backup: without it, everything is read again.
+4. **Entries of other parts stand beside each entry.** Under each are the
+   up to three current entries outside the part whose openings are closest
+   to its own: they share 15 per cent of what both say, each stem weighing
+   by how rare it is in the library, or 60 per cent of what the shorter
+   says (a rule, and the same rule with its reasons). That is how a
+   duplicate, or a disagreement, is found when its halves are not given to
+   one run: from whichever half is read. The bar is low, because a
+   neighbour that is none costs a line and one left out is missed. On the
+   607 entries it shows some 300 lines, a fifth of the listing. The run
+   reads whole only those whose beginning leaves the question open.
+5. **Distilling lists only what it chooses from**: `cmem consolidate entries
    --long`, entries over 2,500 characters, shortest first, in parts of the
-   same size. It keeps no mark: it looks from the shortest each night until
-   it has the three documents a run may take.
+   same size and within the same share. It keeps no mark: it looks from the
+   shortest each night until it has the three documents a run may take.
+6. **Runs that fail one after the other are told as such.** A scheduled
+   routine's failure is a notice already (ADR 0103), in the same words each
+   night. From the second in a row the notice says how many, since which
+   run, and which last finished, and is of high importance.
 
 What the dreamer may do, and the rules for merging, retiring, the cap and
 reverting, stay as they are.
@@ -70,6 +80,10 @@ reverting, stay as they are.
   the owner's to set.
 - **Several conversations a night, one a part, and one to join them.** The
   joining one needs the entries again, or trusts summaries of them.
+- **A cursor in a fixed order, in place of the record.** Built first. What
+  it said was left depended on where the last mark stood and on what had
+  changed since: with an entry flagged, or another run's mark, between two
+  parts, a run was told it had read all of a library when it had not.
 - **Compacting between parts.** The run then compares entries with a summary
   of others, and cannot say what it lost.
 
@@ -78,6 +92,10 @@ reverting, stay as they are.
 - Two entries that say the same thing in quite other words, and are never
   given to one run, are not found. Both are in one run whenever the library
   fits a night's share, or both are new.
+- Reading writes: a person who lists the entries opens a reading. It is
+  never marked, and the latest twenty are kept.
+- More long documents in progress than a run's share lists would hide the
+  longer finished ones; the report says how many were not looked at.
 - New entries go first, so more new entries in a night than the share holds
   would put off the older ones; the report says how many are left.
 - A person who runs `cmem consolidate entries` sees one part. `GET

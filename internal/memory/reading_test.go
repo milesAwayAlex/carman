@@ -2,223 +2,308 @@ package memory
 
 import (
 	"fmt"
+	"math/rand"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// madeUp is a library of n entries about unlike things.
+// madeUp adds n entries about unlike things.
 func madeUp(t *testing.T, s *Store, n int) (ids []string) {
 	t.Helper()
 	ep := mustEpisode(t, s, OutcomePassed)
-	for i := range n {
-		w := func(k int) string { return fmt.Sprintf("word%c%c%d", 'a'+i%26, 'a'+i/26, k) }
+	for range n {
+		w := func(k int) string { return fmt.Sprintf("word%dx%d", len(s.entries), k) }
 		ids = append(ids, mustAdd(t, s, fmt.Sprintf("%s %s: %s %s with %s.", w(1), w(2), w(3), w(4), w(5)), ep).ID)
 	}
 	return ids
 }
 
-// night reads parts of size until enough of them or the end, and returns
-// the entries in the order read and the last part.
-func night(t *testing.T, s *Store, size, enough int) (read []string, last LibraryPart) {
+const all = 1 << 30 // characters: no limit
+
+func part(t *testing.T, s *Store, place string, share, size int) LibraryPart {
 	t.Helper()
-	from := ""
-	for n := 0; n < enough; n++ {
-		part, err := s.LibraryPart(from, size, 600)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range part.Entries {
-			read = append(read, e.ID)
-		}
-		last, from = part, part.Place
-		if part.Left == 0 {
-			break
+	p, err := s.LibraryPart(place, share, size, 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func idsOf(p LibraryPart) (ids []string) {
+	for _, e := range p.Entries {
+		ids = append(ids, e.ID)
+	}
+	return ids
+}
+
+// night reads until the reading is done.
+func night(t *testing.T, s *Store, share, size int) (read []string, last LibraryPart) {
+	t.Helper()
+	for {
+		last = part(t, s, last.Next, share, size)
+		if read = append(read, idsOf(last)...); last.Done {
+			return read, last
 		}
 	}
-	return read, last
+}
+
+func mark(t *testing.T, s *Store, place string) Mark {
+	t.Helper()
+	m, err := s.MarkRead(place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func again(t *testing.T, s *Store) *Store {
+	t.Helper()
+	s, err := Open(s.lib.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
 func TestM4_TheLibraryIsReadInPartsAndEveryEntryOnce(t *testing.T) {
 	s := newStore(t)
+	// An empty one is read, and marked, like any other.
+	if p := part(t, s, "", all, 2000); !p.Done || p.Left != 0 || len(p.Entries) != 0 || mark(t, s, p.Place).Entries != 0 {
+		t.Errorf("an empty library: %+v", p)
+	}
 	ids := madeUp(t, s, 30)
-	read, last := night(t, s, 2000, 100)
+	read, last := night(t, s, all, 2000)
 	if !equal(read, ids) || last.Left != 0 || last.Total != 30 {
 		t.Fatalf("read %d of %d, left %d", len(read), len(ids), last.Left)
 	}
-	// Asked again from the end, there is nothing more, not a second round.
-	if part, err := s.LibraryPart(last.Place, 2000, 600); err != nil || len(part.Entries) != 0 || part.Left != 0 {
-		t.Errorf("after the last part: %d entries, %d left, %v", len(part.Entries), part.Left, err)
-	}
 	// An entry larger than a part is a part by itself.
-	if part, err := s.LibraryPart("", 1, 600); err != nil || len(part.Entries) != 1 {
-		t.Errorf("a part smaller than an entry holds %d entries, %v", len(part.Entries), err)
+	first := part(t, s, "", all, 1)
+	if len(first.Entries) != 1 || first.Left != 29 {
+		t.Errorf("a part smaller than an entry: %d entries, %d left", len(first.Entries), first.Left)
+	}
+	// An answer that was lost is given again, also after a restart, and
+	// what it held is not passed over.
+	second := part(t, s, first.Next, all, 2000)
+	s = again(t, s)
+	if lost := part(t, s, first.Next, all, 2000); !equal(idsOf(lost), idsOf(second)) || lost.Next != second.Next || len(second.Entries) < 2 {
+		t.Errorf("a part asked for twice: %v, then %v", idsOf(second), idsOf(lost))
 	}
 }
 
-func TestM4_ANightThatCannotReadItAllIsTakenUpWhereItStopped(t *testing.T) {
+func TestM4_ANightThatCannotReadItAllIsTakenUpByTheNext(t *testing.T) {
 	s := newStore(t)
 	ids := madeUp(t, s, 30)
-	mark := func(last LibraryPart) {
-		t.Helper()
-		if _, err := s.MarkRead(last.Place); err != nil {
-			t.Fatal(err)
-		}
-		// The mark outlives the service.
-		again, err := Open(s.lib.dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s = again
+	first, last := night(t, s, 4000, 2000)
+	if !equal(first, ids[:len(first)]) || last.Left != 30-len(first) || len(first) < 5 || last.Left < 5 {
+		t.Fatalf("the first night read %d, left %d", len(first), last.Left)
 	}
-	first, last := night(t, s, 2000, 2)
-	if !equal(first, ids[:len(first)]) || last.Left != 30-len(first) || last.Since != nil {
-		t.Fatalf("the first night read %v, left %d", first, last.Left)
+	if _, err := s.LibraryPart(strings.Split(last.Place, ".")[0]+".9", 4000, 2000, 600); err == nil {
+		t.Error("a reading that is done is given more")
 	}
-	// Not marked: read again, never passed over.
-	if again, _ := night(t, s, 2000, 2); !equal(again, first) {
-		t.Errorf("a night that marked nothing is not read again: %v", again)
+	// Not marked: read again.
+	if twice, last := night(t, s, 4000, 2000); !equal(twice, first) || last.Since != nil {
+		t.Errorf("a night that marked nothing is not read again: %v", twice)
 	}
-	mark(last)
+	if m := mark(t, s, last.Place); m.Entries != len(first) || m.Unread != 30-len(first) {
+		t.Errorf("the mark says %+v", m)
+	}
+	s = again(t, s) // the mark outlives the service
 
-	// What was flagged after it was read comes again with what is new. The
-	// second night goes on to the end, and then round to what the first read.
+	// What was flagged after it was read comes again, with what is unread.
 	if err := s.Flag(ids[0], OriginWorker, "out of date"); err != nil {
 		t.Fatal(err)
 	}
-	second, last := night(t, s, 2000, 100)
-	round := slices.Sorted(slices.Values(ids[1:len(first)])) // the older ones go by ID
-	want := append(append(slices.Clone(ids[len(first):]), ids[0]), round...)
-	if !equal(second, want) || last.Since == nil {
-		t.Fatalf("the second night read\n%v, want\n%v", second, want)
+	second, last := night(t, s, all, 2000)
+	if want := append(slices.Clone(ids[len(first):]), ids[0]); !equal(second[:len(want)], want) || len(second) != 30 || last.Left != 0 {
+		t.Fatalf("the second night read\n%v, first of them\n%v", second, want)
 	}
-	mark(last)
-
-	// All read and marked: new entries first, then the older ones round and
-	// round, a part a night, until each has been read again.
+	mark(t, s, last.Place)
+	// A mark made late takes nothing back: all are still read.
+	if m := mark(t, s, strings.Split(last.Place, ".")[0]+".1"); m.Unread != 0 {
+		t.Errorf("an older mark made anew leaves %d unread", m.Unread)
+	}
+	// All read: what is new first, then those unread the longest.
 	fresh := madeUp(t, s, 1)
-	seen := map[string]bool{}
-	for n := 0; len(seen) < 31; n++ {
-		if n > 20 {
-			t.Fatalf("after %d nights %d of 31 entries were read", n, len(seen))
-		}
-		read, last := night(t, s, 2000, 1)
-		if n == 0 && read[0] != fresh[0] {
-			t.Errorf("the new entry is not read first: %v", read)
-		}
-		for _, id := range read {
-			if seen[id] && id != fresh[0] && len(seen) < 25 {
-				t.Errorf("night %d read %s a second time before the round was done", n, id)
-			}
-			seen[id] = true
-		}
-		mark(last)
+	third, _ := night(t, s, 4000, 2000)
+	if third[0] != fresh[0] {
+		t.Errorf("the third night begins with %s, not with the new entry", third[0])
 	}
+	for _, id := range third[1:] {
+		if slices.Index(second, id) > 20 {
+			t.Errorf("the third night read %s, among the last the second read", id)
+		}
+	}
+}
 
-	// What comes in while a night reads the older ones is the next night's.
-	part, err := s.LibraryPart("", 2000, 600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	late := mustAdd(t, s, "Written while the night was reading.", mustEpisode(t, s, OutcomePassed))
-	rest, last := night(t, s, 2000, 0)
-	for from := part.Place; ; from = last.Place {
-		if last, err = s.LibraryPart(from, 2000, 600); err != nil {
-			t.Fatal(err)
-		}
-		rest = append(rest, texts(last.Entries)...)
-		if last.Left == 0 {
+// What a run says it was given is what it was given, whatever changes while
+// it reads and whoever else reads and marks.
+func TestM4_ARunNeverSaysItReadWhatItWasNotGiven(t *testing.T) {
+	s := newStore(t)
+	ids := madeUp(t, s, 4)
+	// Another run marks more than this one was given, in between.
+	x := part(t, s, "", all, 1)
+	y := part(t, s, "", all, 1)
+	y = part(t, s, y.Next, all, 1)
+	mark(t, s, y.Place)
+	var got []string
+	for p := x; ; p = part(t, s, p.Next, all, 1) {
+		if got = append(got, idsOf(p)...); p.Done {
 			break
 		}
 	}
-	if slices.Contains(rest, late.Text) {
-		t.Error("an entry written during the older ones is read among them")
+	if slices.Sort(got); !equal(got, slices.Sorted(slices.Values(ids))) {
+		t.Errorf("with another run between its parts it was given %v of %v", got, ids)
 	}
-	mark(last)
-	if part, _ := s.LibraryPart("", 2000, 600); part.Entries[0].ID != late.ID {
-		t.Errorf("the next night begins with %s, not with what came in during the last", part.Entries[0].ID)
+	// Flagged, and written, between two parts.
+	x = part(t, s, "", all, 1)
+	rest := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == x.Entries[0].ID })
+	if err := s.Flag(rest[0], OriginWorker, "wrong"); err != nil {
+		t.Fatal(err)
 	}
+	late := madeUp(t, s, 1)
+	p := part(t, s, x.Next, all, all)
+	if !p.Done || p.Left != 0 || !slices.Contains(idsOf(p), late[0]) || !slices.Contains(idsOf(p), rest[0]) || len(p.Entries) != 4 {
+		t.Errorf("after changes between its parts: %v, %d left", idsOf(p), p.Left)
+	}
+
+	rng := rand.New(rand.NewSource(11))
+	for nightly := range 25 {
+		had := map[string]bool{}
+		var last LibraryPart
+		for {
+			last = part(t, s, last.Next, 2500, 900)
+			for _, e := range last.Entries {
+				had[e.ID+version(e)] = true
+			}
+			left := 0
+			for _, e := range s.CurrentEntries(time.Time{}) {
+				if !had[e.ID+version(e)] {
+					left++
+				}
+			}
+			if left != last.Left {
+				t.Fatalf("night %d says %d left, and %d are", nightly, last.Left, left)
+			}
+			if last.Done {
+				break
+			}
+			switch current := s.CurrentEntries(time.Time{}); rng.Intn(5) {
+			case 0:
+				madeUp(t, s, 1)
+			case 1:
+				s.Flag(current[rng.Intn(len(current))].ID, OriginWorker, "wrong")
+			case 2:
+				mark(t, s, part(t, s, "", 1500, 700).Place)
+			case 3:
+				s = again(t, s)
+			}
+		}
+		if rng.Intn(4) > 0 {
+			mark(t, s, last.Place)
+		}
+	}
+	// Left alone, every entry is read within a few nights.
+	for range 30 {
+		_, last := night(t, s, 2500, 900)
+		if mark(t, s, last.Place).Unread == 0 {
+			return
+		}
+	}
+	t.Error("some entries are never read")
 }
 
 func TestM4_ADuplicateInAnotherPartStandsBesideTheEntry(t *testing.T) {
 	s := newStore(t)
 	ep := mustEpisode(t, s, OutcomePassed)
-	one := mustAdd(t, s, "Deploys of the billing service need the feature flag ledger-v2 switched off first.", ep)
+	pairs := [][2]string{
+		{"Deploys of the billing service need the feature flag ledger-v2 switched off first.", "Switch the ledger-v2 feature flag off before you deploy billing."},
+		// A rule, and the same rule with much beside it.
+		{"Prefer UTC timestamps.", "Prefer UTC timestamps. This applies to log messages, issue comments, incident reports, calendar invitations, filenames, changelogs, metrics dashboards, nightly builds and backup metadata."},
+	}
+	want := map[string]string{}
+	var firsts, seconds []string
+	for _, p := range pairs {
+		firsts = append(firsts, mustAdd(t, s, p[0], ep).ID)
+	}
 	madeUp(t, s, 30)
-	other := mustAdd(t, s, "Switch the ledger-v2 feature flag off before you deploy billing.", ep)
-	near := map[string][]string{}
-	for from := ""; ; {
-		part, err := s.LibraryPart(from, 2000, 600)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for id, close := range part.Near {
+	for i, p := range pairs {
+		seconds = append(seconds, mustAdd(t, s, p[1], ep).ID)
+		want[firsts[i]], want[seconds[i]] = seconds[i], firsts[i]
+	}
+	near := map[string]string{}
+	for p := part(t, s, "", all, 2000); ; p = part(t, s, p.Next, all, 2000) {
+		for id, close := range p.Near {
 			for _, n := range close {
-				near[id] = append(near[id], n.ID)
+				near[id] += n.ID
 			}
 		}
-		if from = part.Place; part.Left == 0 {
+		if p.Done {
 			break
 		}
 	}
-	if !equal(near[one.ID], []string{other.ID}) || !equal(near[other.ID], []string{one.ID}) || len(near) != 2 {
-		t.Errorf("close entries of other parts: %v", near)
+	if fmt.Sprint(near) != fmt.Sprint(want) {
+		t.Errorf("close entries of other parts: %v, want %v", near, want)
 	}
 	// In one part, neither is said twice.
-	if part, _ := s.LibraryPart("", 1_000_000, 600); len(part.Near) != 0 {
-		t.Errorf("in one part: %v", part.Near)
+	if p := part(t, s, "", all, all); len(p.Near) != 0 {
+		t.Errorf("in one part: %v", p.Near)
 	}
 }
 
 func TestM4_APlaceThatWasNotGivenIsRefused(t *testing.T) {
 	s := newStore(t)
 	madeUp(t, s, 3)
-	_, last := night(t, s, 1, 2)
-	good, err := s.parsePlace(last.Place)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, id, _ := strings.Cut(good.New[len("20060102T150405."):], ".")
-	for name, at := range map[string]string{
-		"no place":              "",
-		"words":                 "the end",
-		"an unknown entry":      ",20200101-000000-aaaa",
-		"another time":          "20991231T235959.999999999." + id + ",",
-		"one of no entry":       keyAt(time.Now(), "20200101-000000-aaaa") + ",",
-		"a place and something": last.Place + " x",
+	p := part(t, s, "", all, 1)
+	for name, place := range map[string]string{
+		"none": "", "words": "the end", "another reading": "aaaaaa.1", "the part after": p.Next, "part 0": p.Place[:7] + "0", "more": p.Place + " x",
 	} {
-		if _, err := s.MarkRead(at); err == nil {
-			t.Errorf("%s (%q) is marked as read", name, at)
+		if _, err := s.MarkRead(place); err == nil {
+			t.Errorf("%s (%q) is marked as read", name, place)
 		}
 	}
-	if s.reading != nil {
-		t.Errorf("a refused place is kept: %v", s.reading)
+	if m := mark(t, s, p.Place); m.Unread != 2 {
+		t.Errorf("one of three read leaves %d", m.Unread)
+	}
+	// A state that cannot be read is said, and all is read again.
+	if err := os.WriteFile(s.readingsFile(), []byte(`{"read":`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s = again(t, s)
+	if p := part(t, s, "", all, all); p.New != 3 || len(s.problems) != 1 {
+		t.Errorf("without its state %d are unread, and it says %v", p.New, s.problems)
 	}
 }
 
 func TestM4_LongEntriesAreListedShortestFirst(t *testing.T) {
 	s := newStore(t)
 	ep := mustEpisode(t, s, OutcomePassed)
-	var want []string
+	var want, got []string
 	for _, n := range []int{300, 200, 100} {
 		want = append([]string{mustAdd(t, s, "Notes. "+strings.Repeat(fmt.Sprintf("line%d of them. ", n), n), ep).ID}, want...)
 	}
 	madeUp(t, s, 5)
-	var got []string
 	for from := ""; ; {
-		part, err := s.LongEntries(1000, from, 1, 600)
+		p, err := s.LongEntries(1000, from, all, 1, 600)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, e := range part.Entries {
-			got = append(got, e.ID)
-		}
-		if from = part.Place; part.Left == 0 {
+		got = append(got, idsOf(p)...)
+		if from = p.Next; p.Done {
 			break
 		}
 	}
 	if !equal(got, want) {
 		t.Errorf("long entries: %v, want %v", got, want)
+	}
+	// They have a share too, over all the parts.
+	p, err := s.LongEntries(1000, "", 2200, 1, 600)
+	if err != nil || p.Done || p.Left != 2 {
+		t.Fatalf("the first within a share: %+v, %v", p, err)
+	}
+	if p, err = s.LongEntries(1000, p.Next, 2200, 1, 600); err != nil || !p.Done || p.Left != 1 || p.Next != "" || !equal(idsOf(p), want[1:2]) {
+		t.Errorf("the last within a share: %v, %d left, done %v, %v", idsOf(p), p.Left, p.Done, err)
 	}
 }
