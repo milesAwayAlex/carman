@@ -2932,7 +2932,9 @@ Rules the service enforces:
   next attempt's (ADR 0029). Where its run is full or the night's budget is
   spent it is left for the next run, named in the report and in `run.usage`
   (`left`), and the routine is done if its attempt ended well and stated a
-  result that does not begin with `Not finished` (ADR 0175).
+  result that does not begin with `Not finished` (ADR 0175). One that
+  states so has failed also where nothing was refused, with no other
+  attempt (ADR 0177).
 - The consolidation role cannot cite a person in a run. A rewritten or
   merged entry inherits the sources of the entries it names, copied by the
   service. Its one note is the owner's word, as above.

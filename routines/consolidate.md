@@ -75,8 +75,9 @@ it with one command, so make changes they would agree with on sight.
    compacted before you had made the changes for what you read, begin again
    with `cmem consolidate entries` alone, and mark nothing of the earlier
    reading. Begin again once at most: if the conversation is compacted
-   again, what a run is given does not fit your window. Then stop, mark
-   nothing, and begin your result with `Not finished`, saying that.
+   again before that, what a run is given does not fit your window. Then
+   make no more changes, mark nothing, and go to step 8: begin your result
+   with `Not finished`, say why, and give the ID of any run you opened.
 8. Report (see the end).
 
 ## What to change

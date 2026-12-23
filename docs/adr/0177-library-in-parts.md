@@ -34,13 +34,17 @@ with no word of it, or the run fails.
    100,000, 200,000 and 400,000), and the routine's instructions and tools
    take some 17,000. The client tells the service the window
    (`CMEM_WINDOW`, from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`); where none is
-   said, 200,000 tokens. A larger window makes the share larger with nothing
-   else to change. Three is a guess on the large side for text of names and
+   said, 200,000 tokens, and never less than 100,000, the least the harness
+   takes. A larger window makes the share larger with nothing else to
+   change, as long as the model has it: the harness takes no more than the
+   model's own. Three is a guess on the large side for text of names and
    numbers: made-up entries came to 2.3 to 2.7 bytes a token. Half of the
    whole window was built first: at the smallest window the harness takes
    (100,000) a run compacted as it read its last part, began its reading
    again as it is told to, and would have gone on so. The routine now begins
-   again once at most, and then says that it did not finish. The
+   again once at most, and then says that it did not finish; and `cmem
+   routine` counts a routine that states so as failed, whatever routine it
+   is, where it counted it done if memory had refused nothing. The
    share is read in one conversation, so entries of different parts of one
    run are compared as before.
 3. **What was given is kept, entry by entry, and a mark says it was dealt
@@ -79,11 +83,14 @@ with no word of it, or the run fails.
    night. From the second in a row the notice says how many, since which
    run, and which last finished, and is of high importance.
 
-In that trial a library of 426 entries, larger than its window, was read in
-two runs, each entry once. The first, on the work tier's model, merged two
-planted duplicates whose halves lay in different parts, one of them beyond
-what that run was given, and asked the owner about two entries that
-disagreed. It cost $0.97.
+In a trial (2026-12-23) a library of 205 made-up entries, larger than its
+window of 100,000 tokens, was read in five runs on the scoped tier's model,
+for $1.12: the first four were given 203 entries, none twice, and the fifth
+the last six and then the longest unread. No run compacted. All five planted
+duplicates were merged, whose halves lay in one part, in two parts of one
+run, and in one run and beyond what it was given; two entries told by a
+person that disagreed were left, and the owner asked. An earlier one, of 426
+entries on the work tier's model, had shown the same.
 
 What the dreamer may do, and the rules for merging, retiring, the cap and
 reverting, stay as they are.

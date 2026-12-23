@@ -1012,6 +1012,29 @@ func TestM4_ARefusedWriteIsRetriedWithItsReasonUpALadderOfModels(t *testing.T) {
 	}
 }
 
+// M4: a routine that states that it did not finish has failed, though
+// memory refused it nothing and its harness ended well; no other attempt is
+// made. The words elsewhere than at the result's beginning say nothing.
+func TestM4_ARoutineThatSaysItDidNotFinishHasFailed(t *testing.T) {
+	_, _, dreamer := newService(t)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	attempts, stated := 0, ""
+	runHarness = func(c *command, _, _ string) attempt {
+		attempts++
+		os.WriteFile(c.resultFile, []byte(stated), 0o644)
+		return attempt{report: "Stated.", cost: 1}
+	}
+	stated = "Not finished: what a run is given does not fit the window.\n\nNothing was changed."
+	if _, stderr, code := dreamer.run("", "routine", "--models", "small,small", file); code == 0 || attempts != 1 ||
+		!strings.Contains(stderr, "not finished after 1 attempt(s)") || !strings.Contains(stderr, "does not fit the window.") {
+		t.Errorf("exit %d after %d attempt(s): %s", code, attempts, stderr)
+	}
+	stated = "Read a part.\n\nThe rest is not finished: it is the next run's."
+	expectContains(t, dreamer.ok("", "routine", "--models", "small,small", file), "Done in 1 attempt(s)")
+}
+
 // M4: a refused write whose run is full is left for the next run too; one
 // whose run has room is tried again.
 func TestM4_ARefusedWriteItsFullRunCannotTakeIsLeftForTheNext(t *testing.T) {

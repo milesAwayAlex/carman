@@ -50,7 +50,10 @@ history, where `cmem get ID` still reads all of it.
    whole or not at all: a run may change a limited number of entries (the
    start of the run says how many), and each lesson and each pointer is one.
    When the lessons of the next document would not all fit, stop before it
-   and list it as more than this run could take.
+   and list it as more than this run could take. If your conversation is
+   compacted before a document's lessons are written, read that document
+   again, once; if it is compacted again, leave the document as it is and
+   say so.
 4. Run `cmem consolidate start 'Distil: WHAT'` once, and use that run for
    everything.
 5. Write the document's lessons, each as an entry of its own:
