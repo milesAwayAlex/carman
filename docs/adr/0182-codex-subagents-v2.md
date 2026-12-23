@@ -156,7 +156,7 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
 | a subagent working at the turn's Stop | refused once, given up at the second | refused once; the session waited, and the turn ended with the work done |
 | one left working at the second Stop | given up, on record | given up, on record; the next turn's end not refused for it |
 | one that finished | not held (by unit tests, on Codex's own file) | not held |
-| one that failed | not tried | not held. `wait_agent` is not woken by a failure: the session waited out its 90 seconds |
+| one that failed | not tried | not held. A `wait_agent` begun after the failure is not woken by it, and waited out its 90 seconds; one it came in was |
 | one interrupted (v1: closed) at work | not held | not held |
 | `send_message` to a finished one | not tried | not held |
 | `followup_task` to a finished one | v1 has none | refused at the Stop, by its name |

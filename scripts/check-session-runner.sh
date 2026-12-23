@@ -316,7 +316,8 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     showed finished 'root spawn_agent>/root/finished wait_agent complete' '/root/finished began complete'
     case_turn "$gs" failed "$(spawn failed none fail)" "$wait_agent"
     gate_said failed 0 0
-    showed failed 'root spawn_agent>/root/failed wait_agent-late complete' '/root/failed began failed'
+    # A failure wakes the wait it comes in, and not one begun after it.
+    showed failed 'root spawn_agent>/root/failed wait_agent* complete' '/root/failed began failed'
     case_turn "$gs" interrupted "$(spawn interrupted none 'use clock__sleep {"duration_ms": 60000}')" 'Bash {"command": "sleep 3"}' 'collaboration__interrupt_agent {"target": "/root/interrupted"}'
     gate_said interrupted 0 0
     showed interrupted 'root spawn_agent>/root/interrupted exec interrupt_agent>/root/interrupted complete' '/root/interrupted began sleep-aborted aborted'
