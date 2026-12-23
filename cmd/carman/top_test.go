@@ -332,7 +332,7 @@ func TestR10TopShowsSplitOnSessionsAndRuns(t *testing.T) {
 	}
 }
 
-// TestR10_TopSaysTheHarnessVersionsAndTheGap (ADR 0175).
+// TestR10_TopSaysTheHarnessVersionsAndTheGap (ADR 0176).
 func TestR10_TopSaysTheHarnessVersionsAndTheGap(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	v := &api.HarnessView{Promoted: "2.1.356"}

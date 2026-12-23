@@ -200,7 +200,7 @@ type Server struct {
 	// 0135); nil where there are none.
 	Maintenance *maintenance.Service
 	// Harness keeps the harness's versions and their vetting (ADR
-	// 0175); nil where the vetting is off.
+	// 0176); nil where the vetting is off.
 	Harness *harnessvet.Service
 	Log     *slog.Logger
 }
@@ -584,7 +584,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own: dispatcher maintenance open|close", errForbidden, maintenance.Prefix)
 	}
 	// The harness's versions move by their rules alone (ADR
-	// 0175): the warm job's report, the vetting's
+	// 0176): the warm job's report, the vetting's
 	// verdict, the owner's promote or hold; the owner's emit included.
 	if strings.HasPrefix(e.Type, harnessvet.Prefix) {
 		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own: dispatcher harness promote|hold VERSION 'WHY'", errForbidden, harnessvet.Prefix)

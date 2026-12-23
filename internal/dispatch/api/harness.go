@@ -11,7 +11,7 @@ import (
 
 // WarmAgent is the warm job's name to the dispatcher (its pod's AGENT_NAME,
 // which the chart sets): only its pods report what the channel says and
-// what they built (ADR 0175).
+// what they built (ADR 0176).
 const WarmAgent = "agent-warm"
 
 // HarnessView is the harness's versions as the installation takes them.

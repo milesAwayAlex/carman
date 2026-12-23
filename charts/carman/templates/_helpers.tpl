@@ -37,7 +37,7 @@ imagePullPolicy: {{ ternary "Always" "IfNotPresent" (default false .Values.agent
 {{- end -}}
 
 {{- /* The image a standing or attended agent's pod runs: the warm image
-where the harness's versions are vetted (ADR 0175), so
+where the harness's versions are vetted (ADR 0176), so
 that it takes the promoted version at its next start; agent.image
 otherwise. */ -}}
 {{- define "agent.standingImage" -}}
@@ -50,7 +50,7 @@ imagePullPolicy: IfNotPresent
 {{- end -}}
 
 {{- /* "on" where the harness's versions are vetted before pods get them
-(agent.harness.vetting, ADR 0175), checked; nothing
+(agent.harness.vetting, ADR 0176), checked; nothing
 otherwise. */ -}}
 {{- define "harness.vetting" -}}
 {{- $v := ((.Values.agent.harness | default dict).vetting | default dict) }}
@@ -255,7 +255,7 @@ account to compare. */ -}}
 {{- with ((.Values.agent.harness | default dict).smallModel | default "" | toString) }}
 {{- if not (regexMatch "^[a-z0-9][a-z0-9.-]{2,63}$" .) }}{{ fail (printf "agent.harness.smallModel: %q is not a model's name" .) }}{{ end }}
 # The model the harness asks for its own background requests (ADR
-# 0175): the installation's, not the harness's choice.
+# 0176): the installation's, not the harness's choice.
 - name: ANTHROPIC_DEFAULT_HAIKU_MODEL
   value: {{ . | quote }}
 {{- end }}
@@ -1082,7 +1082,8 @@ The installation's definition laid out (ADR 0121): an init
 container that clones the deployed bundle (ADR 0056, the ConfigMap
 installation, mounted as volume bundle) into the volume tree, without its
 history, the commit it is at in .deployed. A routine that may only read
-files cannot open a bundle. It goes on, laying out nothing, where none was
+files cannot open a bundle. The copy keeps no times or owners: those of the
+volume's own directory are not this user's to set. It goes on, laying out nothing, where none was
 deployed or it fails.
 */ -}}
 {{- define "definition.layout" -}}
@@ -1095,7 +1096,7 @@ deployed or it fails.
       b=/etc/installation/definition.bundle
       [ -s "$b" ] || { echo "no installation definition was deployed; nothing laid out"; exit 0; }
       git clone -q "$b" /definition/tree && git -C /definition/tree log -1 --format='%h %cI %s' > /definition/tree/.deployed &&
-          rm -rf /definition/tree/.git && cp -a /definition/tree/. /definition/ && rm -rf /definition/tree ||
+          rm -rf /definition/tree/.git && cp -dR /definition/tree/. /definition/ && rm -rf /definition/tree ||
           { echo "the installation definition could not be laid out" >&2; rm -rf /definition/tree; }
   env:
     - name: HOME

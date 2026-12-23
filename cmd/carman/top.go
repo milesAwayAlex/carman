@@ -75,7 +75,7 @@ type topData struct {
 	DiskHoldErr error
 
 	// Harness is the harness's versions and their vetting (ADR
-	// 0175); nil where the vetting is off.
+	// 0176); nil where the vetting is off.
 	Harness    *api.HarnessView
 	HarnessErr error
 }
@@ -1124,7 +1124,7 @@ func wrapped(s, indent string, width int) []string {
 }
 
 // harnessWords say the harness's versions in a few words (ADR
-// 0175): the version promoted, the channel's where pods
+// 0176): the version promoted, the channel's where pods
 // are behind it and for how long, and a candidate and its state.
 func (d topData) harnessWords() string {
 	if d.HarnessErr != nil {

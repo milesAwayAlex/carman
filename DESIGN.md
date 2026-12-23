@@ -1398,7 +1398,7 @@ script: the commit and the subjects of the commits since the one before;
 any agent reads the latest with `dispatcher deployed`, and its pod's
 image is `AGENT_IMAGE`),
 and messages and the part of a routine's report that says what it had no
-tool for and asks the owner (`routine.report`, from `cmem routine`: the
+tool for, asks the owner and left undone (`routine.report`, from `cmem routine`: the
 result the routine stated, else its last words), with
 their words only from the senders the installation lists), brings the list up to date, and asks for at most one brief. The
 dispatcher decides, calling no model: the item is agreed by the owner or
@@ -2924,6 +2924,11 @@ Rules the service enforces:
   retire and relabel, and nothing else. Every change names a run. A run is capped at 20
   changed entries, its changes can be read back, and one revert undoes all of
   them (M4, ADR 0018).
+- A write that was refused and not made again when an attempt ends is the
+  next attempt's (ADR 0029). Where its run is full or the night's budget is
+  spent it is left for the next run, named in the report and in `run.usage`
+  (`left`), and the routine is done if its attempt ended well and stated a
+  result that does not begin with `Not finished` (ADR 0175).
 - The consolidation role cannot cite a person in a run. A rewritten or
   merged entry inherits the sources of the entries it names, copied by the
   service. Its one note is the owner's word, as above.
@@ -3154,7 +3159,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   version. The warm job's line says how far the image's own copy has
   fallen behind (`fallback=`).
 - A new version of the harness is vetted before pods get it (ADR
-  0175, proposed; `agent.harness.vetting`, off by
+  0176, proposed; `agent.harness.vetting`, off by
   default). The warm job asks the dispatcher which version is promoted
   and keeps the warm tag on it (moved to the promoted candidate's build,
   or built again on a new agent image); a version the channel or the

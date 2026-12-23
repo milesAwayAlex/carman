@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestR1_TheHarnessVettingRendersOnlyWhenAsked (ADR 0175):
+// TestR1_TheHarnessVettingRendersOnlyWhenAsked (ADR 0176):
 // with vetting on, the warm job reports by its own token as agent-warm,
 // the dispatcher is told the vetting, and standing agents start from the
 // warm tag; it is refused without the warm job or a lifecycle agent; off,

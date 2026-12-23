@@ -239,7 +239,7 @@ If the scoped one adds a detail the other lacks, it is not a repeat; leave it.
   the look shows out of date, write the entry again without that line
   (`cmem supersede ID --run RUN --kind KIND --from ID --drops 'THE LINE: what you saw' 'TEXT'`)
   and keep the rest. Say in the reason what you checked and when
-  (`'Checked ABC-12 with get_issue on DATE: closed on DATE'`). Read only:
+  (`'Checked ABC-12 in the tracker on DATE: closed on DATE'`). Read only:
   never change the ticket or the document. With no such tool, it stays a
   question for the owner.
 - **Do not reword for style**, and do not touch entries that are fine.

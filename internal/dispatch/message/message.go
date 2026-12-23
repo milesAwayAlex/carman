@@ -469,7 +469,7 @@ type Caller struct {
 	Session string
 	// PodSession is the lifecycle session a pod that showed its own token
 	// was made for, by the session runner's labels on the pod: whose
-	// verdict on a harness candidate it may give (ADR 0175).
+	// verdict on a harness candidate it may give (ADR 0176).
 	// Set by the token's verifier alone; nothing else reads it.
 	PodSession string
 }
