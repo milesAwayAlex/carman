@@ -128,6 +128,9 @@ func TestM4_APartIsNoLongerThanItSays(t *testing.T) {
 	for i := range 60 {
 		laptop.ok("", "flag", ids[2], fmt.Sprintf("Reason %d. %s", i, strings.Repeat("It is not so. ", 80)))
 	}
+	for i := range 400 {
+		laptop.ok("", "flag", ids[6], fmt.Sprintf("old %d", i))
+	}
 	laptop.ok("", "flag", ids[3], strings.Repeat("It is not so. ", 3000))
 	for _, window := range []string{"20000", "400000"} {
 		dreamer.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window

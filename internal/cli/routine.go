@@ -469,7 +469,8 @@ var notInName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 // servers list, and which they do not, from what the harness's stream says
 // it began with. A server renames a tool, and a name it no longer lists
 // allows nothing, with no error. Of a server that was not connected
-// nothing is said.
+// nothing is said, nor of one with no tool there at all: the harness calls
+// one whose listing failed connected too.
 func listedTools(out []byte, allowed []string) (listed, unlisted []string) {
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		var l struct {
@@ -486,12 +487,13 @@ func listedTools(out []byte, allowed []string) (listed, unlisted []string) {
 		}
 		for _, tool := range allowed {
 			for _, s := range l.Servers {
-				if s.Status != "connected" || !strings.HasPrefix(tool, "mcp__"+notInName.ReplaceAllString(s.Name, "_")+"__") {
+				of := "mcp__" + notInName.ReplaceAllString(s.Name, "_") + "__"
+				if s.Status != "connected" || !strings.HasPrefix(tool, of) {
 					continue
 				}
 				if slices.Contains(l.Tools, tool) {
 					listed = append(listed, tool)
-				} else {
+				} else if slices.ContainsFunc(l.Tools, func(t string) bool { return strings.HasPrefix(t, of) }) {
 					unlisted = append(unlisted, tool)
 				}
 				break
@@ -1872,7 +1874,7 @@ type runUsage struct {
 	Window      int64 `json:"window,omitempty"`
 	// ToolsListed and ToolsUnlisted are the MCP tools it may call that
 	// their server listed as the last attempt began, and did not; one of a
-	// server that was not connected is in neither.
+	// server that was not connected, or listed nothing, is in neither.
 	ToolsListed   []string `json:"tools_listed,omitempty"`
 	ToolsUnlisted []string `json:"tools_unlisted,omitempty"`
 	// How the tokens were counted: whole (the harness's count of every

@@ -467,6 +467,7 @@ func opening(e Entry) Entry {
 
 const (
 	flagText = 1500 // how many characters of a flag's reason a part shows
+	flagLine = 80   // what is printed around it, in bytes
 	flagsAll = 6000 // and how many bytes of an entry's flags, the newest's first
 )
 
@@ -479,9 +480,9 @@ func ListedFlags(flags []Flag) (shown []Flag, earlier int) {
 	for i := len(flags) - 1; i >= 0; i-- {
 		f := flags[i]
 		if runes := []rune(f.Reason); len(runes) > flagText {
-			f.Reason = string(runes[:flagText]) + " …"
+			f.Reason = string(runes[:flagText]) + " … (cut here; `cmem get` shows it whole)"
 		}
-		if used += len(f.Reason); used > flagsAll && len(shown) > 0 {
+		if used += len(f.Reason) + flagLine; used > flagsAll && len(shown) > 0 {
 			return shown, i + 1
 		}
 		shown = slices.Insert(shown, 0, f)
@@ -517,7 +518,7 @@ func listed(e Entry) int {
 		n += 80
 	}
 	for _, f := range flags {
-		n += len(f.Reason) + 80
+		n += len(f.Reason) + flagLine
 		if f.Relabelled != nil {
 			n += 80
 		}

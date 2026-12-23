@@ -2,6 +2,7 @@ package notice
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -55,4 +56,13 @@ func TestR10AToolItsServerDoesNotListIsToldOnce(t *testing.T) {
 	told("another routine", run("distill", nil, []string{a}), a)
 	told("both back", run("consolidate", []string{a, b}, nil))
 	told("gone again", run("consolidate", []string{b}, []string{a}), a)
+	var many []string
+	for i := range 40 {
+		many = append(many, fmt.Sprintf("mcp__tracker__some_longer_name_%d", i))
+	}
+	got := run("review", []string{a}, many)
+	told("many", got, many[0])
+	if !strings.Contains(got[0], " more (tools_unlisted") || !strings.HasSuffix(got[0], "Each name is told once.") {
+		t.Errorf("many are told as %q", got[0])
+	}
 }

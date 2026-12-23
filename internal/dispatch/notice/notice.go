@@ -730,11 +730,19 @@ func (n *Notifier) unlisted(ctx context.Context, r dispatch.Record) error {
 		if u.Agent != "" {
 			who += " of " + line(u.Agent, 60)
 		}
+		// As many as leave room for what to do about them; the rest counted.
+		names, named := fresh[0], 1
+		for ; named < len(fresh) && len(names)+len(fresh[named]) < 300; named++ {
+			names += ", " + fresh[named]
+		}
+		if named < len(fresh) {
+			names += fmt.Sprintf(" and %d more (tools_unlisted in the run's run.usage)", len(fresh)-named)
+		}
 		no := Notice{Urgency: "today", Importance: "normal", Event: r.ID,
 			Title: who + " may call tools its server does not list",
-			Text: fmt.Sprintf("%s is allowed %s, and the server lists no tool of that name: it was renamed or dropped there. The routine runs without it, and says so only if it wanted it. "+
+			Text: fmt.Sprintf("%s is allowed %s, and the server lists no tool of that name: most likely it was renamed or dropped there. The routine runs without it, and says so only if it wanted it. "+
 				"Put the name the server lists now in its mcpTools, in the installation's definition, or take it out. Each name is told once.",
-				who, line(strings.Join(fresh, ", "), 600))}
+				who, line(names, 400))}
 		if err := n.give(ctx, r, n.fit(no, r), giving{suffix: "/tools"}); err != nil {
 			return err
 		}

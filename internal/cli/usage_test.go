@@ -978,10 +978,10 @@ func TestR7ARoutineWhoseFirstRequestFillsTheWindowSaysSo(t *testing.T) {
 
 // What a routine is allowed and its server does not list is said, from what
 // the harness's stream says it began with; of a server that is not
-// connected, nothing.
+// connected, or whose listing failed, nothing.
 func TestAToolItsServerDoesNotListIsRecorded(t *testing.T) {
 	const began = `{"type":"system","subtype":"init","tools":["Read","mcp__the_tracker__get_issue","mcp__docs__read"],` +
-		`"mcp_servers":[{"name":"the tracker","status":"connected"},{"name":"docs","status":"failed"}]}`
+		`"mcp_servers":[{"name":"the tracker","status":"connected"},{"name":"docs","status":"failed"},{"name":"other","status":"connected"}]}`
 	stream := began + "\n" + `{"type":"result","result":"Done.","total_cost_usd":1}`
 	allowed := "mcp__the_tracker__get_issue,mcp__the_tracker__list_issues,mcp__docs__fetch,mcp__other__x"
 	env := map[string]string{"CMEM_ROUTINE_HARNESS_CMD": "cat >/dev/null; printf '%s\n' '" + stream + "'", "CMEM_ROUTINE_MCP_TOOLS": allowed}
