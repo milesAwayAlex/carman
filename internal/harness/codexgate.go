@@ -299,48 +299,49 @@ func (a *codexAgent) works(now time.Time) bool {
 			(!a.stopped.After(a.last) || !now.After(a.stopped.Add(codexBegins)))
 	}
 	slices.SortStableFunc(a.marks, func(x, y codexMark) int { return x.at.Compare(y.at) })
-	// open are the tasks to come; had, those the turn at work had for sure,
-	// if they were not lost; early, those taken up whose call's mark was not
-	// written yet.
-	var open, had, early []codexMark
+	// open are the tasks not said to be taken up; early, those said to be
+	// whose call's mark was not written yet.
+	var open, early []codexTask
 	// says counts what is said to be taken up, as an item and as an event:
 	// a file has one of them, or both of each.
 	says := map[uint64]map[codexMarkKind]int{}
 	clear := func() {
-		open, had, early, says = nil, nil, nil, map[uint64]map[codexMarkKind]int{}
+		open, early, says = nil, nil, map[uint64]map[codexMarkKind]int{}
 	}
-	pick := func(from *[]codexMark, m codexMark) bool {
-		i := slices.IndexFunc(*from, func(g codexMark) bool { return g.text == m.text })
-		if i >= 0 {
-			*from = slices.Delete(*from, i, i+1)
-		}
-		return i >= 0
-	}
-	runs, turn, rests := false, "", a.found
+	runs, turn, rests, ended := false, "", a.found, time.Time{}
 	for _, m := range a.marks {
 		if !runs && m.at.After(rests.Add(codexBegins)) {
 			clear()
 		}
 		switch m.kind {
 		case codexGiven:
-			if !pick(&early, m) {
-				open = append(open, m)
+			t := codexTask{text: m.text, at: m.at}
+			if i := slices.IndexFunc(early, func(e codexTask) bool { return e.text == m.text }); i < 0 {
+				open = append(open, t)
+			} else {
+				// It was this one, not one thought lost before.
+				if e := early[i]; e.lost && m.at.After(e.took.Add(codexPause)) {
+					open = append(open, t)
+				} else if e.lost {
+					open = append(open, e)
+				}
+				early = slices.Delete(early, i, i+1)
 			}
 			rests = latest(rests, m.at)
 		case codexClosed:
 			clear()
 		case codexBegan:
-			runs, turn, had = true, m.call, nil
-			open = slices.DeleteFunc(open, func(g codexMark) bool {
-				old := m.at.After(g.at.Add(codexBegins))
-				if old {
-					had = append(had, g)
-				}
-				return old
-			})
+			runs, turn = true, m.call
+			open = slices.DeleteFunc(open, func(t codexTask) bool { return t.had })
+			for i, t := range open {
+				open[i].had = m.at.After(t.at.Add(codexBegins))
+				open[i].lost = !ended.IsZero() && m.at.After(latest(ended, t.at).Add(codexPause))
+			}
 		case codexEnded:
 			if m.call == "" || turn == "" || m.call == turn {
-				runs, had, rests = false, nil, latest(rests, m.at)
+				runs, ended, rests = false, m.at, latest(rests, m.at)
+				open = slices.DeleteFunc(open, func(t codexTask) bool { return t.had })
+				early = slices.DeleteFunc(early, func(t codexTask) bool { return t.had })
 			}
 		case codexTook, codexTookEvent:
 			of := says[m.text]
@@ -351,8 +352,21 @@ func (a *codexAgent) works(now time.Time) bool {
 			if of[m.kind]++; of[m.kind] <= of[codexTook+codexTookEvent-m.kind] {
 				continue // said both ways
 			}
-			if !pick(&had, m) && !pick(&open, m) {
-				early = append(early, m)
+			take := -1
+			for i, t := range open {
+				if t.text == m.text && (take < 0 || t.before(open[take])) {
+					take = i
+				}
+			}
+			if take < 0 {
+				early = append(early, codexTask{text: m.text})
+				continue
+			}
+			t := open[take]
+			open = slices.Delete(open, take, take+1)
+			if t.lost {
+				t.took = m.at
+				early = append(early, t)
 			}
 		}
 	}
@@ -362,6 +376,30 @@ func (a *codexAgent) works(now time.Time) bool {
 	// Given something, or just made and about to be.
 	return (len(open) > 0 || len(a.marks) == 0 && !a.found.IsZero()) && !now.After(rests.Add(codexBegins))
 }
+
+// codexTask is a task that a subagent was given.
+type codexTask struct {
+	text     uint64
+	at, took time.Time
+	// had says that the turn at work began with it, if it was not lost before.
+	had bool
+	// lost says that it likely was: the subagent was at rest with it for
+	// codexPause before the turn at work began, and began none on it.
+	lost bool
+}
+
+// before says whether, of two in the same words, t is the one rather taken
+// up: one not likely lost, and the older.
+func (t codexTask) before(o codexTask) bool {
+	if t.lost != o.lost {
+		return o.lost
+	}
+	return t.at.Before(o.at)
+}
+
+// codexPause is how long a subagent at rest may take to begin a turn on
+// what waits, where it only tells apart two tasks in the same words.
+const codexPause = 2 * time.Second
 
 // codexBegins is how long after a turn ended, or after a task was given, one
 // that waits may still not have begun its turn, on file. It is long for

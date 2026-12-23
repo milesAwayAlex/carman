@@ -666,6 +666,17 @@ func TestM8AHoldThatPassedDoesNotComeBack(t *testing.T) {
 		child += a.began(ms+1) + says(ms+1, words) + a.ended(ms+11000)
 		look("one dropped, and "+words, codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 0)
 	}
+	// The same, each later one in the words of the one dropped: its call's
+	// mark written before its turn began, or once that said it took it up.
+	for _, late := range []int{0, 60} {
+		root = r.began(0) + collab(1, "spawn_agent", "c1", "completed", "first") + collab(800, "send_input", "c2", "completed", "go on") + collab(1100, "send_input", "c3", "completed", "redirect")
+		child = a.meta("") + a.began(2) + says(2, "first") + aborted(1000) + a.began(1101) + says(1101, "redirect") + a.ended(12000)
+		for _, ms := range []int{17000, 32000, 46000} {
+			root += collab(ms+late, "send_input", fmt.Sprint("d", ms), "completed", "go on")
+			child += a.began(ms+1) + says(ms+50, "go on") + a.ended(ms+11000)
+			look(fmt.Sprintf("one dropped, and the same words at %d ms, the mark %d later", ms, late), codexTreeOf(t, [2]string{r.of, root}, [2]string{a.of, child}), 0, 0)
+		}
+	}
 	// Two in the same words, the first of which waited out a long turn: the
 	// next turn said it took that one, and the other waits.
 	root = r.began(0) + collab(1, "spawn_agent", "c1", "completed", "first") + collab(800, "send_input", "c2", "completed", "go on") + collab(13000, "send_input", "c3", "completed", "go on")

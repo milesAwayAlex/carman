@@ -98,10 +98,12 @@ fifth reason, `message_user.request_user_input`.
    - What an interruption or a failure dropped is on no file, and is not
      guessed at: three rules that did each let work go unsaid. Instead a
      task not said to be taken up holds until the subagent has been at rest
-     for ten seconds, or has ended a turn that began ten seconds or more
+     for ten seconds, or has ended a turn that began more than ten seconds
      after the task was given, and then never again. Codex begins a turn on
      what waits at once, as the turn before ends or the task comes, and with
-     all that waits. The same ten seconds hold for one that was made and has
+     all that waits. Of two tasks in the same words, one of which was said
+     to be taken up, the one lost is that with which the subagent was at
+     rest before the turn. The same ten seconds hold for one that was made and has
      begun no turn. The rule is held to a model of Codex's queue, over many
      made-up histories (`internal/harness/codexgate_model_test.go`): work
      that waits is never let go unsaid, and an agent at rest never holds.
@@ -200,11 +202,13 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
 - Work that an interruption or a failure dropped, or a v1 call that was
   refused, holds a turn's end that comes within ten seconds of it, or
   before the subagent has rested so long or ended a turn begun so long
-  after, once each.
+  after, once each. A later task in the same words that begins its turn
+  within two seconds of the subagent's last cannot be told from the one
+  dropped, and stands in its place.
 - Codex can leave a v2 follow-up waiting with no turn begun on it, if it
   comes in the milliseconds in which the subagent's turn finishes and an
-  `interrupt_agent` comes in them too: nothing runs until something else is
-  sent to that subagent, which then takes up both. After ten seconds such a
+  `interrupt_agent` comes in them too: nothing runs until another
+  `followup_task` begins a turn, which then takes up both. After ten seconds such a
   task is not said to wait: to hold for it would be to hold for every task
   that an interruption dropped, which looks the same on file.
 - Codex can keep a v2 follow-up in an agent's queue with no turn begun on

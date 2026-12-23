@@ -27,7 +27,9 @@ import (
 // Work that waits is never let go unsaid. One that has none is held only
 // where something was dropped or refused, and not once the agent has been at
 // rest for codexBegins since, or has ended a turn begun so long after that
-// task was given.
+// task was given. One in the same words, given since and taken up by a turn
+// begun within codexPause of the agent's last, cannot be told from it, and
+// stands in its place.
 //
 // The model is of an agent whose file is found, with its marks in order of
 // time. It leaves out what Codex does wrong in a moment of its own: a v2
@@ -84,15 +86,27 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 		// filed, says what it had at says, and ends at ends.
 		runs, filed, says, ends := false, 0, 0, 0
 		// lost are the tasks dropped or refused that may still be held for, by
-		// their words, with when those were last given; began is when the turn
-		// at work was filed; rests, since when the agent is at rest.
-		lost, given, began, rests := map[uint64]bool{}, map[uint64]int{}, 0, 0
-		settle := func() {
-			for text := range lost {
-				if began-given[text] > begins {
-					delete(lost, text)
+		// their words and when they were given; given, when words were given
+		// last; began and ended are of the turn at work, and the one before;
+		// rests, since when the agent is at rest.
+		type loss struct {
+			text uint64
+			said int
+		}
+		var lost []loss
+		given, began, ended, rests := map[uint64]int{}, 0, 0, 0
+		settle := func(now int) {
+			var still []loss
+			for _, l := range lost {
+				alike := (ended == 0 || began <= max(ended, l.said)+int(codexPause/time.Millisecond)) && given[l.text] > l.said
+				if alike {
+					l.said = given[l.text]
+				}
+				if alike || began-l.said <= begins {
+					still = append(still, l)
 				}
 			}
+			lost, ended = still, now
 		}
 		var last time.Time
 		for now := 1; now <= over; now++ {
@@ -102,7 +116,7 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 			drop := func() {
 				for _, k := range had {
 					if !k.person {
-						lost[k.text], given[k.text] = true, max(given[k.text], k.said)
+						lost = append(lost, loss{k.text, k.said})
 					}
 				}
 				had = nil
@@ -113,7 +127,7 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 					mark(codexBegan, 0)
 				}
 				drop()
-				settle()
+				settle(now)
 				mark(codexEnded, 0)
 				runs, rests = false, now
 			}
@@ -122,7 +136,7 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 					mark(codexGiven, k.text)
 					last, rests, given[k.text] = at(now), now, now
 					if k.refused {
-						lost[k.text] = true
+						lost = append(lost, loss{k.text, now})
 					}
 				}
 				if k.comes == now && !k.refused {
@@ -160,12 +174,12 @@ func TestM8TheRuleOnTasksAgainstAModelOfCodex(t *testing.T) {
 			}
 			if runs && now == ends {
 				drop()
-				settle()
+				settle(now)
 				mark(codexEnded, 0)
 				runs, rests = false, now
 			}
 			if !runs && now-rests > begins {
-				lost = map[uint64]bool{}
+				lost = nil
 			}
 			if !stops[now] {
 				continue
