@@ -11,7 +11,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// The harness's records (ADR 0174) are what its state is
+// The harness's records (ADR 0175) are what its state is
 // read from after a restart: kept as long as the log is, as the list of
 // improvements is.
 func TestR1_TheHarnessRecordsAreKeptFromRetention(t *testing.T) {

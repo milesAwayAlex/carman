@@ -1395,7 +1395,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 	case harnessvet.TypeHeld:
 		// A candidate held by its vetting, or by the dispatcher for a
 		// vetting that ended with no verdict; the owner's own hold is not
-		// told back to him (ADR 0174).
+		// told back to him (ADR 0175).
 		var d harnessvet.Decision
 		if json.Unmarshal(r.Data, &d) != nil || d.By == harnessvet.ByOwner {
 			return no, false

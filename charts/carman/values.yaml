@@ -590,11 +590,11 @@ agent:
     minimumVersion: ""
     # The model the harness uses for its own background requests (its
     # "haiku" class: titles, summaries), given to every agent's harness as
-    # ANTHROPIC_DEFAULT_HAIKU_MODEL (ADR 0174). 2.1.356 asks
+    # ANTHROPIC_DEFAULT_HAIKU_MODEL (ADR 0175). 2.1.356 asks
     # claude-haiku-4-5-20251001, which a meter that lists other models
     # refuses. Empty: the harness's own.
     smallModel: ""
-    # A new version is vetted before pods get it (ADR 0174).
+    # A new version is vetted before pods get it (ADR 0175).
     # The warm job keeps the warm tag on the version promoted and builds
     # another the channel (or minimumVersion) names onto candidateTag; the
     # dispatcher gives it to a task of `agent` (a lifecycle agent, whose
@@ -621,7 +621,7 @@ agent:
       # The platform's repository, which the vetting session checks out.
       repository: ""
       # The rows of scripts/check-parity.sh run on a candidate; empty: those
-      # that exercise the harness's own behaviour (ADR 0174).
+      # that exercise the harness's own behaviour (ADR 0175).
       # "smoke" (its harness says its version and answers one turn, no
       # trial) is for a trial of this path.
       rows: []

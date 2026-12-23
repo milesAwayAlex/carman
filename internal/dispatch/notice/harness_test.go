@@ -13,7 +13,7 @@ import (
 	"carman/internal/dispatch/kube"
 )
 
-// TestR10_AHeldHarnessAndAGapAreToldOnce (ADR 0174): a
+// TestR10_AHeldHarnessAndAGapAreToldOnce (ADR 0175): a
 // candidate held by its vetting is told with the rows that failed and the
 // end of their output; the owner's own hold is not told back; a gap
 // told once is told once.

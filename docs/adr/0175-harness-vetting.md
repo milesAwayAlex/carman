@@ -1,4 +1,4 @@
-# 0174: A new harness version is vetted before pods get it
+# 0175: A new harness version is vetted before pods get it
 
 Status: Proposed (2026-12-22). Builds decision 6 of ADR 0173 (its slice
 B), and adds to ADR 0041 (the warm image), ADR 0059 (the dispatcher's

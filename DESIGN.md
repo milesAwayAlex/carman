@@ -3154,7 +3154,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   version. The warm job's line says how far the image's own copy has
   fallen behind (`fallback=`).
 - A new version of the harness is vetted before pods get it (ADR
-  0174, proposed; `agent.harness.vetting`, off by
+  0175, proposed; `agent.harness.vetting`, off by
   default). The warm job asks the dispatcher which version is promoted
   and keeps the warm tag on it (moved to the promoted candidate's build,
   or built again on a new agent image); a version the channel or the
