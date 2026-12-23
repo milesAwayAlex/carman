@@ -43,7 +43,9 @@ func TestR10WhyAndReply(t *testing.T) {
 			t.Error("wrong identity")
 		}
 		switch r.Method + " " + r.URL.RequestURI() {
-		case "GET /v1/events?after=41&limit=1", "GET /v1/events?last=10&type=job.ended":
+		case "GET /v1/events?last=10&type=job.ended":
+			fmt.Fprint(w, `[{"seq":40,"type":"job.ended"},{"seq":42,"type":"job.ended","data":{"job":"test-1","why":{"log_tail":["first line"]}}}]`)
+		case "GET /v1/events?after=41&limit=1":
 			fmt.Fprint(w, `[{"seq":42,"type":"job.ended","data":{"job":"test-1","why":{"log_tail":["first line","last line"]}}}]`)
 		case "GET /v1/events?after=40&limit=1":
 			fmt.Fprint(w, `[{"seq":42,"type":"job.ended","data":{"job":"wrong job"}}]`)
@@ -90,4 +92,22 @@ func TestR10WhyAndReply(t *testing.T) {
 	check(4, "refused: no answer", "reply", "m2", body)
 	check(exitNoMatch, "say:", "reply", "m2", " ")
 	check(exitNoMatch, "say:", "why")
+}
+
+func TestR10WhyDirectRoutine(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "cluster")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CARMAN_KUBECTL", program)
+	t.Setenv("CARMAN_CONTEXT", "test")
+	t.Setenv("CARMAN_NAMESPACE", "ns")
+	t.Setenv("CARMAN_OWNER_TOKEN_FILE", "")
+	var out bytes.Buffer
+	if code := noticeCmd("why", []string{"pod/test-1"}, &out, &out); code != exitLeft || out.String() != "--context test --namespace ns logs pod/test-1\n" {
+		t.Fatalf("exit %d: %s", code, &out)
+	}
+	if code := noticeCmd("why", []string{"pod/one/two"}, &out, &out); code != exitNoMatch {
+		t.Fatal(code)
+	}
 }

@@ -209,8 +209,16 @@ func TestR10AMessageToTheOwnerSaysWhatItIsAbout(t *testing.T) {
 	n.Place = "host"
 	data, _ = json.Marshal(map[string]string{"id": "m2", "from": "session/0123456789abcdef", "agent": "host", "name": "proj", "to": "owner", "body": "Done."})
 	no, _ = n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Subject: "m2", Data: data}})
-	if strings.Contains(no.Text, "carman go") {
+	if strings.Contains(no.Text, "carman go") || !strings.Contains(no.Text, "carman show m2") {
 		t.Errorf("a notice from the owner's machine offers to go to its session: %q", no.Text)
+	}
+}
+
+func TestR10HostDoesNotOfferGoWithoutPlace(t *testing.T) {
+	b, _ := json.Marshal(message.Message{ID: "m1", From: "session/12345678", To: "owner", Host: true, Body: "Please look"})
+	no, ok := new(Notifier).Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Data: b}})
+	if !ok || strings.Contains(no.Text, "carman go") || !strings.Contains(no.Text, "carman show m1") || !strings.Contains(no.Text, "carman reply m1") {
+		t.Error(no.Text)
 	}
 }
 
@@ -1431,7 +1439,7 @@ func TestR10EveryNoticeNamesCarman(t *testing.T) {
 		kube.TypeJobEnded: {
 			kube.JobEnded{Template: "test", Job: "failed", Outcome: "failed", Why: &kube.Why{LogTail: []string{"private line"}}},
 			kube.JobEnded{Template: "test", Job: "ended", Outcome: "failed", EndedBy: "dispatcher"},
-			kube.JobEnded{Template: "test", Job: "deadline", Outcome: "failed", Session: "01234567", Reason: "DeadlineExceeded"},
+			kube.JobEnded{Template: "test", Job: "deadline", Outcome: "failed", Session: "01234567", Reason: "DeadlineExceeded", Why: &kube.Why{Killed: "deadline"}},
 		},
 		kube.TypeRunMissed:      {kube.RunMissed{CronJob: "test"}},
 		dispatch.TypeNotStarted: {dispatch.Transition{}},
@@ -1517,15 +1525,53 @@ func TestR10RoutineQuestionRoutes(t *testing.T) {
 }
 
 func TestR10QuotedCommandsStayInTheMessage(t *testing.T) {
+	ctx := context.Background()
 	for _, command := range []string{"scripts/deploy.sh CTX", "kubectl get pods"} {
-		n := &Notifier{Log: &fakeLog{}}
-		b, _ := json.Marshal(message.Message{To: "owner", From: "agent/test", ID: "m1", Body: "Try " + command})
-		r := dispatch.Record{Seq: 1, Event: dispatch.Event{ID: "msg", Type: TypeMessage, Data: b}}
-		no, _ := n.Compose(context.Background(), r)
-		got, err := n.checked(context.Background(), r, no)
-		if err != nil || !strings.Contains(got.Text, "carman show m1") {
-			t.Fatalf("%+v %v", got, err)
+		for _, tc := range []struct {
+			from    string
+			ask     *message.Ask
+			actions []string
+		}{
+			{"agent/test", nil, []string{"carman show m1", "carman reply m1"}},
+			{"session/12345678-0000", nil, []string{"carman go 12345678", "carman reply m1"}},
+			{message.Dispatcher, &message.Ask{Task: "t1", Flags: "--children 1", Title: "Check " + command, Words: command + strings.Repeat(" details", 120)}, []string{"carman give m1", "carman no m1"}},
+		} {
+			log := &fakeLog{}
+			n := &Notifier{Log: log, Enabled: true}
+			b, _ := json.Marshal(message.Message{To: "owner", From: tc.from, ID: "m1", Body: "Check " + command, Asks: tc.ask})
+			r := dispatch.Record{Seq: 1, Event: dispatch.Event{ID: "msg", Type: TypeMessage, Data: b}}
+			no, _ := n.Compose(ctx, r)
+			if err := n.give(ctx, r, no, giving{}); err != nil {
+				t.Fatal(err)
+			}
+			var payload kube.Payload
+			if err := json.Unmarshal(log.submitted[0].Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			got := Notice{Title: payload.Env["TASK_TITLE"], Text: payload.Env["TASK_TEXT"]}
+			checkShortNotice(t, got)
+			for _, action := range append(tc.actions, "Check") {
+				if !strings.Contains(got.Text, action) || !strings.Contains(n.fitTo(got, r, 500).Text, action) {
+					t.Errorf("lost %q: %+v", action, got)
+				}
+			}
+			for _, record := range log.recs {
+				if record.Type == TypeReplaced {
+					t.Error("quoted words treated as a credential")
+				}
+			}
 		}
-		checkShortNotice(t, got)
+	}
+}
+
+func TestR10JobAndLifecycleQuestions(t *testing.T) {
+	for _, canGo := range []bool{true, false} {
+		n := &Notifier{CanGo: func(_ context.Context, id string) bool { return id == "12345678-0000" && canGo }}
+		b, _ := json.Marshal(message.Message{Kind: message.KindQuestions, ID: "m1", From: "session/12345678-0000", To: "owner", Body: "Questions"})
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Data: b}})
+		checkShortNotice(t, no)
+		if !ok || strings.Contains(no.Text, "carman go 12345678") != canGo || strings.Contains(no.Text, "carman show m1") == canGo || !strings.Contains(no.Text, "carman reply m1") {
+			t.Error(no.Text)
+		}
 	}
 }

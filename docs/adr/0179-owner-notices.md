@@ -14,8 +14,8 @@ said it had no conversation to resume.
 
 With `dispatcher.notices.shortAnswers` on, a notice gives one way to see
 the detail and, where applicable, one way to answer. An ask keeps its two
-choices. A session on the cluster leads with `carman go PREFIX`. For a
-message from elsewhere, `carman show ID` reads all of it, including a
+choices. A lifecycle or interactive cluster session leads with
+`carman go PREFIX`. For a message from elsewhere, `carman show ID` reads all of it, including a
 message already marked read. `carman read` still only marks messages read.
 `carman reply ID 'TEXT'` sends the text as the owner. The dispatcher
 resolves the sender of the original message. Its own messages and a
@@ -32,17 +32,20 @@ read-only view. These commands require the owner's file, as the inbox does.
 There is no new endpoint or permission.
 
 The first harness gives its session id in its result. For a job,
-`cmem routine` passes the last attempt's id to `run-routine`, which checks
-for that transcript through the projects link. A search by modification
+`cmem routine` passes the id of the first attempt that asked to
+`run-routine`, which checks for that transcript through the projects link. A search by modification
 time skipped the link, and following it could pick another run's file.
-A job ending on Codex supplies no such id. A lifecycle session keeps its
+An attempt on Codex supplies no such id. A lifecycle session keeps its
 own id on either harness.
 
 ## Consequences
 
 Install the rebuilt owner client before enabling these notices. A kept
 job conversation that needs a new pod still needs `CARMAN_CHECKOUT` for
-`go`. Showing and answering a message need no checkout. Installations
+`go`. A direct job notice outside dispatcher messaging has no message
+id. It uses `carman why pod/NAME` to read the report while the pod is
+kept, with the owner's usual cluster access.
+Job messages use `show` and `reply`, which need no checkout. Installations
 without the client can set `shortAnswers: false` to keep the checkout and
 cluster commands. Removing resources, changing credentials and forcing a
 promotion remain separate operator actions.

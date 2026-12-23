@@ -212,7 +212,7 @@ got="$(block "$qdir/old" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" 
 # concurrent session) is not the conversation that asked.
 sed -n '/^    conversation() {/,/^    }/p' deploy/agent/run-routine > "$qdir/conversation.sh"
 (
-    HOME="$qdir/home" session="" conversation_file="$qdir/id"
+    HOME="$qdir/home" session="" conversation_file="$qdir/id" AGENT_CONVERSATIONS="$qdir/kept"
     mkdir -p "$HOME/.claude" "$qdir/kept/project" "$qdir/kept/codex/sessions"
     ln -s "$qdir/kept" "$HOME/.claude/projects"
     . "$qdir/conversation.sh"
@@ -220,6 +220,7 @@ sed -n '/^    conversation() {/,/^    }/p' deploy/agent/run-routine > "$qdir/con
     printf %s "$id" > "$conversation_file"
     touch "$qdir/kept/project/$id.jsonl" "$qdir/kept/project/other.jsonl" "$qdir/kept/codex/sessions/rollout.jsonl"
     [ "$(conversation)" = "$id" ] || exit 1
+    [ -z "$(AGENT_CONVERSATIONS="$qdir/absent" conversation)" ] || exit 1
     printf %s 22222222-0000-4000-8000-000000000000 > "$conversation_file"
     [ -z "$(conversation)" ] || exit 1
     : > "$conversation_file"

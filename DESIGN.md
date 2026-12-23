@@ -104,11 +104,13 @@ id, told that what went before is not there); one
 for an agent by name starts a new conversation; one for the owner is a
 notice carrying its first line (ADR 0179, proposed). With
 `dispatcher.notices.shortAnswers` on, it leads with `carman go PREFIX`
-for a cluster session or `carman show ID` for the whole message otherwise.
+for a lifecycle or interactive cluster session. Other messages, including
+a job's questions, use `carman show ID` for the whole message.
 `carman reply ID 'TEXT'` answers as the owner. A routine's questions
 without a session offer no reply, including after an answering agent
-times out. A job identifies its last Claude conversation by the result's
-session id and checks for that transcript through the projects link.
+times out. A job takes the session id from the first attempt that asked
+and checks for that transcript through the projects link. A job outside
+dispatcher messaging names its pod log with `carman why pod/NAME`.
 A lifecycle session uses its own id. A message the dispatcher sends of its own (a restart's
 note, a wait, a limit) needs no answer: it says so as it is handed over
 (one it sends on for a session that handed its task over says to answer

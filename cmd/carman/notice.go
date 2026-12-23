@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +46,8 @@ func showAsk(args []string) ([]string, error) {
 	return []string{"message", id}, nil
 }
 
+var podLog = regexp.MustCompile(`^pod/[a-z0-9][a-z0-9.-]*$`)
+
 // noticeCmd uses the same owner identity as inbox. Send the text verbatim,
 // including anything that looks like a flag, with no session or addressee:
 // the dispatcher resolves the original message's sender.
@@ -55,7 +59,24 @@ func noticeCmd(word string, args []string, out, errOut io.Writer) int {
 	if word == "why" && (len(args) != 1 || args[0] == "") {
 		return fail(exitNoMatch, errors.New("say: carman why RECORD-NUMBER or EVENT-TYPE"))
 	}
-	cl, err := asOwner(configFrom(os.Getenv))
+	c := configFrom(os.Getenv)
+	// A routine outside dispatcher messaging has no message or event
+	// to fetch. Its pod's log is available with the usual cluster access.
+	if word == "why" && strings.HasPrefix(args[0], "pod/") {
+		if !podLog.MatchString(args[0]) {
+			return fail(exitNoMatch, errors.New("say: carman why pod/NAME"))
+		}
+		if c.Context == "" {
+			return fail(exitError, errors.New("CARMAN_CONTEXT is not set"))
+		}
+		cmd := exec.Command(c.Kubectl, "--context", c.Context, "--namespace", c.Namespace, "logs", args[0])
+		cmd.Stdout, cmd.Stderr = out, errOut
+		if err := cmd.Run(); err != nil {
+			return fail(exitError, err)
+		}
+		return exitLeft
+	}
+	cl, err := asOwner(c)
 	if err != nil {
 		return fail(exitError, err)
 	}
@@ -97,6 +118,9 @@ func why(ctx context.Context, cl *api.Client, ref string, out io.Writer) error {
 	}
 	for _, r := range records {
 		fmt.Fprintf(out, "%d  %s  %s  %s  %s\n", r.Seq, r.Time.UTC().Format(time.RFC3339), r.Type, r.Subject, r.Source)
+		if len(r.Data) == 0 {
+			continue
+		}
 		var body bytes.Buffer
 		if err := json.Indent(&body, r.Data, "", "  "); err != nil {
 			return err

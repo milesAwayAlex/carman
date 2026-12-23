@@ -447,9 +447,12 @@ A report may end with questions only you can answer. The routines can run
 the memory command and nothing else, so what runs them tells you: where
 there is a `notify-owner` command (below), a report with questions sends
 one notice, and with `agent.sessionStorage` set it names the conversation.
-When it has a session, use `carman go ID` to answer in its conversation,
-or `carman reply MESSAGE-ID 'TEXT'` for a message. Without a session,
-`carman show MESSAGE-ID` reads the questions and no reply is offered.
+Use `carman go ID` for a lifecycle session or `carman show MESSAGE-ID`
+for a job's questions. Where a conversation was saved, use
+`carman reply MESSAGE-ID 'TEXT'` to answer. Otherwise no reply is offered.
+A direct notice outside dispatcher messaging has no message id. Read
+its report with `carman why pod/NAME` while the cluster keeps the pod.
+This form uses your cluster access and `CARMAN_CONTEXT`.
 With short answers off, resume a kept job conversation from a checkout:
 
     scripts/deploy.sh CONTEXT agent resume ID
@@ -1420,6 +1423,7 @@ carman show MESSAGE-ID       # read it in full, even if already marked read
 carman reply MESSAGE-ID 'TEXT'
 carman why NUMBER            # exact log record from a notice, including any saved log tail
 carman why EVENT-TYPE        # ten latest records of this type
+carman why pod/NAME          # a direct routine notice, while the pod is kept
 carman show task ID          # lifecycle task and sessions
 carman show maintenance ID   # window and what came back
 carman show notices
@@ -1542,7 +1546,7 @@ installation.
 These are asked as the owner: set `CARMAN_OWNER_TOKEN_FILE` to the file
 that holds the owner's token (`.local/dispatcher-owner.token` of the
 checkout that deployed). Only `queue` works without it, with the machine's
-token. `status`, `plan` and `queue` run the dispatcher's client: the Nix
+token. `status`, `plan`, `show` and `queue` run the dispatcher's client: the Nix
 package has its own built in; otherwise `dispatcher` has to be on PATH, or
 `CARMAN_DISPATCHER` name it. Going to a session with `carman go` marks what
 that session sent you as read, so the list's "unread for you" clears when

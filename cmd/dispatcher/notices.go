@@ -214,7 +214,14 @@ func oneLine(s string, most int) string {
 
 // routineNotice is for run-routine where it has notify-owner but cannot
 // send a message. There is no message id to reply to in this case.
-func routineNotice(id, session, task string, checkout bool) string {
+func routineNotice(id, session, task, pod string, checkout bool) string {
+	if !checkout && session == "" && pod != "" {
+		how := " While the cluster keeps the log: carman why pod/" + pod
+		if id == "" {
+			how = " No resumable conversation was found." + how
+		}
+		return how
+	}
 	if id == "" {
 		return " No resumable conversation was found."
 	}

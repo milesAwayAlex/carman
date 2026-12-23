@@ -270,8 +270,8 @@ spec:
               value: {{ .Values.dispatcher.notices.class | quote }}
             - name: DISPATCHER_CONTEXT_NAME
               value: {{ .Values.dispatcher.notices.context | quote }}
-            # An ask's notice names the owner's program's give and no,
-            # or with false scripts/deploy.sh.
+            # Owner notices use the installed commands, or with false
+            # the checkout and cluster commands.
             - name: DISPATCHER_NOTICE_SHORT_ANSWERS
               value: {{ ternary "on" "off" (ne .Values.dispatcher.notices.shortAnswers false) | quote }}
             {{- with .Values.dispatcher.disk }}

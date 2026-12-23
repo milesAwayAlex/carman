@@ -682,7 +682,7 @@ Built so far:
   child's: its parent's), or past one closed or forgotten the one above,
   noted as written to the owner, the sender told; the owner's notice of
   a message names the session a reply would reach. With
-  `dispatcher.notices.shortAnswers` on, a cluster session leads with
+  `dispatcher.notices.shortAnswers` on, a lifecycle or interactive cluster session leads with
   `carman go PREFIX`, other messages with `carman show ID`. A routine
   without a conversation and the dispatcher's own messages offer no
   reply. `carman reply ID 'TEXT'` answers as the owner. `carman why NUMBER`

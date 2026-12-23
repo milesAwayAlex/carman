@@ -350,7 +350,11 @@ type Notifier struct {
 	SessionDeadlines func() bool
 	// Place is what the owner's own machine is called (ADR 0049): a session
 	// there is in a terminal of the owner's, not somewhere to be taken to.
-	Place  string
+	Place string
+	// CanGo reports whether the owner can open this session without a
+	// checkout. A saved job conversation can take a reply but needs a
+	// checkout to open in a new pod.
+	CanGo  func(context.Context, string) bool
 	Logger *slog.Logger
 	// Every is how often it reads; five seconds when zero.
 	Every time.Duration
@@ -402,11 +406,6 @@ func Shapes(spec string) ([]*regexp.Regexp, error) {
 // installation's (not the shape itself, which may be an identifier).
 func (n *Notifier) unsafe(no Notice) (string, bool) {
 	words := no.Title + "\n" + no.Text
-	// A sender's first line or a quoted failure may itself include a
-	// checkout or cluster command. Leave that text in the original record.
-	if !n.NoCarman && (strings.Contains(words, "scripts/deploy.sh") || strings.Contains(words, "kubectl")) {
-		return "a checkout or cluster command", true
-	}
 	if kind, found := secret.Find(words); found {
 		return "what looks like " + kind, true
 	}
@@ -416,6 +415,19 @@ func (n *Notifier) unsafe(no Notice) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// A quoted message, task title or error can mention commands that only
+// work in a checkout. Keep the surrounding words and the owner's actions.
+// The original text stays in the log and is screened by checked first.
+var quotedCommands = strings.NewReplacer("scripts/deploy.sh", "[checkout]", "kubectl", "[tool]")
+
+func (n *Notifier) quoted(no Notice) Notice {
+	if !n.NoCarman {
+		no.Title = quotedCommands.Replace(no.Title)
+		no.Text = quotedCommands.Replace(no.Text)
+	}
+	return no
 }
 
 // TypeReplaced records a notice that was replaced for what its words held.
@@ -474,6 +486,13 @@ func (n *Notifier) fitTo(no Notice, r dispatch.Record, most int) Notice {
 	tail := fmt.Sprintf(" … (Cut to fit; all of it: %s.)", n.record(r))
 	if utf8.RuneCountInString(tail) > most/3 {
 		tail = " … (Cut to fit; all of it is in the dispatcher's log.)"
+	}
+	// Messages and asks put the actions after the final paragraph break.
+	// Preserve them when an unsent or recovery line needs room.
+	if !n.NoCarman && r.Type == TypeMessage {
+		if i := strings.LastIndex(no.Text, "\n\n"); i >= 0 && utf8.RuneCountInString(no.Text[i:])+3 < most {
+			tail = " …" + no.Text[i:]
+		}
 	}
 	cut := string([]rune(no.Text)[:max(most-utf8.RuneCountInString(tail), 0)])
 	if k := strings.LastIndexAny(cut, " \n"); k > len(cut)/2 {
@@ -870,7 +889,9 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	if err != nil {
 		return err
 	}
-	given := Given{Notice: sent, About: r.Type, Replaced: sent != no}
+	replaced := sent != no
+	sent = n.quoted(sent)
+	given := Given{Notice: sent, About: r.Type, Replaced: replaced}
 	given.RaisedBy, given.Because = raised(r)
 	given.From, given.Agent = sender(r)
 	if how.window != "" {
@@ -1234,11 +1255,11 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			return no, false
 		}
 		no.Title = fmt.Sprintf("%s did not run", m.CronJob)
-		look := n.record(r)
+		look := "The missed tick: " + n.record(r)
 		if n.NoCarman {
-			look = n.kubectl("get cronjob "+m.CronJob) + ", and " + n.kubectl("get events --field-selector involvedObject.name="+m.CronJob)
+			look = "Look: " + n.kubectl("get cronjob "+m.CronJob) + ", and " + n.kubectl("get events --field-selector involvedObject.name="+m.CronJob)
 		}
-		no.Text = fmt.Sprintf("The CronJob %s (%q, %s) was due to run at %s, and no Job of it started within %s. It may be suspended, or the cluster was down past its catch-up. Look: %s.",
+		no.Text = fmt.Sprintf("The CronJob %s (%q, %s) was due to run at %s, and no Job of it started within %s. It may be suspended, or the cluster was down past its catch-up. %s.",
 			m.CronJob, m.Schedule, zoneOr(m.TimeZone), at(m.Tick), m.Grace, look)
 	case dispatch.TypeFailed:
 		// A failed task is told by its Job's end, or its overrun; a
@@ -1343,19 +1364,19 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		// answer. This also holds when the answering agent timed out and
 		// the dispatcher forwarded the original questions (ADR 0121).
 		id, session := strings.CutPrefix(m.From, "session/")
-		local := n.Place != "" && m.Agent == n.Place
+		local := m.Host || (n.Place != "" && m.Agent == n.Place)
 		read := n.command("show "+m.ID, "message "+m.ID)
 		no.Text = about + "\n\n"
 		switch {
 		case m.From == message.Dispatcher:
 			no.Text += "All of it: " + read + ". It is the dispatcher's own and needs no answer."
 		case m.Kind == message.KindQuestions && (!session || id == ""):
-			no.Text += "All of it: " + read + ". The routine has no conversation to resume. A reply would not reach it."
+			no.Text += "All of it: " + read + ". No resumable conversation was found for this run."
 		case m.Vouched:
 			// SendVouched to the owner is the survey's one line. It names the list.
 			no.Text = about
 		default:
-			if !n.NoCarman && session && !local && id != "" {
+			if !n.NoCarman && session && !local && id != "" && (n.CanGo == nil || n.CanGo(ctx, id)) {
 				no.Text += "Go to its session: carman go " + short(id) + "."
 			} else {
 				no.Text += "All of it: " + read + "."
@@ -1410,10 +1431,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		default:
 			no.Text += " It stays there until somebody changes it."
 		}
-		if n.NoCarman || (n.Place != "" && w.Agent == n.Place) {
+		if n.NoCarman || (n.Place != "" && w.Agent == n.Place) || (n.CanGo != nil && !n.CanGo(ctx, w.Session)) {
 			no.Text += " The record: " + n.record(r) + "."
 		} else {
 			no.Text += " Go to it: carman go " + id + "."
+		}
+		if w.Kind != "model_fallback" {
+			no.Text += " Use /model in the session to change it back."
 		}
 	case TypeRunUsage:
 		var u struct {
@@ -1649,7 +1673,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		// apart when it runs low.
 		no.Urgency, no.Importance = "today", "normal"
 		no.Text = fmt.Sprintf("The copy to the store of session %s (agent %s, task %s) failed %d times in a row, so its volume%s stays on the node. "+
-			"It is tried again, after the copies not yet tried, at a wait that doubles to six hours. Why each failed: %s.",
+			"It is tried again, after the copies not yet tried, at a wait that doubles to six hours. Recent failures: %s.",
 			line(short(r.Subject), 40), line(d.Agent, 60), line(d.Task, 60), d.Tries, size,
 			n.log(TypeColdFailed))
 		if n.NoCarman {
@@ -1798,7 +1822,7 @@ func (n *Notifier) codexRefused(d CodexRefused) (string, string) {
 	if codexPath.MatchString(d.Path) {
 		where = " at " + d.Path
 	}
-	detail := " The steps: " + n.log("model.codex.refresh") + "."
+	detail := " The steps: " + n.log(meter.TypeCodexRefresh) + "."
 	if n.NoCarman {
 		detail = " The renewal's standing: " + n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status") + "." + detail
 	}
@@ -1834,7 +1858,7 @@ func (n *Notifier) codexUnanswered(d CodexUnanswered) (string, string) {
 		asked = "the meter could not write its ask for a renewal (its log says why)"
 		why = "The ask did not reach the renewal."
 	}
-	detail := "The steps: " + n.log("model.codex.refresh") + "."
+	detail := "The steps: " + n.log(meter.TypeCodexRefresh) + "."
 	if n.NoCarman {
 		detail = fmt.Sprintf("To renew now: %s. Its standing: %s.", n.kubectl("exec deploy/egress -c renew-codex -- codex-credential refresh"), n.kubectl("exec deploy/egress -c renew-codex -- codex-credential status"))
 	}
@@ -1904,7 +1928,7 @@ func (n *Notifier) keptEnded(d meter.KeptEnded) (string, string) {
 	text := fmt.Sprintf("The credential %s%s%s ended at %s (its until): the egress proxy puts it on no request now, and refuses each that asks for it. "+
 		"Its secret can be removed: take its entry out of egress.credentials in the values (a deploy refuses an until in the past), deploy, "+
 		"and remove the key from the secret egress.credentialsSecret names (egress-credentials as shipped)%s; and revoke it where it was issued, if it is still valid there. "+
-		"Each request it was put on is on record: %s. This is told once.",
+		"Recent uses: %s. This is told once.",
 		d.Key, whom, where, at(d.Until), patch, n.log(meter.TypeKeptUsed))
 	return title, text
 }

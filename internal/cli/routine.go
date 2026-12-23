@@ -1379,6 +1379,11 @@ func (c *command) routine(args []string) (err error) {
 	// A routine's run is of its routine's kind.
 	used.Effort, used.Kind = c.runEffort(), runKind(used.Routine)
 	used.HarnessName = string(harness.Claude)
+	// run-routine reads the first questions in the combined output.
+	// Keep the id of the attempt that printed them, even if it failed.
+	// An empty id (a different harness) must survive the next attempt too.
+	var asked bool
+	var conversation string
 	last := "" // the last attempt's report, finished or not
 	// Where the harness states the routine's result (ADR 0114):
 	// beside the report a session's supervisor reads, else a directory of
@@ -1406,6 +1411,12 @@ func (c *command) routine(args []string) (err error) {
 		}
 		if len(used.Left) > 0 {
 			fmt.Fprintf(c.stdout, "\n%s\n", leftText(used.Left))
+		}
+		// When only the stated result asks, it belongs to the last attempt.
+		if path := c.getenv("CMEM_ROUTINE_CONVERSATION_FILE"); path != "" {
+			if werr := os.WriteFile(path, []byte(conversation), 0600); werr != nil {
+				fmt.Fprintf(c.stderr, "cmem routine: could not record the conversation: %v\n", werr)
+			}
 		}
 		c.emitUsage(used)
 		c.emitReport(used, report)
@@ -1485,13 +1496,9 @@ func (c *command) routine(args []string) (err error) {
 			c.ageResult()
 		}
 		a := runHarness(c, model, prompt)
-		// A job can share its conversations directory with concurrent runs.
-		// Tell run-routine which conversation actually asked, even on failure.
-		// A later attempt on Codex clears any earlier Claude id.
-		if path := c.getenv("CMEM_ROUTINE_CONVERSATION_FILE"); path != "" {
-			if werr := os.WriteFile(path, []byte(a.session), 0600); werr != nil {
-				fmt.Fprintf(c.stderr, "cmem routine: could not record the conversation: %v\n", werr)
-			}
+		if !asked && c.getenv("CMEM_ROUTINE_CONVERSATION_FILE") != "" {
+			conversation = a.session
+			asked = Questions(a.report) != ""
 		}
 		last = a.report
 		refused = ""

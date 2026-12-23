@@ -123,6 +123,9 @@ for routine in "$@"; do
     # link to the kept volume (agent-env), also used by other runs.
     conversation() {
         [ -z "$session" ] || { printf %s "$session"; return; }
+        # An ordinary projects directory can disappear with the pod.
+        # Only a transcript kept where agent-resume reads it will do.
+        [ "$HOME/.claude/projects" -ef "${AGENT_CONVERSATIONS:-/var/lib/agent/conversations}" ] || return 0
         local candidate transcript
         candidate="$(cat "$conversation_file")"
         case "$candidate" in ""|*[!a-f0-9-]*) return 0 ;; esac

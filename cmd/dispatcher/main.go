@@ -77,6 +77,7 @@ import (
 	"carman/internal/dispatch/harnessvet"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
@@ -486,7 +487,8 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "notice" {
 		if len(args) == 3 && args[1] == "--routine-questions" {
-			fmt.Print(routineNotice(args[2], os.Getenv("CMEM_ROUTINE_SESSION"), os.Getenv("DISPATCHER_SESSION_NAME"), os.Getenv("DISPATCHER_NOTICE_SHORT_ANSWERS") == "off"))
+			pod, _ := os.Hostname()
+			fmt.Print(routineNotice(args[2], os.Getenv("CMEM_ROUTINE_SESSION"), os.Getenv("DISPATCHER_SESSION_NAME"), pod, os.Getenv("DISPATCHER_NOTICE_SHORT_ANSWERS") == "off"))
 			return nil
 		}
 		pos, flags, err := parse(args[1:])
@@ -1305,6 +1307,17 @@ func serve(ctx context.Context) error {
 		// A lifecycle session idle when its pod went is not needed back
 		// (ADR 0165).
 		windows.Sessions = windowSessions{sessions: sessions, messages: windowMessages.Load}
+	}
+	notices.CanGo = func(ctx context.Context, id string) bool {
+		if sessions != nil {
+			if rec := sessions.records.Load(); rec != nil {
+				if s, ok, err := rec.Session(ctx, id); err == nil && ok {
+					return s.PassedTo == "" && s.Tier != records.TierForgotten
+				}
+			}
+		}
+		s, ok, err := d.GetSession(ctx, id)
+		return err == nil && ok && s.Kind == "interactive" && (s.State != message.Ended || s.Name != "")
 	}
 	go notices.Run(work)
 	// Where the dreamer's questions go before the owner (dreamer.questions,

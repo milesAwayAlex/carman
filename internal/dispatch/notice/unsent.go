@@ -120,7 +120,15 @@ func (n *Notifier) carry(ctx context.Context, no Notice, r dispatch.Record, task
 		u.By = task
 		tasks = append(tasks, u.Task)
 		if len(items) < unsentNamed {
-			item := fmt.Sprintf("“%s” (%s", line(u.Title, 80), at(u.At))
+			title := line(u.Title, 80)
+			// A title kept before short answers were enabled may itself
+			// contain a checkout command. This line is added after checked.
+			if _, unsafe := n.unsafe(Notice{Title: title}); unsafe {
+				title = "a withheld notice"
+			} else {
+				title = n.quoted(Notice{Title: title}).Title
+			}
+			item := fmt.Sprintf("“%s” (%s", title, at(u.At))
 			if u.Maybe {
 				item += "; it may have reached you"
 			}
@@ -149,7 +157,15 @@ func (n *Notifier) carry(ctx context.Context, no Notice, r dispatch.Record, task
 	if all > 1 {
 		words = fmt.Sprintf("%d earlier notices did not reach you", all)
 	}
-	carried := fmt.Sprintf("%s: %s. See: %s.", words, list, n.command("show notices", "notices"))
+	carried := fmt.Sprintf("%s: %s.", words, list)
+	// With a recovery line too, leave enough room for the message's
+	// commands. The full list remains in the notice log.
+	if !n.NoCarman && r.Type == TypeMessage && len([]rune(carried))+room > Most-400 {
+		carried = words + "."
+	}
+	if n.NoCarman || no.Text == "" {
+		carried += " See: " + n.command("show notices", "notices") + "."
+	}
 	if no.Text == "" {
 		no.Text = carried
 	} else {

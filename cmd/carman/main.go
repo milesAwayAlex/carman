@@ -20,7 +20,7 @@
 //	carman inbox [--read]     what is unread for the owner; --read marks it all read
 //	carman show ID            read a whole message
 //	carman reply ID 'TEXT'    answer it as the owner
-//	carman why NUMBER|TYPE    the notice's record or recent records of its type
+//	carman why NUMBER|TYPE|pod/NAME   the notice's record or recent records of its type
 //	carman read ID...         mark messages read
 //	carman asks               the asks for more that wait on the owner, newest first
 //	carman give ASK [--yes]   show a task's ask and give what it asked (ASK: the ask's
@@ -68,6 +68,7 @@ carman show task ID | maintenance ID | notices | improvements
                                                       show a task, a maintenance window, recent notices or improvements
 carman reply MESSAGE-ID 'TEXT'                        answer the message as the owner
 carman why NUMBER | EVENT-TYPE                        the record a notice names (including any log tail), or the latest ten of a type
+carman why pod/NAME                                   read a direct routine's log while the cluster keeps it
 carman read MESSAGE-ID...                             mark messages read
 carman asks                                           the tasks' asks for more that wait on you, newest first
 carman give ASK [--yes]                               show an ask and give what it asked, after y at the prompt
@@ -114,8 +115,8 @@ Unread: going to a session marks what it sent you as read, with the owner's
 token; carman inbox shows everything unread, also from sessions that are gone.
 status, plan and queue are the dispatcher's client's own words (dispatcher
 status, plan, task list --items, priority add|drop|first|again); status, plan, the inbox and
-marking read, show, reply and why need the owner's token, queue takes the machine's when there is
-no owner's. Priorities themselves are set from a checkout (dispatch priority set).
+marking read, show, reply and why need the owner's token, except that why pod/NAME
+uses cluster access. Queue takes the machine's when there is no owner's. Priorities themselves are set from a checkout (dispatch priority set).
 
 An ask (dispatcher task ask) is named by the id of the message that carried
 it, as its notice says, or by its task's id for its latest. carman give shows

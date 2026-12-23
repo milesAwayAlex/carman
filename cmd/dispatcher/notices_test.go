@@ -100,15 +100,19 @@ func TestR10_ANoticeThatDidNotGoOutIsListedAsFailed(t *testing.T) {
 
 func TestR10DirectRoutineNotice(t *testing.T) {
 	for _, session := range []string{"", "abc12345-0000"} {
-		got := routineNotice("abc12345", session, "t1", false)
-		if !strings.HasSuffix(got, "carman go abc12345") || strings.Contains(got, "scripts/deploy.sh") || strings.Contains(got, "kubectl") {
+		got := routineNotice("abc12345", session, "t1", "test-1", false)
+		want := "carman go abc12345"
+		if session == "" {
+			want = "carman why pod/test-1"
+		}
+		if !strings.HasSuffix(got, want) || strings.Contains(got, "scripts/deploy.sh") || strings.Contains(got, "kubectl") {
 			t.Errorf("short: %s", got)
 		}
-		if got := routineNotice("abc12345", session, "t1", true); !strings.Contains(got, "scripts/deploy.sh CONTEXT") {
+		if got := routineNotice("abc12345", session, "t1", "test-1", true); !strings.Contains(got, "scripts/deploy.sh CONTEXT") {
 			t.Errorf("checkout: %s", got)
 		}
 	}
-	if got := routineNotice("", "", "", false); strings.Contains(got, "answer") || strings.Contains(got, "carman go") {
+	if got := routineNotice("", "", "", "test-1", false); !strings.Contains(got, "carman why pod/test-1") || strings.Contains(got, "answer") || strings.Contains(got, "carman go") {
 		t.Errorf("no conversation: %s", got)
 	}
 }
