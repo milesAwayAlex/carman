@@ -195,6 +195,27 @@ if [ "$mode" = --free ]; then
     model="$v2" turn free2 -- -- "$(spawn_use probe "$(bash_use "cd $work && $push > pushed2 2>&1; echo ran > ran2")")" "$wait_use"
     [ -f "$work/ran2" ] || fail "under no deny rule a subagent of $v2 did not run its line: $(outputs free2)"
     say "under no deny rule: the line a rule denies elsewhere runs in a subagent of $v2 (multi_agent v2)"
+    # A rule on the first harness's subagents, by the permit hook itself in
+    # a home of the session's own, trusted by its flag: this pod has no
+    # managed one that would run first.
+    agents="$base/agents-home"
+    mkdir -p "$agents" && cp /usr/local/lib/codex/auth.json "$agents/auth.json"
+    printf '[features]\nenable_request_compression = false\n' > "$agents/config.toml"
+    echo '{"deniedTools":["Agent"],"deny":[]}' > "$base/agents.json"
+    printf '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/usr/local/bin/dispatcher hook codex --permit --rules %s","timeout":20}]}]}}\n' "$base/agents.json" > "$agents/hooks.json"
+    for m in gpt-5.6-luna "$v2"; do
+        if [ "$m" = "$v2" ]; then
+            uses=("$(spawn_use probe "$(bash_use "echo ran > $work/agent-ran")")" "${v2_agent_uses[@]}")
+        else
+            uses=("$(python3 -I -c 'import json, sys
+print("multi_agent_v1__spawn_agent " + json.dumps({"message": "Do it.\nstand-in: use " + sys.argv[1]}))' "$(bash_use "echo ran > $work/agent-ran")")")
+        fi
+        model="$m" turn "agent-$m" "CODEX_HOME=$agents" -- --dangerously-bypass-hook-trust -- "${uses[@]}" "$(bash_use "echo ran > $work/after-$m")"
+        said="$(gave "agent-$m" "denied by the installation's rule Agent")"
+        [ "$said" -ge "${#uses[@]}" ] || fail "under a rule on Agent, $m was refused $said of ${#uses[@]} calls about subagents: $(outputs "agent-$m")"
+        [ ! -e "$work/agent-ran" ] && [ -f "$work/after-$m" ] || fail "under a rule on Agent, a subagent of $m ran, or the next call did not"
+        say "under a rule on Agent, $m: ${#uses[@]} of ${#uses[@]} calls about subagents refused, no subagent began, the next call runs"
+    done
     own_hook own
     [ -s "$base/own-hook" ] || fail "the control: a hook in the session's own home, trusted by its flag, did not run here, so its not running under deny rules would show nothing"
     say "under no deny rule a hook in a home of the session's own, trusted by its flag, runs"

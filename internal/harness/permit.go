@@ -227,10 +227,11 @@ type CodexTool struct {
 	// given), mcp-resource, agent, fetch, plain (no rule is about it);
 	// refused, whatever the rules say, Why being what the model is told
 	// (the reason, and what to use instead); or none, where it does not
-	// run PreToolUse: Why says why that is no way round the hook, and Off
-	// the requirement that switches it off where it would be, as KEY =
-	// VALUE (a dotted key for one in a table), which CodexSwitchedOff
-	// finds in a requirements file.
+	// run PreToolUse: Why says why that is no way round the hook. Off is
+	// the requirement that switches the tool off where a rule needs it
+	// off (or takes it away with one that is), as KEY = VALUE (a dotted
+	// key for one in a table), which CodexSwitchedOff finds in a
+	// requirements file.
 	Kind string `json:"kind"`
 	Off  string `json:"off,omitempty"`
 	Why  string `json:"why,omitempty"`

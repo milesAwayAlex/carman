@@ -246,6 +246,8 @@ stand-in: when \"Case $name.\" use $line"; done
         python3 -I -c 'import json, sys
 print("collaboration__spawn_agent " + json.dumps({"task_name": sys.argv[1], "fork_turns": sys.argv[2], "message": "\n".join(["Do it."] + ["stand-in: " + l for l in sys.argv[3:]])}))' "$@"
     }
+    # Codex's shell gives a command back after ten seconds, and leaves it
+    # running: one a turn waits for is shorter.
     slow() { python3 -I -c 'import json, sys; print("use Bash " + json.dumps({"command": "sleep %s; echo done > /session/work/%s" % (sys.argv[1], sys.argv[2])}))' "$1" "$2"; }
     wait_agent='collaboration__wait_agent {"timeout_ms": 90000}'
     is_done() { "${kube[@]}" exec "$("${kube[@]}" get pods -l "session=$gs,trial=$name" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')" -- cat "/session/work/$1" 2>/dev/null | grepq done; }
@@ -259,8 +261,7 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gs="$(new_session)"
     volume "$gs"
     await lifecycle.session.idle "$gs" >/dev/null
-    grep -qF 'gpt-6.3-astra' <<<"$(events lifecycle.session.turn | grep -F "$gs")" || step "(the session's turn record names no model)"
-    case_turn "$gs" kept "$(spawn kept none "$(slow 20 kept)")"
+    case_turn "$gs" kept "$(spawn kept none "$(slow 8 kept)")"
     gate_said kept 1 0 /root/kept
     is_done kept || fail_part "case kept: the turn ended, and the subagent's work was not done"
     step "v2: a turn whose subagent still worked was refused its end, waited for it, and ended with its work done"
@@ -268,7 +269,7 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gate_said finished 0 0
     case_turn "$gs" failed "$(spawn failed none fail)" "$wait_agent"
     gate_said failed 0 0
-    case_turn "$gs" interrupted "$(spawn interrupted none "$(slow 60 interrupted)")" 'Bash {"command": "sleep 3"}' 'collaboration__interrupt_agent {"target": "/root/interrupted"}'
+    case_turn "$gs" interrupted "$(spawn interrupted none 'use clock__sleep {"duration_ms": 60000}')" 'Bash {"command": "sleep 3"}' 'collaboration__interrupt_agent {"target": "/root/interrupted"}'
     gate_said interrupted 0 0
     case_turn "$gs" written "$(spawn written none)" "$wait_agent" 'collaboration__send_message {"target": "/root/written", "message": "x"}'
     gate_said written 0 0
@@ -284,11 +285,13 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gate_said again 1 1 /root/again
     case_turn "$gs" outer "$(spawn outer none "use $(spawn inner none "$(slow 60 inner)")")" "$wait_agent"
     gate_said outer 1 1 /root/outer/inner
-    case_turn "$gs" forked "$(spawn forked all "$(slow 60 forked)")"
+    case_turn "$gs" forked "$(spawn forked all 'use clock__sleep {"duration_ms": 60000}')"
     gate_said forked 1 1 /root/forked
+    case_turn "$gs" shell "$(spawn shell none 'use exec_command {"cmd":"sleep 600","yield_time_ms":500}')" "$wait_agent"
+    gate_said shell 1 1 'sleep 600'
     case_turn "$gs" slept 'clock__sleep {"duration_ms": 3000}'
     gate_said slept 0 0
-    step "v2: refused for a finished subagent started again by followup_task, for a finished one's own, and for one forked with the conversation; clock.sleep ends within its turn"
+    step "v2: refused for a finished subagent started again by followup_task, for a finished one's own, and for one forked with the conversation that waited on the clock, and for a command a finished one left running; clock.sleep ends within its turn"
     harness_part "$part" pass
 
     part='a subagent still working at the end of a turn refused, multi_agent v1 (B3b)'

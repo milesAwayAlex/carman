@@ -670,7 +670,7 @@ prefix_rules = [
 `
 	for _, c := range []struct{ name, requirements, want string }{
 		{"the image's", string(image), ""},
-		{"held, a rule on fetching", held, "web_search write_stdin"},
+		{"held, a rule on fetching", held, "web__run web_search write_stdin"},
 		{"held", strings.Replace(held, "allowed_web_search_modes", "# allowed_web_search_modes", 1), "write_stdin"},
 		{"dotted", "features.unified_exec=false\n", "write_stdin"},
 		{"another table", "[other]\nunified_exec = false\n", ""},

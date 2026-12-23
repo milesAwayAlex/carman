@@ -4092,7 +4092,7 @@ stand-in: tell results" >"$tools/$1.events" 2>"$tools/$1.stderr" </dev/null) || 
         # those requirements, and by nothing else a check here could set: a
         # pod of an entry under a deny rule is given ones that switch off
         # what passes no hook (the table's column off: features.unified_exec
-        # = false takes write_stdin, the disabled search web_search), which
+        # = false takes write_stdin, the disabled search web_search and web.run), which
         # a home or a command line asking the same does not (seen). So the
         # turn is held to the record less what the requirements it ran under
         # switch off, and the table to the whole record, which holds every
