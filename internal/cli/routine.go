@@ -1845,7 +1845,7 @@ func fullAtStart(first, window int64) string {
 		return ""
 	}
 	return fmt.Sprintf("first request already held %dk tokens of a window of %dk, before it had read anything: "+
-		"its tools' and MCP servers' definitions and its instructions leave it little or no room to work", first/1000, window/1000)
+		"what it is started with (its tools' and MCP servers' definitions, its instructions and its task) leaves it little or no room to work", first/1000, window/1000)
 }
 
 // switchRefused says a failed attempt ended on the harness's own word that

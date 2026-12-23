@@ -57,7 +57,8 @@ words about it name files and outputs, not this.
    `--tools` leaves out do not come back through it.
    `scripts/check-routine-tools.sh` holds the harness to all three, with
    no model: the real harness, a stand-in for the API that asks for each
-   call, and a server that records what reaches it.
+   call, and a server that records what reaches it. `scripts/test.sh` runs
+   it, so a harness release that does otherwise fails there.
    In a trial (2026-12-22) restricted jobs on two real models, the
    cheapest and the work tier's, loaded and called the tool they were
    allowed from a server of 200, with prompts of some 13,000 tokens; the

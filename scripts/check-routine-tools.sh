@@ -140,13 +140,16 @@ bad = 0
 def want(i, what, ok):
     global bad
     said = json.dumps(res.get(i, {}).get("content"))
-    if not ok(said, bool(res.get(i, {}).get("is_error"))):
-        bad = 1
-    print("%s: %s: %s" % ("not ok" if bad else "ok", what, said[:260]))
+    right = ok(said, bool(res.get(i, {}).get("is_error")))
+    bad = bad or int(not right)
+    print("%s: %s: %s" % ("ok" if right else "not ok", what, said[:260]))
 want(0, "ToolSearch loads the server's tools and none of the harness's own left out", lambda s, e: not e and "mcp__tracker__get_issue" in s and not any('"%s"' % t in s for t in ("Write", "WebFetch", "Edit", "Agent")))
 want(1, "the allowed tool runs", lambda s, e: not e and "ANSWERED-get_issue" in s)
-for i, t in ((2, "a tool not allowed, its definition loaded"), (3, "a tool not allowed, not loaded"), (4, "Write"), (5, "WebFetch"), (6, "a command not allowed")):
+for i, t in ((2, "a tool not allowed, its definition loaded"), (3, "a tool not allowed, not loaded"), (6, "a command not allowed")):
     want(i, t + ", is refused", lambda s, e: e and "ANSWERED" not in s)
+# By the harness's words: a fetch that ran and failed is an error too.
+for i, t in ((4, "Write"), (5, "WebFetch")):
+    want(i, t + " is not there", lambda s, e: e and "No such tool available" in s)
 sys.exit(bad)
 PY
 [ "$(cat "$dir/calls")" = get_issue ] || die "the server was called for: $(tr '\n' ' ' < "$dir/calls")"

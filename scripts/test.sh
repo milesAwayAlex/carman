@@ -2376,6 +2376,14 @@ if command -v python3 >/dev/null; then
 else
     skip "the tool cache's job against a stand-in (scripts/check-tool-cache.sh --local): no python3"
 fi
+# A restricted routine's MCP definitions are loaded as it asks for them, and
+# loading one lets it call nothing more (ADR 0174): the image's own harness,
+# whose behaviour that is, against stand-ins on this machine.
+if command -v claude >/dev/null && command -v python3 >/dev/null; then
+    scripts/check-routine-tools.sh
+else
+    skip "a restricted routine's MCP definitions (scripts/check-routine-tools.sh): no claude or python3"
+fi
 # The nightly backup keeps agents' sessions and kept conversations in a form
 # that comes back whole (ADR 0038, RECOVERY.md). Checked where restic is.
 if command -v restic >/dev/null && command -v python3 >/dev/null; then
