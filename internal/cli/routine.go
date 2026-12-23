@@ -1332,12 +1332,14 @@ func (c *command) routine(args []string) (err error) {
 			report = stated
 			fmt.Fprintf(c.stdout, "\nThe routine stated its result:\n\n%s\n", stated)
 		}
-		if err == nil && len(used.Left) > 0 {
-			report = strings.TrimSpace(report) + "\n\n" + leftText(used.Left)
+		if len(used.Left) > 0 {
 			fmt.Fprintf(c.stdout, "\n%s\n", leftText(used.Left))
 		}
 		c.emitUsage(used)
 		c.emitReport(used, report)
+		if len(used.Left) > 0 {
+			report = strings.TrimSpace(report) + "\n\n" + leftText(used.Left)
+		}
 		// Where whoever runs it asks (a lifecycle session's supervisor), the
 		// report, or the last attempt's and why the run did not finish.
 		if path := c.getenv("CMEM_ROUTINE_REPORT"); path != "" {
@@ -1379,7 +1381,6 @@ func (c *command) routine(args []string) (err error) {
 	// its window.
 	full := ""
 	window, _ := strconv.ParseInt(c.getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), 10, 64)
-	made := 0 // attempts
 	for rung := 0; rung < len(ladder); rung++ {
 		model := ladder[rung].model
 		c.rung = ladder[rung]
@@ -1409,7 +1410,6 @@ func (c *command) routine(args []string) (err error) {
 			os.Remove(c.resultFile)
 		}
 		a := runHarness(c, model, prompt)
-		made++
 		last = a.report
 		refused = ""
 		if !c.resume {
@@ -1461,7 +1461,7 @@ func (c *command) routine(args []string) (err error) {
 			}
 			waitLeft -= need
 			rung--
-			made--
+			used.Attempts--
 			continue
 		}
 
@@ -1483,15 +1483,18 @@ func (c *command) routine(args []string) (err error) {
 			opened = append(opened, run.ID)
 			open = append(open, run.Unresolved...)
 		}
+		done := func() {
+			fmt.Fprintf(c.stdout, "\nDone in %d attempt(s), $%.2f. Runs: %s\n", used.Attempts, spent, strings.Join(opened, ", "))
+		}
 		if !a.failed && len(open) == 0 {
-			fmt.Fprintf(c.stdout, "\nDone in %d attempt(s), $%.2f. Runs: %s\n", made, spent, strings.Join(opened, ", "))
+			done()
 			return nil
 		}
-		if left := leftOver(runs, open, *budget > 0 && spent >= *budget); !a.failed && left != nil {
+		if left := leftOver(runs, open, *budget > 0 && spent >= *budget); left != nil && a.endedWell(c.statedResult()) {
 			// The attempt did what it could: what is left was refused for
 			// what its text lacked, and there is no room to make it again.
 			used.Left = left
-			fmt.Fprintf(c.stdout, "\nDone in %d attempt(s), $%.2f, with %d refused write(s) left for the next run. Runs: %s\n", made, spent, len(left), strings.Join(opened, ", "))
+			done()
 			return nil
 		}
 		carried = carryOver(a, open, opened)
@@ -1517,15 +1520,28 @@ func (c *command) routine(args []string) (err error) {
 		}
 		fmt.Fprintf(c.stdout, "\nNot finished: %s.\n", why)
 	}
-	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f%s; what is still undone is in `cmem consolidate log`", made, spent, refused)
+	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f%s; what is still undone is in `cmem consolidate log`", used.Attempts, spent, refused)
 }
 
 // stateResult is what a routine is told of stating its result.
 const stateResult = "\n\n## The result\n\nWhen the routine is done, state its result with `cmem routine-result`, " +
 	"the text on standard input (cmem routine-result <<'EOF' ... EOF) or as one quoted argument. Its first line says, " +
 	"in one plain sentence, what came of the routine; the rest is the report you would end with. What you state is " +
-	"the routine's result, whatever you say after it. If something wakes you later (a reminder, a task you left " +
+	"the routine's result, whatever you say after it. If you stopped before the end of what the routine asks of you, " +
+	"its first line begins with `Not finished:` and says what is left. If something wakes you later (a reminder, a task you left " +
 	"running) and the result changes, state it again; otherwise leave it.\n"
+
+// notFinished is how a stated result says that the routine was not (stateResult).
+var notFinished = regexp.MustCompile(`(?i)^[#*_ \t]*not finished\b`)
+
+// endedWell says whether an attempt says of itself that the routine is
+// done: it did not fail, its stream was not cut after a result, and it
+// stated a result, which is not that it did not finish. More than is asked
+// where memory refused nothing, for the writes it left are then all that
+// says something is undone.
+func (a attempt) endedWell(stated string) bool {
+	return !a.failed && a.basis != basisStream && stated != "" && !notFinished.MatchString(stated)
+}
 
 // statedResult is the result the harness stated in this run, if it did.
 func (c *command) statedResult() string {
@@ -1623,20 +1639,26 @@ func (c *command) conversationBegun() bool {
 // make it again.
 type leftWrite struct {
 	Run     string   `json:"run"`
-	Entries []string `json:"entries"` // those it would have replaced
+	Entries []string `json:"entries"` // those it was about
 	Why     string   `json:"why"`     // why it was not made again
 	Reason  string   `json:"-"`       // why it was refused, in the entries' words
+	at      time.Time
 }
 
 // leftOver returns the refused writes that are not made and that this
 // night has no room for: their run has changed as many entries as it may,
 // or the night's budget is spent. None unless that is so of every one: a
-// write that can still be made is a further attempt's.
+// write that can still be made is a further attempt's. One that several
+// attempts were refused is named once, as last refused.
 func leftOver(runs []memory.Run, open []memory.Refusal, spent bool) (left []leftWrite) {
 	for _, refusal := range open {
-		w := leftWrite{Run: refusal.Run, Entries: refusal.Entries, Reason: refusal.Reason}
+		w := leftWrite{Run: refusal.Run, Entries: refusal.Entries, Reason: refusal.Reason, at: refusal.At}
+		size := refusal.Size
+		if size == 0 { // recorded before refusals had it
+			size = len(refusal.Entries)
+		}
 		for _, run := range runs {
-			if run.ID == refusal.Run && run.Size+len(refusal.Entries) > run.Cap {
+			if run.ID == refusal.Run && run.Size+size > run.Cap {
 				w.Why = fmt.Sprintf("its run has changed %d of at most %d entries", run.Size, run.Cap)
 			}
 		}
@@ -1646,18 +1668,27 @@ func leftOver(runs []memory.Run, open []memory.Refusal, spent bool) (left []left
 		if w.Why == "" {
 			return nil
 		}
-		left = append(left, w)
+		same := slices.IndexFunc(left, func(l leftWrite) bool { return slices.Equal(l.Entries, w.Entries) })
+		switch {
+		case same < 0:
+			left = append(left, w)
+		case w.at.After(left[same].at):
+			left[same] = w
+		}
 	}
 	return left
 }
 
+// leftHeading is the heading they are named under.
+const leftHeading = "# Left for the next run"
+
 // leftText names them, for the report.
 func leftText(left []leftWrite) string {
 	var b strings.Builder
-	b.WriteString("# Left for the next run\n")
+	b.WriteString(leftHeading + "\n")
 	for _, w := range left {
-		fmt.Fprintf(&b, "\n- Replacing %s was refused and not made: %s. It was not made again: %s. Those entries stand as they were.",
-			strings.Join(w.Entries, ", "), w.Reason, w.Why)
+		fmt.Fprintf(&b, "\n- A write about %s was refused (run %s), and nothing has replaced them since: %s. It was not tried again: %s.",
+			strings.Join(w.Entries, ", "), w.Run, w.Reason, w.Why)
 	}
 	return b.String()
 }
@@ -2059,6 +2090,8 @@ var (
 	questionsHeading = regexp.MustCompile(`(?im)^[#*_ \t]*Questions? for the owner(?:[ \t]*\([^)\n]*\))?[*_ \t]*(?::[*_ \t]*([^\n]*?))?[ \t]*$`)
 	// A markdown heading, by its level (Questions).
 	mdHeading = regexp.MustCompile(`^\s*(#{1,6})\s`)
+	// The lines this command prints around a report: never part of one.
+	ownLine = regexp.MustCompile(`^(?:Done in \d+ attempt\(s\), \$|Not finished: |Usage recorded: \$|== attempt \d+ of at most |The routine stated its result:$|` + leftHeading + `$)`)
 	// A line that is only bold or underlined words, and, after a blank
 	// line, a paragraph that a short label begins ("Left alone: ...", "To
 	// undo: ..."): the rest of a report as the routines lay it out, where
@@ -2078,7 +2111,8 @@ const noneMax = 120
 // heading "Questions for the owner" (questionsHeading), sent whole. It
 // fails toward sending. It ends at another such heading, and at a markdown
 // heading of the questions heading's level or higher; deeper ones are in
-// it. Once it has content, it ends too at any markdown heading under a
+// it. A line this command prints around a report ends it always (ownLine).
+// Once it has content, it ends too at any markdown heading under a
 // heading that is not markdown, and at a bold line, or after a blank line
 // a labelled paragraph, where what begins there has no "?" up to its
 // paragraph's end. Where its first paragraph says there are none (saysNone),
@@ -2109,7 +2143,7 @@ func Questions(report string) string {
 	section:
 		for i, l := range rest {
 			h := mdHeading.FindStringSubmatch(l)
-			if questionsHeading.MatchString(l) || h != nil && level > 0 && len(h[1]) <= level {
+			if questionsHeading.MatchString(l) || ownLine.MatchString(l) || h != nil && level > 0 && len(h[1]) <= level {
 				break
 			}
 			item, bold := marker.MatchString(l), boldLine.MatchString(l)
@@ -2247,11 +2281,15 @@ func reportPart(report string) string {
 	if len(wanted) > 0 {
 		parts = append([]string{"What it had no tool for:\n" + strings.Join(wanted, "\n")}, parts...)
 	}
-	out := strings.Join(parts, "\n\n")
-	if r := []rune(out); len(r) > reportMax {
-		out = string(r[:reportMax]) + "…"
+	return bounded(strings.Join(parts, "\n\n"))
+}
+
+// bounded cuts text to reportMax.
+func bounded(text string) string {
+	if r := []rune(text); len(r) > reportMax {
+		return string(r[:reportMax]) + "…"
 	}
-	return out
+	return text
 }
 
 // emit gives the dispatcher an event of the run's, asked again while it
@@ -2265,10 +2303,14 @@ func (c *command) emit(url, token string, req api.EmitRequest) error {
 	})
 }
 
-// emitReport records the part of the run's last report the loop reads,
-// when there is one. Like emitUsage, it never fails the run.
+// emitReport records the part of the run's last report the loop reads, and
+// the refused writes it left, when there is either. Like emitUsage, it never
+// fails the run.
 func (c *command) emitReport(u runUsage, report string) {
 	part := reportPart(report)
+	if len(u.Left) > 0 {
+		part = bounded(strings.TrimSpace(part + "\n\n" + leftText(u.Left)))
+	}
 	url, token := c.getenv("DISPATCHER_URL"), c.getenv("DISPATCHER_TOKEN")
 	if part == "" || url == "" || token == "" {
 		return

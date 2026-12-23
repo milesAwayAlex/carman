@@ -17,13 +17,17 @@ the ladder.
 ## Decision
 
 1. An attempt that ended well, and whose refused and unmade writes have all
-   no room left, ends the routine done. No room is: the write's run could not
-   take it under the cap (`Size` and the entries it would replace, over
-   `Cap`), or the night's budget is spent.
+   no room left, ends the routine done. Ended well is said, not assumed: it
+   did not fail, its stream was not cut, and it stated a result (ADR 0114)
+   that does not begin with `Not finished`, as it is now told to write
+   where it stopped before the end. No room is: the write's run could not
+   take it under the cap (`Size` and what the write counts for, which its
+   refusal now records, over `Cap`), or the night's budget is spent.
 2. Those writes are named at the end of the report, under `Left for the next
    run`, with why each was refused and why it was not made again, and in
    `run.usage` (`left`: the run, the entries' ids and why it was not made
-   again, none of the entries' words).
+   again, none of the entries' words). The part of the report recorded as
+   `routine.report` has them too.
 3. The rest stays. A refused write that can still be made is a further
    attempt's, and where the ladder ends first the routine is not finished. An
    attempt that failed in itself is a failure, whatever the budget. The cap,
@@ -42,3 +46,5 @@ the ladder.
   as they stand, and decides afresh.
 - An owner who watches only for failures no longer hears of such a write by
   a notice; the report has it.
+- Memory's runs opened while a routine runs are read as that routine's, as
+  before: of two routines at once, either may name the other's write.
