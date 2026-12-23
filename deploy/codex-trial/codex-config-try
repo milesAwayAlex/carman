@@ -216,7 +216,9 @@ try:
 except ValueError:
     print("codex-config: failed: the turn's request is not JSON (compressed?)")
     sys.exit(1)
-tools = json.dumps(req.get("tools", []))
+# Codex waits for no MCP server before a turn's first request: one that
+# starts slower is in the turn's next, after the script ran.
+tools = json.dumps([json.loads(t).get("tools", []) for t in turns])
 whole = first
 missing = [what for what, needle, where in (
     ("the hook's context (taken from a managed hook)", "hook-" + word, whole),
