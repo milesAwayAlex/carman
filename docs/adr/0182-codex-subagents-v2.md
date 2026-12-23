@@ -89,13 +89,15 @@ fifth reason, `message_user.request_user_input`.
    stand in only where a subagent has no turn of its own on file, since
    they are not enough: a v2 subagent that failed has none, and a
    subagent's subagent is not named in the session's file at all.
-   - The tasks given are set against those taken up, in their order and by
-     their words, which Codex writes on both sides (v2's sealed, the same
-     on both): work given while a turn runs may be taken in by that turn or
-     begin the next, however long after. One taken up settles those given
-     before it, and a turn that took up none settles what was given before
-     it began, since a turn begins with all that waits and an interruption
-     drops what it had. What still waits then begins the next turn, and
+   - The tasks given are set against those taken up, one by one, by their
+     words, which Codex writes on both sides (v2's sealed, the same on
+     both): work given while a turn runs may be taken in by that turn or
+     begin the next, however long after. An interruption drops what the turn
+     had and had not said it took up, so three more are settled, and no
+     other: what a caller gave before something else of its own that was
+     taken up; for a turn that took up nothing, the first thing given; and
+     what was given a second or more before a turn began, since a turn
+     begins with all that waits. What still waits begins the next turn, and
      holds. Closing the agent drops all.
    - A conversation is known by its own id, not by its file's name: one a
      person took back to an earlier prompt has a second file, and both are
@@ -183,8 +185,8 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
   subagent at work there is.
 - Codex only appends to a conversation's file, and puts another in its
   place by a new one: the reader rests on that. A file that something else
-  wrote over, longer than before and with the same last kilobyte where it
-  had been read to, is read on from there.
+  wrote over, with the same last kilobyte where it had been read to, and
+  longer than before or of the same length and time, is read on from there.
 - A follow-up that v2 had read in and not yet put on file as its turn was
   interrupted, a matter of milliseconds, is taken to wait still if nothing
   is given after it: it holds each turn's end once until the process ends.

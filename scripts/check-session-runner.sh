@@ -308,7 +308,7 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     await lifecycle.session.idle "$gs" >/dev/null
     case_turn "$gs" kept "$(spawn kept none "$(slow 8 kept)")"
     gate_said kept 1 0 /root/kept
-    showed kept 'root spawn_agent>/root/kept refused wait_agent complete' '/root/kept began exec complete'
+    showed kept 'root spawn_agent>/root/kept refused wait_agent complete' '/root/kept began exec stop complete'
     work_is kept done
     step "v2: a turn whose subagent still worked was refused its end, waited for it, and ended with its work done"
     case_turn "$gs" finished "$(spawn finished none)" "$wait_agent"
@@ -317,7 +317,7 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     case_turn "$gs" failed "$(spawn failed none fail)" "$wait_agent"
     gate_said failed 0 0
     # A failure wakes the wait it comes in, and not one begun after it.
-    showed failed 'root spawn_agent>/root/failed wait_agent* complete' '/root/failed began failed'
+    showed failed 'root spawn_agent>/root/failed wait_agent|wait_agent-late complete' '/root/failed began failed'
     case_turn "$gs" interrupted "$(spawn interrupted none 'use clock__sleep {"duration_ms": 60000}')" 'Bash {"command": "sleep 3"}' 'collaboration__interrupt_agent {"target": "/root/interrupted"}'
     gate_said interrupted 0 0
     showed interrupted 'root spawn_agent>/root/interrupted exec interrupt_agent>/root/interrupted complete' '/root/interrupted began sleep-aborted aborted'
@@ -325,11 +325,13 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gate_said written 0 0
     showed written 'root spawn_agent>/root/written wait_agent send_message>/root/written complete' '/root/written began complete'
     step "v2: a turn whose subagent finished, failed, was interrupted, or was only written to once finished ended at once"
-    # What is to be at work at the Stop has the time to get to it.
+    # What is to be at work at the Stop has the time to get to it; a command
+    # that is then ended is answered so, or cut, or not answered.
+    ended='exec|exec-aborted|exec-unanswered'
     first='Bash {"command": "sleep 2"}'
     case_turn "$gs" left "$(spawn left none "$(slow 60 left)")" "$first"
     gate_said left 1 1 /root/left
-    showed left 'root spawn_agent>/root/left exec refused complete' '/root/left began exec* ...'
+    showed left 'root spawn_agent>/root/left exec refused complete' "/root/left began $ended stop ..."
     work_is left absent
     case_turn "$gs" after 'Bash {"command": "true"}'
     gate_said after 0 0
@@ -338,17 +340,17 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     case_turn "$gs" again "$(spawn again none)" "$wait_agent" \
         "$(python3 -I -c 'import json; print("collaboration__followup_task " + json.dumps({"target": "/root/again", "message": "More.\nstand-in: use Bash {\"command\": \"sleep 60\"}"}))')" "$first"
     gate_said again 1 1 /root/again
-    showed again 'root spawn_agent>/root/again wait_agent followup_task>/root/again exec refused complete' '/root/again began complete began exec* ...'
+    showed again 'root spawn_agent>/root/again wait_agent followup_task>/root/again exec refused complete' "/root/again began complete began $ended stop ..."
     case_turn "$gs" outer "$(spawn outer none "use $(spawn inner none "$(slow 60 inner)")")" "$wait_agent" "$first"
     gate_said outer 1 1 /root/outer/inner
-    showed outer 'root spawn_agent>/root/outer wait_agent exec refused complete' '/root/outer began spawn_agent>/root/outer/inner complete' '/root/outer/inner began exec* ...'
+    showed outer 'root spawn_agent>/root/outer wait_agent exec refused complete' '/root/outer began spawn_agent>/root/outer/inner complete stop' "/root/outer/inner began $ended stop ..."
     work_is inner absent
     case_turn "$gs" forked "$(spawn forked all 'use clock__sleep {"duration_ms": 60000}')" "$first"
     gate_said forked 1 1 /root/forked
-    showed forked 'root spawn_agent>/root/forked exec refused complete' '/root/forked forked began sleep-* ...'
+    showed forked 'root spawn_agent>/root/forked exec refused complete' '/root/forked forked began sleep-aborted|sleep-unanswered stop ...'
     case_turn "$gs" shell "$(spawn shell none 'use exec_command {"cmd":"sleep 600","yield_time_ms":500}')" "$wait_agent"
     gate_said shell 1 1 'sleep 600'
-    showed shell 'root spawn_agent>/root/shell wait_agent refused complete' '/root/shell began exec complete'
+    showed shell 'root spawn_agent>/root/shell wait_agent refused complete' '/root/shell began exec complete stop'
     case_turn "$gs" slept 'clock__sleep {"duration_ms": 3000}'
     gate_said slept 0 0
     showed slept 'root sleep complete'
@@ -359,7 +361,7 @@ stand-in: when "still working: /root/kept" use '"$wait_agent" >/dev/null
     gs="$session"
     case_turn "$gs" old 'multi_agent_v1__spawn_agent {"message": "Do it.\nstand-in: use Bash {\"command\": \"sleep 60\"}"}' "$first"
     gate_said old 1 1 'a subagent still working'
-    showed old 'root exec spawn_agent exec refused complete' '- began exec* ...'
+    showed old 'root exec spawn_agent exec refused complete' "- began $ended stop ..."
     case_turn "$gs" closed 'exec {"input": "const a = await tools.multi_agent_v1__spawn_agent({message: \"Do it.\\nstand-in: use Bash {\\\"command\\\": \\\"sleep 60\\\"}\"}); await new Promise((r) => setTimeout(r, 3000)); text(JSON.stringify(await tools.multi_agent_v1__close_agent({target: a.agent_id})));"}'
     gate_said closed 0 0
     showed closed 'root exec spawn_agent close_agent complete' '- began exec-aborted aborted'

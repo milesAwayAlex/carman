@@ -18,10 +18,12 @@ those turns did. The words, in the order of the file:
 - `refused`: the Stop's refusal; `forked`: the subagent has the
   conversation's earlier turns before its own;
 - `began` for each of a subagent's turns, and how a turn ended: `complete`,
-  `failed` or `aborted`.
+  `failed` or `aborted`;
+- `stop` in a subagent's, where the session's end was refused: what stands
+  before was before, by the times in the files.
 
-Each LINE is a line of that, in any order. A word that ends in `*` stands
-for every word that begins so, and `...` at the end for whatever follows. It
+Each LINE is a line of that, in any order. A word may be several, with
+`|` between, and `...` at the end for whatever follows. It
 exits 1, and says what it found, where they differ.
 """
 import glob
@@ -37,7 +39,7 @@ def read(path):
     for line in open(path):
         if line.endswith("\n"):
             r = json.loads(line)
-            records.append((r["type"], r["payload"]))
+            records.append((r["type"], dict(r["payload"], written=r["timestamp"])))
     return records
 
 
@@ -57,20 +59,23 @@ def how(call, out, reached):
         path = reached.get((call["call_id"], ON_A_SUBAGENT[tool[1]]))
         return ">" + path if path else "-nothing"
     if tool == ("collaboration", "wait_agent"):
-        return "" if '"timed_out":false' in out else "-late" if '"timed_out":true' in out else "-nothing"
+        return "" if "Wait completed." in out else "-late" if "Wait timed out." in out else "-nothing"
     if tool == ("clock", "sleep"):
         return "" if "Sleep completed" in out else "-nothing"
     return ""
 
 
-def words(records, within):
-    """What the turns within took to do, in words."""
+def words(records, within, stop=None):
+    """What the turns within took to do, in words, and when the time stop was."""
     outputs = {p["call_id"]: p["output"] for _, p in records if p.get("type") in ("function_call_output", "custom_tool_call_output")}
     items = [p["item"] for _, p in records if p.get("type") == "item_completed"]
     reached = {(i["id"], i["kind"]): i["agent_path"] for i in items if i["type"] == "SubAgentActivity"}
     calls = {p["call_id"] for _, p in records if "call_id" in p}
     said, at = [], False
     for _, p in records:
+        if stop and p["written"] > stop:
+            said.append("stop")
+            stop = None
         kind = p.get("type")
         if kind == "task_started":
             at = p["turn_id"] in within
@@ -90,7 +95,7 @@ def words(records, within):
             said.append("failed" if p.get("error") else "complete")
         elif kind == "turn_aborted":
             said.append("aborted")
-    return said
+    return said + (["stop"] if stop else [])
 
 
 def turn(sessions, case):
@@ -111,6 +116,7 @@ def turn(sessions, case):
         sys.exit("the message of case %s is in %d turns, not in one" % (case, len(found)))
     records, root = found[0]
     lines = [["root"] + words(records, {root})[1:]]
+    stops = [p["written"] for _, p in records if p.get("type") == "item_completed" and p["item"]["type"] == "HookPrompt" and p["turn_id"] == root]
     for records in subagents:
         meta = records[0][1]
         turns = {p["turn_id"] for _, p in records if p.get("type") == "task_started" and attributed(p) == root}
@@ -119,7 +125,7 @@ def turn(sessions, case):
         if turns:
             spawned = meta["source"]["subagent"]["thread_spawn"]
             forked = ["forked"] if meta.get("subagent_history_start_ordinal") else []
-            lines.append([spawned.get("agent_path") or "-"] + forked + words(records, turns))
+            lines.append([spawned.get("agent_path") or "-"] + forked + words(records, turns, stops[0] if stops else None))
     return lines
 
 
@@ -127,7 +133,7 @@ def same(want, got):
     if want[-1:] == ["..."]:
         want = want[:-1]
         got = got[:len(want)]
-    return len(got) == len(want) and all(g.startswith(w[:-1]) if w[-1] == "*" else g == w for w, g in zip(want, got))
+    return len(got) == len(want) and all(g in w.split("|") for w, g in zip(want, got))
 
 
 if __name__ == "__main__":
