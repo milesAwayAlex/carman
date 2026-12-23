@@ -2,7 +2,7 @@
 # nothing set, where root's requirements switch none off (ADR 0148,
 # decision 9, condition 2), a section for each kind of model, since the
 # model's entry in the release's list decides them (ADR
-# new-codex-subagents-v2): without code mode; in code mode with the first
+# 0182): without code mode; in code mode with the first
 # form of subagents; in code mode with the second. As `dispatcher harness
 # codex-tools` printed them from a turn against the stand-in that also had
 # code mode say what a script may call (`dispatcher harness

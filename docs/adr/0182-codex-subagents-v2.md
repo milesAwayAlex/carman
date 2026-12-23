@@ -1,4 +1,4 @@
-# new-codex-subagents-v2: Codex's subagents of the second form are held and gated
+# 0182: Codex's subagents of the second form are held and gated
 
 Status: Proposed (2026-12-23). Adds to ADR 0148: to decision 7 (the gate on
 background work, slice B3b) and decision 9, condition 2 (every tool the

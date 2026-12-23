@@ -1072,7 +1072,7 @@ are read wherever the request has them: beside the input, in it, in a
 namespace, declared by code mode's `exec`, or named to a script alone.
 Three tools that ask or tell a person past the dispatcher are refused
 under any rule, the model told to use `dispatcher send owner` (ADR
-new-codex-subagents-v2, proposed).
+0182, proposed).
 
 Built (slice C4): a restricted entry (`tools: memory`, or a map) on a
 Codex tier runs in bypass under the same hook, held to an allowance the
@@ -1263,7 +1263,7 @@ move as on the first harness. The gate at `Stop` knows a command Codex
 left running by `CODEX_TOOL_CALL_ID` in its environment, and a subagent
 in flight, of either of Codex's forms and at any depth, by its own
 conversation's file, which says of each of its turns that it began and
-ended (well, failed or interrupted; ADR new-codex-subagents-v2,
+ended (well, failed or interrupted; ADR 0182,
 proposed); refused once, ended at the second, the subagents ending with
 `codex exec`, or left at work, on record, where a person's terminal keeps
 the harness. What cannot be read of those files in the time a Stop has

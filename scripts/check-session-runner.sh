@@ -36,7 +36,7 @@
 # the turn's Stop and ended at the second, on record, as on the first
 # harness (the gate, slice B3b).
 #
-# And Codex's own subagents at a turn's end (ADR new-codex-subagents-v2),
+# And Codex's own subagents at a turn's end (ADR 0182),
 # of both forms: a second agent on a model the release's list puts on
 # multi_agent v2, whose session is sent a case a message. Held: one still
 # working (the turn goes on, waits for it and ends with its work done), one
@@ -297,7 +297,7 @@ print("collaboration__spawn_agent " + json.dumps({"task_name": sys.argv[1], "for
         [ "$state" = "$2" ] || fail_part "case $1: the subagent's work is not $2: $state"
     }
 
-    part='a subagent still working at the end of a turn refused, multi_agent v2 (ADR new-codex-subagents-v2)'
+    part='a subagent still working at the end of a turn refused, multi_agent v2 (ADR 0182)'
     before="$(events lifecycle.session.started | awk '{print $4}' | sort -u)"
     # The Stop's refusal is a message in the conversation, whose own line
     # has the session wait for what runs.

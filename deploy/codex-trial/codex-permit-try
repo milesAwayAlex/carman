@@ -29,7 +29,7 @@
 #   5 a nested Codex with another home, or settings on its command line, is
 #     held alike.
 #
-# And (ADR new-codex-subagents-v2) that the conditions hold for a model the
+# And (ADR 0182) that the conditions hold for a model the
 # release's list puts on multi_agent v2, as the tiers' are, and inside its
 # subagents: `model=NAME turn ...` asks another model than gpt-5.6-luna, which
 # is on v1, the stand-in giving Codex the release's own list.
@@ -324,7 +324,7 @@ told tools "denied by the installation's rule Edit(/held/**)" || fail "condition
 ! told tools "is not in the table of Codex's tools" || fail "condition 2: a tool of the release is not known to the hook by the name Codex gives it: $(grep -o 'the tool [A-Za-z0-9_]* is not in the table' "$base/tools.requests" | sort -u | tr '\n' ' ')"
 say "2: the tools offered are all in the seam's table ($tools); no write_stdin, no hosted search; a patch to a denied path refused and one beside it applied; the viewer, the goals, the MCP resources and the agents' models known to the hook by Codex's names"
 
-# 2, for a model on multi_agent v2 (ADR new-codex-subagents-v2): every tool
+# 2, for a model on multi_agent v2 (ADR 0182): every tool
 # it is offered, those code mode leaves out of its description too, is in
 # the table; and the rules hold inside its subagents, and theirs.
 model="$v2" turn tools2 -- -- "$all_tools" "${clock_uses[@]}" "$web_use" "${user_uses[@]}" "$(bash_use "echo after > $work/after2")"

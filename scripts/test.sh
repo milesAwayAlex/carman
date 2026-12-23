@@ -4013,7 +4013,7 @@ done
 # Built to read no rules' file but one named (--rules): in an agent's pod
 # /etc/codex/permit.json is the pod's own, not the tests'.
 CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.PermitFile=/nonexistent/codex/permit.json" -o "$child/dispatcher" ./cmd/dispatcher
-# M8: decision 9, condition 2 (ADR 0148, slice B5; ADR new-codex-subagents-v2):
+# M8: decision 9, condition 2 (ADR 0148, slice B5; ADR 0182):
 # the pinned release of Codex is asked for its tools, in a turn of a model
 # of each kind it lists against the stand-in here, and one
 # the seam's table does not name fails, so that a release that adds a tool

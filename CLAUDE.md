@@ -828,7 +828,7 @@ Built so far:
   `scripts/test.sh` (at a change of the pin, write anew
   `cmd/dispatcher/codex-release-models.json` with `dispatcher harness
   codex-models` and `internal/harness/testdata/codex-release-tools`; ADR
-  new-codex-subagents-v2, proposed); the hold is of
+  0182, proposed); the hold is of
   the honest path (ADR 0148, decision 9, says what a session can do
   about it; `scripts/check-codex-permit.sh CONTEXT` tries the five
   conditions). A restricted entry (`tools: memory` or a map) is held
