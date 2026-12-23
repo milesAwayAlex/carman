@@ -2104,7 +2104,9 @@ the routine stated with `cmem routine-result` (beside the report, kept
 while its conversation goes on), else its run's last words (ADR
 0114, proposed), and
 the pod finishes the task (`finish` on the idle report), done or failed;
-a failed routine's task is a notice. A restart of the memory service or
+a failed routine's task is a notice, and from its second failed run in a
+row the notice says how many, since which, and which run last finished,
+and is of high importance. A restart of the memory service or
 the dispatcher as the routine ends (a deploy) does not fail it: `cmem
 routine` asks memory what was refused after each attempt, and gives the
 dispatcher its `run.usage` and `routine.report` (events with their own

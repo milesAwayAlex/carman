@@ -589,6 +589,9 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		return n.give(ctx, r, no, giving{})
 	}
 	no, ok := n.Compose(ctx, r)
+	if err := n.inARow(ctx, r, &no); err != nil {
+		return err
+	}
 	if !ok {
 		// A step's success is taken in, for its failures to be told again.
 		_, err := n.storageEnded(ctx, r, no, "")
@@ -637,6 +640,52 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		return err
 	}
 	return n.give(ctx, r, no, giving{})
+}
+
+// failing is what the notices keep of a scheduled routine whose runs fail,
+// one after the other, by agent and routine (mark routine/AGENT/ROUTINE).
+type failing struct {
+	Runs  int    `json:"runs"`           // failed in a row; 0 once one finished
+	Run   string `json:"run"`            // the last run counted
+	First string `json:"first"`          // the first of them
+	Done  string `json:"done,omitempty"` // the last run that finished done
+}
+
+// inARow counts a scheduled routine's failed runs in a row, and makes the
+// notice of the second and of each after it say so, above what the first
+// is told as: each night's failure told in the same words does not say
+// that nothing has been done for days. A run that finished ends the row;
+// one that did not run, or was cancelled, neither ends it nor counts.
+func (n *Notifier) inARow(ctx context.Context, r dispatch.Record, no *Notice) error {
+	var f struct{ State, Routine, Agent, Scheduled string }
+	if r.Type != TypeTaskFinished || json.Unmarshal(r.Data, &f) != nil || f.Routine == "" || f.Scheduled == "" ||
+		f.State != "failed" && f.State != "done" {
+		return nil
+	}
+	name := "routine/" + f.Agent + "/" + f.Routine
+	var st failing
+	if _, err := n.Log.Mark(ctx, name, &st); err != nil {
+		return err
+	}
+	switch {
+	case f.State == "done":
+		st = failing{Run: f.Scheduled, Done: f.Scheduled}
+	case st.Run != f.Scheduled: // else taken in before a restart
+		if st.Runs == 0 {
+			st.First = f.Scheduled
+		}
+		st.Runs, st.Run = st.Runs+1, f.Scheduled
+	}
+	if st.Runs > 1 {
+		no.Importance = "high"
+		no.Title = fmt.Sprintf("The routine %s of %s has failed %d runs in a row", line(f.Routine, 60), line(f.Agent, 60), st.Runs)
+		done := ""
+		if st.Done != "" {
+			done = fmt.Sprintf("; the last that finished was %s", line(st.Done, 80))
+		}
+		no.Text = fmt.Sprintf("Its last %d runs failed, the first %s%s: what it does has not been done since. ", st.Runs, line(st.First, 80), done) + no.Text
+	}
+	return n.Log.SetMark(ctx, name, st)
 }
 
 // giving is how a notice is given: held by a window, or told after one;
