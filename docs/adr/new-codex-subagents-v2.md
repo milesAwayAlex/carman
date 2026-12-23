@@ -76,32 +76,44 @@ fifth reason, `message_user.request_user_input`.
    file for every subagent beside the session's, and that file says of each
    of its turns that it began (`task_started`) and ended (`task_complete`,
    with the error where it failed; `turn_aborted` where it was interrupted
-   or closed). A subagent works where its last turn has not ended, or where
-   it was given more work (v2's `followup_task`, told from `send_message` by
-   the call's id; v1's `send_input`) that no turn has taken up. The
-   session's file is read for the subagents it called, and each subagent's
-   for those it called or gave work in turn; all are read before anything is
-   decided. One rule covers both forms. The marks of an end in the caller's
-   file (v2's `completed` and `interrupted`, v1's
-   `<subagent_notification>`) stand in only where a subagent has no turn of
-   its own on file, since they are not enough: a v2 subagent that failed has
-   none, and a subagent's subagent is not named in the session's file at
-   all.
-   - Work given in the moment a turn ends was either taken in by that turn
-     or begins another within milliseconds: the gate looks again for up to
-     225 ms, and then takes it as done.
+   or closed). It also says of each task that it was taken up: v2 by an
+   `inter_agent_communication_metadata` whose `trigger_turn` is true, v1 by
+   the message from the user it came as. A subagent works while its last
+   turn has not ended, or while it was given more tasks than its file says
+   it took up: the one it was made with, v2's `followup_task` (told from
+   `send_message` by the call's id) and v1's `send_input`. The session's
+   file is read for the subagents it called, and each subagent's for those
+   it called or gave work in turn; all are read before anything is decided.
+   One rule covers both forms. The marks of an end in the caller's file
+   (v2's `completed` and `interrupted`, v1's `<subagent_notification>`)
+   stand in only where a subagent has no turn of its own on file, since
+   they are not enough: a v2 subagent that failed has none, and a
+   subagent's subagent is not named in the session's file at all.
+   - Tasks are counted, and no times compared: work given while a turn runs
+     may be taken in by that turn or begin the next, however long after.
+     An interruption does not drop work that waits (Codex begins the next
+     turn on it); closing the agent does.
    - A conversation is known by its own id, not by its file's name: one a
      person took back to an earlier prompt has a second file, and both are
      read. A forked subagent's file begins with its caller's marks, which
-     are passed over (the file says where its own begin).
+     are passed over (the file says where its own begin; one that does not
+     is told by the turns' ids, where those say a time).
+   - A subagent that no file read names is found by its own first line,
+     which says the session it is of: a session begun by an older Codex
+     keeps no mark of v1's calls.
    - The supervisor keeps what it read, so that a Stop reads only what is
-     new, for at most 400 ms, which is within the hook's time. What could
-     not be read (not in that time, or not at all) holds the turn's end
-     once, said as such.
+     new; a file replaced or written anew is read again. A Stop waits for
+     the reading at most 400 ms, which is within the hook's time, and the
+     reading goes on behind it. What could not be read (not in that time, a
+     line that does not read or is cut short, a file gone, a directory that
+     does not open) holds the turn's end once, said as such and apart from
+     the subagents known to work; at the second Stop it is on record as
+     left (`gate.left`), not as ended.
    - A harness at a person's terminal goes on after the turn, and so do its
-     subagents: the second Stop records those as left at work
-     (`gate.left`), not as ended, and the next turn's end is refused for
-     them again.
+     subagents: the first refusal says so, the second Stop records those as
+     left at work (`gate.left`), not as ended, and the next turn's end is
+     refused for them again. A new turn there keeps the process's start, so
+     what an earlier turn left is seen still.
 6. **Only the process at work counts.** Subagents run inside the codex
    process. What was written before the supervisor started that process, or
    before the last turn a `codex exec` began, is of one that is gone.
@@ -159,7 +171,9 @@ its supervisor and the managed hooks). v1 is `gpt-5.6-luna`, v2
 - A rule on `Agent` refuses v2's tools one call at a time, by the hook. The
   hook's own limit (ADR 0148, decision 9: the hold is of the honest path)
   stands.
-
+- In a session begun by an older Codex, whose file keeps no mark of v1's
+  calls, a `send_input` that no turn has taken up yet is not seen; a
+  subagent at work there is.
 - Other readers of Codex's conversations (what the session last said, its
   use, its model) still find a conversation's file by the name an ordinary
   one has, and so do not find the file of one a person took back to an
