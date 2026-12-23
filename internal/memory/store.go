@@ -411,6 +411,7 @@ type Store struct {
 	issuedIn string                    // the second the IDs in issued were given in
 	issued   map[string]bool           // IDs given in that second
 	refusals []Refusal                 // writes that consolidation runs were refused
+	reading  *Reading                  // how far consolidation has read the library; nil before the first mark
 	lessons  map[string]map[string]int // run -> document -> lessons the run has drawn from it
 	problems []string
 }
@@ -441,6 +442,7 @@ func Open(dir string) (*Store, error) {
 	}
 	s.loadShown()
 	s.loadRefusals()
+	s.loadReading()
 	return s, nil
 }
 

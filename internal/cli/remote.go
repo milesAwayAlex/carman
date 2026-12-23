@@ -139,6 +139,11 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, e
 			req.Env[key] = value
 		}
 	}
+	// How much a listing may hold follows from the window of the harness it
+	// is read in, which only this machine knows.
+	if window := getenv(compactWindow); window != "" && req.Env[callersWindow] == "" {
+		req.Env[callersWindow] = window
+	}
 	dir := getenv("CMEM_DIR")
 	if readsStdin[name] {
 		data, _ := io.ReadAll(stdin)

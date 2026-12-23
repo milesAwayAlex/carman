@@ -172,3 +172,32 @@ func (c *corpus) overlap(id string, query map[string]int) (matched int, share fl
 	}
 	return matched, math.Max(float64(matched)/float64(len(d.head)), float64(matched)/float64(len(query)))
 }
+
+// alike is how much two entries' openings are about the same thing, from 0
+// to 1: the stems they share, against all that either has, each weighing by
+// how rare it is in the library.
+func (c *corpus) alike(a, b string) float64 {
+	one, other := c.documents[a].head, c.documents[b].head
+	n := float64(len(c.documents))
+	weight := func(stem string) float64 {
+		df := float64(c.frequency[stem])
+		return math.Log(1 + (n-df+0.5)/(df+0.5))
+	}
+	var shared, all float64
+	for stem := range one {
+		w := weight(stem)
+		all += w
+		if other[stem] > 0 {
+			shared += w
+		}
+	}
+	if shared == 0 {
+		return 0
+	}
+	for stem := range other {
+		if one[stem] == 0 {
+			all += weight(stem)
+		}
+	}
+	return shared / all
+}

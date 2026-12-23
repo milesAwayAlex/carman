@@ -13,9 +13,11 @@ history, where `cmem get ID` still reads all of it.
 
 ## Steps
 
-1. Run `cmem consolidate entries`. Long entries are shown cut, with a line
-   giving their length. The candidates are entries longer than about 2,500
-   characters.
+1. Run `cmem consolidate entries --long`. It lists the candidates, the
+   entries longer than 2,500 characters, shortest first, each cut, with a
+   line giving its length. Where its last line gives a command for more,
+   run it too, unless you already have three finished documents (step 3).
+   Do not list the whole library: the rest of it is another routine's.
 2. Sort each candidate into one of three kinds, from its opening and, where
    that does not settle it, its outline (`cmem get --outline ID`):
    - **Finished work.** Notes of something that is over: the text says it is
@@ -105,7 +107,8 @@ End with a short report:
 - for each document distilled: its ID, the lessons with their IDs, and in a
   line what kind of thing was left out;
 - each long entry you did not distil, with its kind (in progress, a
-  reference, finished with no lesson, or more than this run could take);
+  reference, finished with no lesson, or more than this run could take),
+  and how many you did not look at, if you stopped before the last;
 - what you checked with a tool, and what it showed; and what you would have
   checked and had no tool for (name the system: a tracker, a code host, a
   document store), so that the owner knows what access would have helped;

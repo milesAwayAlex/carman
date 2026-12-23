@@ -92,6 +92,8 @@ func (s *Server) Routes() []Route {
 		{http.MethodGet, "/v1/entries/{id}", everyone, false, s.getEntry},
 		{http.MethodPost, "/v1/entries/{id}/flag", everyone, true, s.flag},
 		{http.MethodGet, "/v1/entries", everyone, false, s.listEntries},
+		{http.MethodGet, "/v1/reading", everyone, false, s.readPart},
+		{http.MethodPost, "/v1/reading", dreamer, true, s.markRead},
 		{http.MethodPost, "/v1/entries", dreamer, true, s.addEntry},
 		{http.MethodPost, "/v1/entries/{id}/supersede", dreamer, true, s.supersede},
 		{http.MethodPost, "/v1/entries/{id}/retire", dreamer, true, s.retire},
@@ -671,6 +673,40 @@ func (s *Server) relabel(r *http.Request, _ Role) (any, error) {
 // flags: what the consolidation role reads before it changes anything.
 func (s *Server) listEntries(_ *http.Request, _ Role) (any, error) {
 	return parts(s.store.CurrentEntries(time.Time{}), browseText), nil
+}
+
+// readPart returns one part of the library as consolidation reads it: from
+// is where it begins (a place an earlier part ended at), size about how many
+// characters it may take. With over, it lists only entries longer than that,
+// shortest first, for distilling.
+func (s *Server) readPart(r *http.Request, _ Role) (any, error) {
+	q := r.URL.Query()
+	size, err := strconv.Atoi(q.Get("size"))
+	if err != nil || size <= 0 {
+		return nil, fmt.Errorf("%w: say how many characters the part may take (size)", memory.ErrInvalid)
+	}
+	if q.Has("over") {
+		over, err := strconv.Atoi(q.Get("over"))
+		if err != nil || over < 0 {
+			return nil, fmt.Errorf("%w: over is a number of characters", memory.ErrInvalid)
+		}
+		return s.store.LongEntries(over, q.Get("from"), size, browseText)
+	}
+	return s.store.LibraryPart(q.Get("from"), size, browseText)
+}
+
+// ReadRequest is the body of POST /v1/reading: the place the library is read
+// up to, as the last part read gave it.
+type ReadRequest struct {
+	Place string `json:"place"`
+}
+
+func (s *Server) markRead(r *http.Request, _ Role) (any, error) {
+	var req ReadRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	return s.store.MarkRead(req.Place)
 }
 
 // RunRequest is the body of POST /v1/runs.

@@ -111,7 +111,8 @@ Consolidation role only. Every change belongs to a run, which is logged,
 capped, and can be reverted as a unit:
   cmem consolidate start PURPOSE...
         Open a run. Prints its ID, which the commands below take as --run.
-  cmem consolidate entries
+  cmem consolidate entries [--from PLACE] [--long]
+  cmem consolidate read PLACE
         Every current entry, with its sources and the flags against it.
   cmem add --run RUN --kind KIND [--scope TAG]... --source EPISODE_ID... TEXT...
         A new entry resting on episodes.
@@ -1067,13 +1068,15 @@ func (c *command) relabel(args []string) error {
 // consolidate holds what the consolidation role does around its changes:
 // opening a run, reading what is there, and reading or undoing what runs did.
 func (c *command) consolidate(args []string) error {
+	from := c.flags.String("from", "", "with entries: where the part begins, as the part before it printed it")
+	long := c.flags.Bool("long", false, "with entries: only long ones, shortest first, for distilling")
 	text, err := c.parse(args)
 	if err != nil {
 		return err
 	}
 	words := c.flags.Args()
 	if len(words) == 0 {
-		return errors.New("say which: start PURPOSE, entries, log [RUN], or revert RUN REASON")
+		return errors.New("say which: entries [--from PLACE] [--long], start PURPOSE, log [RUN], read PLACE, or revert RUN REASON")
 	}
 	rest := strings.TrimSpace(strings.TrimPrefix(text, words[0]))
 	switch words[0] {
@@ -1087,15 +1090,17 @@ func (c *command) consolidate(args []string) error {
 				"Pass --run %s to cmem add, cmem supersede and cmem retire.\n", run.ID, run.Cap, run.ID)
 		})
 	case "entries":
-		var entries []memory.Entry
-		if err := c.call(http.MethodGet, "/v1/entries", nil, &entries); err != nil {
+		return c.readLibrary(*from, *long)
+	case "read":
+		if len(words) != 2 {
+			return errors.New("give the place the last part you read ended with")
+		}
+		var mark memory.Reading
+		if err := c.call(http.MethodPost, "/v1/reading", server.ReadRequest{Place: words[1]}, &mark); err != nil {
 			return err
 		}
-		return c.print(entries, func() {
-			fmt.Fprintf(c.stdout, "%d current entries, oldest first.\n", len(entries))
-			for _, e := range entries {
-				printEntry(c.stdout, e)
-			}
+		return c.print(mark, func() {
+			fmt.Fprintln(c.stdout, "Marked as read up to there. The next run reads what is new since, and then goes on from there.")
 		})
 	case "log":
 		var runs []memory.Run
@@ -1130,7 +1135,7 @@ func (c *command) consolidate(args []string) error {
 			printRun(c.stdout, run)
 		})
 	}
-	return fmt.Errorf("unknown: %s. Say start, entries, log or revert", words[0])
+	return fmt.Errorf("unknown: %s. Say entries, start, log, read or revert", words[0])
 }
 
 func printRun(w io.Writer, run memory.Run) {
