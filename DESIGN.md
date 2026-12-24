@@ -2290,8 +2290,12 @@ seconds, from the records alone:
   all that is not pushed: for each repository or worktree with commits on
   no remote (a detached HEAD's too), changes, untracked files or a stash, a
   git bundle of all its refs, a patch and a tar of its untracked files
-  (`kept.tsv` says why), and every file in no repository. For a partial
-  clone the promisor's tracking refs supply the bundle's prerequisites.
+  (`kept.tsv` says why), and every file in no repository. If HEAD has no
+  commit but other refs exist, the archive keeps the checkout and its
+  sanitized git directory whole. It does the same for a submodule whose
+  files or git directory are present, even when the outer repository has
+  everything pushed. Its bundle cannot carry the submodule's commits.
+  For a partial clone the promisor's tracking refs supply the bundle's prerequisites.
   The archive records the filters and the local refs, even when there
   are only edits and no bundle. On wake the session fetches from the
   promisor with the saved filter before importing the local objects and
@@ -2303,7 +2307,7 @@ seconds, from the records alone:
   ones, which the copy did not have either, are fetched from the promisor
   when asked for, if it still serves them. If the checkout or its patch
   needs an absent object, or such a clone has what a bundle and a patch do
-  not carry (a submodule, a file git was told not to look at, a shallow
+  not carry (a file git was told not to look at, a shallow
   history, more than one stash, or anything in its git directory not known
   to be covered, as a rebase under way), the archive keeps the checkout and its
   sanitized git directory instead, and `kept.tsv` and the archived event

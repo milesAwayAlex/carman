@@ -665,6 +665,8 @@ cut_forgot() {  # LIST
 # repository with commits on no remote (on any branch, tag or a detached
 # HEAD), changes, untracked files or a stash is kept as a bundle of all its
 # refs and HEAD, a patch of its changes and a tar of its untracked files.
+# An unborn HEAD with other refs, or a submodule's own files or git
+# directory, keeps the checkout and its sanitized git directory whole.
 # A partial clone takes its promisor's history from there again on wake,
 # and its bundle leaves out what its other refs reach and it never fetched;
 # if its checkout or its patch needs an absent object, its git directory
@@ -877,6 +879,33 @@ def refused(step, stderr):
     line = re.sub(r"'/[^']*'|(?<![\w.:/-])/.*", "(a path)", line)
     return "%s refused: %s" % (step, line.encode("ascii", "replace").decode()[:240])
 
+def worktree_dirs(common):
+    trees = os.path.join(common, "worktrees")
+    trees = [os.path.join(trees, w) for w in sorted(os.listdir(trees))] if os.path.isdir(trees) else []
+    return [d for d in trees if os.path.isdir(d)]
+
+def needs_whole(r, dirs, has_head):
+    # Without HEAD the archive writes only a patch and untracked files.
+    # Only a repository with no refs can be put back that way.
+    if not has_head and git(r, "show-ref", "--quiet", check=False).returncode != 1:
+        return "HEAD has no commit but the repository has other refs"
+    # Neither the outer tracking refs nor its bundle say anything about
+    # a submodule's work. Its git directory can outlive its checkout and
+    # even its entry in the index, including in a linked worktree.
+    gd, common = dirs
+    for d in dict.fromkeys([gd, common, *worktree_dirs(common)]):
+        modules = os.path.join(d, "modules")
+        if os.path.isdir(modules) and os.listdir(modules):
+            return "it has a submodule git directory"
+    # Git lists nothing under a gitlink, even before a submodule is
+    # initialized or when it keeps its git directory in the checkout.
+    for entry in git(r, "ls-files", "-s", "-z").stdout.split(b"\0"):
+        if entry.startswith(b"160000 "):
+            at = os.path.join(r, os.fsdecode(entry.split(b"\t", 1)[1]))
+            if os.path.lexists(at) and (os.path.islink(at) or not os.path.isdir(at) or os.listdir(at)):
+                return "it has files at a submodule path"
+    return None
+
 # What a git directory holds that a bundle carries, a wake or a start makes
 # again, or no archive keeps (logs, hooks, a repository's own excludes).
 COVERED = re.compile(r"HEAD|ORIG_HEAD|FETCH_HEAD|AUTO_MERGE|COMMIT_EDITMSG|objects|refs|packed-refs|logs|index|sharedindex\..*"
@@ -889,9 +918,7 @@ def not_in_a_bundle(r, dirs, apart):
     of its own), unless it holds no file. apart: the paths the archive
     keeps or leaves out by themselves (untracked, ignored)."""
     gd, common = dirs
-    trees = os.path.join(common, "worktrees")
-    trees = [os.path.join(trees, w) for w in sorted(os.listdir(trees))] if os.path.isdir(trees) else []
-    trees = [d for d in trees if os.path.isdir(d)]
+    trees = worktree_dirs(common)
     for d in dict.fromkeys([gd, common, *trees]):
         for name in sorted(os.listdir(d)):
             p = os.path.join(d, name)
@@ -916,13 +943,7 @@ def not_in_a_bundle(r, dirs, apart):
             named = git(r, "rev-list", "-1", at_commit, "--not", "--branches", "--tags", "--remotes", check=False)
             if named.returncode or named.stdout:
                 return "a worktree outside the copy has commits on no branch"
-    # Git lists nothing inside a submodule's directory, checked out or
-    # not, nor a repository made among files it tracks.
-    for entry in git(r, "ls-files", "-s", "-z").stdout.split(b"\0"):
-        if entry.startswith(b"160000 "):
-            at = os.path.join(r, os.fsdecode(entry.split(b"\t", 1)[1]))
-            if os.path.isdir(at) and os.listdir(at):
-                return "it has a submodule"
+    # Git does not list a repository made among files it tracks.
     for at in nested(r):
         while at != r and at not in apart:
             at = os.path.dirname(at)
@@ -1044,11 +1065,25 @@ def record_ignored(path, size):
     rel = os.fsencode(os.path.relpath(path, whole)).decode(errors="replace")
     ignored_tsv.append("%s\t%d" % (rel, size))
 
-def keep_partial(r, dest, dirs, ignored):
-    # Discard the bundle attempt, then keep the checkout with its tamed
-    # git directory. Still leave out ignored files (including credentials)
+def collect_ignored(r):
+    # A repository under an ignored directory is reduced separately,
+    # including when that directory belongs to a submodule.
+    ignored = set()
+    for full in ignored_paths(r):
+        ignored.add(full)
+        inner = nested(full) if os.path.isdir(full) and not os.path.islink(full) else []
+        if os.path.lexists(os.path.join(full, ".git")):
+            inner = [full]
+        repos.extend(os.path.relpath(x, whole) for x in inner)
+        size = size_of(full, set(inner))
+        if not inner or size:
+            record_ignored(full, size)
+    return ignored
+
+def keep_whole(r, dest, dirs, ignored):
+    # Keep the checkout with its tamed git directory.
+    # Still leave out ignored files (including credentials)
     # and the repositories under them, reduced separately.
-    shutil.rmtree(dest)
     def omit(d, names):
         # The outer repository cannot say what a submodule ignores.
         # Ask each nested checkout as we enter it, before copying files.
@@ -1056,14 +1091,15 @@ def keep_partial(r, dest, dirs, ignored):
             _, error = repo_dirs(d)
             if error:
                 raise RuntimeError("nested .git %s in %s" % (error, d))
-            for path in ignored_paths(d):
-                ignored.add(path)
-                record_ignored(path, size_of(path))
+            ignored.update(collect_ignored(d))
         return [n for n in names if os.path.join(d, n) in ignored or (d == r and n == ".git")]
     shutil.copytree(r, dest, symlinks=True, ignore=omit)
     gd, common = dirs
     target = os.path.join(dest, ".git")
-    shutil.copytree(common, target, symlinks=True)
+    # A linked worktree has its own modules. Overlaying them on the
+    # main checkout's would mix repositories and overwrite Git objects.
+    shutil.copytree(common, target, symlinks=True,
+                    ignore=lambda d, names: ["modules"] if d == common and gd != common else [])
     if gd != common:
         # Make a linked worktree independent of the scratch paths.
         shutil.copytree(gd, target, symlinks=True, dirs_exist_ok=True,
@@ -1080,8 +1116,16 @@ for rel in repos:
         kept_tsv.append("%s\twhole (its .git %s)" % (rel, why))
         said.append("%s(whole)" % rel)
         continue
-    why = []
+    dest = os.path.join(arch, rel)
     has_head = git(r, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
+    reason = needs_whole(r, dirs, has_head)
+    ignored = collect_ignored(r)
+    if reason:
+        keep_whole(r, dest, dirs, ignored)
+        kept_tsv.append("%s\twhole (%s)" % (rel, reason))
+        said.append("%s(whole: %s)" % (rel, reason))
+        continue
+    why = []
     if not has_head:
         why.append("no-commits")
     elif git(r, "rev-list", "-n", "1", "HEAD", "--branches", "--tags", "--not", "--remotes").stdout.strip():
@@ -1093,16 +1137,6 @@ for rel in repos:
         why.append("untracked")
     if git(r, "rev-parse", "--verify", "-q", "refs/stash", check=False).returncode == 0:
         why.append("stash")
-    ignored = set()
-    for full in ignored_paths(r):
-        ignored.add(full)
-        inner = nested(full) if os.path.isdir(full) and not os.path.islink(full) else []
-        if os.path.lexists(os.path.join(full, ".git")):
-            inner = [full]
-        repos.extend(os.path.relpath(x, whole) for x in inner)
-        size = size_of(full, set(inner))
-        if not inner or size:
-            record_ignored(full, size)
     remotes = [l.split(" ", 1) for l in git(r, "config", "--get-regexp", r"^remote\..*\.url$", check=False).stdout.decode(errors="replace").splitlines() if " " in l]
     remotes = [(k[len("remote."):-len(".url")], scrub(v)) for k, v in remotes]
     if not why:
@@ -1111,7 +1145,6 @@ for rel in repos:
         commit = git(r, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.decode(errors="replace").strip()
         pushed_tsv.append("%s\t%s\t%s\t%s" % (rel, remotes[0][1] if remotes else "", branch, commit))
         continue
-    dest = os.path.join(arch, rel)
     os.makedirs(dest, exist_ok=True)
     # What puts it back needs: where HEAD was, and its remotes.
     head = git(r, "symbolic-ref", "-q", "HEAD", check=False).stdout.decode(errors="replace").strip()
@@ -1132,7 +1165,8 @@ for rel in repos:
                 if changes.returncode:
                     refusal = refused("diff", changes.stderr)
             if refusal:
-                keep_partial(r, dest, dirs, ignored)
+                shutil.rmtree(dest)  # discard the bundle attempt
+                keep_whole(r, dest, dirs, ignored)
                 kept_tsv.append("%s\twhole (partial clone could not be packed offline: %s)" % (rel, refusal))
                 said.append("%s(whole partial clone: %s)" % (rel, refusal))
                 continue

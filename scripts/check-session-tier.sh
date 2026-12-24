@@ -128,12 +128,6 @@ if [ "$HARNESS" = codex ]; then
     exit 0
 fi
 
-# R6: the wake test (TestR6_AnArchiveIsPutBack) takes a partial clone
-# through reduce and the session's actual restore. Here a local commit
-# names a historical blob the clone never fetched, even as part of its
-# checkout. Neither a bundle nor the deletion patch can be made offline.
-offline="$t/offline"
-repo="$offline/whole/work/partial"
 git init -q -b main "$t/seed"
 echo old > "$t/seed/file"
 git -C "$t/seed" add file
@@ -142,13 +136,72 @@ echo current > "$t/seed/file"
 git -C "$t/seed" commit -qam current
 git clone -q --bare "$t/seed" "$t/server.git"
 git -C "$t/server.git" config uploadpack.allowFilter true
+
+# R6: an orphan branch without its first commit does not mean the other
+# branches are empty. And a clean outer checkout says nothing about a
+# submodule's own commits, even after deinit or in a linked worktree.
+local_work="$t/local-work"
+w="$local_work/whole/work"
+git clone -q "$t/server.git" "$w/orphan"
+echo private > "$w/orphan/file"
+git -C "$w/orphan" commit -qam private
+orphan_tip="$(git -C "$w/orphan" rev-parse HEAD)"
+git -C "$w/orphan" switch -q --orphan fresh
+echo staged > "$w/orphan/new" && git -C "$w/orphan" add new && echo edited > "$w/orphan/new"
+git clone -q "$t/server.git" "$t/outer"
+git -C "$t/outer" -c protocol.file.allow=always submodule --quiet add "$t/server.git" mod
+git -C "$t/outer" commit -qm mod
+git clone -q --bare "$t/outer" "$t/outer.git"
+git -c protocol.file.allow=always clone -q --recurse-submodules "$t/outer.git" "$w/sub"
+echo private > "$w/sub/mod/file"
+git -C "$w/sub/mod" commit -qam private
+mod_tip="$(git -C "$w/sub/mod" rev-parse HEAD)"
+cp -R "$w/sub" "$w/deinit"
+git -C "$w/deinit" submodule --quiet deinit -f mod
+git -C "$w/sub" worktree add -q -b linked "$w/linked"
+git -C "$w/linked" -c protocol.file.allow=always submodule --quiet update --init
+echo linked > "$w/linked/mod/file"
+git -C "$w/linked/mod" commit -qam linked
+sed -i "s|gitdir: $local_work/whole/|gitdir: /session/|" "$w/linked/.git"
+printf '.env\nbuild/\n' > "$w/sub/mod/.gitignore" && echo secret > "$w/sub/mod/.env"
+git init -q "$w/sub/mod/build/inner" && echo precious > "$w/sub/mod/build/inner/notes"
+git -C "$w/sub/mod" remote add other 'https://user:secret@example.invalid/r.git?token=secret'
+# A never-initialized submodule with an empty directory needs no space.
+git clone -q "$t/outer.git" "$w/empty"
+cp -R "$w/empty" "$w/notes" && echo local > "$w/notes/mod/notes"
+env -i PATH="$PATH" SESSION_SCRATCH="$local_work" sh deploy/agent/session-tier archive-reduce >/dev/null ||
+    fail "an orphan branch or a submodule failed the archive"
+a="$local_work/archive"
+grep -q '^work/orphan	whole (HEAD has no commit' "$a/kept.tsv" &&
+    [ "$(git -C "$a/work/orphan" symbolic-ref HEAD)" = refs/heads/fresh ] &&
+    [ "$(git -C "$a/work/orphan" rev-parse main)" = "$orphan_tip" ] &&
+    [ "$(git -C "$a/work/orphan" show main:file)" = private ] &&
+    [ "$(git -C "$a/work/orphan" show :new)" = staged ] && grep -qx edited "$a/work/orphan/new" ||
+    fail "the archive lost the orphan branch, its index, its edits or another branch's commit"
+[ "$(cut -f1 "$a/pushed.tsv")" = work/empty ] || fail "the archive mistook a submodule's work for pushed work"
+for n in sub linked deinit notes; do
+    grep -q "^work/$n	whole (.*submodule" "$a/kept.tsv" || fail "the archive did not say why it kept $n whole"
+done
+[ "$(git -C "$a/work/sub/mod" rev-parse HEAD)" = "$mod_tip" ] &&
+    [ "$(git -C "$a/work/sub/mod" show HEAD:file)" = private ] &&
+    [ "$(git -C "$a/work/linked/mod" show HEAD:file)" = linked ] &&
+    [ "$(git --git-dir="$a/work/deinit/.git/modules/mod" show HEAD:file)" = private ] &&
+    grep -qx local "$a/work/notes/mod/notes" || fail "the archive lost a submodule's work"
+[ "$(git -C "$a/work/sub/mod" remote get-url other)" = https://example.invalid/r.git ] &&
+    [ ! -e "$a/work/sub/mod/.env" ] && grep -q '^work/sub/mod/.env	' "$a/ignored.tsv" ||
+    fail "the archive kept a submodule's ignored file or remote credential"
+tar -xOf "$a/work/sub/mod/build/inner/untracked.tar" notes | grepq -x precious ||
+    fail "the archive lost a repository in a directory a submodule ignores"
+
+# R6: the wake test (TestR6_AnArchiveIsPutBack) takes a partial clone
+# through reduce and the session's actual restore. Here a local commit
+# names a historical blob the clone never fetched, even as part of its
+# checkout. Neither a bundle nor the deletion patch can be made offline.
+offline="$t/offline"
+repo="$offline/whole/work/partial"
 git clone -q --filter=blob:none "file://$t/server.git" "$repo"
 old="$(git -C "$repo" rev-parse HEAD~:file)"
 git -C "$repo" rev-list --objects --missing=print --all | grepq -Fx "?$old" || fail "the partial clone has the old blob"
-git -C "$repo" -c protocol.file.allow=always submodule add -q "$t/server.git" mod
-echo .env > "$repo/mod/.gitignore"
-echo secret > "$repo/mod/.env"
-echo local > "$repo/mod/file"
 mv "$t/server.git" "$t/server-away.git"
 git -C "$repo" update-index --add --cacheinfo "100644,$old,absent"
 tree="$(git -C "$repo" write-tree --missing-ok)"
@@ -165,10 +218,9 @@ repo="$offline/archive/work/partial"
 grep -q '^work/partial	whole (partial clone' "$offline/archive/kept.tsv" &&
     [ "$(git -C "$repo" rev-parse HEAD)" = "$tip" ] && grep -qx edited "$repo/file" && grep -qx untracked "$repo/notes" &&
     [ "$(git -C "$repo" remote get-url other)" = https://example.invalid/r.git ] &&
-    [ ! -e "$repo/mod/.env" ] && grep -qx local "$repo/mod/file" && grep -q '^work/partial/mod/.env	' "$offline/archive/ignored.tsv" &&
     [ ! -e "$repo/.env" ] && [ ! -e "$repo/repo.bundle" ] && [ ! -e "$repo/remotes" ] ||
     fail "the offline fallback lost work, retained ignored files or credentials, or left archive files in the checkout"
-grep -q '^work/partial	whole (partial clone could not be packed offline: bundle create refused: fatal: could not fetch [0-9a-f]* from promisor remote; its git directory has modules)$' "$offline/archive/kept.tsv" &&
+grep -q '^work/partial	whole (partial clone could not be packed offline: bundle create refused: fatal: could not fetch [0-9a-f]* from promisor remote; HEAD has a file never fetched)$' "$offline/archive/kept.tsv" &&
     grep -q 'work/partial(whole partial clone: bundle create refused: fatal: ' "$offline/kept" ||
     fail "the offline fallback does not say which step refused and why: $(cat "$offline/archive/kept.tsv" "$offline/kept")"
 
@@ -283,8 +335,6 @@ grep -q '^work/sparse-pull	whole (partial clone could not be packed offline: bun
 while IFS=: read -r n why; do
     grep -q "^work/$n	whole (partial clone could not be packed offline: bundle create refused: fatal: .*; $why)\$" "$kept" || fail "the partial clone $n was not kept whole, or does not say why: $(cat "$kept")"
 done <<'WHOLE'
-submodule:its git directory has modules
-unfilled:it has a submodule
 rebase:its git directory has MERGE_MSG
 inner:it has a repository among its files
 store:its git directory has store
@@ -295,6 +345,9 @@ assumed:a file is marked assume-unchanged or skip-worktree
 shallow:its git directory has shallow
 stashes:it has more than one stash
 WHOLE
+grep -qx 'work/submodule	whole (it has a submodule git directory)' "$kept" &&
+    grep -qx 'work/unfilled	whole (it has files at a submodule path)' "$kept" ||
+    fail "a partial clone with submodule work should be kept whole before bundling"
 for n in submodule/mod/precious hidden/file assumed/file unfilled/mod/notes store/.git/store/a/b; do grep -qx precious "$holes/archive/work/$n" || fail "the archive lost work/$n"; done
 [ "$(git -C "$holes/archive/work/stashes" stash list | wc -l)" -eq 2 ] && [ -s "$holes/archive/work/shallow/.git/shallow" ] || fail "the archive lost a stash, or a shallow boundary"
 [ "$(git -C "$holes/archive/work/rebase" cat-file -p "$autostash")" = precious ] && [ "$(git -C "$holes/archive/work/inner/d" log -1 --format=%s)" = precious ] &&
