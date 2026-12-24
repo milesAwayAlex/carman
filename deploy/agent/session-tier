@@ -866,17 +866,36 @@ def promisors(r, remotes):
 def refused(step, stderr):
     """Which step could not be done with what is here, and git's first
     line of why (its error, not a warning before it), for kept.tsv and the
-    archived event: a path in the copy from its top, any other left out,
-    and an address without what could be a credential."""
+    archived event: a path in the copy from its top, any other left out
+    (with the rest of the line where no quote says where it ends), and an
+    address without what could be a credential."""
     lines = [" ".join(l.split()) for l in stderr.decode("ascii", "replace").splitlines() if l.strip()]
-    line = next((l for l in lines if re.match(r"(fatal|error): ", l)), lines[0] if lines else "git gave no reason")
+    line = next((l for w in ("fatal: ", "error: ") for l in lines if l.startswith(w)), lines[0] if lines else "git gave no reason")
     line = re.sub(r"[a-zA-Z][a-zA-Z0-9+.-]*://\S+", lambda m: scrub(m.group()), line)
     for top in {whole, os.path.realpath(whole), arch, os.path.realpath(arch)}:
         line = line.replace(top + "/", "")
-    line = re.sub(r"'/[^']*'|(?<![\w.:/-])/[^\s'\":;,]+", "(a path)", line)
+    line = re.sub(r"'/[^']*'|(?<![\w.:/-])/.*", "(a path)", line)
     return "%s refused: %s" % (step, line.encode("ascii", "replace").decode()[:240])
 
-def bundle_what_is_here(r, bundle, exclude):
+def not_in_a_bundle(r, dirs):
+    """What a repository has that a bundle, a patch and a tar do not carry
+    and its whole directory does, or None."""
+    if any(os.path.isdir(os.path.join(d, "modules")) and os.listdir(os.path.join(d, "modules")) for d in dirs):
+        return "it has a submodule"
+    for entry in git(r, "ls-files", "-s", "-z").stdout.split(b"\0"):
+        if entry.startswith(b"160000 ") and os.path.lexists(os.path.join(r, os.fsdecode(entry.split(b"\t", 1)[1]), ".git")):
+            return "it has a submodule"
+    # Git says nothing of an edit to a file it was told not to look at.
+    for entry in git(r, "ls-files", "-v", "-z").stdout.split(b"\0"):
+        if entry[:1].islower() or entry[:1] == b"S" and os.path.lexists(os.path.join(r, os.fsdecode(entry[2:]))):
+            return "a file is marked assume-unchanged or skip-worktree"
+    if git(r, "rev-parse", "--is-shallow-repository").stdout.strip() != b"false":
+        return "its history is shallow"
+    if len(git(r, "rev-list", "-g", "refs/stash", "--", check=False).stdout.split()) > 1:
+        return "it has more than one stash"
+    return None
+
+def bundle_what_is_here(r, dirs, bundle, exclude):
     """The bundle git refuses to make of refs that reach objects the clone
     never fetched: a release tag on no branch (git clone brings every tag),
     a pull request's head, a branch since deleted or rewritten upstream.
@@ -885,26 +904,32 @@ def bundle_what_is_here(r, bundle, exclude):
     would not have either. Git's format for it is a bundle with a filter,
     whose reader is told that objects may be absent and marks the pack as
     a promisor's, so that they are fetched when asked for, as before the
-    archive. Returns how many are absent, or None if this cannot be done:
-    nothing is absent (the refusal was for another reason), or files are
-    that HEAD has and no tracking ref brings (outside a sparse checkout),
-    without which a wake might not check it out."""
-    absent = lambda out: {l[1:].split()[0] for l in out.splitlines() if l.startswith(b"?")}
-    listed = git(r, "rev-list", "--objects", "--missing=print", "--all", "HEAD", "--not", *exclude, check=False)
+    archive. Returns how many are absent and why this was not done, if so.
+
+    What is listed is what git bundles: commits as they are, not as
+    refs/replace would have them read. A name may have any byte but the
+    newline, at which rev-list cuts it."""
+    kept = not_in_a_bundle(r, dirs)
+    if kept:
+        return 0, kept
+    absent = lambda out: {l[1:].split()[0] for l in out.split(b"\n") if l.startswith(b"?")}
+    listed = git(r, "--no-replace-objects", "rev-list", "--objects", "--missing=print", "--all", "HEAD", "--not", *exclude, check=False)
     holes = absent(listed.stdout)
     if listed.returncode or not holes:
-        return None
-    beyond = git(r, "rev-list", "--objects", "--missing=print", "HEAD", "--not", *exclude, check=False)
-    files = git(r, "rev-list", "--objects", "--missing=print", "--no-walk", "HEAD", check=False)
+        return 0, "not for an object never fetched"
+    # Files that HEAD has and no tracking ref brings (outside a sparse
+    # checkout), without which a wake might not check it out.
+    beyond = git(r, "--no-replace-objects", "rev-list", "--objects", "--missing=print", "HEAD", "--not", *exclude, check=False)
+    files = git(r, "--no-replace-objects", "rev-list", "--objects", "--missing=print", "--no-walk", "HEAD", check=False)
     if beyond.returncode or files.returncode or absent(beyond.stdout) & absent(files.stdout):
-        return None
+        return 0, "HEAD has a file never fetched"
     # Git writes the header (the refs and the prerequisites) with a pack
     # of the commits alone, which one of all that is here then replaces.
     commits = bundle + ".commits"
     made = git(r, "bundle", "create", "-q", commits, "--filter=tree:0", "--all", "HEAD", "--not", *exclude, check=False)
     if made.returncode:
-        return None
-    here = b"".join(l for l in listed.stdout.splitlines(True) if not l.startswith(b"?"))
+        return 0, "nor could its commits be bundled"
+    here = b"".join(l + b"\n" for l in listed.stdout.split(b"\n") if l and not l.startswith(b"?"))
     with open(commits, "rb") as f, open(bundle, "wb") as out:
         for line in f:
             out.write(line)
@@ -913,9 +938,9 @@ def bundle_what_is_here(r, bundle, exclude):
         out.flush()
         packed = git(r, "pack-objects", "-q", "--stdout", check=False, stdin=here, stdout=out)
     os.remove(commits)
-    return None if packed.returncode else len(holes)
+    return len(holes), "nor could what is here be packed" if packed.returncode else None
 
-def partial_bundle(r, dest, promises):
+def partial_bundle(r, dirs, dest, promises):
     """Bundles a partial clone's local objects and records its refs.
     Returns why it could not (else None) and how many objects its refs
     reach that the clone never fetched."""
@@ -930,9 +955,9 @@ def partial_bundle(r, dest, promises):
     # bundled without the absent ones, or else the git directory is kept.
     empty = packed.returncode and packed.stderr.strip() == b"fatal: Refusing to create empty bundle."
     if packed.returncode and not empty:
-        absent = bundle_what_is_here(r, bundle, exclude)
-        if absent is None:
-            return refused("bundle create", packed.stderr), 0
+        absent, kept = bundle_what_is_here(r, dirs, bundle, exclude)
+        if kept:
+            return "%s; %s" % (refused("bundle create", packed.stderr), kept), 0
     if not empty:
         # A bundle header names each prerequisite as "-OID subject".
         # Before giving up the cold copy, check the actual boundary
@@ -1059,7 +1084,7 @@ for rel in repos:
     if has_head:
         promises = promisors(r, remotes)
         if promises:
-            refusal, absent = partial_bundle(r, dest, promises)
+            refusal, absent = partial_bundle(r, dirs, dest, promises)
             if not refusal:
                 changes = git(r, *diff, "HEAD", check=False)
                 if changes.returncode:
