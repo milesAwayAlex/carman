@@ -660,8 +660,23 @@ grep -q '^work/around/b.log	' "$rare/archive/ignored.tsv" && [ ! -e "$a/around/b
     fail "a file an inner repository tracks is listed as ignored, or one it ignores was kept: $(cat "$rare/archive/ignored.tsv")"
 [ "$(cut -f1 "$rare/archive/pushed.tsv" | tr '\n' ' ')" = 'work/outer work/shallow-pushed ' ] ||
     fail "the archive did not drop just what is on a remote, or carries the earlier archive's list: $(cat "$rare/archive/pushed.tsv")"
+! grep -q 'worktrees/' "$kept" || fail "the archive took a worktree's git directory for a bare repository: $(cat "$kept")"
 ! grep -q '^work/tagged/' "$rare/archive/ignored.tsv" && grep -q '^work/tagged	' "$rare/archive/.archive/pushed.tsv.1" && grep -q '^work/tagged/' "$rare/archive/.archive/ignored.tsv.1" ||
     fail "the earlier archive's lists are not kept beside this one's"
+
+# R6: a clone that borrows objects, inside a bare repository kept whole or
+# said to be bare itself, is not kept without them.
+for n in inside barred; do
+    w="$t/borrow-$n/whole/work" && git clone -q "$t/rare.git" "$w/lender" && git clone -q "$t/rare.git" "$w/outer" && echo cache/ >> "$w/outer/.git/info/exclude" && mkdir "$w/outer/cache"
+    c="$w/outer/cache/c"
+    if [ $n = inside ]; then git clone -q --bare "$t/rare.git" "$w/outer/cache/r.git" && c="$w/outer/cache/r.git/c"; fi
+    git clone -q --shared "$w/lender" "$c" && git -C "$c" commit -q --allow-empty -m precious
+    [ $n = inside ] || git -C "$c" config core.bare true
+    if env -i PATH="$PATH" SESSION_SCRATCH="$t/borrow-$n" sh deploy/agent/session-tier archive-reduce > "$t/borrow.log" 2>&1; then
+        fail "a clone that borrows objects was kept without them ($n)"
+    fi
+    grep -q 'whole: it borrows git objects' "$t/borrow.log" || fail "the refusal of borrowed objects ($n) does not say why: $(cat "$t/borrow.log")"
+done
 
 # R6: a volume whose wake from an archive was cut off is not reduced.
 mkdir -p "$t/unfinished/whole" && echo x > "$t/unfinished/whole/file" && : > "$t/unfinished/whole/.archive.unfinished"
