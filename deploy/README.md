@@ -294,7 +294,10 @@ setting in the values:
   (`git clone repo.bundle`), `changes.patch` (`git apply`) and
   `untracked.tar`, with `kept.tsv` saying why each was kept, files in no
   repository as they are, and `ignored.tsv` listing the ignored paths
-  dropped, with their sizes. For a partial clone the session first
+  dropped, with their sizes. An entry marked `whole` in `kept.tsv`
+  already has its checkout and git directory in place. This includes
+  repositories with submodule work or an unborn HEAD and other refs.
+  For a partial clone kept as a bundle the session first
   fetches the remotes in `promisors` with the listed filters, imports
   `repo.bundle` if present (`git bundle unbundle`), then restores
   `local-refs` with `git update-ref --stdin` and checks out the saved

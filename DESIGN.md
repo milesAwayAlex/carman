@@ -2293,13 +2293,13 @@ seconds, from the records alone:
   (`kept.tsv` says why), and every file in no repository. The check for
   unpushed commits includes notes and other local refs. The archive keeps
   the checkout and its sanitized git directory whole when HEAD has no
-  commit and there are other refs or edits beyond the index. It does
-  the same for a submodule with files or its own git directory, a
-  repository among tracked files, worktree-specific refs, and staged
-  changes or detached commits in worktrees outside the volume. If these
-  checkouts borrow objects from another repository, keeping them whole
-  could still lose those objects, so reduction fails and the cold copy
-  stays. For a partial clone the promisor's tracking refs supply the
+  commit but other refs exist, or a file has both staged and unstaged
+  changes. It does the same for a submodule with files or its own git
+  directory, a repository among tracked files, a linked worktree inside
+  another checkout, worktree-specific refs, and staged changes or detached
+  commits in worktrees outside the volume. If a checkout to be kept whole
+  borrows objects from another repository, reduction fails and the cold
+  copy stays. For a partial clone the promisor's tracking refs supply the
   bundle's prerequisites.
   The archive records the filters and the local refs, even when there
   are only edits and no bundle. On wake the session fetches from the
@@ -2335,7 +2335,8 @@ seconds, from the records alone:
   repository's HEAD was and its remotes, names the repositories it
   dropped as all pushed (`pushed.tsv`), and reduces a repository in a
   directory another ignores as one of its own. An inner repository's
-  excludes never hide a file the outer repository tracks. As for those in
+  excludes never hide a file the outer repository tracks or lists as
+  untracked. As for those in
   `pushed.tsv`, a partial clone depends on the remote continuing to
   serve its history. Reduce checks that every bundle prerequisite is
   reachable from the promisor's tracking refs. If the remote later

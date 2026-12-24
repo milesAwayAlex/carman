@@ -737,13 +737,15 @@ def copy(rel):
         shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
     else:
         shutil.copy2(src, dst, follow_symlinks=False)
-# A worktree's .git names its gitdir by the pod's path: move it here.
+# A worktree's .git names its gitdir by the pod's path. Make the
+# pointer relative so it still works after a nested tree moves again.
 for d, dirs, files in os.walk(whole):
     if ".git" in files:
         f = os.path.join(d, ".git")
         text = open(f, errors="replace").read()
         if text.startswith("gitdir: /session/"):
-            open(f, "w").write("gitdir: " + os.path.join(whole, text[len("gitdir: /session/"):].strip()) + "\n")
+            target = os.path.join(whole, text[len("gitdir: /session/"):].strip())
+            open(f, "w").write("gitdir: " + os.path.relpath(target, d) + "\n")
     dirs[:] = [x for x in dirs if x != ".git"]
 # Every git directory in the copy, a submodule's and a worktree's too: a
 # HEAD (whatever it says or is: git reads more forms than one, a link to a
@@ -884,14 +886,15 @@ def worktree_dirs(common):
     trees = [os.path.join(trees, w) for w in sorted(os.listdir(trees))] if os.path.isdir(trees) else []
     return [d for d in trees if os.path.isdir(d)]
 
-def needs_whole(r, dirs, has_head, apart):
+def needs_whole(r, dirs, has_head, apart, status):
     # Without HEAD the archive writes only a patch and untracked files.
     # Only a repository with no refs can be put back that way.
-    if not has_head:
-        if git(r, "show-ref", "--quiet", check=False).returncode != 1:
-            return "HEAD has no commit but the repository has other refs"
-        if git(r, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", check=False).returncode:
-            return "HEAD has no commit and the checkout differs from the index"
+    if not has_head and git(r, "show-ref", "--quiet", check=False).returncode != 1:
+        return "HEAD has no commit but the repository has other refs"
+    # A patch against HEAD keeps only the checkout, a patch against the
+    # empty tree only the index. When both columns are set we need both.
+    if any(p and b" " not in p[:2] for p in status.split(b"\0")):
+        return "it has staged and unstaged changes to the same path"
     # Neither the outer tracking refs nor its bundle say anything about
     # a submodule's work. Its git directory can outlive its checkout and
     # even its entry in the index, including in a linked worktree.
@@ -928,7 +931,12 @@ def needs_whole(r, dirs, has_head, apart):
             return "a worktree of it cannot be read"
         if at.startswith("/session/"):
             at = os.path.join(whole, at[len("/session/"):])
-        if inside(os.path.dirname(at)) and os.path.isfile(at):
+        checkout = inside(os.path.dirname(at))
+        if checkout and os.path.isfile(at):
+            # Nested checkouts may travel in another repository's tar,
+            # which cannot carry the git directory behind the pointer.
+            if checkout not in top_repos:
+                return "a linked worktree is inside another repository"
             continue
         if os.path.isfile(os.path.join(d, "index")) and git(
                 r, "--git-dir=" + d, "--work-tree=" + r, "diff", "--cached", "--quiet",
@@ -1120,6 +1128,15 @@ def copy_file(src, dst):
     return shutil.copy2(src, dst)
 
 def keep_whole(r, dest, dirs, ignored):
+    # Even a whole copy cannot supply borrowed objects. Their lender
+    # may itself be dropped as pushed. Leave the cold copy in place
+    # if this checkout or one of its submodules depends on another.
+    roots = [os.path.realpath(r), *dirs]
+    for d in tamed:
+        if not any(d == root or d.startswith(root + os.sep) for root in roots):
+            continue
+        if os.path.lexists(os.path.join(d, "objects/info/alternates")):
+            raise RuntimeError("cannot keep %s whole: it borrows git objects" % os.path.relpath(r, whole))
     # Keep the checkout with its tamed git directory.
     # Still leave out ignored files (including credentials)
     # and the repositories under them, reduced separately.
@@ -1132,15 +1149,17 @@ def keep_whole(r, dest, dirs, ignored):
             _, error = repo_dirs(d)
             # As at the top level, keep an unreadable checkout as it is.
             if not error:
-                # Never let an inner exclude hide an outer tracked edit.
+                # Never let an inner exclude hide a file the outer
+                # checkout would have saved in its patch or tar.
                 for parent in checkouts:
                     if not d.startswith(parent + os.sep):
                         continue
                     prefix = os.path.relpath(d, parent) + "/"
-                    paths = git(parent, "--literal-pathspecs", "ls-files", "-z", "--", prefix)
+                    paths = git(parent, "--literal-pathspecs", "ls-files", "-z", "--cached",
+                                "--others", "--exclude-standard", "--", prefix)
                     for p in paths.stdout.split(b"\0"):
                         if p:
-                            path = os.path.join(parent, os.fsdecode(p))
+                            path = os.path.normpath(os.path.join(parent, os.fsdecode(p)))
                             while path != parent and path not in protected:
                                 protected.add(path)
                                 path = os.path.dirname(path)
@@ -1152,13 +1171,26 @@ def keep_whole(r, dest, dirs, ignored):
         raise RuntimeError("a file at the volume root would be overwritten by archive metadata")
     gd, common = dirs
     target = os.path.join(dest, ".git")
-    # A linked worktree has its own modules. Overlaying them on the
-    # main checkout's would mix repositories and overwrite Git objects.
-    shutil.copytree(common, target, symlinks=True,
-                    ignore=lambda d, names: ["modules"] if d == common and gd != common else [])
+    def private_state(d, names):
+        # A linked checkout needs shared objects, refs and configuration,
+        # but must not inherit the main tree's index, merge or rebase.
+        if gd == common:
+            return []
+        if d == common:
+            shared = {"objects", "refs", "packed-refs", "reftable", "logs", "config", "info",
+                      "hooks", "branches", "remotes", "rr-cache", "shallow", "lfs"}
+            return set(names) - shared
+        if d == os.path.join(common, "logs"):
+            return set(names) - {"refs"}
+        if d == os.path.join(common, "info"):
+            return ["sparse-checkout"]
+        if d in (os.path.join(common, "refs"), os.path.join(common, "logs", "refs")):
+            return ["worktree", "bisect", "rewritten"]
+        return []
+    shutil.copytree(common, target, symlinks=True, ignore=private_state, copy_function=copy_file)
     if gd != common:
         # Make a linked worktree independent of the scratch paths.
-        shutil.copytree(gd, target, symlinks=True, dirs_exist_ok=True,
+        shutil.copytree(gd, target, symlinks=True, dirs_exist_ok=True, copy_function=copy_file,
                         ignore=lambda d, names: ["gitdir", "commondir"] if d == gd else [])
         # A bare common directory is now part of a checkout.
         subprocess.run(["git", "config", "--file", os.path.join(target, "config"), "core.bare", "false"],
@@ -1167,6 +1199,7 @@ def keep_whole(r, dest, dirs, ignored):
 # A repository found inside an ignored directory of another (a clone kept
 # in a path the outer ignores) is one of its own, after the outer.
 repos = sorted(repos)
+top_repos = {os.path.realpath(os.path.join(whole, rel)) for rel in repos}
 for rel in repos:
     r = os.path.normpath(os.path.join(whole, rel))
     dirs, why = repo_dirs(r)
@@ -1180,17 +1213,9 @@ for rel in repos:
     untracked = [p for p in git(r, "ls-files", "-z", "--others", "--exclude-standard").stdout.split(b"\0") if p]
     ignored = collect_ignored(r)
     apart = ignored | {os.path.normpath(os.path.join(r, os.fsdecode(p))) for p in untracked}
-    reason = needs_whole(r, dirs, has_head, apart)
+    status = git(r, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all").stdout
+    reason = needs_whole(r, dirs, has_head, apart, status)
     if reason:
-        # Even a whole copy cannot supply borrowed objects. Their lender
-        # may itself be dropped as pushed. Leave the cold copy in place
-        # if this checkout or one of its submodules depends on another.
-        roots = [os.path.realpath(r), *dirs]
-        for d in tamed:
-            if not any(d == root or d.startswith(root + os.sep) for root in roots):
-                continue
-            if os.path.lexists(os.path.join(d, "objects/info/alternates")):
-                raise RuntimeError("cannot keep %s whole: it borrows git objects" % rel)
         keep_whole(r, dest, dirs, ignored)
         kept_tsv.append("%s\twhole (%s)" % (rel, reason))
         said.append("%s(whole: %s)" % (rel, reason))
@@ -1200,7 +1225,7 @@ for rel in repos:
         why.append("no-commits")
     elif git(r, "rev-list", "-n", "1", "HEAD", "--branches", "--tags", "--not", "--remotes").stdout.strip():
         why.append("commits")
-    if git(r, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all").stdout.strip():
+    if status:
         why.append("changes")
     if untracked:
         why.append("untracked")
