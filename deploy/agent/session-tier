@@ -1193,11 +1193,6 @@ def keep_whole(r, dest, dirs, ignored):
         raise RuntimeError("a file at the volume root would be overwritten by archive metadata")
     gd, common = dirs
     target = os.path.join(dest, ".git")
-    if gd != common and os.path.isdir(os.path.join(common, "reftable")):
-        # The main checkout retains both stacks in their original places.
-        with open(target, "w") as f:
-            f.write("gitdir: " + os.path.relpath(gd, os.path.realpath(r)) + "\n")
-        return
     def private_state(d, names):
         # A linked checkout needs shared objects, refs and configuration,
         # but must not inherit the main tree's index, merge or rebase.
@@ -1206,6 +1201,8 @@ def keep_whole(r, dest, dirs, ignored):
         if d == common:
             shared = {"objects", "refs", "packed-refs", "reftable", "logs", "config", "info",
                       "hooks", "branches", "remotes", "rr-cache", "shallow", "lfs"}
+            if "reftable" in names:
+                shared.add("HEAD")
             return set(names) - shared
         if d == os.path.join(common, "logs"):
             return set(names) - {"refs"}
@@ -1214,6 +1211,17 @@ def keep_whole(r, dest, dirs, ignored):
         if d in (os.path.join(common, "refs"), os.path.join(common, "logs", "refs")):
             return ["worktree", "bisect", "rewritten"]
         return []
+    if gd != common and os.path.isdir(os.path.join(common, "reftable")):
+        # A bare common directory may be under an ignored path and not
+        # reach the archive at all. Carry the shared stack alongside
+        # the private one, using Git's own commondir indirection.
+        shutil.copytree(gd, target, symlinks=True, copy_function=copy_file,
+                        ignore=lambda d, names: ["gitdir", "commondir"] if d == gd else [])
+        shutil.copytree(common, os.path.join(target, "shared"), symlinks=True,
+                        ignore=private_state, copy_function=copy_file)
+        with open(os.path.join(target, "commondir"), "w") as f:
+            f.write("shared\n")
+        return
     shutil.copytree(common, target, symlinks=True, ignore=private_state, copy_function=copy_file)
     if gd != common:
         # Make a linked worktree independent of the scratch paths.

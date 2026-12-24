@@ -277,7 +277,15 @@ if quiet git init -q -b main --ref-format=reftable "$w/main"; then
     git -C "$w/linked" commit -q --allow-empty -m precious
     echo staged > "$w/linked/file" && git -C "$w/linked" add file && echo later > "$w/linked/file"
     sed -i "s|$tables/whole/|/session/|" "$w/linked/.git" "$w/main/.git/worktrees/linked/gitdir"
+    # A bare common directory inside an ignored path is absent on wake.
+    git init -q -b main "$w/outer"
+    echo cache/ > "$w/outer/.gitignore" && git -C "$w/outer" add .gitignore && git -C "$w/outer" commit -qm ignore
+    git init -q --bare -b main --ref-format=reftable "$w/outer/cache/r.git"
+    git -C "$w/outer/cache/r.git" worktree add -q --orphan -b private "$w/borrowed"
+    echo only > "$w/borrowed/local" && git -C "$w/borrowed" add local && git -C "$w/borrowed" commit -qm precious
+    sed -i "s|$tables/whole/|/session/|" "$w/borrowed/.git" "$w/outer/cache/r.git/worktrees/borrowed/gitdir"
     env -i PATH="$PATH" SESSION_SCRATCH="$tables" sh deploy/agent/session-tier archive-reduce >/dev/null &&
+        [ "$(git -C "$tables/archive/work/borrowed" show HEAD:local)" = only ] &&
         [ "$(git -C "$tables/archive/work/linked" log -1 --format=%s)" = precious ] &&
         [ "$(git -C "$tables/archive/work/linked" show :file)" = staged ] &&
         grep -qx later "$tables/archive/work/linked/file" || fail "the linked reftable lost its branch or edits"
