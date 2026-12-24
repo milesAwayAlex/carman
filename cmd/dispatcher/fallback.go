@@ -11,6 +11,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/meter"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -145,30 +146,31 @@ func refusedIn(rs []dispatch.Record, model string, at time.Time) (time.Time, str
 	return time.Time{}, "", false
 }
 
-// sessionTier is the tier of the session a task starts or wakes, as its
-// profile says, where the task is a session's and the records are there;
-// "" otherwise. The admission rule judges such a task on that tier's
-// provider, not its class's: a session the rule moved, or started on a
-// tier's else, is on the else's (review of slice C8, S1).
-func sessionTier(ctx context.Context, sessions *sessionRunning, task dispatch.TaskSpec) string {
+// Admission follows the recorded harness. A tier's bare name can
+// change providers when the weighted map gains or loses an entry.
+func sessionProvider(ctx context.Context, sessions *sessionRunning, task dispatch.TaskSpec) (string, bool) {
 	if sessions == nil {
-		return ""
+		return "", false
 	}
 	rec := sessions.records.Load()
 	if rec == nil {
-		return ""
+		return "", false
 	}
 	var p struct {
 		Env map[string]string `json:"env"`
 	}
 	if json.Unmarshal(task.Payload, &p) != nil || p.Env[runner.EnvSession] == "" || p.Env["TASK_TIER"] != "" {
-		return ""
+		return "", false
 	}
 	s, ok, err := rec.Session(ctx, p.Env[runner.EnvSession])
 	if err != nil || !ok {
-		return ""
+		return "", false
 	}
-	return s.Profile.AssignedTier()
+	if s.Profile.HarnessName == string(harness.Codex) {
+		return meter.ProviderCodex, true
+	}
+	// Profiles from before there was a choice ran on Claude.
+	return "", true
 }
 
 // ruleReadings are one account's readings for the rule, oldest first:

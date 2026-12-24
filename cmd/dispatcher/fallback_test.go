@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/meter"
 	"carman/internal/modeltier"
 )
@@ -172,5 +174,27 @@ func TestM8AProbeOfAnAccountSaysItsStatus(t *testing.T) {
 	}
 	if _, _, refused := refusedIn(record(200), "claude-haiku-5-5", now); refused {
 		t.Error("a probe answered past its limit (200) refuses")
+	}
+}
+
+func TestM8SessionAdmissionFollowsHarness(t *testing.T) {
+	rec := &records.Service{Store: records.NewMemory()}
+	w := &sessionRunning{}
+	w.records.Store(rec)
+	for _, kind := range []string{"claude", "codex", ""} {
+		err := rec.Store.Update(t.Context(), func(tx records.Tx) error {
+			return tx.PutSession(records.Session{ID: "s", Profile: records.Profile{TierAsked: "work", HarnessName: kind}})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(map[string]any{"env": map[string]string{runner.EnvSession: "s"}})
+		p, ok := sessionProvider(t.Context(), w, dispatch.TaskSpec{Payload: payload})
+		if !ok || (p == meter.ProviderCodex) != (kind == "codex") {
+			t.Fatal(kind, p, ok)
+		}
+	}
+	if _, ok := sessionProvider(t.Context(), w, dispatch.TaskSpec{}); ok {
+		t.Fatal("non-session admission ignored the class")
 	}
 }

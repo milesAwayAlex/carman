@@ -1086,8 +1086,8 @@ func serve(ctx context.Context) error {
 				// A session's start and its wakes are on the session's own
 				// tier, which the fallback by rule may have made another
 				// than its class's (ADR 0148, slice C8, review S1).
-				if tier := sessionTier(ctx, sessions, task); tier != "" {
-					return providerOfTier(set, tier)
+				if provider, ok := sessionProvider(ctx, sessions, task); ok {
+					return provider
 				}
 				tier, err := kubeStarter.Tier(ctx, task)
 				if err != nil {
