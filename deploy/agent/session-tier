@@ -665,8 +665,10 @@ cut_forgot() {  # LIST
 # repository with commits on no remote (on any branch, tag or a detached
 # HEAD), changes, untracked files or a stash is kept as a bundle of all its
 # refs and HEAD, a patch of its changes and a tar of its untracked files.
-# A partial clone takes its promisor's history from there again on wake;
-# if even its own work needs an absent object, keep its git directory. A
+# A partial clone takes its promisor's history from there again on wake,
+# and its bundle leaves out what its other refs reach and it never fetched;
+# if its checkout or its patch needs an absent object, its git directory
+# is kept, and which step refused and why is said. A
 # worktree is read through the gitdir its .git names, moved from /session
 # to WHOLE; a .git that cannot be read keeps its directory whole. Files in
 # no repository are kept as they are. Files a repository ignores are not
@@ -689,8 +691,8 @@ ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", 
        "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
 SAFE = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
         "-c", "protocol.allow=never", "-c", "core.attributesFile=/dev/null", "-c", "safe.bareRepository=explicit"]
-def git(repo, *args, check=True):
-    r = subprocess.run(["git", *SAFE, "-C", repo, *args], capture_output=True, env=ENV, stdin=subprocess.DEVNULL)
+def git(repo, *args, check=True, stdin=b"", stdout=subprocess.PIPE):
+    r = subprocess.run(["git", *SAFE, "-C", repo, *args], input=stdin, stdout=stdout, stderr=subprocess.PIPE, env=ENV)
     if check and r.returncode:
         raise RuntimeError("git %s in %s: %s" % (" ".join(args), repo, r.stderr.decode(errors="replace").strip()))
     return r
@@ -861,17 +863,77 @@ def promisors(r, remotes):
             result[name] = filt
     return result
 
+def refused(step, stderr):
+    """Which step could not be done with what is here, and git's first
+    line of why (its error, not a warning before it), for kept.tsv and the
+    archived event: a path in the copy from its top, any other left out,
+    and an address without what could be a credential."""
+    lines = [" ".join(l.split()) for l in stderr.decode("ascii", "replace").splitlines() if l.strip()]
+    line = next((l for l in lines if re.match(r"(fatal|error): ", l)), lines[0] if lines else "git gave no reason")
+    line = re.sub(r"[a-zA-Z][a-zA-Z0-9+.-]*://\S+", lambda m: scrub(m.group()), line)
+    for top in {whole, os.path.realpath(whole), arch, os.path.realpath(arch)}:
+        line = line.replace(top + "/", "")
+    line = re.sub(r"'/[^']*'|(?<![\w.:/-])/[^\s'\":;,]+", "(a path)", line)
+    return "%s refused: %s" % (step, line.encode("ascii", "replace").decode()[:240])
+
+def bundle_what_is_here(r, bundle, exclude):
+    """The bundle git refuses to make of refs that reach objects the clone
+    never fetched: a release tag on no branch (git clone brings every tag),
+    a pull request's head, a branch since deleted or rewritten upstream.
+    It holds every object beyond the tracking refs that is here, the
+    session's own among them; one that is not here the whole git directory
+    would not have either. Git's format for it is a bundle with a filter,
+    whose reader is told that objects may be absent and marks the pack as
+    a promisor's, so that they are fetched when asked for, as before the
+    archive. Returns how many are absent, or None if this cannot be done:
+    nothing is absent (the refusal was for another reason), or files are
+    that HEAD has and no tracking ref brings (outside a sparse checkout),
+    without which a wake might not check it out."""
+    absent = lambda out: {l[1:].split()[0] for l in out.splitlines() if l.startswith(b"?")}
+    listed = git(r, "rev-list", "--objects", "--missing=print", "--all", "HEAD", "--not", *exclude, check=False)
+    holes = absent(listed.stdout)
+    if listed.returncode or not holes:
+        return None
+    beyond = git(r, "rev-list", "--objects", "--missing=print", "HEAD", "--not", *exclude, check=False)
+    files = git(r, "rev-list", "--objects", "--missing=print", "--no-walk", "HEAD", check=False)
+    if beyond.returncode or files.returncode or absent(beyond.stdout) & absent(files.stdout):
+        return None
+    # Git writes the header (the refs and the prerequisites) with a pack
+    # of the commits alone, which one of all that is here then replaces.
+    commits = bundle + ".commits"
+    made = git(r, "bundle", "create", "-q", commits, "--filter=tree:0", "--all", "HEAD", "--not", *exclude, check=False)
+    if made.returncode:
+        return None
+    here = b"".join(l for l in listed.stdout.splitlines(True) if not l.startswith(b"?"))
+    with open(commits, "rb") as f, open(bundle, "wb") as out:
+        for line in f:
+            out.write(line)
+            if line == b"\n":
+                break
+        out.flush()
+        packed = git(r, "pack-objects", "-q", "--stdout", check=False, stdin=here, stdout=out)
+    os.remove(commits)
+    return None if packed.returncode else len(holes)
+
 def partial_bundle(r, dest, promises):
+    """Bundles a partial clone's local objects and records its refs.
+    Returns why it could not (else None) and how many objects its refs
+    reach that the clone never fetched."""
+    absent = 0
     # Exclude only the tracking refs we will fetch. Other remotes need
     # not be reachable, or even usable, from the session's next pod.
     exclude = ["--remotes=" + name for name in promises]
     bundle = os.path.join(dest, "repo.bundle")
     packed = git(r, "bundle", "create", "-q", bundle, "--all", "HEAD", "--not", *exclude, check=False)
     # A dirty checkout can have no local objects at all. Git refuses an
-    # empty bundle. Any other failure keeps the git directory instead.
-    if packed.returncode and packed.stderr.strip() != b"fatal: Refusing to create empty bundle.":
-        return False
-    if not packed.returncode:
+    # empty bundle. After any other failure the objects that are here are
+    # bundled without the absent ones, or else the git directory is kept.
+    empty = packed.returncode and packed.stderr.strip() == b"fatal: Refusing to create empty bundle."
+    if packed.returncode and not empty:
+        absent = bundle_what_is_here(r, bundle, exclude)
+        if absent is None:
+            return refused("bundle create", packed.stderr), 0
+    if not empty:
         # A bundle header names each prerequisite as "-OID subject".
         # Before giving up the cold copy, check the actual boundary
         # against the tracking refs of the remotes wake will fetch.
@@ -883,16 +945,17 @@ def partial_bundle(r, dest, promises):
                 if line.startswith(b"-"):
                     bases.append(line[1:].split()[0].decode("ascii"))
         if bases:
-            local = git(r, "rev-list", "-1", *bases, "--not", *exclude, check=False)
+            # On standard input: a clone with many tags has thousands.
+            local = git(r, "rev-list", "-1", "--stdin", "--not", *exclude, check=False, stdin="".join(b + "\n" for b in bases).encode())
             if local.returncode or local.stdout:
-                return False
+                return refused("prerequisite check", local.stderr or b"a prerequisite is on no tracking ref of the promisor"), 0
     # The bundle omits refs at excluded commits, including HEAD's own
     # branch when only the stash is local. Pin them even if upstream moves.
     skip = ["--exclude=refs/remotes/" + name for name in promises]
     refs = git(r, "for-each-ref", "--format=update %(refname) %(objectname)", *skip)
     open(os.path.join(dest, "local-refs"), "wb").write(refs.stdout)
     open(os.path.join(dest, "promisors"), "w").writelines("%s\t%s\n" % pair for pair in promises.items())
-    return True
+    return None, absent
 
 def repo_dirs(r):
     # What git reads here, as git names it (reading config, running
@@ -996,15 +1059,18 @@ for rel in repos:
     if has_head:
         promises = promisors(r, remotes)
         if promises:
-            if partial_bundle(r, dest, promises):
+            refusal, absent = partial_bundle(r, dest, promises)
+            if not refusal:
                 changes = git(r, *diff, "HEAD", check=False)
-            else:
-                changes = None
-            if changes is None or changes.returncode:
+                if changes.returncode:
+                    refusal = refused("diff", changes.stderr)
+            if refusal:
                 keep_partial(r, dest, dirs, ignored)
-                kept_tsv.append("%s\twhole (partial clone could not be packed offline)" % rel)
-                said.append("%s(whole partial clone)" % rel)
+                kept_tsv.append("%s\twhole (partial clone could not be packed offline: %s)" % (rel, refusal))
+                said.append("%s(whole partial clone: %s)" % (rel, refusal))
                 continue
+            if absent:
+                why.append("(%d objects never fetched, left to the remote)" % absent)
             patch = changes.stdout
         else:
             git(r, "bundle", "create", "-q", os.path.join(dest, "repo.bundle"), "--all", "HEAD")
