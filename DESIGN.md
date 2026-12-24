@@ -2295,8 +2295,9 @@ seconds, from the records alone:
   the checkout and its sanitized git directory whole when HEAD has no
   commit but other refs or unstaged changes exist, or a file has both
   staged and unstaged changes. It does the same for a submodule with files
-  or its own git directory, a repository among tracked files, a linked worktree inside
-  another checkout, worktree-specific refs, and staged changes or detached
+  or its own git directory, a repository among tracked files, a linked
+  worktree inside another checkout, worktrees sharing a reftable,
+  worktree-specific refs, and staged changes or detached
   commits in worktrees outside the volume. If a checkout to be kept whole
   borrows objects from another repository, reduction fails and the cold
   copy stays. For a partial clone the promisor's tracking refs supply the

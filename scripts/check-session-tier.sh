@@ -267,6 +267,22 @@ env -i PATH="$PATH" SESSION_SCRATCH="$bare" sh deploy/agent/session-tier archive
     [ "$(git -C "$bare/archive/w" rev-parse --is-inside-work-tree)" = true ] ||
     fail "a worktree of a bare repository was restored as bare"
 
+# A linked reftable has private refs beside its shared branches.
+# Copying one table over the other leaves the branch without a tip.
+tables="$t/tables"
+w="$tables/whole/work"
+if quiet git init -q -b main --ref-format=reftable "$w/main"; then
+    git -C "$w/main" commit -q --allow-empty -m initial
+    git -C "$w/main" worktree add -q -b topic "$w/linked"
+    git -C "$w/linked" commit -q --allow-empty -m precious
+    echo staged > "$w/linked/file" && git -C "$w/linked" add file && echo later > "$w/linked/file"
+    sed -i "s|$tables/whole/|/session/|" "$w/linked/.git" "$w/main/.git/worktrees/linked/gitdir"
+    env -i PATH="$PATH" SESSION_SCRATCH="$tables" sh deploy/agent/session-tier archive-reduce >/dev/null &&
+        [ "$(git -C "$tables/archive/work/linked" log -1 --format=%s)" = precious ] &&
+        [ "$(git -C "$tables/archive/work/linked" show :file)" = staged ] &&
+        grep -qx later "$tables/archive/work/linked/file" || fail "the linked reftable lost its branch or edits"
+fi
+
 # R6: a shared clone may borrow the only copy of a commit from a
 # checkout the archive will drop. Keeping the borrower whole is not
 # enough. The reduce must fail before it can give up the cold copy.

@@ -907,6 +907,10 @@ def needs_whole(r, dirs, has_head, apart, status):
     # Count a linked worktree's own data here. The main checkout
     # looks after the shared directory and any worktrees left behind.
     trees = worktree_dirs(common) if gd == common else []
+    # A linked reftable has a private stack as well as a shared one.
+    # Overlaying the two tables would hide the shared branches.
+    if (trees or gd != common) and os.path.isdir(os.path.join(common, "reftable")):
+        return "linked worktrees share a reftable"
     for d in [gd, *trees]:
         if not inside(d) or os.path.realpath(d) not in tamed:
             return "a worktree of it cannot be read"
@@ -1189,6 +1193,11 @@ def keep_whole(r, dest, dirs, ignored):
         raise RuntimeError("a file at the volume root would be overwritten by archive metadata")
     gd, common = dirs
     target = os.path.join(dest, ".git")
+    if gd != common and os.path.isdir(os.path.join(common, "reftable")):
+        # The main checkout retains both stacks in their original places.
+        with open(target, "w") as f:
+            f.write("gitdir: " + os.path.relpath(gd, os.path.realpath(r)) + "\n")
+        return
     def private_state(d, names):
         # A linked checkout needs shared objects, refs and configuration,
         # but must not inherit the main tree's index, merge or rebase.
