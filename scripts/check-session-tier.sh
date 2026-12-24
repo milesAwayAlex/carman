@@ -168,7 +168,7 @@ grep -q '^work/partial	whole (partial clone' "$offline/archive/kept.tsv" &&
     [ ! -e "$repo/mod/.env" ] && grep -qx local "$repo/mod/file" && grep -q '^work/partial/mod/.env	' "$offline/archive/ignored.tsv" &&
     [ ! -e "$repo/.env" ] && [ ! -e "$repo/repo.bundle" ] && [ ! -e "$repo/remotes" ] ||
     fail "the offline fallback lost work, retained ignored files or credentials, or left archive files in the checkout"
-grep -q '^work/partial	whole (partial clone could not be packed offline: bundle create refused: fatal: could not fetch [0-9a-f]* from promisor remote; it has a submodule)$' "$offline/archive/kept.tsv" &&
+grep -q '^work/partial	whole (partial clone could not be packed offline: bundle create refused: fatal: could not fetch [0-9a-f]* from promisor remote; its git directory has modules)$' "$offline/archive/kept.tsv" &&
     grep -q 'work/partial(whole partial clone: bundle create refused: fatal: ' "$offline/kept" ||
     fail "the offline fallback does not say which step refused and why: $(cat "$offline/archive/kept.tsv" "$offline/kept")"
 
@@ -231,6 +231,19 @@ holed return && git -C "$repo" switch -qc side && echo a > "$repo/"$'x\r?y' && e
 # submodule, an edit git was told not to see, a shallow boundary, a second
 # stash.
 holed submodule && git -C "$repo" -c protocol.file.allow=always submodule --quiet add "file://$server" mod && git -C "$repo" commit -qm mod && echo precious > "$repo/mod/precious"
+holed unfilled && cp -R "$holes/whole/work/submodule/.gitmodules" "$repo/" && git -C "$repo" update-index --add --cacheinfo "160000,$(git -C "$repo" rev-parse HEAD),mod" &&
+    git -C "$repo" add .gitmodules && git -C "$repo" commit -qm mod && mkdir -p "$repo/mod" && echo precious > "$repo/mod/notes"
+holed rebase && git -C "$repo" switch -qc mine origin/main~2 && echo mine > "$repo/file" && echo k > "$repo/k" && git -C "$repo" add k && git -C "$repo" commit -qam mine &&
+    echo precious > "$repo/k" && ! quiet git -C "$repo" rebase --autostash origin/main && autostash="$(git -C "$repo" rev-parse "$(cat "$repo/.git/rebase-merge/autostash"):k")"
+holed inner && mkdir "$repo/d" && echo t > "$repo/d/t" && git -C "$repo" add d && git -C "$repo" commit -qm d && git init -q "$repo/d" && git -C "$repo/d" commit -q --allow-empty -m precious
+holed store && mkdir "$repo/.git/worktrees" && echo stray > "$repo/.git/worktrees/stray" && mkdir -p "$repo/.git/store/a" && echo precious > "$repo/.git/store/a/b"
+holed borrows && echo /session/work/tag/.git/objects > "$repo/.git/objects/info/alternates"
+holed away && git -C "$repo" worktree add -q --detach "$t/away-wt" && git -C "$t/away-wt" commit -q --allow-empty -m precious && away="$(git -C "$t/away-wt" rev-parse HEAD)"
+# And what is none of these does not: a store with no file in it, a
+# repository in an untracked or an ignored directory, a worktree on a
+# branch, a submodule never checked out.
+holed plain && own plain && mkdir -p "$repo/.git/store/a" && git init -q "$repo/new/inner" && echo x > "$repo/new/inner/x" && echo out/ > "$repo/.gitignore" && git init -q "$repo/out/deep/inner" && echo x > "$repo/out/deep/inner/x" &&
+    git -C "$repo" worktree add -q -b side "$t/side-wt" && git -C "$repo" update-index --add --cacheinfo "160000,$(git -C "$repo" rev-parse HEAD),mod" && git -C "$repo" commit -qm mod && mkdir -p "$repo/mod"
 holed hidden && git -C "$repo" update-index --skip-worktree file && echo precious > "$repo/file" && echo new > "$repo/new"
 holed assumed && git -C "$repo" update-index --assume-unchanged file && echo precious > "$repo/file" && echo new > "$repo/new"
 holed shallow && git -C "$repo" fetch -q --depth 1 origin pull/7/head && git -C "$repo" switch -qc mine FETCH_HEAD && own shallow
@@ -241,7 +254,7 @@ holed moved && git -C "$repo" tag -d v1 v1-signed >/dev/null && git -C "$repo" u
 # A full clone's bundle is git's own, byte for byte, and names no promisor.
 git clone -q "$server" "$holes/whole/work/full" && repo="$holes/whole/work/full" && own full
 git -C "$repo" bundle create -q "$t/full.bundle" --all HEAD
-for n in deleted rewritten pull tag sparse replaced return; do
+for n in deleted rewritten pull tag sparse replaced return plain; do
     git -C "$holes/whole/work/$n" --no-replace-objects rev-list --objects --missing=print --all HEAD --not --remotes=origin > "$t/holes-$n"
     grep -aq '^?' "$t/holes-$n" || fail "the partial clone $n has every object beyond its tracking refs"
     LC_ALL=C sed '/^?/d; s/ .*//' "$t/holes-$n" | LC_ALL=C sort > "$t/here-$n"
@@ -252,7 +265,7 @@ mv "$server" "$server.away"
 cp -R "$holes" "$t/holes-refused"
 env -i PATH="$PATH" SESSION_SCRATCH="$holes" sh deploy/agent/session-tier archive-reduce >/dev/null || fail "partial clones with absent objects failed the archive"
 kept="$holes/archive/kept.tsv"
-for n in deleted rewritten pull tag sparse replaced return; do
+for n in deleted rewritten pull tag sparse replaced return plain; do
     repo="$holes/archive/work/$n"
     grep -q "^work/$n	.*($(grep -ac '^?' "$t/holes-$n") objects never fetched, left to the remote)\$" "$kept" && [ -s "$repo/local-refs" ] && [ ! -e "$repo/repo.bundle.commits" ] ||
         fail "the partial clone $n was not bundled without its absent objects: $(cat "$kept")"
@@ -270,14 +283,22 @@ grep -q '^work/sparse-pull	whole (partial clone could not be packed offline: bun
 while IFS=: read -r n why; do
     grep -q "^work/$n	whole (partial clone could not be packed offline: bundle create refused: fatal: .*; $why)\$" "$kept" || fail "the partial clone $n was not kept whole, or does not say why: $(cat "$kept")"
 done <<'WHOLE'
-submodule:it has a submodule
+submodule:its git directory has modules
+unfilled:it has a submodule
+rebase:its git directory has MERGE_MSG
+inner:it has a repository among its files
+store:its git directory has store
+borrows:its git directory has objects/info/alternates
+away:a worktree outside the copy has commits on no branch
 hidden:a file is marked assume-unchanged or skip-worktree
 assumed:a file is marked assume-unchanged or skip-worktree
-shallow:its history is shallow
+shallow:its git directory has shallow
 stashes:it has more than one stash
 WHOLE
-for n in submodule/mod/precious hidden/file assumed/file; do grep -qx precious "$holes/archive/work/$n" || fail "the archive lost work/$n"; done
+for n in submodule/mod/precious hidden/file assumed/file unfilled/mod/notes store/.git/store/a/b; do grep -qx precious "$holes/archive/work/$n" || fail "the archive lost work/$n"; done
 [ "$(git -C "$holes/archive/work/stashes" stash list | wc -l)" -eq 2 ] && [ -s "$holes/archive/work/shallow/.git/shallow" ] || fail "the archive lost a stash, or a shallow boundary"
+[ "$(git -C "$holes/archive/work/rebase" cat-file -p "$autostash")" = precious ] && [ "$(git -C "$holes/archive/work/inner/d" log -1 --format=%s)" = precious ] &&
+    [ "$(cat "$holes/archive/work/away/.git/worktrees/away-wt/HEAD")" = "$away" ] || fail "the archive lost what a rebase put aside, an inner repository or a worktree's commit"
 cmp "$t/full.bundle" "$holes/archive/work/full/repo.bundle" && [ "$(ls "$holes/archive/work/full" | tr '\n' ' ')" = "head remotes repo.bundle " ] ||
     fail "a full clone's archive is not what it was"
 # What git says is scrubbed: no path but the copy's, no credential. A git
