@@ -194,11 +194,11 @@ containers:
       {{- with (index (include "tiers.entries" $root | fromJson) $first) }}{{ if eq (toString (.harness | default "")) "codex" }}{{ $words = index ($root.Files.Get "files/harness.json" | fromJson).efforts "codex" }}{{ end }}{{ end }}
       {{- /* Keep explicit effort and the default distinct from a tier's current effort. */}}
       {{- with .effort }}
-      - name: AGENT_EFFORT_OVERRIDE
+      - name: AGENT_SESSION_EFFORT_OVERRIDE
         value: {{ . | quote }}
       {{- end }}
       {{- with $root.Values.agent.effort }}
-      - name: AGENT_EFFORT_DEFAULT
+      - name: AGENT_SESSION_EFFORT_DEFAULT
         value: {{ . | quote }}
       {{- end }}
       {{- with (.effort | default (include "tier.effort" (dict "root" $root "name" $first)) | default $root.Values.agent.effort) }}

@@ -109,8 +109,8 @@ func standingChoice(settings message.Settings, word string, conv harness.Convers
 			}
 		} else {
 			if tier == entry {
-				a.Follow.Override = getenv("AGENT_EFFORT_OVERRIDE")
-				a.Follow.Default = getenv("AGENT_EFFORT_DEFAULT")
+				a.Follow.Override = getenv("AGENT_SESSION_EFFORT_OVERRIDE")
+				a.Follow.Default = getenv("AGENT_SESSION_EFFORT_DEFAULT")
 			}
 			if conv.ID != "" && source != "select" {
 				a.Model = cmp.Or(settings.Model, conv.Model)

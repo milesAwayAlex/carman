@@ -2047,8 +2047,13 @@ if got != want:
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.
     all=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
-    eff="$("${all[@]}" --set agent.effort=medium --set-json 'agents=[{"name":"a","routines":["x"],"effort":"xhigh"},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]' | grep -A1 'name: AGENT_EFFORT' | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
+    effort_render="$("${all[@]}" --set agent.effort=medium --set-json 'agents=[{"name":"a","routines":["x"],"effort":"xhigh"},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]')"
+    eff="$(grep -A1 'name: AGENT_EFFORT$' <<<"$effort_render" | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
     case "$eff" in ' '[3-9]' "medium" 1 "xhigh" ') ;; *) echo "the chart does not give each agent its effort (a's own, the others' and the dreamer's the default): $eff" >&2; exit 1 ;; esac
+    # R7: on later launches only an explicit effort outranks a changed tier.
+    grep -A1 'name: AGENT_SESSION_EFFORT_OVERRIDE$' <<<"$effort_render" | grepq 'value: "xhigh"' &&
+        grep -A1 'name: AGENT_SESSION_EFFORT_DEFAULT$' <<<"$effort_render" | grepq 'value: "medium"' ||
+        { echo "the chart lost the source of a session's effort" >&2; exit 1; }
     ! "${all[@]}" --set tiers.scoped.effort= --set-json 'agents=[{"name":"a","routines":["x"]}]' | grepq AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
     # The size at which a harness compacts by itself (ADR 0088): the
     # installation's for every agent and the dreamer, an agent's own where
