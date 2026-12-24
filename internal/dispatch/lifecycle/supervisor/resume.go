@@ -229,7 +229,7 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 				args = append(args, "--filter="+filter)
 			}
 			if err := git(append(args, "--", name)...); err != nil {
-				return err
+				return fmt.Errorf("cannot fetch the partial clone's history from %s: %w", name, err)
 			}
 		}
 		// A detached commit may have no ref but HEAD in the bundle.
@@ -246,7 +246,7 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 		}
 		defer refs.Close()
 		if err := run(refs, "update-ref", "--stdin"); err != nil {
-			return err
+			return fmt.Errorf("cannot restore the partial clone's refs (the promisor may no longer serve the saved history): %w", err)
 		}
 	} else if exists(bundle) {
 		if err := git("fetch", "-q", "--update-head-ok", bundle, "+refs/*:refs/*"); err != nil {

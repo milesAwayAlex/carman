@@ -248,22 +248,32 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	// A remote can drop the prerequisite after the archive is made.
 	// Give this wake a server without it. The session starts with a
 	// diagnosis and all the archive files for recovery or another try.
-	lost := t.TempDir()
-	write(filepath.Join(lost, "kept.tsv"), "work/partial\tcommits changes untracked stash\n")
-	src := filepath.Join(dir, "work", "partial")
-	if err := os.CopyFS(filepath.Join(lost, "work", "partial"), os.DirFS(src)); err != nil {
-		t.Fatal(err)
-	}
 	git(tmp, "init", "-q", "--bare", server)
 	git(server, "config", "uploadpack.allowFilter", "true")
-	warning := putBack(context.Background(), lost, t.Logf)
-	if !strings.Contains(warning, "Not put back: work/partial") || !strings.Contains(warning, "prerequisite") ||
-		!strings.Contains(warning, "/session/.archive/work/partial") {
-		t.Fatalf("missing base not explained: %s", warning)
-	}
-	for _, f := range []string{"repo.bundle", "changes.patch", "untracked.tar", "head", "remotes", "promisors", "local-refs"} {
-		if before := readFile(filepath.Join(src, f)); before == "" || before != readFile(filepath.Join(lost, ArchiveDir, "work", "partial", f)) {
-			t.Errorf("failed wake did not preserve %s", f)
+	for _, c := range []struct{ name, why, diagnostic string }{
+		{"partial", "commits changes untracked stash", "prerequisites"},
+		{"edits", "changes", "promisor may no longer serve the saved history"},
+	} {
+		lost := t.TempDir()
+		rel := "work/" + c.name
+		write(filepath.Join(lost, "kept.tsv"), rel+"\t"+c.why+"\n")
+		src := filepath.Join(dir, rel)
+		if err := os.CopyFS(filepath.Join(lost, rel), os.DirFS(src)); err != nil {
+			t.Fatal(err)
+		}
+		warning := putBack(context.Background(), lost, t.Logf)
+		if !strings.Contains(warning, "Not put back: "+rel) || !strings.Contains(warning, c.diagnostic) ||
+			!strings.Contains(warning, "/session/.archive/"+rel) {
+			t.Fatalf("missing base not explained: %s", warning)
+		}
+		files, err := os.ReadDir(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if before := readFile(filepath.Join(src, f.Name())); before == "" || before != readFile(filepath.Join(lost, ArchiveDir, rel, f.Name())) {
+				t.Errorf("failed wake did not preserve %s/%s", rel, f.Name())
+			}
 		}
 	}
 	if err := os.Rename(server, server+".empty"); err != nil {
