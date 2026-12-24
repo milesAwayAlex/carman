@@ -149,9 +149,12 @@ func (a *archived) nested(dir string) {
 	beside := filepath.Join(dir, "work", "b.putback")
 	a.has(filepath.Join(beside, "f"), "beside\n")
 	a.has(filepath.Join(beside, "new"), "beside's untracked\n")
-	if exists(filepath.Join(dir, ArchiveDir, ".putback")) {
-		a.Error("what a repository was made in is left")
-	}
+	filepath.WalkDir(dir, func(p string, _ os.DirEntry, _ error) error {
+		if strings.HasPrefix(filepath.Base(p), ".git.putback") {
+			a.Errorf("%s is left", p)
+		}
+		return nil
+	})
 }
 
 // R6: a repository is put back beside what the archive keeps of others in
@@ -201,7 +204,9 @@ func TestR6_ASecondArchiveIsPutBackBesideTheFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir = a.reduce()
-	a.wake(dir)
+	if words := a.wake(dir); !strings.Contains(words, "as NAME.1 and so on, not used now: of work/b.") {
+		t.Errorf("the session is not told of the first archive's files: %s", words)
+	}
 	r = filepath.Join(dir, "work", "b")
 	if got := a.git(r, "log", "--format=%s"); got != "second\nfirst of work/b" {
 		t.Errorf("commits: %q", got)
@@ -304,10 +309,40 @@ func TestR6_ARepositoryWithoutItsFilesIsNotMadeEmpty(t *testing.T) {
 	a := newArchived(t)
 	dir := t.TempDir()
 	a.write(filepath.Join(dir, "kept.tsv"), "work/b\tcommits\n")
-	if words := putBack(context.Background(), dir, t.Logf); !strings.Contains(words, "Not put back: work/b") {
+	if words := putBack(context.Background(), dir, t.Logf); !strings.Contains(words, "Not put back: work/b") || strings.Contains(words, "/session/.archive/work/b") {
 		t.Errorf("the session is told: %s", words)
 	}
 	if exists(filepath.Join(dir, "work", "b", ".git")) {
 		t.Error("an empty repository was made in its place")
 	}
+}
+
+// R6: a partial clone whose remote is a path from its own place fetches
+// from there as it is put back.
+func TestR6_APartialCloneOfARelativePathIsPutBack(t *testing.T) {
+	a := newArchived(t)
+	seed := a.repo("work/seed", map[string]string{"f": "f\n"})
+	server := filepath.Join(a.scratch, "whole", "work", "origin")
+	a.git(a.scratch, "clone", "-q", seed, server) // not bare: the archive keeps no empty directory of refs
+	a.git(server, "config", "uploadpack.allowFilter", "true")
+	r := filepath.Join(a.scratch, "whole", "work", "p")
+	a.git(a.scratch, "clone", "-q", "--filter=blob:none", "file://"+server, r)
+	a.git(r, "remote", "set-url", "origin", "../origin")
+	a.write(filepath.Join(r, "f"), "mine\n")
+	a.git(r, "commit", "-q", "-am", "mine")
+	// The remote is where it was, whatever the archive made of it.
+	aside := filepath.Join(a.scratch, "origin")
+	if err := os.Rename(server, aside); err != nil {
+		t.Fatal(err)
+	}
+	dir := a.reduce()
+	if err := os.Rename(aside, filepath.Join(dir, "work", "origin")); err != nil {
+		t.Fatal(err)
+	}
+	a.wake(dir)
+	r = filepath.Join(dir, "work", "p")
+	if got := a.git(r, "log", "--format=%s"); got != "mine\nfirst of work/seed" {
+		t.Errorf("commits: %q", got)
+	}
+	a.has(filepath.Join(r, "f"), "mine\n")
 }

@@ -81,7 +81,7 @@ func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) strin
 // (pushed.tsv), to be cloned again. Done again, a repository put back is
 // left as it is.
 func putBack(ctx context.Context, dir string, logf func(string, ...any)) string {
-	var back, failed, whole, codex []string
+	var back, failed, whole, codex, earlier []string
 	for _, line := range readTSV(filepath.Join(dir, "kept.tsv")) {
 		if len(line) < 2 {
 			continue
@@ -100,9 +100,20 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 			codex = append(codex, rel)
 			continue
 		}
-		if err := putBackRepo(ctx, dir, rel); err != nil {
+		err := putBackRepo(ctx, dir, rel)
+		has := func(suffix string) bool {
+			return slices.ContainsFunc(keptAs, func(f string) bool { return regular(filepath.Join(dir, ArchiveDir, rel, f+suffix)) })
+		}
+		if has(".1") {
+			earlier = append(earlier, rel)
+		}
+		if err != nil {
 			logf("repository %s was not put back: %v", rel, err)
-			failed = append(failed, fmt.Sprintf("%s (%v; its bundle, patch and untracked files are in /session/%s/%s)", rel, err, ArchiveDir, rel))
+			at := ""
+			if has("") {
+				at = fmt.Sprintf("; its bundle, patch and untracked files are in /session/%s/%s", ArchiveDir, rel)
+			}
+			failed = append(failed, fmt.Sprintf("%s (%v%s)", rel, err, at))
 			continue
 		}
 		back = append(back, fmt.Sprintf("%s (%s)", rel, why))
@@ -120,6 +131,9 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 	}
 	if len(failed) > 0 {
 		fmt.Fprintf(&b, "Not put back: %s.\n", strings.Join(failed, "; "))
+	}
+	if len(earlier) > 0 {
+		fmt.Fprintf(&b, "Files that earlier archives of this session kept are still in /session/%s, as NAME.1 and so on, not used now: of %s.\n", ArchiveDir, strings.Join(earlier, ", "))
 	}
 	b.WriteString("Dropped by the archive, and not here:")
 	dropped := false
@@ -304,8 +318,9 @@ func merge(src, dst string) error {
 func putBackRepo(ctx context.Context, dir, rel string) error {
 	target := filepath.Join(dir, rel)
 	kept := filepath.Join(dir, ArchiveDir, rel)
-	// Made where nothing of the session's is, and moved in from there.
-	tmp := filepath.Join(dir, ArchiveDir, ".putback")
+	// Made beside its place, from where a remote that is a relative path
+	// is the same, by a name no repository has, and moved in from there.
+	tmp := filepath.Join(filepath.Dir(target), ".git.putback."+filepath.Base(target))
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
