@@ -542,6 +542,9 @@ func TestR6_ARepositoryAtTheVolumesTopIsBack(t *testing.T) {
 	a.write(filepath.Join(whole, "projects", "-session-work", "c.jsonl"), "{}\n")
 	a.write(filepath.Join(whole, "codex", "sessions", "rollout-1.jsonl"), "{}\n")
 	a.write(filepath.Join(whole, "codex", "auth.json"), "{}\n")
+	if err := os.Symlink("c.jsonl", filepath.Join(whole, "projects", "-session-work", "latest")); err != nil {
+		t.Fatal(err)
+	}
 	inner := a.repo("work/b", map[string]string{"g": "g\n"})
 	a.write(filepath.Join(inner, "g"), "inner\n")
 	dir := a.reduce()
@@ -570,5 +573,25 @@ func TestR6_ARepositoryAtTheVolumesTopIsBack(t *testing.T) {
 	a.write(filepath.Join(dir, "kept.tsv"), ".\tchanges\n")
 	if words := putBack(context.Background(), dir, t.Logf); !strings.Contains(words, "Not put back: /session itself (") {
 		t.Errorf("the session is told: %s", words)
+	}
+}
+
+// R6: a directory of a Codex home's name that a checkout at the volume's
+// top has as its own is archived with it.
+func TestR6_ACheckoutsOwnCodexDirectoryIsBack(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"tracked":   {"codex/src": "a\n", "codex/sessions/s": "s\n"},
+		"untracked": {"f": "f\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newArchived(t)
+			whole := a.repo(".", files)
+			a.write(filepath.Join(whole, "codex", "src"), "changed\n")
+			a.write(filepath.Join(whole, "codex", "new"), "new\n")
+			dir := a.reduce()
+			a.wake(dir)
+			a.has(filepath.Join(dir, "codex", "src"), "changed\n")
+			a.has(filepath.Join(dir, "codex", "new"), "new\n")
+		})
 	}
 }

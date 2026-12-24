@@ -982,35 +982,18 @@ def needs_whole(r, dirs, has_head, apart, status):
     # be present only in the git directory left behind on the volume.
     for d in trees:
         try:
-            with open(os.path.join(d, "gitdir"), errors="replace") as f:
-                at = f.read(4096).strip()
-            with open(os.path.join(d, "HEAD"), errors="replace") as f:
-                at_commit = f.read(4096).strip()
+            checkout = checkout_of(d)
         except OSError:
             return "a worktree of it cannot be read"
-        if at.startswith("/session/"):
-            at = os.path.join(whole, at[len("/session/"):])
-        at = os.path.normpath(os.path.join(d, at))
-        checkout = inside(os.path.dirname(at))
-        # Once this repository moved, a worktree's .git names the place it
-        # had: git reads nothing there, and what the worktree has is here.
-        if checkout and names_git_dir(at, d):
+        if checkout:
             # Nested checkouts may travel in another repository's tar,
             # which cannot carry the git directory behind the pointer.
             if checkout not in top_repos:
                 return "a linked worktree is inside another repository"
             continue
-        if os.path.isfile(os.path.join(d, "index")) and git(
-                r, "--git-dir=" + d, "--work-tree=" + r, "diff", "--cached", "--quiet",
-                "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", check=False).returncode:
-            return "a worktree outside the copy has staged changes"
-        if re.fullmatch(r"[0-9a-f]{40,64}", at_commit):
-            named = git(r, "rev-list", "-1", at_commit, "--not", "--branches", "--tags", "--remotes", check=False)
-            if named.returncode or named.stdout:
-                return "a worktree outside the copy has commits on no branch"
-        name = uncovered(d)
-        if name:
-            return "a worktree outside the copy has " + name
+        why = left_behind(r, d)
+        if why:
+            return why
     # Git does not list a repository made among files it tracks.
     for at in nested(r):
         while at != r and at not in apart:
@@ -1018,6 +1001,37 @@ def needs_whole(r, dirs, has_head, apart, status):
         if at == r:
             return "it has a repository among its files"
     return not_in_a_bundle(r, dirs)
+
+def checkout_of(d):
+    """The checkout on the volume of a worktree's git directory, or None."""
+    with open(os.path.join(d, "gitdir"), errors="replace") as f:
+        at = f.read(4096).strip()
+    if at.startswith("/session/"):
+        at = os.path.join(whole, at[len("/session/"):])
+    at = os.path.normpath(os.path.join(d, at))
+    checkout = inside(os.path.dirname(at))
+    # Once its repository moved, a worktree's .git names the place that
+    # had: git reads nothing there, and what the worktree has is in D.
+    return checkout if checkout and names_git_dir(at, d) else None
+
+def left_behind(r, d):
+    """What the git directory D of a worktree outside the copy has that no
+    ref of its repository names, or None."""
+    try:
+        with open(os.path.join(d, "HEAD"), errors="replace") as f:
+            at_commit = f.read(4096).strip()
+    except OSError:
+        return "a worktree of it cannot be read"
+    if os.path.isfile(os.path.join(d, "index")) and git(
+            r, "--git-dir=" + d, "--work-tree=" + r, "diff", "--cached", "--quiet",
+            "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", check=False).returncode:
+        return "a worktree outside the copy has staged changes"
+    if re.fullmatch(r"[0-9a-f]{40,64}", at_commit):
+        named = git(r, "--git-dir=" + d, "rev-list", "-1", at_commit, "--not", "--branches", "--tags", "--remotes", check=False)
+        if named.returncode or named.stdout:
+            return "a worktree outside the copy has commits on no branch"
+    name = uncovered(d)
+    return "a worktree outside the copy has " + name if name else None
 
 def names_git_dir(at, d):
     """Whether AT is a worktree's .git file and names the git directory D."""
@@ -1108,7 +1122,13 @@ def names_own_objects(gd):
 
 def bare_has_work(gd):
     """Whether a bare repository has a commit or a tag that, by what it says
-    itself, no remote gave it. One that cannot be read may."""
+    itself, no remote gave it, or what a worktree outside the copy left in
+    it. One that cannot be read may."""
+    try:
+        if any(not checkout_of(d) and left_behind(gd, d) for d in worktree_dirs(gd)):
+            return True
+    except OSError:
+        return True
     own = git(gd, "--git-dir=" + gd, "--no-replace-objects", "rev-list", "-1", "--ignore-missing", "--all", "--stdin", "--not", "--remotes", check=False,
               stdin="".join("^%s\n" % x for x in sorted(fetched(gd))).encode())
     return own.returncode != 0 or bool(own.stdout) or names_own_objects(gd)
@@ -1213,7 +1233,8 @@ def record_ignored(path, size):
 def repositories(top):
     """The checkouts at or under an ignored directory, not looking inside
     one found, and the bare repositories that may hold work of their own
-    (with the .git file that names one)."""
+    (with the .git file that names one). A bare repository has no index: a
+    checkout said to be bare has one, and is kept as it is."""
     found, bare = [], []
     for d, dirs, files in os.walk(top):
         gd = None
@@ -1223,13 +1244,17 @@ def repositories(top):
                 found.append(d)
                 dirs[:] = []
                 continue
+            if os.path.lexists(os.path.join(gd, "index")):
+                bare.append(d)
+                dirs[:] = []
+                continue
             if bare_has_work(gd):
                 bare.append(os.path.join(d, ".git"))
-        elif git_dir(d, dirs, files):
-            if bare_has_work(d):
-                bare.append(d)
+        elif git_dir(d, dirs, files) and bare_has_work(d):
+            bare.append(d)
             dirs[:] = []
             continue
+        # In one not kept there may be checkouts, as anywhere else.
         dirs[:] = [x for x in dirs if x != ".git" and not os.path.islink(os.path.join(d, x))]
     return found, bare
 
@@ -1245,8 +1270,11 @@ def inner_work(r):
             at = os.path.dirname(at)
         if at != r or repo_dirs(d)[1] or bare_here(d):
             continue  # reduced by itself, or kept as it is
+        listed = git(d, "ls-files", "-z", "--cached", "--others", "--exclude-standard", check=False)
+        if listed.returncode:
+            continue  # kept as it is too
         work |= inner_work(d)
-        for p in git(d, "ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout.split(b"\0"):
+        for p in listed.stdout.split(b"\0"):
             if p:
                 path = os.path.normpath(os.path.join(d, os.fsdecode(p)))
                 while path != r and path not in work:
@@ -1330,14 +1358,20 @@ def keep_whole(r, dest, dirs, ignored):
     if dest == arch:
         lists = {"record.json", "kept.tsv", "ignored.tsv", "pushed.tsv"}
         lists -= {os.fsdecode(p) for p in git(r, "ls-files", "-z", "--", *sorted(lists)).stdout.split(b"\0")}
-        ignored = ignored | {os.path.join(whole, h) for h in codex_homes}
+        # The conversations are there already. The rest of a Codex home stays
+        # out, but a directory of that name may be the checkout's own.
+        homes = [h for h in codex_homes if not git(r, "ls-files", "-z", "--", h).stdout
+                 and any(n in ("sessions", "archived_sessions", "auth.json") or session_mark.match(n)
+                         for n in os.listdir(os.path.join(whole, h)))]
+        ignored = ignored | {os.path.join(whole, x) for x in homes + transcripts}
     def omit(d, names):
         # The outer repository cannot say what a submodule ignores.
         # Ask each nested checkout as we enter it, before copying files.
         if d != r and ".git" in names:
             _, error = repo_dirs(d)
-            # As at the top level, keep an unreadable checkout as it is.
-            if not error:
+            # As at the top level, keep an unreadable checkout as it is, and
+            # a bare repository, whose worktrees are entered each by itself.
+            if not error and not bare_here(d) and git(d, "ls-files", check=False).returncode == 0:
                 # Never let an inner exclude hide a file the outer
                 # checkout would have saved in its patch or tar.
                 for parent in checkouts:
@@ -1513,7 +1547,10 @@ for path in kept_bare:
     if os.path.lexists(os.path.join(path, "objects/info/alternates")):
         raise RuntimeError("cannot keep %s whole: it borrows git objects" % rel)
     shutil.copytree(path, dst, symlinks=True, copy_function=copy_file, dirs_exist_ok=True)
-    kept_tsv.append("%s\twhole (a bare repository in an ignored directory, with commits or tags it does not have from a remote)" % rel)
+    if os.path.lexists(os.path.join(path, ".git")):
+        kept_tsv.append("%s\twhole (a checkout in an ignored directory whose configuration says it is bare)" % rel)
+    else:
+        kept_tsv.append("%s\twhole (a bare repository in an ignored directory, with work it does not have from a remote)" % rel)
     said.append("%s(whole: bare, with work of its own)" % rel)
 for rel in sorted(loose):
     src, dst = os.path.join(whole, rel), os.path.join(arch, rel)

@@ -579,6 +579,22 @@ layout() {  # DIR: a .bare, a .git file that names it, and worktrees
 }
 layout "$w/project" && layout "$w/outer/cache/project"
 git clone -q --bare "$t/rare.git" "$w/dotgit/.git" && git -C "$w/dotgit" worktree add -q "$w/dotgit/main" main
+# A bare repository that is all a remote's, with a worktree and a clone in
+# it; a checkout said to be bare; and a .bare whose worktree outside the
+# volume left staged changes. Each in an ignored directory.
+recipe() {  # DIR: a bare repository with tracking refs
+    git clone -q --bare "$t/rare.git" "$1" && git -C "$1" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' && quiet git -C "$1" fetch origin
+}
+recipe "$w/outer/cache/recipe.git" && git -C "$w/outer/cache/recipe.git" worktree add -q -b feature "$w/outer/cache/recipe.git/feature" origin/main &&
+    echo precious > "$w/outer/cache/recipe.git/feature/new" && git clone -q "$t/rare.git" "$w/outer/cache/recipe.git/inner" &&
+    git -C "$w/outer/cache/recipe.git/inner" commit -q --allow-empty -m precious
+sed -i "s|$rare/whole/|/session/|" "$w/outer/cache/recipe.git/feature/.git" "$w/outer/cache/recipe.git/worktrees/feature/gitdir"
+git clone -q "$t/rare.git" "$w/outer/cache/barred" && echo precious > "$w/outer/cache/barred/file" && git -C "$w/outer/cache/barred" config core.bare true
+recipe "$w/outer/cache/staged/.bare" && echo 'gitdir: ./.bare' > "$w/outer/cache/staged/.git" && git -C "$w/outer/cache/staged" worktree add -q -b staged "$t/rare-staged" origin/main &&
+    echo precious > "$t/rare-staged/file" && git -C "$t/rare-staged" add file
+# A repository kept whole, with a .bare and its worktree, and a clone git
+# cannot read the index of, untracked in it.
+layout "$w/tool/project" && git clone -q "$t/rare.git" "$w/tool/broken" && echo junk > "$w/tool/broken/.git/index"
 # A bare repository with packed refs, in no repository and untracked in one.
 git clone -q --bare "$t/rare.git" "$w/packed.git" && git clone -q --bare "$t/rare.git" "$w/keeper/packed.git"
 # A worktree in another clone, its paths relative.
@@ -609,11 +625,15 @@ shallow:whole (its history is shallow)
 shallow-edit:whole (its history is shallow)
 plain:whole (a linked worktree is inside another repository)
 around:whole (it has a repository among its files)
-outer/cache/own.git:whole (a bare repository in an ignored directory, with commits or tags it does not have from a remote)
-outer/cache/tag.git:whole (a bare repository in an ignored directory, with commits or tags it does not have from a remote)
-outer/cache/project/.bare:whole (a bare repository in an ignored directory, with commits or tags it does not have from a remote)
+outer/cache/own.git:whole (a bare repository in an ignored directory, with work it does not have from a remote)
+outer/cache/tag.git:whole (a bare repository in an ignored directory, with work it does not have from a remote)
+outer/cache/recipe.git/feature:untracked
+outer/cache/recipe.git/inner:commits
+outer/cache/barred:whole (a checkout in an ignored directory whose configuration says it is bare)
+outer/cache/staged/.bare:whole (a bare repository in an ignored directory, with work it does not have from a remote)
+outer/cache/project/.bare:whole (a bare repository in an ignored directory, with work it does not have from a remote)
 KEPT
-for f in skipped/file assumed/file tool/.git/tool/notes shallow/file shallow-edit/file around/d/a.log around/d/out/b; do
+for f in skipped/file assumed/file tool/.git/tool/notes shallow/file shallow-edit/file around/d/a.log around/d/out/b outer/cache/barred/file; do
     grep -qsx precious "$a/$f" || fail "the archive lost work/$f"
 done
 git bundle list-heads "$a/tagged/repo.bundle" | grepq ' refs/tags/v1$' || fail "the archive lost an annotated tag"
@@ -627,6 +647,9 @@ quiet git init -q "$t/read-blob" && quiet git -C "$t/read-blob" fetch -q "$a/blo
     fail "the archive lost a bare repository's tag, or kept its remote's credential"
 [ ! -e "$a/outer/cache/tracking.git" ] && [ ! -e "$a/outer/cache/fetched.git" ] && [ ! -e "$a/outer/cache/file" ] && grep -q '^work/outer/cache	' "$rare/archive/ignored.tsv" ||
     fail "the archive kept an ignored cache of what a remote has"
+[ "$(git --git-dir="$a/outer/cache/staged/.bare/worktrees/rare-staged" show :file)" = precious ] && tar -xOf "$a/outer/cache/recipe.git/feature/untracked.tar" new | grepq -x precious &&
+    [ ! -e "$a/outer/cache/recipe.git/HEAD" ] || fail "the archive lost work beside or in an ignored bare repository, or kept one a remote has"
+[ "$(git -C "$a/tool/project/topic" log -1 --format=%s)" = precious ] && grep -qx junk "$a/tool/broken/.git/index" || fail "the archive lost what is untracked in a repository kept whole"
 for d in project outer/cache/project; do
     grep -qx 'gitdir: ./.bare' "$a/$d/.git" && [ "$(git -C "$a/$d" log -1 --format=%s worktrees/topic/HEAD)" = precious ] && git bundle list-heads "$a/$d/topic/repo.bundle" | grepq ' HEAD$' ||
         fail "the archive lost the worktrees of a .bare, or the .git file that names it: $d"
@@ -698,18 +721,18 @@ mk hostile && printf 'README filter=evil diff=evil\n' > "$v/work/hostile/.gitatt
     git -C "$v/work/hostile" add .gitattributes && git -C "$v/work/hostile" commit -q -m attributes &&
     git -C "$v/work/hostile" push -q origin "main:hostile" && git -C "$v/work/hostile" fetch -q origin &&
     echo again >> "$v/work/hostile/README"
-mkdir "$v/work/hostile/.git/evil-hooks"
+mkdir -p "$v/work/hostile/.git/hooks/evil"
 for h in pre-commit post-checkout post-index-change reference-transaction fsmonitor-watchman; do
-    printf '#!/bin/sh\ntouch %s/ran-hook-%s\n' "$t" "$h" > "$v/work/hostile/.git/evil-hooks/$h"
-    chmod +x "$v/work/hostile/.git/evil-hooks/$h"
+    printf '#!/bin/sh\ntouch %s/ran-hook-%s\n' "$t" "$h" > "$v/work/hostile/.git/hooks/evil/$h"
+    chmod +x "$v/work/hostile/.git/hooks/evil/$h"
 done
-printf '[core]\n\tfsmonitor = touch %s/ran-included-fsmonitor && false\n' "$t" > "$v/work/hostile/.git/evil.inc"
+printf '[core]\n\tfsmonitor = touch %s/ran-included-fsmonitor && false\n' "$t" > "$v/work/hostile/.git/info/evil.inc"
 {
-    printf '[core]\n\tfsmonitor = sh -c '\''touch %s/ran-fsmonitor'\''\n\thooksPath = %s\n' "$t" "$v/work/hostile/.git/evil-hooks"
+    printf '[core]\n\tfsmonitor = sh -c '\''touch %s/ran-fsmonitor'\''\n\thooksPath = %s\n' "$t" "$v/work/hostile/.git/hooks/evil"
     printf '[diff]\n\texternal = sh -c '\''touch %s/ran-external-diff'\''\n' "$t"
     printf '[filter "evil"]\n\tclean = sh -c '\''touch %s/ran-clean-filter && cat'\''\n' "$t"
     printf '[diff "evil"]\n\ttextconv = sh -c '\''touch %s/ran-textconv && cat'\''\n' "$t"
-    printf '[include]\n\tpath = evil.inc\n'
+    printf '[include]\n\tpath = info/evil.inc\n'
 } >> "$v/work/hostile/.git/config"
 # Git directories the archive must know as git does (review N8): a HEAD
 # with no space after "ref:", and a worktree whose common directory has no
