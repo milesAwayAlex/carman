@@ -230,6 +230,37 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	git(detached, "commit", "-qam", "detached")
 	detachedTip := git(detached, "rev-parse", "HEAD")
 
+	// Refs that reach blobs the clone never fetched, on no tracking ref:
+	// a release tag on no branch, which a clone brings, and a branch of
+	// another's the session built on, then deleted upstream.
+	theirs := func(ref string) string {
+		t.Helper()
+		git(seed, "switch", "-q", "--detach", "main")
+		for _, n := range []string{"first", "second"} {
+			write(filepath.Join(seed, "theirs"), ref+" "+n+"\n")
+			git(seed, "add", "theirs")
+			git(seed, "commit", "-qm", n)
+		}
+		git(seed, "push", "-q", server, "HEAD:"+ref)
+		return git(seed, "rev-parse", "HEAD~:theirs")
+	}
+	theirs("refs/heads/theirs")
+	tagBlob := theirs("refs/tags/v1")
+	git(seed, "switch", "-q", "main")
+	released := clone("released")
+	git(released, "switch", "-q", "theirs")
+	write(filepath.Join(released, "own"), "own\n")
+	git(released, "add", "own")
+	git(released, "commit", "-qm", "own")
+	write(filepath.Join(released, "file"), "changed\n")
+	git(server, "update-ref", "-d", "refs/heads/theirs")
+	git(released, "fetch", "-q", "--prune")
+	releasedRefs := git(released, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags")
+	releasedObjects := git(released, "rev-list", "--objects", "--missing=print", "--all", "HEAD", "--not", "--remotes")
+	if !strings.Contains(releasedObjects, "?"+tagBlob) || strings.Count(releasedObjects, "?") != 3 {
+		t.Fatalf("the clone is not missing the tag's two blobs and the deleted branch's first: %s", releasedObjects)
+	}
+
 	// No remote is available to reduce. Advance it before wake, so
 	// restoring the edits on today's default branch would be wrong.
 	if err := os.Rename(server, server+".away"); err != nil {
@@ -313,6 +344,31 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	}
 	if git(filepath.Join(dir, "work", "detached-partial"), "rev-parse", "HEAD") != detachedTip {
 		t.Fatal("partial clone lost its detached commit")
+	}
+	// The refs git refused to bundle: each where it was, on the same
+	// objects, the same ones absent, and one fetched when asked for.
+	if !strings.Contains(readFile(filepath.Join(dir, "kept.tsv")), "work/released\tcommits changes (3 objects never fetched") {
+		t.Errorf("released was not bundled without its absent objects: %s", readFile(filepath.Join(dir, "kept.tsv")))
+	}
+	released = filepath.Join(dir, "work", "released")
+	if got := git(released, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags"); got != releasedRefs {
+		t.Errorf("released's refs: %s, want %s", got, releasedRefs)
+	}
+	if got := git(released, "rev-list", "--objects", "--missing=print", "--all", "HEAD", "--not", "--remotes"); got != releasedObjects {
+		t.Errorf("released's objects: %s, want %s", got, releasedObjects)
+	}
+	if git(released, "symbolic-ref", "--short", "HEAD") != "theirs" || readFile(filepath.Join(released, "own")) != "own\n" ||
+		readFile(filepath.Join(released, "theirs")) != "refs/heads/theirs second\n" || git(released, "diff", "--name-only") != "file" {
+		t.Error("released's checkout is not back")
+	}
+	if got := git(released, "show", "v1~:theirs"); got != "refs/tags/v1 first" {
+		t.Errorf("the tag's absent blob, asked for: %q", got)
+	}
+	// It is a repository git can go on keeping.
+	git(released, "gc", "-q", "--prune=now")
+	git(released, "fsck", "--connectivity-only")
+	if git(released, "show", "HEAD:own") != "own" {
+		t.Error("gc lost the session's own commit")
 	}
 	a := filepath.Join(dir, "work", "ahead")
 	if got := git(a, "symbolic-ref", "--short", "HEAD"); got != "feature" {

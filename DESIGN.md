@@ -2295,8 +2295,17 @@ seconds, from the records alone:
   The archive records the filters and the local refs, even when there
   are only edits and no bundle. On wake the session fetches from the
   promisor with the saved filter before importing the local objects and
-  setting the refs. If the local work cannot be packed offline, the
-  archive keeps the checkout and its sanitized git directory instead.
+  setting the refs. A ref that reaches objects the clone never fetched
+  (a release tag on no branch, which a plain clone brings; a pull
+  request's head; a branch since deleted or rewritten upstream) makes git
+  refuse the bundle: the archive then bundles every object that is there
+  and marks the bundle as git marks a filtered one, so that the absent
+  ones, which the copy did not have either, are fetched from the promisor
+  when asked for, if it still serves them. If the checkout or its patch
+  needs an absent object, the archive keeps the checkout and its
+  sanitized git directory instead, and `kept.tsv` and the archived event
+  say which step refused and git's reason, with no path outside the copy
+  and no credential.
   Files a repository ignores (build output, caches, `.env`) are not kept;
   `ignored.tsv` lists them with their sizes. The session's other copies
   are forgotten once the archive reads back, as a cold copy forgets those

@@ -298,8 +298,10 @@ setting in the values:
   fetches the remotes in `promisors` with the listed filters, imports
   `repo.bundle` if present (`git bundle unbundle`), then restores
   `local-refs` with `git update-ref --stdin` and checks out the saved
-  `head`. If the local work could not be packed offline, `kept.tsv`
-  identifies the checkout kept with its git directory. The Jobs come
+  `head`. Where `kept.tsv` counts objects never fetched, the bundle
+  leaves them out and git fetches one when it is asked for. If the local
+  work could not be packed offline, `kept.tsv` identifies the checkout
+  kept with its git directory, the step that refused and why. The Jobs come
   from the suspended CronJob `session-tier`, run by the dispatcher. An
   archive reads the session's own repositories in a Job of its own, from
   the suspended CronJob `session-reduce`: its account `session-reduce` has

@@ -168,6 +168,99 @@ grep -q '^work/partial	whole (partial clone' "$offline/archive/kept.tsv" &&
     [ ! -e "$repo/mod/.env" ] && grep -qx local "$repo/mod/file" && grep -q '^work/partial/mod/.env	' "$offline/archive/ignored.tsv" &&
     [ ! -e "$repo/.env" ] && [ ! -e "$repo/repo.bundle" ] && [ ! -e "$repo/remotes" ] ||
     fail "the offline fallback lost work, retained ignored files or credentials, or left archive files in the checkout"
+grep -q '^work/partial	whole (partial clone could not be packed offline: bundle create refused: fatal: could not fetch [0-9a-f]* from promisor remote)$' "$offline/archive/kept.tsv" &&
+    grep -q 'work/partial(whole partial clone: bundle create refused: fatal: ' "$offline/kept" ||
+    fail "the offline fallback does not say which step refused and why: $(cat "$offline/archive/kept.tsv" "$offline/kept")"
+
+# R6: a partial clone's refs can reach objects it never fetched, and git
+# then refuses to bundle them: a release tag on no branch, which a plain
+# clone brings; a pull request's head; a branch since deleted, or
+# rewritten, upstream. Each is bundled with every object that is here and
+# no other, never kept whole; the wake is TestR6_AnArchiveIsPutBack's.
+holes="$t/holes"
+seed="$t/holes-seed" server="$t/holes.git"
+git init -q -b main "$seed"
+for n in one two; do echo "$n" > "$seed/file" && git -C "$seed" add file && git -C "$seed" commit -qm "$n"; done
+theirs() {  # REF [AGAIN]: two commits of another's, on no branch but REF
+    git -C "$seed" switch -q --detach main
+    for n in first second; do echo "$1 $n ${2:-}" > "$seed/theirs" && git -C "$seed" add theirs && git -C "$seed" commit -qm "$1 $n"; done
+    git -C "$seed" push -qf "$server" "HEAD:$1"
+}
+git clone -q --bare "$seed" "$server"
+git -C "$server" config uploadpack.allowFilter true
+holed() { git clone -q --filter=blob:none "file://$server" "$holes/whole/work/$1" && repo="$holes/whole/work/$1"; }
+own() { echo "own $1" > "$repo/own" && git -C "$repo" add own && git -C "$repo" commit -qm "own $1"; }
+theirs refs/heads/deleted
+theirs refs/heads/rewritten
+theirs refs/pull/7/head
+holed deleted && git -C "$repo" switch -q deleted && own deleted &&
+    echo stashed > "$repo/file" && git -C "$repo" stash -q
+holed rewritten && git -C "$repo" switch -q rewritten && git -C "$repo" switch -q main && own rewritten
+holed pull && git -C "$repo" fetch -q origin pull/7/head:pr-7 && echo edited > "$repo/file"
+git -C "$server" update-ref -d refs/heads/deleted && theirs refs/heads/rewritten again
+for n in deleted rewritten; do git -C "$holes/whole/work/$n" fetch -q --prune; done
+git -C "$server" update-ref -d refs/heads/rewritten
+# What packed before does still, with no object left out: the session's
+# own branch, squash-merged and then deleted upstream, and the refs of
+# another remote, fetched whole.
+holed squashed && git -C "$repo" switch -qc topic && own squashed && git -C "$repo" push -q origin topic
+git -C "$server" update-ref -d refs/heads/topic && git -C "$repo" fetch -q --prune
+git clone -q --bare "$seed" "$t/fork.git" && git -C "$seed" push -qf "$t/fork.git" HEAD:refs/heads/theirs
+holed fork && own fork && git -C "$repo" config remote.fork.url "file://$t/fork.git" &&
+    git -C "$repo" config remote.fork.fetch '+refs/heads/*:refs/remotes/fork/*' && git -C "$repo" fetch -q fork
+# The tags last, as a clone made from here on brings them.
+theirs refs/tags/v1 && git -C "$seed" tag -am annotated v1-signed && git -C "$seed" push -q "$server" v1-signed
+holed tag && own tag
+# A sparse checkout leaves files of HEAD unfetched: one that main has is
+# fetched at the wake, though a tag reaches it too; one that only a pull
+# request's head has might not be, and the clone is kept whole.
+git -C "$seed" switch -q main && mkdir "$seed/sub" && git -C "$seed" show v1-signed:theirs > "$seed/sub/theirs" && git -C "$seed" add sub &&
+    git -C "$seed" commit -qm sub && git -C "$seed" push -q "$server" main
+git -C "$seed" switch -q --detach && echo only > "$seed/sub/only" && git -C "$seed" add sub && git -C "$seed" commit -qm only &&
+    git -C "$seed" push -q "$server" HEAD:refs/pull/8/head
+holed sparse && rm -rf "$repo" && git clone -q --sparse --filter=blob:none "file://$server" "$repo" && echo edited > "$repo/file"
+cp -R "$repo" "$holes/whole/work/sparse-pull" && repo="$holes/whole/work/sparse-pull" &&
+    git -C "$repo" fetch -q origin pull/8/head && git -C "$repo" switch -q --detach FETCH_HEAD
+# HEAD moved with its checkout left alone: the commits pack, and the patch
+# needs a blob that was never fetched.
+holed moved && git -C "$repo" tag -d v1 v1-signed >/dev/null && git -C "$repo" update-ref HEAD HEAD~2 && echo new > "$repo/new"
+# A full clone's bundle is git's own, byte for byte, and names no promisor.
+git clone -q "$server" "$holes/whole/work/full" && repo="$holes/whole/work/full" && own full
+git -C "$repo" bundle create -q "$t/full.bundle" --all HEAD
+for n in deleted rewritten pull tag sparse; do
+    git -C "$holes/whole/work/$n" rev-list --objects --missing=print --all HEAD --not --remotes=origin > "$t/holes-$n"
+    grep -q '^?' "$t/holes-$n" || fail "the partial clone $n has every object beyond its tracking refs"
+    sed '/^?/d; s/ .*//' "$t/holes-$n" | LC_ALL=C sort > "$t/here-$n"
+done
+grep -qx "?$(git -C "$seed" rev-parse main:sub/theirs)" "$t/holes-sparse" && git -C "$holes/whole/work/sparse" ls-files -t sub | grepq '^S sub/theirs$' &&
+    git -C "$holes/whole/work/sparse-pull" ls-files -t sub | grepq '^S sub/only$' || fail "the sparse checkouts have the files they should leave out"
+mv "$server" "$server.away"
+cp -R "$holes" "$t/holes-refused"
+env -i PATH="$PATH" SESSION_SCRATCH="$holes" sh deploy/agent/session-tier archive-reduce >/dev/null || fail "partial clones with absent objects failed the archive"
+kept="$holes/archive/kept.tsv"
+for n in deleted rewritten pull tag sparse; do
+    repo="$holes/archive/work/$n"
+    grep -q "^work/$n	.*($(grep -c '^?' "$t/holes-$n") objects never fetched, left to the remote)\$" "$kept" && [ -s "$repo/local-refs" ] && [ ! -e "$repo/repo.bundle.commits" ] ||
+        fail "the partial clone $n was not bundled without its absent objects: $(cat "$kept")"
+    # As a wake reads it: the pack after the header, marked a promisor's.
+    grep -aqx '@filter=tree:0' "$repo/repo.bundle" && git init -q --bare "$t/read-$n" && sed '1,/^$/d' "$repo/repo.bundle" | git -C "$t/read-$n" index-pack --stdin >/dev/null &&
+        git -C "$t/read-$n" cat-file --batch-all-objects --batch-check='%(objectname)' | LC_ALL=C sort | cmp -s - "$t/here-$n" ||
+        fail "the bundle of $n does not hold just the objects that were in the clone"
+done
+[ "$(sed -n 's/^work\/squashed	//p; s/^work\/fork	//p' "$kept" | sort -u)" = commits ] && ! grep -aqs '^@filter' "$holes/archive/work/squashed/repo.bundle" "$holes/archive/work/fork/repo.bundle" ||
+    fail "a partial clone whose own work is all here was not bundled as before: $(cat "$kept")"
+grep -q '^work/moved	whole (partial clone could not be packed offline: diff refused: fatal: ' "$kept" && grep -qx new "$holes/archive/work/moved/new" ||
+    fail "the fallback of a patch that cannot be made does not say so: $(cat "$kept")"
+grep -q '^work/sparse-pull	whole (partial clone could not be packed offline: bundle create refused: fatal: ' "$kept" ||
+    fail "a checkout with files only its own commit has, never fetched, was not kept whole: $(cat "$kept")"
+cmp "$t/full.bundle" "$holes/archive/work/full/repo.bundle" && [ "$(ls "$holes/archive/work/full" | tr '\n' ' ')" = "head remotes repo.bundle " ] ||
+    fail "a full clone's archive is not what it was"
+# What git says is scrubbed: no path but the copy's, no credential. A git
+# that refuses the prerequisite check says it here.
+mkdir "$t/refusing" && printf '#!/bin/sh\ncase " $* " in *" rev-list -1 --stdin "*)\n    echo "warning: first" >&2\n    echo "fatal: %s/whole/work/tag/x '\''/outside/a b'\'' /outside/c https://user:secret@example.invalid/r.git?token=secret" >&2; exit 128 ;;\nesac\nexec %s "$@"\n' "$t/holes-refused" "$(command -v git)" > "$t/refusing/git" && chmod +x "$t/refusing/git"
+env -i PATH="$t/refusing:$PATH" SESSION_SCRATCH="$t/holes-refused" sh deploy/agent/session-tier archive-reduce >/dev/null || fail "a refused prerequisite check failed the archive"
+grep -Fqx "work/tag	whole (partial clone could not be packed offline: prerequisite check refused: fatal: work/tag/x (a path) (a path) https://example.invalid/r.git)" "$t/holes-refused/archive/kept.tsv" ||
+    fail "the reason of a refused prerequisite check is not said, or not scrubbed: $(cat "$t/holes-refused/archive/kept.tsv")"
 
 # A session's volume as a session's pod lays it out: the harness's projects
 # directory, the working directory with checkouts in it (one with everything
