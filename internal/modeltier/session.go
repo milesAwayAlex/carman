@@ -12,11 +12,12 @@ import (
 // Start is what the platform last selected for a conversation. A bare
 // model has no Tier. Never derive one by matching an answer to a model.
 type Start struct {
-	Tier    string `json:"tier,omitempty"`
-	Harness string `json:"harness"`
-	Model   string `json:"model"`
-	Effort  string `json:"effort,omitempty"`
-	Follow  Follow `json:"follow,omitzero"`
+	Tier      string `json:"tier,omitempty"`
+	FromEntry bool   `json:"from_entry,omitempty"` // a standing session with no --model
+	Harness   string `json:"harness"`
+	Model     string `json:"model"`
+	Effort    string `json:"effort,omitempty"`
+	Follow    Follow `json:"follow,omitzero"`
 }
 
 // Follow keeps the parts a resolved model and effort cannot express.

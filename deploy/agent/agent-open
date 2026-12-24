@@ -210,9 +210,11 @@ case "${1:-}" in
     # Remembered as it was, in the directory it is opened in; one the pod
     # did not remember is remembered from now on, with no model of its own.
     own="$(model_of "$name")"
+    origin="$(awk -F '\t' -v n="$name" '$1 == n {print $6; exit}' "$list")"
     by="$(awk -F '\t' -v n="$name" '$1 == n {print $4; exit}' "$list")"
     first="$(awk -F '\t' -v n="$name" '$1 == n {print $5; exit}' "$list")"
     if [ -z "$(awk -F '\t' -v n="$name" '$1 == n {print "yes"; exit}' "$list")" ]; then
+        origin=recovered
         first="$(date -u +%Y-%m-%dT%H:%MZ)"
         if [ -n "${DISPATCHER_SESSION:-}" ]; then
             by="$(opener), with agent-open --start"
@@ -227,7 +229,7 @@ case "${1:-}" in
         tell opening "$name" "the pod's start (agent-open --start)"
     fi
     forget "$name"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$own" "$by" "$first" >> "$list"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$own" "$by" "$first" "$origin" >> "$list"
     # No first prompt here: the dispatcher sends the note, as a message, to
     # a session that was at work when the last pod went, and one that was
     # idle stays idle (ADR 0161).
@@ -310,7 +312,7 @@ case "${1:-}" in
     # entry's tier or model. A conversation's id given, the harness whose
     # home holds it. Refused (decision 9): the reason, and no harness.
     kind=claude file="" follow=""
-    unset AGENT_SESSION_SELECTION
+    unset AGENT_SESSION_SELECTION AGENT_SELECTION_ID
     kept="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
     claude_id=""
     if [ -z "$id" ]; then
@@ -318,8 +320,12 @@ case "${1:-}" in
         [ -z "$mine" ] || claude_id="$(basename "$mine" .jsonl)"
     fi
     source=entry
-    [ -z "$(model_of "$name")" ] || source=remembered
-    if [ "$how" = select ]; then source=select; how=""; fi
+    if [ -n "$(model_of "$name")" ]; then
+        source=remembered
+    elif [ "$(awk -F '\t' -v n="$name" '$1 == n {print $6; exit}' "$list")" = recovered ]; then
+        source=recovered
+    fi
+    case "$how" in select|reset) source="$how"; how="" ;; esac
     if [ -n "${AGENT_TIERS:-}${DISPATCHER_URL:-}" ] && command -v dispatcher >/dev/null 2>&1; then
         word="${once:-$(model_of "$name")}"
         [ -n "$word" ] || word="${AGENT_TIER:-${AGENT_SESSION_MODEL:-}}"
@@ -327,9 +333,11 @@ case "${1:-}" in
             line() { printf '%s\n' "$plan" | sed -n "${1}p"; }
             if [ -n "$(line 1)" ]; then
                 kind="$(line 1)" model="$(line 2)" effort="$(line 3)"
-                export AGENT_SESSION_SELECTION="$(line 6)"
+                export AGENT_SESSION_SELECTION="$(line 6)" AGENT_SELECTION_ID="$(line 4)"
                 follow="$(line 7)"
-                [ "$kind" != codex ] || { id="$(line 4)"; file="$(line 5)"; }
+                if [ "$kind" = codex ] || [ -n "$AGENT_SESSION_SELECTION" ]; then
+                    id="$(line 4)" file="$(line 5)" claude_id=""
+                fi
             fi
         else
             kind=refused
@@ -414,6 +422,7 @@ case "${1:-}" in
             claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
         fi
     fi
+    unset AGENT_SESSION_SELECTION AGENT_SELECTION_ID
     # The window outlives the harness: a shell is left in the directory.
     # Leaving that shell as well says the session is done with, and it is
     # not opened again at the next start; its conversation stays. A window
@@ -429,7 +438,7 @@ case "${1:-}" in
         choice=select
         [ $# -ge 3 ] || { echo "usage: agent-open --model MODEL NAME [DIR] [ID]" >&2; exit 1; }
         model="$2"; shift 2
-        [ "$model" != default ] || model=""
+        if [ "$model" = default ]; then choice=reset; model=""; fi
         echo "$model" | grep -qE '^[][A-Za-z0-9._:-]*$' || { echo "agent-open: a model is letters, digits and ._:[]-" >&2; exit 1; }
     fi
     name="$1"

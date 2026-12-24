@@ -262,7 +262,7 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		}
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: state,
 			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
-			Task: task, Attempt: attempt, Resumed: in.Source == "resume", Model: in.Model, Selection: standingSelection(kind, name)}, &registered); err != nil {
+			Task: task, Attempt: attempt, Resumed: in.Source == "resume", Model: in.Model, Selection: standingSelection(kind, name, session, in.Source)}, &registered); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
 		}

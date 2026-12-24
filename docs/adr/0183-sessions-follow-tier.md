@@ -50,10 +50,24 @@ uses the last good reply so it can still deliver work it already took.
 On a standing pod `agent-open --run` identifies the local conversation
 and asks `GET /v1/attend/settings` for the current tiers and that
 conversation's saved selection. Only the agent's own standing sessions
-on that pod name qualify. A configured dispatcher must answer. Standalone
+on that pod name qualify. Retry a temporary lookup failure twice.
+A configured dispatcher must answer. Standalone
 use without a dispatcher retains local resolution. The SessionStart hook
 records the selection once the harness has supplied the conversation id,
 including on a container restart with the same pod UID.
+
+A blank model in the standing pod's list means the entry supplied
+the default. A later explicit choice in the list takes effect at the
+next start, even when the window was already open. A concrete entry
+default is read at each start. A session already assigned a tier
+keeps that tier. An explicit open by name can choose another harness
+and its own conversation. A wake with an id uses that conversation.
+Where only a name is available and both harnesses have a transcript,
+use the one written most recently.
+
+This decision covers lifecycle and standing sessions. A job outside the
+session lifecycle that resumes from a transcript alone has no recorded
+tier assignment and retains its previous behavior.
 
 The session record keeps the latest selection separately from what the
 harness reports answering. A transition is reported once in a lifecycle
@@ -64,17 +78,21 @@ The current pair, model, effort and latest change remain visible in
 ## Existing records and rollout
 
 Use a recorded assignment and harness on old profiles, including the
-chosen side of a split. Older profiles cannot distinguish explicit
-effort from a previous tier default. Where the pair is known, follow
-its effort too. For an old standing conversation a remembered tier
-word and the harness that owns the conversation suffice. An entry
-default alone cannot distinguish an old pin. Keep the recorded model
-in that case. Leave ambiguous lifecycle profiles alone.
+chosen side of a split. Profiles from before the second harness ran
+on Claude. Older records, including queued items and tasks waiting to
+start, cannot distinguish explicit effort from a previous tier default.
+Where the pair is known, follow its effort too.
+
+On old standing sessions, use the tier in the list or the default
+entry tier when its model column is blank. An explicit concrete model
+there stays pinned. If the whole row is missing, mark the recovered
+row and retain the last known model. A switch inside the harness
+alone does not change the recorded assignment.
 
 The new fields are optional in existing JSON records. Update the
 dispatcher first, then the agent image. Standing pods on OnDelete need
 the new image once. Later tier edits reach them through the dispatcher.
-Rolling the images back restores the prior launch behaviour.
+Rolling the images back restores the prior launch behavior.
 
 ## Evidence
 

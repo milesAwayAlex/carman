@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"time"
 
+	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/message"
 	"carman/internal/harness"
 	"carman/internal/modeltier"
@@ -17,8 +19,13 @@ import (
 
 // standingSelection carries the launch into the SessionStart hook, where
 // the harness has finally named a new conversation.
-func standingSelection(kind, name string) modeltier.Start {
+func standingSelection(kind, name, id, source string) modeltier.Start {
 	var a modeltier.Start
+	// A later /resume in this window belongs to a different launch.
+	expected := os.Getenv("AGENT_SELECTION_ID")
+	if expected != "" && id != expected || expected == "" && source == "resume" {
+		return a
+	}
 	if kind == "interactive" && name != "" && name == os.Getenv("DISPATCHER_SESSION_NAME") {
 		_ = json.Unmarshal([]byte(os.Getenv("AGENT_SESSION_SELECTION")), &a)
 	}
@@ -32,13 +39,37 @@ func standingStart(word, name, id, dir string, getenv func(string) string) (sess
 	var at sessionAt
 	var empty modeltier.Start
 	home := codexHome(getenv)
+	c, err := client()
+	if err != nil {
+		return at, empty, err
+	}
+	// A name can live on both harnesses. Only an explicit choice
+	// without an id may start a different conversation.
+	selectByName := id == "" && getenv("AGENT_SELECTION_SOURCE") == "select"
+	var cx, claude string
 	if id == "" {
-		id, _ = harness.CodexSessionOf(getenv("HOME"), home, name, dir)
-		if id != "" && getenv("AGENT_CLAUDE_RESUME") != "" {
-			return at, empty, fmt.Errorf("both harnesses have a conversation named %s, specify its id", name)
+		var file string
+		cx, file = harness.CodexSessionOf(getenv("HOME"), home, name, dir)
+		claude = getenv("AGENT_CLAUDE_RESUME")
+		if !selectByName {
+			id = cmp.Or(cx, claude)
+			if cx != "" && claude != "" {
+				cf, cerr := os.Stat(harness.ClaudeFile(projectsDir(), claude))
+				xf, xerr := os.Stat(file)
+				if cerr == nil && xerr == nil && cf.ModTime().After(xf.ModTime()) {
+					id = claude
+				}
+			}
 		}
-		if id == "" {
-			id = getenv("AGENT_CLAUDE_RESUME")
+	}
+	settings, err := readStandingSettings(c, id)
+	if err != nil {
+		return at, empty, err
+	}
+	if selectByName {
+		id = claude
+		if settings.Tiers.Harness(word) == harness.Codex {
+			id = cx
 		}
 	}
 	var conv harness.Conversation
@@ -50,22 +81,30 @@ func standingStart(word, name, id, dir string, getenv func(string) string) (sess
 		}
 		at.ID, at.File = id, conv.File
 	}
-	c, err := client()
-	if err != nil {
-		return at, empty, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var settings message.Settings
-	if err = c.Do(ctx, http.MethodGet, "/v1/attend/settings", url.Values{"session": {id}}, nil, &settings); err != nil {
-		return at, empty, fmt.Errorf("cannot read current session settings from dispatcher: %w", err)
-	}
 	a, err := standingChoice(settings, word, conv, getenv)
 	if err != nil {
 		return at, empty, err
 	}
 	at.Kind, at.Model, at.Effort = harness.Kind(a.Harness), a.Model, a.Effort
 	return at, a, nil
+}
+
+// Allow a dispatcher restart without opening on a stale assignment.
+func readStandingSettings(c *api.Client, id string) (message.Settings, error) {
+	for attempt := 0; ; attempt++ {
+		var settings message.Settings
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := c.Do(ctx, http.MethodGet, "/v1/attend/settings", url.Values{"session": {id}}, nil, &settings)
+		cancel()
+		if err == nil {
+			return settings, nil
+		}
+		var refusal *api.Refused
+		if attempt == 2 || errors.As(err, &refusal) && refusal.Status < 500 {
+			return message.Settings{}, fmt.Errorf("cannot read current session settings from dispatcher: %w", err)
+		}
+		time.Sleep(time.Second << attempt)
+	}
 }
 
 func standingChoice(settings message.Settings, word string, conv harness.Conversation, getenv func(string) string) (modeltier.Start, error) {
@@ -77,28 +116,38 @@ func standingChoice(settings message.Settings, word string, conv harness.Convers
 	entry := getenv("AGENT_TIER")
 	source := getenv("AGENT_SELECTION_SOURCE")
 	a := settings.Previous
-	previous := a.Harness != "" && source != "select"
+	previous := a.Harness != ""
+	explicit := source == "select" || source == "reset"
+	fromEntry := source == "entry" || source == "reset"
+	switch {
+	case explicit:
+		previous = false
+	case source == "remembered":
+		// The durable list can change while its window is still open.
+		// Respect a later --model even if the first launch failed.
+		previous = previous && !a.FromEntry && word == cmp.Or(a.Tier, a.Model)
+		explicit = !previous && a.Harness != ""
+	case fromEntry:
+		// A model supplied by --start-one is only the last launch.
+		// An empty model column in the list identifies an entry default.
+		previous = previous && a.FromEntry && a.Follows()
+	}
+	if fromEntry {
+		word = cmp.Or(entry, getenv("AGENT_SESSION_MODEL"))
+	}
 	if !previous {
-		// Only an actual remembered tier is evidence on an old conversation.
-		// A concrete model that matches the entry's old default may be a pin.
 		model, effort, tier := tiers.Resolve(word)
 		old, known := local[word]
-		if tier == "" && known {
+		if known || word == entry {
 			tier = word
 		}
-		if tier == "" && entry != "" && word == entry {
-			tier = entry
+		if source == "recovered" && conv.ID != "" && (settings.Model != "" || conv.Model != "") {
+			// Without a list entry an older concrete model may be a pin.
+			model, effort, tier = cmp.Or(settings.Model, conv.Model, word), "", ""
 		}
-		legacyPin := source == "entry" || (source == "remembered" && word == settings.Model)
-		if conv.ID != "" && legacyPin {
-			model, effort, tier = cmp.Or(settings.Model, conv.Model), "", ""
-			if model == "" {
-				return a, fmt.Errorf("no recorded model for %s, open with --model", conv.ID)
-			}
-		}
-		a = modeltier.Start{Tier: tier, Model: model, Effort: effort, Harness: string(tiers.Harness(tier))}
+		a = modeltier.Start{Tier: tier, FromEntry: fromEntry, Model: model, Effort: effort, Harness: string(tiers.Harness(tier))}
 		if conv.ID != "" {
-			if tier != "" && source == "select" && tiers[tier].Model != "" && tiers.Harness(tier) != conv.Harness {
+			if tier != "" && explicit && tiers[tier].Model != "" && tiers.Harness(tier) != conv.Harness {
 				return a, fmt.Errorf("tier %s cannot move a %s conversation to %s", tier, conv.Harness, tiers.Harness(tier))
 			}
 			a.Harness = string(conv.Harness)
@@ -107,23 +156,27 @@ func standingChoice(settings message.Settings, word string, conv harness.Convers
 			if conv.Harness != harness.Codex || local.Harness(entry) == harness.Codex {
 				a.Effort = getenv("AGENT_EFFORT")
 			}
-		} else {
-			if tier == entry {
-				a.Follow.Override = getenv("AGENT_SESSION_EFFORT_OVERRIDE")
-				a.Follow.Default = getenv("AGENT_SESSION_EFFORT_DEFAULT")
+		} else if conv.ID != "" && !explicit {
+			a.Model = cmp.Or(settings.Model, conv.Model)
+			a.Effort = ""
+			if known && local.Harness(word) == conv.Harness && modeltier.SameModel(old.Model, a.Model) {
+				a.Effort = old.Effort
 			}
-			if conv.ID != "" && source != "select" {
-				a.Model = cmp.Or(settings.Model, conv.Model)
-				a.Effort = ""
-				if known && local.Harness(word) == conv.Harness && modeltier.SameModel(old.Model, a.Model) {
-					a.Effort = old.Effort
+			if a.Model == "" {
+				a.Model, a.Effort = tiers[tier].Model, tiers[tier].Effort
+				if tiers.Harness(tier) != conv.Harness {
+					a.Model = ""
 				}
-			} else {
-				if tiers[tier].Model == "" {
-					return a, fmt.Errorf("tier %s is unavailable", tier)
-				}
-				a.Effort = cmp.Or(a.Follow.Override, a.Effort, a.Follow.Default)
 			}
+		} else if tiers[tier].Model == "" {
+			return a, fmt.Errorf("tier %s is unavailable", tier)
+		}
+	}
+	if a.Follows() && a.Tier == entry {
+		a.Follow.Override = getenv("AGENT_SESSION_EFFORT_OVERRIDE")
+		a.Follow.Default = getenv("AGENT_SESSION_EFFORT_DEFAULT")
+		if !previous && (conv.ID == "" || explicit) {
+			a.Effort = cmp.Or(a.Follow.Override, a.Effort, a.Follow.Default)
 		}
 	}
 	if conv.ID != "" && a.Harness != string(conv.Harness) {

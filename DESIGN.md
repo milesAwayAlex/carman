@@ -1335,7 +1335,9 @@ was opened with, else the entry's tier or model; with an id, the harness
 whose home holds that conversation; refused, with the reason, where the
 pod's mode is not one decision 9 lets that tier start in). A standing
 pod asks the dispatcher for current tiers and the previous selection
-before each launch. The start hook records the choice against the
+before each launch. A remembered model or tier takes precedence over
+the entry default, even if it was selected while the window was open.
+The start hook records the choice against the
 conversation id (ADR 0183). On a Codex tier
 `agent-open --run` lays out Codex's home and starts Codex's TUI in its
 window in bypass, its directory trusted on the command line, on the

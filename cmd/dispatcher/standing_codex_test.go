@@ -925,7 +925,8 @@ func TestM8StandingRefresh(t *testing.T) {
 			t.Fatal(out.String())
 		}
 		t.Setenv("AGENT_SESSION_SELECTION", lines[5])
-		if got := standingSelection("interactive", "notes"); got.Model != "gpt-next" || got.Tier != "work-codex" || !strings.Contains(got.Follow.Change, "gpt-old") {
+		t.Setenv("AGENT_SELECTION_ID", c2Conv)
+		if got := standingSelection("interactive", "notes", c2Conv, "resume"); got.Model != "gpt-next" || got.Tier != "work-codex" || !strings.Contains(got.Follow.Change, "gpt-old") {
 			t.Fatal(got)
 		}
 	}
@@ -950,7 +951,9 @@ func TestR6StandingPinsAndLegacy(t *testing.T) {
 		fresh                    bool
 	}{
 		{"entry", "work", "new", "work", true},
-		{"entry", "work", settings.Model, "", false},
+		{"entry", "work", "new", "work", false},
+		{"entry", settings.Model, "new", "work", false},
+		{"recovered", settings.Model, settings.Model, "", false},
 		{"remembered", "work", "new", "work", false},
 		{"remembered", settings.Model, settings.Model, "", false},
 		{"select", "my-model", "my-model", "", false},
@@ -965,7 +968,7 @@ func TestR6StandingPinsAndLegacy(t *testing.T) {
 			t.Fatal(c, a, err)
 		}
 	}
-	t.Setenv("AGENT_SELECTION_SOURCE", "entry")
+	t.Setenv("AGENT_SELECTION_SOURCE", "recovered")
 	settings.Previous = modeltier.Start{Harness: "claude", Model: "my-model"}
 	if a, err := standingChoice(settings, "work", old, os.Getenv); err != nil || a != settings.Previous {
 		t.Fatal(a, err)
@@ -974,5 +977,99 @@ func TestR6StandingPinsAndLegacy(t *testing.T) {
 	settings.Tiers["work"] = modeltier.Tier{Harness: "codex", Model: "different"}
 	if a, err := standingChoice(settings, "work", old, os.Getenv); err != nil || !a.Follow.Missing || a.Model != "last" || a.Harness != "claude" {
 		t.Fatal(a, err)
+	}
+}
+
+// R6: the list is updated even when the window already exists.
+func TestR6StandingChoiceAfterWindowReopens(t *testing.T) {
+	t.Setenv("AGENT_TIERS", c2Tiers)
+	t.Setenv("AGENT_TIER", "work")
+	t.Setenv("AGENT_EFFORT", "high")
+	t.Setenv("AGENT_SESSION_EFFORT_DEFAULT", "")
+	t.Setenv("AGENT_SESSION_EFFORT_OVERRIDE", "")
+	conv := harness.Conversation{ID: "s", Harness: harness.Claude}
+	s := message.Settings{Model: "old", Tiers: modeltier.Set{
+		"work":   {Model: "current", Effort: "medium"},
+		"scoped": {Model: "other", Effort: "low"},
+	}}
+	launch := func(source, word, tier, model, effort string) {
+		t.Helper()
+		t.Setenv("AGENT_SELECTION_SOURCE", source)
+		a, err := standingChoice(s, word, conv, os.Getenv)
+		if err != nil || a.Tier != tier || a.Model != model || a.Effort != effort {
+			t.Fatalf("%s %s: %+v %v", source, word, a, err)
+		}
+		s.Previous, s.Model = a, a.Model
+	}
+	launch("entry", "old", "work", "current", "medium")
+	s.Tiers["work"] = modeltier.Tier{Model: "next", Effort: "high"}
+	launch("entry", "current", "work", "next", "high")
+	launch("remembered", "scoped", "scoped", "other", "low")
+	launch("remembered", "claude-pin", "", "claude-pin", "high")
+	launch("entry", "claude-pin", "work", "next", "high")
+	t.Setenv("AGENT_SESSION_EFFORT_OVERRIDE", "max")
+	launch("entry", "next", "work", "next", "max")
+
+	// An entry naming a concrete model still supplies it on every start.
+	t.Setenv("AGENT_TIER", "")
+	t.Setenv("AGENT_SESSION_MODEL", "entry-one")
+	launch("reset", "entry-one", "", "entry-one", "high")
+	t.Setenv("AGENT_SESSION_MODEL", "entry-two")
+	t.Setenv("AGENT_EFFORT", "max")
+	launch("entry", "entry-one", "", "entry-two", "max")
+	t.Setenv("AGENT_SESSION_MODEL", "")
+	s = message.Settings{}
+	launch("entry", "", "", "", "max")
+}
+
+// M8: an explicit open by name may select another harness. A wake
+// keeps the saved conversation even if the other home has its title.
+func TestM8StandingNameOnBothHarnesses(t *testing.T) {
+	home, cx := c2Homes(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", cx)
+	t.Setenv("AGENT_TIERS", c2Tiers)
+	t.Setenv("AGENT_CLAUDE_RESUME", "c-1")
+	t.Setenv("AGENT_INTERACTIVE", "1")
+	t.Setenv("AGENT_EFFECTIVE_MODE", "bypassPermissions")
+	t.Setenv("DISPATCHER_TOKEN", "test")
+	t.Setenv("DISPATCHER_IDENTITY", filepath.Join(home, "none"))
+	tiers, err := modeltier.Parse(c2Tiers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if first {
+			first = false
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(message.Settings{Tiers: tiers})
+	}))
+	defer srv.Close()
+	t.Setenv("DISPATCHER_URL", srv.URL)
+	check := func(source, word, id string, k harness.Kind) {
+		t.Helper()
+		t.Setenv("AGENT_SELECTION_SOURCE", source)
+		at, _, err := standingStart(word, "notes", "", "/work/project", os.Getenv)
+		if err != nil || at.Kind != k || at.ID != id {
+			t.Fatal(at, err)
+		}
+	}
+	check("select", "work-codex", "", harness.Codex)
+	if err := harness.KeepCodexSession(home, "notes", c2Conv); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(harness.ClaudeFile(projectsDir(), "c-1"), time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	check("remembered", "work-codex", c2Conv, harness.Codex)
+	check("select", "work", "c-1", harness.Claude)
+	t.Setenv("AGENT_SELECTION_ID", c2Conv)
+	t.Setenv("AGENT_SESSION_SELECTION", `{"harness":"codex","tier":"work-codex"}`)
+	t.Setenv("DISPATCHER_SESSION_NAME", "notes")
+	if a := standingSelection("interactive", "notes", "other", "resume"); a.Harness != "" {
+		t.Fatal(a)
 	}
 }

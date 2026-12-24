@@ -626,7 +626,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// there only where the pod's own name bears it out.
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
 			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
-			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model, Selection: standingSelection(kind, name)}, &registered); err != nil {
+			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model, Selection: standingSelection(kind, name, in.SessionID, in.Source)}, &registered); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
 		}
