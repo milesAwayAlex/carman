@@ -877,25 +877,66 @@ def refused(step, stderr):
     line = re.sub(r"'/[^']*'|(?<![\w.:/-])/.*", "(a path)", line)
     return "%s refused: %s" % (step, line.encode("ascii", "replace").decode()[:240])
 
-def not_in_a_bundle(r, dirs):
+# What a git directory holds that a bundle carries, a wake or a start makes
+# again, or no archive keeps (logs, hooks, a repository's own excludes).
+COVERED = re.compile(r"HEAD|ORIG_HEAD|FETCH_HEAD|AUTO_MERGE|COMMIT_EDITMSG|objects|refs|packed-refs|logs|index|sharedindex\..*"
+                     r"|config|config\.worktree|description|hooks|info|branches|gc\.log|gc\.pid|worktrees|commondir|gitdir|locked")
+def not_in_a_bundle(r, dirs, apart):
     """What a repository has that a bundle, a patch and a tar do not carry
-    and its whole directory does, or None."""
-    if any(os.path.isdir(os.path.join(d, "modules")) and os.listdir(os.path.join(d, "modules")) for d in dirs):
-        return "it has a submodule"
+    and its whole directory does, or None. A name in its git directory that
+    is not known to be covered is such a thing (a submodule's modules, a
+    rebase or merge under way with the edits it put aside, a tool's store
+    of its own), unless it holds no file. apart: the paths the archive
+    keeps or leaves out by themselves (untracked, ignored)."""
+    gd, common = dirs
+    trees = os.path.join(common, "worktrees")
+    trees = [os.path.join(trees, w) for w in sorted(os.listdir(trees))] if os.path.isdir(trees) else []
+    trees = [d for d in trees if os.path.isdir(d)]
+    for d in dict.fromkeys([gd, common, *trees]):
+        for name in sorted(os.listdir(d)):
+            p = os.path.join(d, name)
+            if not COVERED.fullmatch(name) and (not os.path.isdir(p) or any(fs for _, _, fs in os.walk(p))):
+                return "its git directory has " + re.sub(r"[^\w.-]", "?", name, flags=re.A)[:60]
+    for name in ("objects/info/alternates", "info/grafts"):
+        if os.path.lexists(os.path.join(common, name)):
+            return "its git directory has " + name
+    # A worktree that was not on the volume is archived with this clone
+    # alone, and a commit on its detached HEAD has no other name.
+    for d in trees:
+        try:
+            with open(os.path.join(d, "gitdir"), errors="replace") as f:
+                at = f.read(4096).strip()
+            with open(os.path.join(d, "HEAD"), errors="replace") as f:
+                at_commit = f.read(4096).strip()
+        except OSError:
+            return "a worktree of it cannot be read"
+        if at.startswith("/session/"):
+            at = os.path.join(whole, at[len("/session/"):])
+        if not inside(os.path.dirname(at)) and re.fullmatch(r"[0-9a-f]{40,64}", at_commit):
+            named = git(r, "rev-list", "-1", at_commit, "--not", "--branches", "--tags", "--remotes", check=False)
+            if named.returncode or named.stdout:
+                return "a worktree outside the copy has commits on no branch"
+    # Git lists nothing inside a submodule's directory, checked out or
+    # not, nor a repository made among files it tracks.
     for entry in git(r, "ls-files", "-s", "-z").stdout.split(b"\0"):
-        if entry.startswith(b"160000 ") and os.path.lexists(os.path.join(r, os.fsdecode(entry.split(b"\t", 1)[1]), ".git")):
-            return "it has a submodule"
+        if entry.startswith(b"160000 "):
+            at = os.path.join(r, os.fsdecode(entry.split(b"\t", 1)[1]))
+            if os.path.isdir(at) and os.listdir(at):
+                return "it has a submodule"
+    for at in nested(r):
+        while at != r and at not in apart:
+            at = os.path.dirname(at)
+        if at == r:
+            return "it has a repository among its files"
     # Git says nothing of an edit to a file it was told not to look at.
     for entry in git(r, "ls-files", "-v", "-z").stdout.split(b"\0"):
         if entry[:1].islower() or entry[:1] == b"S" and os.path.lexists(os.path.join(r, os.fsdecode(entry[2:]))):
             return "a file is marked assume-unchanged or skip-worktree"
-    if git(r, "rev-parse", "--is-shallow-repository").stdout.strip() != b"false":
-        return "its history is shallow"
     if len(git(r, "rev-list", "-g", "refs/stash", "--", check=False).stdout.split()) > 1:
         return "it has more than one stash"
     return None
 
-def bundle_what_is_here(r, dirs, bundle, exclude):
+def bundle_what_is_here(r, dirs, apart, bundle, exclude):
     """The bundle git refuses to make of refs that reach objects the clone
     never fetched: a release tag on no branch (git clone brings every tag),
     a pull request's head, a branch since deleted or rewritten upstream.
@@ -909,7 +950,7 @@ def bundle_what_is_here(r, dirs, bundle, exclude):
     What is listed is what git bundles: commits as they are, not as
     refs/replace would have them read. A name may have any byte but the
     newline, at which rev-list cuts it."""
-    kept = not_in_a_bundle(r, dirs)
+    kept = not_in_a_bundle(r, dirs, apart)
     if kept:
         return 0, kept
     absent = lambda out: {l[1:].split()[0] for l in out.split(b"\n") if l.startswith(b"?")}
@@ -940,7 +981,7 @@ def bundle_what_is_here(r, dirs, bundle, exclude):
     os.remove(commits)
     return len(holes), "nor could what is here be packed" if packed.returncode else None
 
-def partial_bundle(r, dirs, dest, promises):
+def partial_bundle(r, dirs, apart, dest, promises):
     """Bundles a partial clone's local objects and records its refs.
     Returns why it could not (else None) and how many objects its refs
     reach that the clone never fetched."""
@@ -955,7 +996,7 @@ def partial_bundle(r, dirs, dest, promises):
     # bundled without the absent ones, or else the git directory is kept.
     empty = packed.returncode and packed.stderr.strip() == b"fatal: Refusing to create empty bundle."
     if packed.returncode and not empty:
-        absent, kept = bundle_what_is_here(r, dirs, bundle, exclude)
+        absent, kept = bundle_what_is_here(r, dirs, apart, bundle, exclude)
         if kept:
             return "%s; %s" % (refused("bundle create", packed.stderr), kept), 0
     if not empty:
@@ -1084,7 +1125,8 @@ for rel in repos:
     if has_head:
         promises = promisors(r, remotes)
         if promises:
-            refusal, absent = partial_bundle(r, dirs, dest, promises)
+            apart = ignored | {os.path.normpath(os.path.join(r, os.fsdecode(p))) for p in untracked}
+            refusal, absent = partial_bundle(r, dirs, apart, dest, promises)
             if not refusal:
                 changes = git(r, *diff, "HEAD", check=False)
                 if changes.returncode:
