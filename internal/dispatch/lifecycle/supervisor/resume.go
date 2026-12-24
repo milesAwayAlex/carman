@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -151,26 +152,174 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 	return b.String()
 }
 
-// putBackRepo puts back one repository kept as a bundle under dir/rel.
-func putBackRepo(ctx context.Context, dir, rel string) error {
-	target := filepath.Join(dir, rel)
-	kept := filepath.Join(dir, ArchiveDir, rel)
-	if _, err := os.Lstat(filepath.Join(target, ".git")); err == nil {
-		return nil // put back already
-	}
-	// The archive's files move aside first, so that a try cut off finds
-	// them there.
+// keptAs is the files an archive keeps a repository as, in the order they
+// are moved aside: head, which every such repository has, last, so that
+// while it is still in the repository's place the others may be too.
+var keptAs = []string{"repo.bundle", "changes.patch", "untracked.tar", "remotes", "promisors", "local-refs", "head"}
+
+// moveAside moves the archive's files of a repository from its place to
+// kept, where a try cut off finds them. Those an earlier archive of the
+// session left there (it was woken from one before, and what is in
+// ArchiveDir is archived with the rest) are not this one's and may be all
+// that is left of work not put back then: they are named NAME.1, NAME.2 and
+// so on, neither read nor replaced. Only files are moved: a directory of
+// such a name is another repository's place.
+func moveAside(target, kept string) error {
 	if err := os.MkdirAll(kept, 0o750); err != nil {
 		return err
 	}
-	for _, f := range []string{"repo.bundle", "changes.patch", "untracked.tar", "head", "remotes", "promisors", "local-refs"} {
-		if err := os.Rename(filepath.Join(target, f), filepath.Join(kept, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	n := 1
+	for slices.ContainsFunc(keptAs, func(f string) bool { return there(filepath.Join(kept, fmt.Sprintf("%s.%d", f, n))) }) {
+		n++
+	}
+	earlier := func(f string) error {
+		if p := filepath.Join(kept, f); regular(p) {
+			return os.Rename(p, fmt.Sprintf("%s.%d", p, n))
+		}
+		return nil
+	}
+	// With a head in both places nothing of this archive has moved yet.
+	if regular(filepath.Join(target, "head")) && regular(filepath.Join(kept, "head")) {
+		for _, f := range keptAs {
+			if err := earlier(f); err != nil {
+				return err
+			}
+		}
+	}
+	for _, f := range keptAs {
+		if !regular(filepath.Join(target, f)) {
+			continue
+		}
+		if err := earlier(f); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Join(target, f), filepath.Join(kept, f)); err != nil {
 			return err
 		}
 	}
-	tmp := target + ".putback"
+	if !slices.ContainsFunc(keptAs, func(f string) bool { return regular(filepath.Join(kept, f)) }) {
+		return errors.New("the archive's files of it are not there")
+	}
+	return nil
+}
+
+// clash says what under dst stands in the way of src put in with merge: a
+// file src has too, but not the same, or a directory where src has a file
+// or the other way round.
+func clash(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		at, err := os.Lstat(to)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if e.IsDir() && at.IsDir() {
+			if err := clash(from, to); err != nil {
+				return err
+			}
+			continue
+		}
+		same := false
+		switch {
+		case e.Type() != at.Mode().Type():
+		case e.Type().IsRegular():
+			if same, err = sameFile(from, to); err != nil {
+				return err
+			}
+		case e.Type() == os.ModeSymlink:
+			a, errA := os.Readlink(from)
+			b, errB := os.Readlink(to)
+			same = errA == nil && errB == nil && a == b
+		}
+		if !same {
+			return fmt.Errorf("%s is there already, and is not the same", to)
+		}
+	}
+	return nil
+}
+
+func sameFile(a, b string) (bool, error) {
+	x, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer x.Close()
+	y, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer y.Close()
+	p, q := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		n, errX := io.ReadFull(x, p)
+		m, errY := io.ReadFull(y, q)
+		if !bytes.Equal(p[:n], q[:m]) {
+			return false, nil
+		}
+		for _, err := range []error{errX, errY} {
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return false, err
+			}
+		}
+		if errX != nil || errY != nil {
+			return true, nil // both at their end, having read as much
+		}
+	}
+}
+
+// merge moves what is in src into dst, into the directories dst has too,
+// deleting nothing there; src's own .git last. Call clash first.
+func merge(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(entries, func(a, b os.DirEntry) int {
+		return cmp.Compare(boolInt(a.Name() == ".git"), boolInt(b.Name() == ".git"))
+	})
+	for _, e := range entries {
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if e.IsDir() && there(to) {
+			err = merge(from, to)
+		} else {
+			err = os.Rename(from, to)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// putBackRepo puts back one repository kept as a bundle under dir/rel. It
+// deletes nothing it finds there: other repositories the archive kept are
+// in the same directories (a clone in a path this one ignores), put back
+// before it or after.
+func putBackRepo(ctx context.Context, dir, rel string) error {
+	target := filepath.Join(dir, rel)
+	kept := filepath.Join(dir, ArchiveDir, rel)
+	// Made where nothing of the session's is, and moved in from there.
+	tmp := filepath.Join(dir, ArchiveDir, ".putback")
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
+	}
+	defer os.RemoveAll(tmp)
+	// There while the repository's own files move in, which may have the
+	// names of the archive's (a head it tracks).
+	moving := filepath.Join(target, ".git.putback")
+	if there(filepath.Join(target, ".git")) { // put back already
+		return removed(moving)
+	}
+	if !there(moving) {
+		if err := moveAside(target, kept); err != nil {
+			return err
+		}
 	}
 	// A stash's log needs a name for its entry where the pod's git has none.
 	env := os.Environ()
@@ -235,7 +384,7 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 		// A detached commit may have no ref but HEAD in the bundle.
 		// An edit on a pushed branch needs no bundle at all. Restore
 		// the local refs at their saved commits in either case.
-		if exists(bundle) {
+		if regular(bundle) {
 			if err := git("bundle", "unbundle", bundle); err != nil {
 				return fmt.Errorf("cannot import the bundle using the prerequisites fetched from the promisor: %w", err)
 			}
@@ -248,12 +397,12 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 		if err := run(refs, "update-ref", "--stdin"); err != nil {
 			return fmt.Errorf("cannot restore the partial clone's refs (the promisor may no longer serve the saved history): %w", err)
 		}
-	} else if exists(bundle) {
+	} else if regular(bundle) {
 		if err := git("fetch", "-q", "--update-head-ok", bundle, "+refs/*:refs/*"); err != nil {
 			return err
 		}
 	}
-	if partial || exists(bundle) {
+	if partial || regular(bundle) {
 		head := strings.TrimSpace(readFile(filepath.Join(kept, "head")))
 		switch {
 		case strings.HasPrefix(head, "ref: refs/"):
@@ -289,43 +438,44 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 			}
 		}
 	}
-	if patch := filepath.Join(kept, "changes.patch"); exists(patch) {
+	if patch := filepath.Join(kept, "changes.patch"); regular(patch) {
 		args := []string{"apply", "--binary", "--whitespace=nowarn"}
-		if !partial && !exists(bundle) {
+		if !partial && !regular(bundle) {
 			args = append(args, "--index") // a repository with no commits: its staged changes
 		}
 		if err := git(append(args, patch)...); err != nil {
 			return err
 		}
 	}
-	if tar := filepath.Join(kept, "untracked.tar"); exists(tar) {
+	if tar := filepath.Join(kept, "untracked.tar"); regular(tar) {
 		if out, err := exec.CommandContext(ctx, "tar", "-C", tmp, "-xf", tar).CombinedOutput(); err != nil {
 			return fmt.Errorf("tar: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
 	// Into the place that held the archive's files, now moved aside, beside
-	// what else it holds (a repository it ignores, put back after it); its
-	// .git last, which says it is put back.
+	// what else it holds: other repositories, and what a try cut off had
+	// moved there already, which is the same; its .git last, which says it
+	// is put back.
 	if err := os.MkdirAll(target, 0o750); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(tmp)
-	if err != nil {
+	if err := clash(tmp, target); err != nil {
 		return err
 	}
-	slices.SortStableFunc(entries, func(a, b os.DirEntry) int {
-		return cmp.Compare(boolInt(a.Name() == ".git"), boolInt(b.Name() == ".git"))
-	})
-	for _, e := range entries {
-		dst := filepath.Join(target, e.Name())
-		if err := os.RemoveAll(dst); err != nil { // a try before, cut off
-			return err
-		}
-		if err := os.Rename(filepath.Join(tmp, e.Name()), dst); err != nil {
-			return err
-		}
+	if err := os.WriteFile(moving, nil, 0o640); err != nil {
+		return err
 	}
-	return os.Remove(tmp)
+	if err := merge(tmp, target); err != nil {
+		return err
+	}
+	return removed(moving)
+}
+
+func removed(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func boolInt(b bool) int {
@@ -383,6 +533,18 @@ func readFile(path string) string {
 
 func exists(path string) bool {
 	_, err := os.Stat(path)
+	return err == nil
+}
+
+// regular says there is a file at path, not a directory or a link.
+func regular(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// there says there is anything at path, were it a link to nothing.
+func there(path string) bool {
+	_, err := os.Lstat(path)
 	return err == nil
 }
 

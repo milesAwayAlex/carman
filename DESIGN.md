@@ -2343,7 +2343,12 @@ seconds, from the records alone:
   reachable from the promisor's tracking refs. If the remote later
   loses that history, the session still starts, told why the checkout
   could not be restored and where its archive files are in
-  `/session/.archive`. An archive is
+  `/session/.archive`. A repository is put back into the directories that
+  hold others the archive kept, in whatever order, deleting nothing there:
+  where a file that is not the same is in its way it is not put back, and
+  the session is told. Its files of an earlier archive of the session,
+  found in `/session/.archive`, are kept there as `NAME.1` and so on, and
+  not read. An archive is
   forgotten from the store `sessions.archiveDays` (180; 0 for ever) after
   it was made (`session-tier forget`, only that session's archive
   snapshot), the record kept, the tier `forgotten`; a wake while it runs
