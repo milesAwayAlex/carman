@@ -189,6 +189,52 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	write(filepath.Join(whole, "codex", "auth.json"), "{}\n")
 	write(filepath.Join(whole, "work", "proj", ".codex", "config.toml"), "model = \"x\"\n")
 
+	// A promisor keeps a historical blob the session has never read.
+	seed := filepath.Join(tmp, "seed")
+	git(tmp, "init", "-q", "-b", "main", seed)
+	write(filepath.Join(seed, "file"), "historical\n")
+	git(seed, "add", "file")
+	git(seed, "commit", "-qm", "old")
+	old := git(seed, "rev-parse", "HEAD:file")
+	write(filepath.Join(seed, "file"), "base\n")
+	git(seed, "commit", "-qam", "base")
+	base := git(seed, "rev-parse", "HEAD")
+	server := filepath.Join(tmp, "server.git")
+	git(tmp, "clone", "-q", "--bare", seed, server)
+	git(server, "config", "uploadpack.allowFilter", "true")
+	clone := func(name string) string {
+		r := filepath.Join(whole, "work", name)
+		git(tmp, "clone", "-q", "-o", "upstream", "--filter=blob:none", "file://"+server, r)
+		if !strings.Contains(git(r, "rev-list", "--objects", "--missing=print", "--all"), "?"+old) {
+			t.Fatal("clone is not missing the historical blob")
+		}
+		return r
+	}
+	partial := clone("partial")
+	git(partial, "switch", "-qc", "topic")
+	write(filepath.Join(partial, "local"), "first\n")
+	git(partial, "add", "local")
+	git(partial, "commit", "-qm", "first")
+	write(filepath.Join(partial, "local"), "second\n")
+	git(partial, "commit", "-qam", "second")
+	write(filepath.Join(partial, "file"), "stashed\n")
+	git(partial, "stash", "-q")
+	write(filepath.Join(partial, "file"), "changed\n")
+	write(filepath.Join(partial, "notes"), "untracked\n")
+	tip, stash := git(partial, "rev-parse", "HEAD"), git(partial, "rev-parse", "refs/stash")
+	edits := clone("edits")
+	write(filepath.Join(edits, "file"), "edited\n")
+	detached := clone("detached-partial")
+	git(detached, "switch", "-q", "--detach")
+	write(filepath.Join(detached, "file"), "detached\n")
+	git(detached, "commit", "-qam", "detached")
+	detachedTip := git(detached, "rev-parse", "HEAD")
+
+	// No remote is available to reduce. Advance it before wake, so
+	// restoring the edits on today's default branch would be wrong.
+	if err := os.Rename(server, server+".away"); err != nil {
+		t.Fatal(err)
+	}
 	// The archive's reduce, as its pod runs it.
 	_, here, _, _ := runtime.Caller(0)
 	script := filepath.Join(filepath.Dir(here), "..", "..", "..", "..", "deploy", "agent", "session-tier")
@@ -199,10 +245,40 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	}
 	dir := filepath.Join(tmp, "scratch", "archive") // as restored onto the session's new volume
 
+	if err := os.Rename(server+".away", server); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(seed, "file"), "advanced\n")
+	git(seed, "commit", "-qam", "advanced")
+	git(seed, "push", "-q", server, "main")
+	if exists(filepath.Join(dir, "work", "edits", "repo.bundle")) || !exists(filepath.Join(dir, "work", "partial", "repo.bundle")) {
+		t.Fatal("only the partial clone with local objects needs a bundle")
+	}
+
 	var logged []string
 	words := putBack(context.Background(), dir, func(f string, a ...any) { logged = append(logged, f) })
 	if len(logged) > 0 {
 		t.Fatalf("put back with errors: %v\n%s", logged, words)
+	}
+	partial = filepath.Join(dir, "work", "partial")
+	if git(partial, "symbolic-ref", "--short", "HEAD") != "topic" || git(partial, "rev-parse", "HEAD") != tip ||
+		git(partial, "rev-parse", "main") != base || git(partial, "rev-parse", "stash@{0}") != stash ||
+		readFile(filepath.Join(partial, "file")) != "changed\n" || readFile(filepath.Join(partial, "notes")) != "untracked\n" {
+		t.Fatalf("partial clone lost local work: %s", words)
+	}
+	if git(partial, "config", "--bool", "remote.upstream.promisor") != "true" ||
+		git(partial, "config", "remote.upstream.partialclonefilter") != "blob:none" ||
+		!strings.Contains(git(partial, "rev-list", "--objects", "--missing=print", "--all"), "?"+old) ||
+		git(partial, "show", old) != "historical" {
+		t.Fatal("restored clone does not fetch the historical blob on demand")
+	}
+	edits = filepath.Join(dir, "work", "edits")
+	if git(edits, "rev-parse", "HEAD") != base || readFile(filepath.Join(edits, "file")) != "edited\n" ||
+		git(edits, "diff", "--name-only") != "file" {
+		t.Fatal("partial clone without local commits lost its base or unstaged change")
+	}
+	if git(filepath.Join(dir, "work", "detached-partial"), "rev-parse", "HEAD") != detachedTip {
+		t.Fatal("partial clone lost its detached commit")
 	}
 	a := filepath.Join(dir, "work", "ahead")
 	if got := git(a, "symbolic-ref", "--short", "HEAD"); got != "feature" {

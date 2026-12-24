@@ -128,6 +128,42 @@ if [ "$HARNESS" = codex ]; then
     exit 0
 fi
 
+# R6: the wake test (TestR6_AnArchiveIsPutBack) takes a partial clone
+# through reduce and the session's actual restore. Here a local commit
+# names a historical blob the clone never fetched, even as part of its
+# checkout. Neither a bundle nor the deletion patch can be made offline.
+offline="$t/offline"
+repo="$offline/whole/work/partial"
+git init -q -b main "$t/seed"
+echo old > "$t/seed/file"
+git -C "$t/seed" add file
+git -C "$t/seed" commit -qm old
+echo current > "$t/seed/file"
+git -C "$t/seed" commit -qam current
+git clone -q --bare "$t/seed" "$t/server.git"
+git -C "$t/server.git" config uploadpack.allowFilter true
+git clone -q --filter=blob:none "file://$t/server.git" "$repo"
+old="$(git -C "$repo" rev-parse HEAD~:file)"
+git -C "$repo" rev-list --objects --missing=print --all | grepq -Fx "?$old" || fail "the partial clone has the old blob"
+mv "$t/server.git" "$t/server-away.git"
+git -C "$repo" update-index --add --cacheinfo "100644,$old,absent"
+tree="$(git -C "$repo" write-tree --missing-ok)"
+tip="$(git -C "$repo" commit-tree "$tree" -p HEAD -m local)"
+git -C "$repo" update-ref HEAD "$tip"
+echo edited > "$repo/file"
+echo untracked > "$repo/notes"
+echo .env > "$repo/.gitignore"
+echo secret > "$repo/.env"
+git -C "$repo" remote add other 'https://user:secret@example.invalid/r.git?token=secret'
+env -i PATH="$PATH" SESSION_SCRATCH="$offline" sh deploy/agent/session-tier archive-reduce >/dev/null ||
+    fail "the partial clone with an absent object failed the archive"
+repo="$offline/archive/work/partial"
+grep -q '^work/partial	whole (partial clone' "$offline/archive/kept.tsv" &&
+    [ "$(git -C "$repo" rev-parse HEAD)" = "$tip" ] && grep -qx edited "$repo/file" && grep -qx untracked "$repo/notes" &&
+    [ "$(git -C "$repo" remote get-url other)" = https://example.invalid/r.git ] &&
+    [ ! -e "$repo/.env" ] && [ ! -e "$repo/repo.bundle" ] && [ ! -e "$repo/remotes" ] ||
+    fail "the offline fallback lost work, retained ignored files or credentials, or left archive files in the checkout"
+
 # A session's volume as a session's pod lays it out: the harness's projects
 # directory, the working directory with checkouts in it (one with everything
 # pushed, four with something that is not), the registered commands' logs.
@@ -535,6 +571,12 @@ codex_archived "$t/arch" "$v"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
 cmp -s "$t/arch/projects/-session-work/$pred.jsonl" "$v/projects/-session-work/$pred.jsonl" || fail "the archive did not keep the transcript of the session before"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
+# A full clone still has the same self-contained archive, byte for byte.
+mkdir "$t/full"
+git -C "$v/work/ahead" bundle create -q "$t/full/repo.bundle" --all HEAD
+printf 'ref: refs/heads/main\n' > "$t/full/head"
+printf 'origin\t%s\n' "$t/remote.git" > "$t/full/remotes"
+diff -r "$t/full" "$t/arch/work/ahead" || fail "the full clone's archive changed"
 git clone -q "$t/arch/work/ahead/repo.bundle" "$t/ahead" && [ "$(git -C "$t/ahead" log -1 --format=%s)" = "not pushed" ] ||
     fail "the bundle does not hold the commit that was not pushed"
 git clone -q "$t/arch/work/dirty/repo.bundle" "$t/dirty" && git -C "$t/dirty" apply "$t/arch/work/dirty/changes.patch" &&

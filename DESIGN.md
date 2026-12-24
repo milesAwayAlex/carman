@@ -2284,8 +2284,14 @@ seconds, from the records alone:
   all that is not pushed: for each repository or worktree with commits on
   no remote (a detached HEAD's too), changes, untracked files or a stash, a
   git bundle of all its refs, a patch and a tar of its untracked files
-  (`kept.tsv` says why), and every file in no repository. Files a
-  repository ignores (build output, caches, `.env`) are not kept;
+  (`kept.tsv` says why), and every file in no repository. For a partial
+  clone the promisor's tracking refs supply the bundle's prerequisites.
+  The archive records the filters and the local refs, even when there
+  are only edits and no bundle. On wake the session fetches from the
+  promisor with the saved filter before importing the local objects and
+  setting the refs. If the local work cannot be packed offline, the
+  archive keeps the checkout and its sanitized git directory instead.
+  Files a repository ignores (build output, caches, `.env`) are not kept;
   `ignored.tsv` lists them with their sizes. The session's other copies
   are forgotten once the archive reads back, as a cold copy forgets those
   it replaces, and with them the copies of the sessions whose volume went

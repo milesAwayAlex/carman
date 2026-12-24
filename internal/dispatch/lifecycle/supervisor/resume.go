@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -107,11 +108,11 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 	}
 	var b strings.Builder
 	if len(back) > 0 {
-		fmt.Fprintf(&b, "Put back, each cloned again from the bundle the archive kept, with its changes applied and its untracked files restored: %s. "+
+		fmt.Fprintf(&b, "Put back, with changes applied and untracked files restored: %s. "+
 			"The archive's own files of them are in /session/%s.\n", strings.Join(back, ", "), ArchiveDir)
 	}
 	if len(whole) > 0 {
-		fmt.Fprintf(&b, "Kept whole, as git could not read them: %s.\n", strings.Join(whole, ", "))
+		fmt.Fprintf(&b, "Kept whole (see kept.tsv for why): %s.\n", strings.Join(whole, ", "))
 	}
 	if len(codex) > 0 {
 		fmt.Fprintf(&b, "Of Codex's home, its conversations and the sessions' marks were kept, as they were: %s; its configuration and sign-in are laid out again at each start.\n", strings.Join(codex, ", "))
@@ -162,7 +163,7 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	if err := os.MkdirAll(kept, 0o750); err != nil {
 		return err
 	}
-	for _, f := range []string{"repo.bundle", "changes.patch", "untracked.tar", "head", "remotes"} {
+	for _, f := range []string{"repo.bundle", "changes.patch", "untracked.tar", "head", "remotes", "promisors", "local-refs"} {
 		if err := os.Rename(filepath.Join(target, f), filepath.Join(kept, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -178,23 +179,81 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 			env = append(env, k+"="+v)
 		}
 	}
-	git := func(args ...string) error {
+	run := func(in io.Reader, args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", tmp}, args...)...)
-		cmd.Env = env
+		cmd.Env, cmd.Stdin = env, in
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
+	git := func(args ...string) error { return run(nil, args...) }
 	if out, err := exec.CommandContext(ctx, "git", "init", "-q", tmp).CombinedOutput(); err != nil {
 		return fmt.Errorf("git init: %v: %s", err, strings.TrimSpace(string(out)))
 	}
+	for _, r := range readTSV(filepath.Join(kept, "remotes")) {
+		if len(r) >= 2 {
+			if err := git("remote", "add", "--", r[0], scrubURL(r[1])); err != nil {
+				return err
+			}
+		}
+	}
 	bundle := filepath.Join(kept, "repo.bundle")
-	if exists(bundle) {
+	promisors := readTSV(filepath.Join(kept, "promisors"))
+	partial := len(promisors) != 0
+	if partial {
+		// Only the session's pod can reach the promisor. Fetch its
+		// history with the original filter before importing local objects.
+		// Never select a remote helper from the archive's URL.
+		env = append(env, "GIT_TERMINAL_PROMPT=0")
+		if _, set := os.LookupEnv("GIT_ALLOW_PROTOCOL"); !set {
+			env = append(env, "GIT_ALLOW_PROTOCOL=file:http:https:ssh:git")
+		}
+		for _, p := range promisors {
+			if len(p) != 2 || p[0] == "" {
+				return errors.New("invalid promisor in archive")
+			}
+			name, filter := p[0], p[1]
+			if err := git("remote", "get-url", "--", name); err != nil {
+				return err
+			}
+			if err := git("config", "remote."+name+".promisor", "true"); err != nil {
+				return err
+			}
+			args := []string{"fetch", "-q", "--no-tags"}
+			if filter != "" {
+				if err := git("config", "remote."+name+".partialclonefilter", filter); err != nil {
+					return err
+				}
+				args = append(args, "--filter="+filter)
+			}
+			if err := git(append(args, "--", name)...); err != nil {
+				return err
+			}
+		}
+		// A detached commit may have no ref but HEAD in the bundle.
+		// An edit on a pushed branch needs no bundle at all. Restore
+		// the local refs at their saved commits in either case.
+		if exists(bundle) {
+			if err := git("bundle", "unbundle", bundle); err != nil {
+				return err
+			}
+		}
+		refs, err := os.Open(filepath.Join(kept, "local-refs"))
+		if err != nil {
+			return err
+		}
+		defer refs.Close()
+		if err := run(refs, "update-ref", "--stdin"); err != nil {
+			return err
+		}
+	} else if exists(bundle) {
 		if err := git("fetch", "-q", "--update-head-ok", bundle, "+refs/*:refs/*"); err != nil {
 			return err
 		}
+	}
+	if partial || exists(bundle) {
 		head := strings.TrimSpace(readFile(filepath.Join(kept, "head")))
 		switch {
 		case strings.HasPrefix(head, "ref: refs/"):
@@ -232,7 +291,7 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	}
 	if patch := filepath.Join(kept, "changes.patch"); exists(patch) {
 		args := []string{"apply", "--binary", "--whitespace=nowarn"}
-		if !exists(bundle) {
+		if !partial && !exists(bundle) {
 			args = append(args, "--index") // a repository with no commits: its staged changes
 		}
 		if err := git(append(args, patch)...); err != nil {
@@ -242,13 +301,6 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	if tar := filepath.Join(kept, "untracked.tar"); exists(tar) {
 		if out, err := exec.CommandContext(ctx, "tar", "-C", tmp, "-xf", tar).CombinedOutput(); err != nil {
 			return fmt.Errorf("tar: %v: %s", err, strings.TrimSpace(string(out)))
-		}
-	}
-	for _, r := range readTSV(filepath.Join(kept, "remotes")) {
-		if len(r) >= 2 {
-			if err := git("remote", "add", r[0], scrubURL(r[1])); err != nil {
-				return err
-			}
 		}
 	}
 	// Into the place that held the archive's files, now moved aside, beside

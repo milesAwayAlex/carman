@@ -664,7 +664,9 @@ cut_forgot() {  # LIST
 # marks only), and all the session's own work that is on no remote. A
 # repository with commits on no remote (on any branch, tag or a detached
 # HEAD), changes, untracked files or a stash is kept as a bundle of all its
-# refs and HEAD, a patch of its changes and a tar of its untracked files; a
+# refs and HEAD, a patch of its changes and a tar of its untracked files.
+# A partial clone takes its promisor's history from there again on wake;
+# if even its own work needs an absent object, keep its git directory. A
 # worktree is read through the gitdir its .git names, moved from /session
 # to WHOLE; a .git that cannot be read keeps its directory whole. Files in
 # no repository are kept as they are. Files a repository ignores are not
@@ -843,6 +845,56 @@ def size_of(path, skip=()):
         dirs[:] = [x for x in dirs if os.path.join(dd, x) not in skip]
         n += sum(os.lstat(os.path.join(dd, f)).st_size for f in fs)
     return n
+def promisors(r, remotes):
+    """Promisor remotes and their filters, including the original form
+    in extensions.partialClone. Only named remotes can be fetched on wake."""
+    def config(key, *opts):
+        return git(r, "config", *opts, "--get", key, check=False).stdout.decode(errors="replace").strip()
+    result = {}
+    original = config("extensions.partialclone")
+    for name, url in remotes:
+        key = "remote." + name + "."
+        filt = config(key + "partialclonefilter")
+        if name == original or filt or config(key + "promisor", "--bool") == "true":
+            if not url or any(c in name + filt for c in "\t\r\n"):
+                raise ValueError("invalid promisor remote")
+            result[name] = filt
+    return result
+
+def partial_bundle(r, dest, promises):
+    # Exclude only the tracking refs we will fetch. Other remotes need
+    # not be reachable, or even usable, from the session's next pod.
+    exclude = ["--remotes=" + name for name in promises]
+    bundle = os.path.join(dest, "repo.bundle")
+    packed = git(r, "bundle", "create", "-q", bundle, "--all", "HEAD", "--not", *exclude, check=False)
+    # A dirty checkout can have no local objects at all. Git refuses an
+    # empty bundle. Any other failure keeps the git directory instead.
+    if packed.returncode and packed.stderr.strip() != b"fatal: Refusing to create empty bundle.":
+        return False
+    # The bundle omits refs at excluded commits, including HEAD's own
+    # branch when only the stash is local. Pin them even if upstream moves.
+    skip = ["--exclude=refs/remotes/" + name for name in promises]
+    refs = git(r, "for-each-ref", "--format=update %(refname) %(objectname)", *skip)
+    open(os.path.join(dest, "local-refs"), "wb").write(refs.stdout)
+    open(os.path.join(dest, "promisors"), "w").writelines("%s\t%s\n" % pair for pair in promises.items())
+    return True
+
+def keep_partial(r, dest, dirs, ignored):
+    # Discard the bundle attempt, then keep the checkout with its tamed
+    # git directory. Still leave out ignored files (including credentials)
+    # and the repositories under them, reduced separately.
+    shutil.rmtree(dest)
+    def omit(d, names):
+        return [n for n in names if os.path.join(d, n) in ignored or (d == r and n == ".git")]
+    shutil.copytree(r, dest, symlinks=True, ignore=omit)
+    gd, common = dirs
+    target = os.path.join(dest, ".git")
+    shutil.copytree(common, target, symlinks=True)
+    if gd != common:
+        # Make a linked worktree independent of the scratch paths.
+        shutil.copytree(gd, target, symlinks=True, dirs_exist_ok=True,
+                        ignore=lambda d, names: ["gitdir", "commondir"] if d == gd else [])
+
 # A repository found inside an ignored directory of another (a clone kept
 # in a path the outer ignores) is one of its own, after the outer.
 repos = sorted(repos)
@@ -873,9 +925,11 @@ for rel in repos:
         why.append("untracked")
     if git(r, "rev-parse", "--verify", "-q", "refs/stash", check=False).returncode == 0:
         why.append("stash")
+    ignored = set()
     for p in git(r, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").stdout.split(b"\0"):
         if p:
             full = os.path.normpath(os.path.join(r, p.decode(errors="replace")))
+            ignored.add(full)
             inner = nested(full) if os.path.isdir(full) and not os.path.islink(full) else []
             if os.path.lexists(os.path.join(full, ".git")):
                 inner = [full]
@@ -903,8 +957,21 @@ for rel in repos:
         open(os.path.join(dest, "remotes"), "w").write("".join("%s\t%s\n" % (k, v) for k, v in remotes))
     diff = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"]
     if has_head:
-        git(r, "bundle", "create", "-q", os.path.join(dest, "repo.bundle"), "--all", "HEAD")
-        patch = git(r, *diff, "HEAD").stdout
+        promises = promisors(r, remotes)
+        if promises:
+            if partial_bundle(r, dest, promises):
+                changes = git(r, *diff, "HEAD", check=False)
+            else:
+                changes = None
+            if changes is None or changes.returncode:
+                keep_partial(r, dest, dirs, ignored)
+                kept_tsv.append("%s\twhole (partial clone could not be packed offline)" % rel)
+                said.append("%s(whole partial clone)" % rel)
+                continue
+            patch = changes.stdout
+        else:
+            git(r, "bundle", "create", "-q", os.path.join(dest, "repo.bundle"), "--all", "HEAD")
+            patch = git(r, *diff, "HEAD").stdout
     else:
         patch = git(r, *diff, "--cached").stdout
     if patch:
