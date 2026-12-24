@@ -356,11 +356,11 @@ func TestR7AnItemRecordsTheTierItWasAddedFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "a", Tier: "work"})
-	if err != nil || a.Model != "plain" || a.Effort != "high" || a.Tier != "work" {
+	if err != nil || a.Model != "plain" || a.Effort != "high" || a.EffortOverride || a.Tier != "work" {
 		t.Fatalf("by --tier: %+v %v", a, err)
 	}
 	b, _ := s.Change(ctx, owner, Change{Priority: "platform", Title: "b", Model: "work", Effort: "low"})
-	if b.Model != "plain" || b.Effort != "low" || b.Tier != "work" {
+	if b.Model != "plain" || b.Effort != "low" || !b.EffortOverride || b.Tier != "work" {
 		t.Fatalf("a tier's name as the model: %+v", b)
 	}
 	if a, err = s.Change(ctx, owner, Change{ID: a.ID, Model: "other"}); err != nil || a.Model != "other" || a.Tier != "" {

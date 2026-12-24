@@ -617,6 +617,11 @@ func TestR2ANestedCodexClaimsNoTask(t *testing.T) {
 // session is not said busy. Where the dispatcher does not answer, the turn
 // goes on. A person's words are taken as before.
 func TestR2TheCodexHookAtThePlatformsLine(t *testing.T) {
+	// A headless Codex running go test is not the fixture's harness.
+	old := procRoot
+	procRoot = t.TempDir()
+	t.Cleanup(func() { procRoot = old })
+	t.Setenv("SESSION_SUPERVISOR", "")
 	var in map[string]any
 	if err := json.Unmarshal(codexTurn(t)[1], &in); err != nil {
 		t.Fatal(err)

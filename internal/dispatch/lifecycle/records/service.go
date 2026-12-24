@@ -412,9 +412,10 @@ type NewTask struct {
 	// Resolved: Model and Effort are Tier's as the dispatcher resolved
 	// them when the work was made (a queue's item); kept as they are,
 	// though the tier has changed since (CreateAs only).
-	Resolved bool      `json:"-"`
-	Budget   int64     `json:"budget,omitempty"`
-	Deadline time.Time `json:"deadline,omitzero"`
+	Resolved       bool      `json:"-"`
+	EffortOverride bool      `json:"-"` // a queue effort given explicitly
+	Budget         int64     `json:"budget,omitempty"`
+	Deadline       time.Time `json:"deadline,omitzero"`
 	// Parent is given by the owner or his machine to make a child; a
 	// session of a task makes children of its own task without it.
 	Parent string `json:"parent,omitempty"`
@@ -965,6 +966,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			t.Model, t.Effort, t.HarnessName = side.Model, cmp.Or(explicitEffort, side.Effort), string(s.Tiers.Harness(choice.Answered))
 		}
 	}
+	t.Follow.Group = s.Tiers[t.AssignedTier()].Group
+	if !in.Resolved || in.EffortOverride {
+		t.Follow.Override = explicitEffort
+	}
 	var notInherited string
 	var asked *int64 // what a child asked of a parent with a budget
 	err := s.Store.Update(ctx, func(tx Tx) error {
@@ -1041,6 +1046,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			effortInherited := false
 			if inherited {
 				t.Model = p.Model
+				t.Follow = p.Follow
+				if explicitEffort != "" {
+					t.Follow.Override = explicitEffort
+				}
 				// Inherit the request's charge too. An entry default
 				// cost no grant before the split, even on a hard tier.
 				if p.Split != nil || p.InheritedHard != nil {
@@ -1088,6 +1097,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 						}
 						// Its agent's own: its session's start says.
 						t.TierAsked, t.HarnessName = "", ""
+						t.Follow = modeltier.Follow{}
 					} else {
 						t.HardGrant = true
 					}

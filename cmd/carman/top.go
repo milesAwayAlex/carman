@@ -674,6 +674,9 @@ func (s session) row(now time.Time) string {
 	if s.OpenedBy != "" {
 		heard += prefixedBy(heard) + "opened by " + s.OpenedBy
 	}
+	if s.TierSettings != "" {
+		heard = s.TierSettings + prefixedBy(heard) + heard
+	}
 	// The model its harness put it on, before who opened it: it is what
 	// there is to do something about.
 	switch {

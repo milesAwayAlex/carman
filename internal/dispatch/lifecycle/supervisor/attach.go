@@ -273,7 +273,7 @@ func (s *Supervisor) isBusy() bool {
 // (attach.leftAt). It says whether the harness was opened at all.
 func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 	ih := s.Harness.(Interactive)
-	p := s.reply.Profile
+	p := s.launch(ctx)
 	t := Turn{Session: s.Session, Resume: s.begun(), Model: p.Model, Effort: p.Effort, Flags: s.flags,
 		Cwd: s.cwd(), Name: s.reply.Task.SessionName()}
 	codex := s.kind() == harness.Codex
@@ -569,7 +569,7 @@ func (s *Supervisor) idleAtTerminal(ctx context.Context) {
 	if !due {
 		return
 	}
-	if err := it.PresentIdle(ctx, s.reply.Profile.Model, s.begun(), since); err != nil {
+	if err := it.PresentIdle(ctx, s.lastLaunch.Model, s.begun(), since); err != nil {
 		s.logf("the session's idling at the terminal could not be told: %v", err)
 		return
 	}

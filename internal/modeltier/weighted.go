@@ -35,6 +35,9 @@ func expand(raw map[string]json.RawMessage) (Set, error) {
 			if err := dec.Decode(&t); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
+			if t.Group != "" {
+				return nil, fmt.Errorf("%s: group is derived from the map", name)
+			}
 			s[name] = t
 			continue
 		}
@@ -72,7 +75,7 @@ func expand(raw map[string]json.RawMessage) (Set, error) {
 				}
 			}
 			weights[id] = v.Weight
-			s[id] = Tier{Harness: h, Model: v.Config.Model, Effort: v.Config.Effort}
+			s[id] = Tier{Group: name, Harness: h, Model: v.Config.Model, Effort: v.Config.Effort}
 		}
 		if len(entries) > 1 {
 			t := s[name]

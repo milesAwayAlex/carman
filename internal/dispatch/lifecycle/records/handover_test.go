@@ -288,6 +288,10 @@ func fill(t *testing.T, p *Profile) {
 	v := reflect.ValueOf(p).Elem()
 	for i := 0; i < v.NumField(); i++ {
 		f, name := v.Field(i), v.Type().Field(i).Name
+		if name == "Follow" {
+			p.Follow = modeltier.Follow{Group: "work", Override: "high"}
+			continue
+		}
 		if name == "Split" {
 			p.Split = &modeltier.Choice{Asked: "work", Answered: "other", Split: modeltier.Split{Tier: "other", Share: .4}}
 			continue
@@ -322,7 +326,7 @@ func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 	first := running(t, s, tk, "session-vol-1")
 	var full Profile
 	fill(t, &full)
-	if moved := nextProfile(tk, full, Handover{Tier: "named", Model: "second"}, s.Tiers.Answered); moved.Split != nil || moved.AssignedTier() != "named" {
+	if moved := nextProfile(tk, full, Handover{Tier: "named", Model: "second"}, s.Tiers.Answered); moved.Follow != (modeltier.Follow{}) || moved.Split != nil || moved.AssignedTier() != "named" {
 		t.Fatal(moved)
 	}
 	first = must[Session](t)(s.SessionEvent(ctx, first.ID, "profile", nil, func(x *Session) error { x.Profile = full; return nil }))

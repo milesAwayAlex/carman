@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // The hand-over (ADR 0099): a session at its second
@@ -511,6 +512,7 @@ func nextProfile(t Task, last Profile, h Handover, answered func(model, effort, 
 	}
 	if h.Tier != "" {
 		p.Split = nil
+		p.Follow = modeltier.Follow{}
 		p.Model, p.Effort, p.TierAsked, p.HarnessName = h.Model, h.Effort, h.Tier, h.Harness
 		p.TierAnswered = answered(h.Model, h.Effort, h.Tier)
 	}
@@ -538,6 +540,8 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 		// counts of work on the strongest model.
 		t.RanStrong = t.RanStrong || t.hardRequest(s.strong)
 		t.changeTier(h.Tier)
+		p.Follow.Group = s.Tiers[h.Tier].Group
+		t.Follow = p.Follow
 		t.Model, t.Effort, t.HarnessName = h.Model, h.Effort, h.Harness
 	}
 	data := map[string]any{"after": ss.ID}

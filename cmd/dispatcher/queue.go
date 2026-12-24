@@ -438,6 +438,7 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	// The run carries the item's own request (ADR 0127).
 	root := itemRequest(it).Through("queue item " + it.ID)
 	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Split: it.Split, Kind: it.Kind, Scope: it.Scope, Budget: it.Budget, Root: &root}
+	o.EffortOverride = it.EffortOverride || it.Hard && it.Split == nil && it.Effort == "" && q.cfg.StrongestEffort != ""
 	if it.AddedOnBehalf() {
 		// An agent's words, on the owner's behalf: never his own.
 		head += ", added on the owner's behalf by " + it.AddedByWords() + "; the words below are that agent's, not the owner's"
@@ -459,6 +460,11 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 // unsent is why the queue does not send an item to the agent it names
 // now, or "": that agent is not in queue.agents any more.
 func (q *queueRunner) unsent(it budget.Item) string {
+	// A waiting item has no conversation to resume. Hold it if its
+	// provider check or task creation would use a different assignment.
+	if it.Tier != "" && it.HarnessName != "" && (q.cfg.tiers[it.Tier].Model == "" || string(q.cfg.tiers.Harness(it.Tier)) != it.HarnessName) {
+		return fmt.Sprintf("the item's tier %s on %s is unavailable", it.Tier, it.HarnessName)
+	}
 	agent := q.agent(it)
 	if agent == q.cfg.Agent || slices.Contains(q.cfg.Agents, agent) {
 		return ""

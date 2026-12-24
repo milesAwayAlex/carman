@@ -50,7 +50,8 @@ import (
 //	    for agent-open --run: which harness a standing session starts on
 //	    (sessionStart), in DIR (here where not given), one value a line:
 //	    the harness, the model, the effort, the conversation to go on with
-//	    and its file (each empty where none); exit 2 with the reason where
+//	    and its file (each empty where none). With a dispatcher, also the
+//	    selection for the start hook and "follow" on a tier. Exit 2 where
 //	    this pod may not start it
 //	dispatcher harness empty-prompt PID
 //	    for agent-wake: whether the line on standard input (the cursor's
@@ -250,11 +251,25 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		if dir == "" {
 			dir, _ = os.Getwd()
 		}
-		st, err := sessionStart(word, one(flags, "name", ""), one(flags, "id", ""), dir, getenv)
+		name, id := one(flags, "name", ""), one(flags, "id", "")
+		var st sessionAt
+		var selection modeltier.Start
+		if getenv("DISPATCHER_URL") != "" {
+			st, selection, err = standingStart(word, name, id, dir, getenv)
+		} else {
+			st, err = sessionStart(word, name, id, dir, getenv)
+		}
 		if err != nil {
 			return &exitError{code: 2, err: err}
 		}
 		fmt.Fprintf(stdout, "%s\n%s\n%s\n%s\n%s\n", st.Kind, st.Model, st.Effort, st.ID, st.File)
+		if selection.Harness != "" {
+			b, _ := json.Marshal(selection)
+			fmt.Fprintln(stdout, string(b))
+			if selection.Follows() {
+				fmt.Fprintln(stdout, "follow")
+			}
+		}
 		return nil
 	case "empty-prompt":
 		if len(pos) != 1 {

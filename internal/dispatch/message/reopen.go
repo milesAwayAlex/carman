@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"carman/internal/modeltier"
 )
 
 // A standing agent's pod, when it starts, opens again the sessions it had
@@ -222,3 +224,28 @@ func EndedNote(went string, cmds []RanCommand) string {
 
 // NoteTime is a time as a note says it: UTC, to the minute, with the day.
 func NoteTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
+
+// Settings is read before a standing harness starts, including in a pod
+// that predates the current definition. Tiers omits the router weights.
+type Settings struct {
+	Tiers    modeltier.Set   `json:"tiers"`
+	Previous modeltier.Start `json:"previous,omitzero"`
+	Model    string          `json:"model,omitempty"` // legacy record
+}
+
+func (s *Service) StandingSettings(ctx context.Context, c Caller, id string) (Settings, error) {
+	if err := s.podOnly(c); err != nil {
+		return Settings{}, err
+	}
+	out := Settings{Tiers: s.Tiers}
+	if id != "" {
+		x, ok, err := s.Store.GetSession(ctx, id)
+		if err != nil {
+			return Settings{}, err
+		}
+		if ok && x.Agent == c.Agent && x.Pod == c.Pod && x.Kind == "interactive" {
+			out.Previous, out.Model = x.Selection, x.ModelAtStart
+		}
+	}
+	return out, nil
+}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"carman/internal/dispatch/lifecycle/supervisor"
 	"carman/internal/dispatch/message"
 	"carman/internal/harness"
+	"carman/internal/modeltier"
 )
 
 // Standing sessions on Codex (ADR 0148, slice C2): which harness agent-open
@@ -881,5 +884,95 @@ func TestR6TheCodexHookAtAPersonsTerminalInASessionsPod(t *testing.T) {
 	}
 	if !idle {
 		t.Errorf("not said idle at Stop: %v", d.since(n))
+	}
+}
+
+func TestM8StandingRefresh(t *testing.T) {
+	home, cx := c2Homes(t)
+	if err := harness.KeepCodexSession(home, "notes", c2Conv); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", cx)
+	t.Setenv("AGENT_TIERS", c2Tiers)
+	t.Setenv("AGENT_TIER", "work-codex")
+	t.Setenv("AGENT_EFFORT", "ultra")
+	t.Setenv("AGENT_INTERACTIVE", "1")
+	t.Setenv("AGENT_EFFECTIVE_MODE", "bypassPermissions")
+	t.Setenv("DISPATCHER_TOKEN", "test")
+	t.Setenv("DISPATCHER_IDENTITY", filepath.Join(home, "none"))
+	t.Setenv("DISPATCHER_SESSION_NAME", "notes")
+	tiers, err := modeltier.Parse(`{"work-codex":{"model":"gpt-next","effort":"medium","harness":"codex"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := modeltier.Start{Tier: "work-codex", Harness: "codex", Model: "gpt-old", Effort: "low"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/attend/settings" || r.URL.Query().Get("session") != c2Conv {
+			t.Errorf("got %s", r.URL)
+		}
+		json.NewEncoder(w).Encode(message.Settings{Tiers: tiers, Previous: prev})
+	}))
+	defer server.Close()
+	t.Setenv("DISPATCHER_URL", server.URL)
+	for _, args := range [][]string{{"session", "gpt-old", "--id", c2Conv}, {"session", "work-codex"}} {
+		var out bytes.Buffer
+		if err := harnessCmd(append(args, "--name", "notes", "--dir", "/work/project"), os.Getenv, nil, &out, &out); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(out.String(), "\n")
+		if len(lines) < 7 || lines[0] != "codex" || lines[1] != "gpt-next" || lines[2] != "medium" || lines[3] != c2Conv || lines[6] != "follow" {
+			t.Fatal(out.String())
+		}
+		t.Setenv("AGENT_SESSION_SELECTION", lines[5])
+		if got := standingSelection("interactive", "notes"); got.Model != "gpt-next" || got.Tier != "work-codex" || !strings.Contains(got.Follow.Change, "gpt-old") {
+			t.Fatal(got)
+		}
+	}
+	t.Setenv("AGENT_EFFECTIVE_MODE", "auto")
+	if _, _, err := standingStart("work-codex", "notes", c2Conv, "", os.Getenv); err == nil {
+		t.Error("missing release was allowed")
+	}
+	server.Close()
+	if _, _, err := standingStart("work-codex", "notes", c2Conv, "", os.Getenv); err == nil || !strings.Contains(err.Error(), "dispatcher") {
+		t.Fatal(err)
+	}
+}
+
+func TestR6StandingPinsAndLegacy(t *testing.T) {
+	t.Setenv("AGENT_TIERS", c2Tiers)
+	t.Setenv("AGENT_TIER", "work")
+	t.Setenv("AGENT_EFFORT", "high")
+	settings := message.Settings{Tiers: modeltier.Set{"work": {Model: "new", Effort: "medium"}}, Model: "claude-opus-5-5"}
+	old := harness.Conversation{ID: "s", Harness: harness.Claude}
+	for _, c := range []struct {
+		source, word, want, tier string
+		fresh                    bool
+	}{
+		{"entry", "work", "new", "work", true},
+		{"entry", "work", settings.Model, "", false},
+		{"remembered", "work", "new", "work", false},
+		{"remembered", settings.Model, settings.Model, "", false},
+		{"select", "my-model", "my-model", "", false},
+	} {
+		t.Setenv("AGENT_SELECTION_SOURCE", c.source)
+		conv := old
+		if c.fresh {
+			conv = harness.Conversation{}
+		}
+		a, err := standingChoice(settings, c.word, conv, os.Getenv)
+		if err != nil || a.Tier != c.tier || a.Model != c.want || a.Harness != "claude" || c.tier != "" && a.Effort != "medium" {
+			t.Fatal(c, a, err)
+		}
+	}
+	t.Setenv("AGENT_SELECTION_SOURCE", "entry")
+	settings.Previous = modeltier.Start{Harness: "claude", Model: "my-model"}
+	if a, err := standingChoice(settings, "work", old, os.Getenv); err != nil || a != settings.Previous {
+		t.Fatal(a, err)
+	}
+	settings.Previous = modeltier.Start{Harness: "claude", Model: "last", Tier: "work", Effort: "medium"}
+	settings.Tiers["work"] = modeltier.Tier{Harness: "codex", Model: "different"}
+	if a, err := standingChoice(settings, "work", old, os.Getenv); err != nil || !a.Follow.Missing || a.Model != "last" || a.Harness != "claude" {
+		t.Fatal(a, err)
 	}
 }

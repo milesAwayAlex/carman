@@ -287,8 +287,9 @@ case "${1:-}" in
     # it stands above whatever the harness has saved as its default in
     # the home (a /model in another session, or the harness's own doing).
     # With neither, the harness takes its own.
-    # At the pod's start, the model it last started on is given for this
-    # start alone (agent-open --start-one), above both.
+    # A start with the dispatcher checks the previous selection for
+    # this conversation and the current tiers below. The model supplied
+    # by --start-one is also understood by images from before then.
     model="${once:-$(model_of "$name")}"
     [ -n "$model" ] || model="${AGENT_SESSION_MODEL:-}"
     # The effort the definition gives this agent, if any (AGENT_EFFORT).
@@ -308,14 +309,26 @@ case "${1:-}" in
     # model word: the one for this start, else the session's own, else the
     # entry's tier or model. A conversation's id given, the harness whose
     # home holds it. Refused (decision 9): the reason, and no harness.
-    kind=claude file=""
-    if [ -n "${AGENT_TIERS:-}" ] && command -v dispatcher >/dev/null 2>&1; then
+    kind=claude file="" follow=""
+    unset AGENT_SESSION_SELECTION
+    kept="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
+    claude_id=""
+    if [ -z "$id" ]; then
+        mine="$(grep -l -F "\"customTitle\":\"$name\"" "$kept"/*.jsonl 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1)"
+        [ -z "$mine" ] || claude_id="$(basename "$mine" .jsonl)"
+    fi
+    source=entry
+    [ -z "$(model_of "$name")" ] || source=remembered
+    if [ "$how" = select ]; then source=select; how=""; fi
+    if [ -n "${AGENT_TIERS:-}${DISPATCHER_URL:-}" ] && command -v dispatcher >/dev/null 2>&1; then
         word="${once:-$(model_of "$name")}"
         [ -n "$word" ] || word="${AGENT_TIER:-${AGENT_SESSION_MODEL:-}}"
-        if plan="$(dispatcher harness session "$word" --name "$name" ${id:+--id "$id"} --dir "$(pwd)")"; then
+        if plan="$(AGENT_CLAUDE_RESUME="$claude_id" AGENT_SELECTION_SOURCE="$source" dispatcher harness session "$word" --name "$name" ${id:+--id "$id"} --dir "$(pwd)")"; then
             line() { printf '%s\n' "$plan" | sed -n "${1}p"; }
             if [ -n "$(line 1)" ]; then
                 kind="$(line 1)" model="$(line 2)" effort="$(line 3)"
+                export AGENT_SESSION_SELECTION="$(line 6)"
+                follow="$(line 7)"
                 [ "$kind" != codex ] || { id="$(line 4)"; file="$(line 5)"; }
             fi
         else
@@ -351,17 +364,17 @@ case "${1:-}" in
             -c "projects={\"$(printf '%s' "$here" | sed 's/[\\"]/\\&/g')\"={trust_level=\"trusted\"}}" \
             ${model:+-m "$model"} ${effort:+-c "model_reasoning_effort=\"$effort\""}
         if [ -n "$id" ]; then
-            # Given up at once: with a note, on the conversation without
-            # it; then a new one.
+            # Retry without a note. A tier change can cause a refusal,
+            # so never replace a tier session with a new conversation.
             began="$(date +%s)"
             codex "$@" resume "$id" "${note:-$opened}" || {
                 [ $(( $(date +%s) - began )) -gt 10 ] || {
                     if [ -n "$note" ]; then
                         began="$(date +%s)"
                         codex "$@" resume "$id" "$opened" ||
-                            { [ $(( $(date +%s) - began )) -gt 10 ] || codex "$@" "$opened" || true; }
+                            { [ $(( $(date +%s) - began )) -gt 10 ] || [ -n "$follow" ] || codex "$@" "$opened" || true; }
                     else
-                        codex "$@" "$opened" || true
+                        [ -n "$follow" ] || codex "$@" "$opened" || true
                     fi
                 }
             }
@@ -369,11 +382,7 @@ case "${1:-}" in
             codex "$@" "$opened" || true
         fi
     else
-        kept="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
-        if [ -z "$id" ]; then
-            mine="$(grep -l -F "\"customTitle\":\"$name\"" "$kept"/*.jsonl 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1)"
-            [ -z "$mine" ] || id="$(basename "$mine" .jsonl)"
-        fi
+        [ -n "$id" ] || id="$claude_id"
         # Opened again by the pod's start or the watcher (ADR 0136), on a
         # conversation last written before this container started: its first
         # prompt says that the pod restarted, and that what it ran beside it
@@ -387,18 +396,17 @@ case "${1:-}" in
         fi
         mkdir -p "$(dirname "$ran")" && touch "$ran"
         if [ -n "$id" ]; then
-            # If the harness gives the conversation up at once, start new; with
-            # a note, first again on the conversation without it, so that a
-            # harness that refused the note does not lose the conversation.
+            # As on Codex, retry without the note. Only starts outside
+            # tier following retain the fallback to a new conversation.
             began="$(date +%s)"
             claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ${note:+"$note"} || {
                 [ $(( $(date +%s) - began )) -gt 10 ] || {
                     if [ -n "$note" ]; then
                         began="$(date +%s)"
                         claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ||
-                            { [ $(( $(date +%s) - began )) -gt 10 ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true; }
+                            { [ $(( $(date +%s) - began )) -gt 10 ] || [ -n "$follow" ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true; }
                     else
-                        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
+                        [ -n "$follow" ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
                     fi
                 }
             }
@@ -416,8 +424,9 @@ case "${1:-}" in
     case "$left" in 129 | 137 | 143) ;; *) AGENT_OPEN_HOW="forgotten: the shell its harness left in its window was left" "$self" --forget "$name" ;; esac
     ;;
 --model | [!-]*)
-    model="-"
+    model="-" choice=""
     if [ "$1" = --model ]; then
+        choice=select
         [ $# -ge 3 ] || { echo "usage: agent-open --model MODEL NAME [DIR] [ID]" >&2; exit 1; }
         model="$2"; shift 2
         [ "$model" != default ] || model=""
@@ -437,7 +446,7 @@ case "${1:-}" in
     tell opening "$name" "agent-open"
     forget "$name"
     printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$model" "$by" "$first" >> "$list"
-    open_window "$name" "$dir" "${3:-}"
+    open_window "$name" "$dir" "${3:-}" "" "$choice"
     ;;
 -*)
     echo "agent-open: unknown option $1" >&2; exit 1

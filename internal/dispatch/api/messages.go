@@ -358,6 +358,7 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 			}
 		}
 		peers[i].Lifecycle = lp
+		peers[i].TierSettings = ss.Profile.Start().Words()
 	}
 	return peers, nil
 }
@@ -505,4 +506,13 @@ func (s *Server) lift(_ http.ResponseWriter, r *http.Request, _ Role) (any, erro
 	}
 	n, err := m.Lift(r.Context(), c, req.Sender)
 	return map[string]int{"started": n}, messageErr(err)
+}
+
+func (s *Server) standingSettings(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.StandingSettings(r.Context(), c, r.URL.Query().Get("session"))
+	return out, messageErr(err)
 }

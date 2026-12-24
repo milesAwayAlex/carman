@@ -1359,3 +1359,109 @@ func TestM8SplitUsesReleaseOfAssignedTier(t *testing.T) {
 		t.Fatal("a release for work let other through")
 	}
 }
+
+// R6, M8. Restore a pre-upgrade session with a split. The side that
+// answered is the assignment, even after the weights have changed.
+func TestR6TierAtPodAndLaunch(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	sid := h.task("follow").Sessions[0]
+	h.pod("p1", sid)
+	h.pod("p2", sid)
+	_, err := h.records.SessionEvent(ctx, sid, "old", nil, func(s *Session) error {
+		s.Profile = Profile{TierAsked: "work", TierAnswered: "other", HarnessName: "codex", Model: "gpt-old", Effort: "medium", Harness: "old-version", Cwd: "/kept", Split: &modeltier.Choice{Asked: "work", Answered: "other"}}
+		s.Conversation = "same-thread"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.runner.ModelTiers = modeltier.Set{"other": {Model: "gpt-next", Effort: "high", Harness: "codex"}, "work": {Model: "plain"}}
+	a := dispatch.Attempt{Task: h.submitted[0], Number: 1, Name: dispatch.AttemptName(h.submitted[0].ID, 1)}
+	if err := h.starter.Start(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	job := h.api.jobs[kube.JobName(a.Task.ID, 1)]
+	e := env(asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any))
+	var setup Profile
+	if json.Unmarshal([]byte(e[EnvProfile]), &setup) != nil || setup.Model != "gpt-next" || e["AGENT_EFFORT"] != "high" || e["AGENT_TIER"] != "other" {
+		t.Fatal(e)
+	}
+	if x, _, _ := h.records.Session(ctx, sid); x.Profile.Model != "gpt-old" {
+		t.Fatal("a submitted Job consumed the change")
+	}
+	report := func(pod, kind string) Profile {
+		t.Helper()
+		out, err := h.runner.Report(ctx, "builder", pod, Report{Session: sid, Kind: kind, Lifecycle: Attach, Harness: "new-version"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := out.(PodReply)
+		if kind == KindPod && p.HarnessConversation != "same-thread" {
+			t.Fatal(p)
+		}
+		if p.Profile.AssignedTier() != "other" || p.Profile.HarnessName != "codex" || p.Profile.Harness != "old-version" || p.Profile.Cwd != "/kept" {
+			t.Fatal(p)
+		}
+		return p.Profile
+	}
+	if p := report("p1", KindPod); p.Model != "gpt-next" || p.Effort != "high" {
+		t.Fatal(p)
+	}
+	report("p1", KindLaunch)
+	h.runner.ModelTiers["other"] = modeltier.Tier{Harness: "codex", Model: "gpt-next", Effort: "low"}
+	if p := report("p1", KindLaunch); p.Effort != "low" {
+		t.Fatal(p)
+	}
+	h.runner.ModelTiers = nil
+	if p := report("p2", KindPod); !p.Follow.Missing || p.Model != "gpt-next" || p.Effort != "low" {
+		t.Fatal(p)
+	}
+	report("p2", KindLaunch)
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindLaunch}); !errors.Is(err, ErrForbidden) {
+		t.Fatal(err)
+	}
+	changes := 0
+	for _, e := range h.mem.Events() {
+		if strings.Contains(string(e.Data), `"tier_change"`) {
+			changes++
+		}
+	}
+	if changes != 3 {
+		t.Fatalf("%d changes, want model, effort and missing once each", changes)
+	}
+}
+
+// R1, R7. Identical settings at go --new can mean three different
+// things by the time the terminal opens.
+func TestR1AttendedTierAndPins(t *testing.T) {
+	for _, tc := range []struct{ name, tier, model, effort, wantModel, wantEffort string }{
+		{"tier", "work", "", "", "claude-next", "high"},
+		{"effort", "work", "", "low", "claude-next", "low"},
+		{"model", "", "claude-prev", "low", "claude-prev", "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.records.Attended = map[string][]string{"builder": nil}
+			h.records.Tiers = modeltier.Set{"work": {Model: "claude-prev", Effort: "low"}}
+			ctx := t.Context()
+			_, ss, err := h.records.Open(ctx, message.Caller{Owner: true}, records.NewConversation{Agent: "builder", Name: "notes", Tier: tc.tier, Model: tc.model, Effort: tc.effort})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ss.Profile.Model != "claude-prev" || ss.Profile.Effort != "low" {
+				t.Fatal(ss.Profile)
+			}
+			h.runner.ModelTiers = modeltier.Set{"work": {Model: "claude-next", Effort: "high"}}
+			h.pod("p1", ss.ID)
+			out, err := h.runner.Report(ctx, "builder", "p1", Report{Session: ss.ID, Kind: KindPod, Lifecycle: Attach, Harness: "2.1.332"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := out.(PodReply)
+			if got.Session != ss.ID || got.Profile.Model != tc.wantModel || got.Profile.Effort != tc.wantEffort || !got.Profile.Attended {
+				t.Fatal(got.Profile)
+			}
+		})
+	}
+}

@@ -48,6 +48,7 @@ type session struct {
 	// Model is the model that last answered it and StartedOn the one it
 	// started on, where the dispatcher says.
 	Model, StartedOn string
+	TierSettings     string
 	// Lifecycle is, of a session of a task (ADR 0099), its task and tier:
 	// gone to by waking it for the owner where it has no pod (ADR
 	// 0104); nil for any other.
@@ -182,7 +183,7 @@ func sessions(peers []message.Peer) []session {
 		_, id := message.Split(p.Address)
 		s := session{ID: id, Agent: p.Agent, Name: p.Name, Pod: p.Pod, Mode: p.Mode, Running: p.Running, ForOwner: p.ForOwner,
 			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told,
-			NotHis: p.NotHis, OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt, Model: p.Model, StartedOn: p.StartedOn,
+			NotHis: p.NotHis, OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt, Model: p.Model, StartedOn: p.StartedOn, TierSettings: p.TierSettings,
 			Lifecycle: p.Lifecycle}
 		if p.Lifecycle != nil && p.Lifecycle.PassedTo != "" && !p.Running {
 			// It handed its task over: the session that took it is listed.
@@ -255,6 +256,9 @@ func (s session) opener() string {
 		parts = append(parts, "its harness changed its model: "+s.Switched)
 	case s.models() != "":
 		parts = append(parts, s.models())
+	}
+	if s.TierSettings != "" {
+		parts = append(parts, s.TierSettings)
 	}
 	if len(parts) == 0 {
 		return ""

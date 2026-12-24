@@ -449,3 +449,15 @@ func TestR7QueueWaitsForCodexSignIn(t *testing.T) {
 		t.Fatalf("after renewal: sent %v, error %v", sent, err)
 	}
 }
+
+func TestR7QueueHoldsChangedHarness(t *testing.T) {
+	q := &queueRunner{cfg: queueConfig{Agent: "builder", tiers: modeltier.Set{"work": {Model: "new"}}}}
+	it := budget.Item{Agent: "builder", Tier: "work", HarnessName: "codex", Model: "old"}
+	if q.unsent(it) == "" {
+		t.Fatal("would silently change providers")
+	}
+	q.cfg.tiers["work"] = modeltier.Tier{Model: "next", Harness: "codex"}
+	if why := q.unsent(it); why != "" {
+		t.Fatal(why)
+	}
+}

@@ -105,7 +105,7 @@ func TestR6_AMovedTasksSessionIsGivenWhatItsVolumeHolds(t *testing.T) {
 	for _, want := range []string{
 		"continuing task t1: the platform moved it to this session, on harness claude, from the session before, which could not hand it over.",
 		"which the platform moved it from; you are session 2 of it. The hand-over is the platform's, made at the word of owner at 2026-12-15T09:00:00Z",
-		"You run on tier work (harness claude, model claude-haiku-5-5), which the hand-over named. The session before ran on harness codex: its conversation is not continued here",
+		"The hand-over selected tier work (harness claude, model claude-haiku-5-5 at hand-over). The session before ran on harness codex: its conversation is not continued here",
 		"What the platform found on the volume for this hand-over (read by this session's pod, with no model)",
 		"- /session/work/repo: on main",
 		" M a.go", "?? UNCOMMITTED-MARK", "1 stashed", "commits on its branches no remote has:",

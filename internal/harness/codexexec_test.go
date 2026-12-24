@@ -244,3 +244,17 @@ func TestM8AJobsRunOnCodexIsHeldAsAChildIs(t *testing.T) {
 		}
 	}
 }
+
+// M8: 0.177.4 emits an error item before turn.started when the model
+// differs on resume. The same thread goes on to complete its turn.
+func TestM8CodexModelWarningOnResume(t *testing.T) {
+	got := ReadCodexExec([]byte(`{"type":"thread.started","thread_id":"same"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"This session was recorded with another model."}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"ok"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}
+`), time.Now())
+	if got.Failed || got.Completed != 1 || got.Thread != "same" || got.Result != "ok" {
+		t.Fatal(got)
+	}
+}

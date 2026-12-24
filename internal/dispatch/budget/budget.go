@@ -91,7 +91,8 @@ type Change struct {
 	// dispatcher as it records an item added or its model changed.
 	HarnessName string `json:"harness_name,omitempty"`
 	// Effort is the effort its run is started with, when the owner says.
-	Effort string `json:"effort,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	EffortOverride bool   `json:"effort_override,omitempty"`
 	// Kind is a short label of what it is, for its run's record.
 	Kind string `json:"kind,omitempty"`
 	// Scope is the repository its run's memory is about (ADR
@@ -122,12 +123,13 @@ type Change struct {
 
 // Item is something to be done under a priority.
 type Item struct {
-	ID       string `json:"id"`
-	Priority string `json:"priority"`
-	Title    string `json:"title"`
-	Hard     bool   `json:"hard,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Effort   string `json:"effort,omitempty"`
+	ID             string `json:"id"`
+	Priority       string `json:"priority"`
+	Title          string `json:"title"`
+	Hard           bool   `json:"hard,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	EffortOverride bool   `json:"effort_override,omitempty"`
 	// Tier is the tier it was added for, where it named one: Model and
 	// Effort are then that tier's as it was.
 	Tier         string            `json:"tier,omitempty"`
@@ -523,6 +525,7 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				}
 				if c.Effort != "" {
 					it.Effort = c.Effort
+					it.EffortOverride = c.EffortOverride
 				}
 				if c.Kind != "" {
 					it.Kind = c.Kind
@@ -687,6 +690,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 	ch.Who = by
 	ch.Split, ch.TierAsked, ch.TierAnswered = nil, "", "" // dispatcher only
 	explicitEffort := ch.Effort
+	ch.EffortOverride = explicitEffort != ""
 	ch.Root = nil // the dispatcher's to say, as an item is added
 	switch ch.State {
 	case "", Waiting, Started, Done, Dropped, Failed:

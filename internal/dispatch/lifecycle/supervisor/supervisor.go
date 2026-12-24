@@ -153,12 +153,13 @@ type Supervisor struct {
 	Log     io.Writer
 	Now     func() time.Time
 
-	cmds    *commands
-	gate    gate
-	mu      sync.Mutex
-	harness int // the harness's pid while a turn runs
-	reply   runner.PodReply
-	flags   []string
+	cmds       *commands
+	gate       gate
+	mu         sync.Mutex
+	harness    int // the harness's pid while a turn runs
+	reply      runner.PodReply
+	lastLaunch runner.Profile // used only by the serial loop opening harnesses
+	flags      []string
 	// childrenShown: the task's children are shown at the pod's first turn.
 	childrenShown bool
 	// handedOver: the session handed its task over in this turn; the pod
@@ -408,6 +409,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}
 	s.reply = reply
+	s.lastLaunch = reply.Profile
 	s.flags = flags // the agent's current flags; the model and effort are the session's
 	s.logf("session %s (task %s), %s, harness %s, model %s", s.Session, reply.Task.ID, s.Lifecycle, reply.Profile.Harness, reply.Profile.Model)
 	// Its name in messages, which the pod's presence says before any
@@ -706,12 +708,12 @@ func answerable(t message.Taken, session string) []string {
 
 // turn runs one turn of the harness and answers what it was given.
 func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (TurnResult, error) {
+	p := s.launch(ctx)
 	s.gate.starts()
 	resume := s.begun()
 	told, waited := s.resumedTold, s.waitedTold
 	s.resumedTold, s.waitedTold = false, false
 	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume, Resumed: told, Waited: waited})
-	p := s.reply.Profile
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
@@ -1077,7 +1079,7 @@ func handoverWords(t runner.Task, h records.Handover) string {
 			h.From, h.Why, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
 	}
 	if h.Tier != "" {
-		fmt.Fprintf(&b, "You run on tier %s (harness %s, model %s), which the hand-over named.", h.Tier, cmp.Or(h.Harness, string(harness.Claude)), h.Model)
+		fmt.Fprintf(&b, "The hand-over selected tier %s (harness %s, model %s at hand-over).", h.Tier, cmp.Or(h.Harness, string(harness.Claude)), h.Model)
 		if h.Before != "" && h.Before != cmp.Or(h.Harness, string(harness.Claude)) {
 			fmt.Fprintf(&b, " The session before ran on harness %s: its conversation is not continued here, and what it knew is what the hand-over says and what its files hold.", h.Before)
 		}
@@ -1159,4 +1161,31 @@ func decisionNote(t runner.Task) string {
 		"If the decision is the owner's to make (it turns on his preferences, money, or a risk he has not accepted, or the data cannot settle it), escalate it to him: " +
 		"`dispatcher task state " + t.ID + " escalated 'THE QUESTION, THE OPTIONS, WHAT YOU RECOMMEND AND WHY'`. He is told, and so is the parent's session; " +
 		"his answer comes to you as a message, and you finish the task with it."
+}
+
+// launch also covers a new harness in a pod kept for a command or a
+// terminal across a deploy. A failed lookup cannot lose a message we
+// already took. Keep the most recent good reply for that start.
+func (s *Supervisor) launch(ctx context.Context) runner.Profile {
+	p := s.lastLaunch
+	if p.HarnessName == "" {
+		p = s.reply.Profile
+	}
+	if !p.Start().Follows() {
+		return p
+	}
+	lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	reply, err := s.D.Report(lookup, runner.Report{Session: s.Session, Kind: runner.KindLaunch})
+	if err != nil {
+		s.logf("keeping last settings for %s: %v", p.AssignedTier(), err)
+		return p
+	}
+	next := reply.Profile
+	if next.HarnessName != p.HarnessName || next.AssignedTier() != p.AssignedTier() || next.Model == "" {
+		s.logf("keeping last settings for %s: dispatcher did not return the same tier and harness", p.AssignedTier())
+		return p
+	}
+	s.lastLaunch = next
+	return next
 }

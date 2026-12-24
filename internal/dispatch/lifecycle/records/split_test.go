@@ -53,7 +53,7 @@ func TestR7SplitTaskAndInheritance(t *testing.T) {
 	if k := mk(NewTask{Tier: "work", FixedTier: true}); k.Split != nil || k.Model != "plain" {
 		t.Fatal(k)
 	}
-	if k := mk(NewTask{Tier: "work", Effort: "low"}); k.Effort != "low" || k.Split == nil {
+	if k := mk(NewTask{Tier: "work", Effort: "low"}); k.Effort != "low" || k.Follow.Override != "low" || k.Split == nil {
 		t.Fatal(k)
 	}
 	if k := mk(NewTask{Model: "strong"}); k.TierAsked != "hard" || k.TierAnswered != "other" || !k.Split.Hard {
@@ -237,5 +237,26 @@ func TestM8FixedTierUsesCodexDefaultEffort(t *testing.T) {
 		if a.Effort != "ultra" || a.Split != nil || a.HarnessName != "codex" {
 			t.Fatal(a)
 		}
+	}
+}
+
+func TestM8ProfileFollowsAfterHandover(t *testing.T) {
+	tiers := modeltier.Set{"work": {Model: "next", Effort: "high"}, "other": {Model: "new", Harness: "codex", Effort: "medium"}}
+	for _, asked := range []string{"", "none"} {
+		p := Profile{Model: "pin", HarnessName: "claude", TierAsked: asked, TierAnswered: "work"}
+		if note := p.Refresh(tiers); p.Model != "pin" || note != "" {
+			t.Fatal(p, note)
+		}
+	}
+	last := Profile{Model: "old", HarnessName: "claude", TierAsked: "work", Effort: "low", Follow: modeltier.Follow{Override: "low"}}
+	same := nextProfile(Task{}, last, Handover{}, tiers.Answered)
+	same.Refresh(tiers)
+	if same.Model != "next" || same.Effort != "low" || same.AssignedTier() != "work" {
+		t.Fatal(same)
+	}
+	moved := nextProfile(Task{}, same, Handover{Tier: "other", Model: "at-move", Harness: "codex"}, tiers.Answered)
+	moved.Refresh(tiers)
+	if moved.Model != "new" || moved.Effort != "medium" || moved.AssignedTier() != "other" || moved.HarnessName != "codex" {
+		t.Fatal(moved)
 	}
 }

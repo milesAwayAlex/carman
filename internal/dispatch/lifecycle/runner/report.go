@@ -18,11 +18,12 @@ import (
 // What a session's supervisor reports (Report.Kind); each is appended as
 // lifecycle.session.KIND.
 const (
-	KindPod        = "pod"  // a pod for a wake has started; its reply is the wake's input
-	KindTurn       = "turn" // the harness runs a turn
-	KindIdle       = "idle" // the turn ended; the pod waits out its grace
-	KindHeld       = "held" // no harness; the pod stays for registered commands
-	KindHot        = "hot"  // the pod ends; the volume stays
+	KindLaunch     = "launch" // another harness process in a pod already up
+	KindPod        = "pod"    // a pod for a wake has started; its reply is the wake's input
+	KindTurn       = "turn"   // the harness runs a turn
+	KindIdle       = "idle"   // the turn ended; the pod waits out its grace
+	KindHeld       = "held"   // no harness; the pod stays for registered commands
+	KindHot        = "hot"    // the pod ends; the volume stays
 	KindRegistered = "command.registered"
 	KindExited     = "command.exited"
 	KindRefused    = "gate.refused" // the stop was blocked: something still ran
@@ -201,6 +202,14 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 	var change func(*Session) error
 	now := r.now()
 	switch rep.Kind {
+	case KindLaunch:
+		change = func(x *Session) error {
+			if x.Pod != pod || !x.Ended.IsZero() {
+				return fmt.Errorf("%w: session no longer in pod %s", ErrForbidden, pod)
+			}
+			r.refresh(x, detail)
+			return nil
+		}
 	case KindTurn:
 		detail["messages"], detail["resume"] = rep.Messages, rep.Resume
 		if rep.Resumed {
@@ -382,9 +391,12 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			}
 		}
 	default:
-		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended, gate.left, conversation or failed; got %q", dispatch.ErrInvalid, rep.Kind)
+		return nil, fmt.Errorf("%w: a supervisor says pod, launch, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended, gate.left, conversation or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
+	if err == nil && rep.Kind == KindLaunch {
+		return PodReply{Session: ss.ID, Profile: ss.Profile}, nil
+	}
 	if err == nil && rep.Kind == KindIdle && rep.Finish != "" {
 		// The routine's run has ended: its task is finished as its own
 		// session would finish it, and the session ends with it.
@@ -496,6 +508,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod, detail,
 		func(x *Session) error {
+			r.refresh(x, detail)
 			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
 			x.Attached, x.Yield = nil, nil
 			// What this pod's set-up could not install; the pod before's
@@ -942,4 +955,12 @@ func (r *Runner) stopAfter(ctx context.Context, s Session) time.Duration {
 		return HandoverStopAfter
 	}
 	return StopAfter
+}
+
+// refresh runs under the session lock, before its event is appended.
+// Retried reports therefore cannot announce the same transition twice.
+func (r *Runner) refresh(x *Session, detail map[string]any) {
+	if note := x.Profile.Refresh(r.ModelTiers); note != "" {
+		detail["tier_change"] = x.Profile.Start().Words()
+	}
 }

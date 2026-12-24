@@ -116,6 +116,9 @@ func (r *Runner) startOnElse(ctx context.Context, class string, t Task) Task {
 			tier = env["AGENT_TIER"]
 		}
 	}
+	if t.HarnessName != "" && string(r.ModelTiers.Harness(tier)) != t.HarnessName {
+		return t // an else on a replacement harness is not this task's
+	}
 	other, ref := r.refusals().elseNow(ctx, tier)
 	if other == "" {
 		return t
@@ -166,6 +169,9 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 			continue
 		}
 		tier := cmp.Or(s.Profile.AssignedTier(), t.AssignedTier())
+		if s.Profile.HarnessName != "" && string(r.ModelTiers.Harness(tier)) != s.Profile.HarnessName {
+			continue
+		}
 		other, ref := pass.elseNow(ctx, tier)
 		why := ""
 		if other == "" && !cutOut(s) && r.ModelTiers.Else(tier) != "" {

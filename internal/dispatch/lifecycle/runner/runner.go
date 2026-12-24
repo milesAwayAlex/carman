@@ -433,14 +433,14 @@ func (r *Runner) submitStart(ctx context.Context, s Session) error {
 }
 
 // freeze is the profile a task's session starts on: the task's model and
-// effort or else the agent's, which it keeps, and, for the record, the
+// effort or else the agent's, and, for the record, the
 // agent's image as its job template names it (its digest is read from the
 // first pod), the session's working directory and home. The harness's
 // version, its flags and MCP servers are filled in at the first start.
 // Its memory's scope is its task's, else its agent's (CMEM_SCOPE in the
 // template).
 func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, error) {
-	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: cmp.Or(t.Dir, Mount+"/work"), Home: "/home/agent", Scope: t.Scope, Attended: t.Conversation()}
+	p := Profile{Follow: t.Follow, TierAsked: t.TierAsked, TierAnswered: t.TierAnswered, Split: t.Split, HarnessName: t.HarnessName, Model: t.Model, Effort: t.Effort, Cwd: cmp.Or(t.Dir, Mount+"/work"), Home: "/home/agent", Scope: t.Scope, Attended: t.Conversation()}
 	if r.Starter == nil {
 		return p, nil
 	}
@@ -497,12 +497,24 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 		return p, err
 	}
 	// The tier asked and the tier that answered (ADR 0106).
-	if len(tiers) > 0 {
+	if len(tiers) > 0 || asked != "" {
 		if p.TierAsked = t.TierAsked; p.TierAsked == "" && t.Model == "" {
 			p.TierAsked = env["AGENT_TIER"]
 			// A routine with a ladder of its own asks for that ladder's tier.
 			if t.Routine != "" && env["CMEM_ROUTINE_MODELS_"+RoutineEnv(t.Routine)] != "" {
 				p.TierAsked = env["AGENT_TIER_"+RoutineEnv(t.Routine)]
+			}
+		}
+		if asked != "" {
+			if t.Model == "" && p.Follow.Override == "" {
+				p.Follow.Override = env["AGENT_EFFORT_OVERRIDE"]
+			}
+			p.Follow.Default = env["AGENT_EFFORT_DEFAULT"]
+			if p.Follow.Default == "" && tiers[asked].Effort == "" {
+				p.Follow.Default = env["AGENT_EFFORT"]
+			}
+			if p.Follow.Group == "" {
+				p.Follow.Group = r.ModelTiers[asked].Group
 			}
 		}
 		p.TierAnswered = tiers.Answered(p.Model, p.Effort, asked)

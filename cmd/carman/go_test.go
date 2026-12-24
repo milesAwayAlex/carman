@@ -607,3 +607,13 @@ func TestR2TheListSaysWhoseModelItsHarnessChanged(t *testing.T) {
 		}
 	}
 }
+
+func TestR10SessionShowsTierChange(t *testing.T) {
+	words := "work/claude next (high), was old (low)"
+	s := sessions([]message.Peer{{Kind: "session", Address: "session/one", Running: true, Mode: "interactive", TierSettings: words, Model: "actual"}})[0]
+	for _, line := range []string{s.line(time.Now()), s.row(time.Now())} {
+		if !strings.Contains(line, words) || !strings.Contains(line, "actual") || s.moved() {
+			t.Fatal(line)
+		}
+	}
+}

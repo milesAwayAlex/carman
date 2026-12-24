@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // A standing agent's pod opens again, at its start, the sessions it had
@@ -266,5 +267,59 @@ func TestR2ReopenLatestOfAName(t *testing.T) {
 	r, err = s.Reopening(ctx, now, time.Time{})
 	if err != nil || len(r.Sessions) != 1 || r.Sessions[0].ID != "s-1" || r.Sessions[0].Was != message.Busy {
 		t.Errorf("the latest of a name, after the sweep: %+v, %v", r, err)
+	}
+}
+
+func TestR6StandingSelectionSurvivesRestart(t *testing.T) {
+	s, cl, _ := messaging(t)
+	p := message.Caller{Agent: "desk", Pod: "agent-desk-0", PodUID: "old"}
+	cl.set(p.Pod, true)
+	a := modeltier.Start{Tier: "work", Harness: "claude", Model: "one", Effort: "low"}
+	say := func(start modeltier.Start) {
+		t.Helper()
+		if err := s.Present(t.Context(), p, message.Presence{Session: "s-a", Name: "alpha", Kind: "interactive", State: message.Idle, Selection: start}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say(a)
+	say(modeltier.Start{})
+	for _, uid := range []string{"old", "new"} {
+		if p.PodUID != uid {
+			if err := s.Present(t.Context(), p, message.Presence{Session: "s-a", State: message.Ended}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p.PodUID = uid
+		read, err := s.StandingSettings(t.Context(), p, "s-a")
+		if err != nil || read.Previous != a {
+			t.Fatal(read, err)
+		}
+		a.Model += "-next"
+		a.Follow.Change = "was " + read.Previous.Model
+		say(a)
+		say(modeltier.Start{})
+	}
+	if err := s.Present(t.Context(), p, message.Presence{Session: "s-a", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	p.PodUID = "again"
+	say(a)
+	events, err := s.Store.OfTypeAbout(t.Context(), message.TypeSessionStarted, "s-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := 0
+	for _, e := range events {
+		if strings.Contains(string(e.Data), `"change"`) {
+			changes++
+		}
+	}
+	if changes != 2 {
+		t.Fatalf("wanted two changes across %d starts, got %d", len(events), changes)
+	}
+	other := p
+	other.Agent = "trial"
+	if set, err := s.StandingSettings(t.Context(), other, "s-a"); err != nil || set.Previous.Harness != "" {
+		t.Fatal(set, err)
 	}
 }

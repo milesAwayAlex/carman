@@ -1333,7 +1333,10 @@ conversation a start gets is the seam's (`dispatcher harness session
 WORD [--name NAME] [--id ID]`: the start's word, else the one the session
 was opened with, else the entry's tier or model; with an id, the harness
 whose home holds that conversation; refused, with the reason, where the
-pod's mode is not one decision 9 lets that tier start in). On a Codex tier
+pod's mode is not one decision 9 lets that tier start in). A standing
+pod asks the dispatcher for current tiers and the previous selection
+before each launch. The start hook records the choice against the
+conversation id (ADR new-sessions-follow-tier). On a Codex tier
 `agent-open --run` lays out Codex's home and starts Codex's TUI in its
 window in bypass, its directory trusted on the command line, on the
 session's conversation (`codex resume ID`) where it has one. Codex runs
@@ -2026,12 +2029,13 @@ session's start) and a pod only while it works
 from the agent's own suspended CronJob, as ADR 0040 makes one: the image,
 credentials and mounts are the template's, current at each wake; the runner
 puts the session's volume at `/session` and, for an agent whose tools
-are all, the shared caches at `/var/cache/agent`, gives the session's model and effort (what its prompt
-cache needs, kept from start to end), and makes the supervisor (`dispatcher
-supervise`, `internal/dispatch/lifecycle/supervisor`) the pod's first
+are all, the shared caches at `/var/cache/agent`, gives the session's
+current model and effort (ADR new-sessions-follow-tier), and makes the
+supervisor (`dispatcher supervise`,
+`internal/dispatch/lifecycle/supervisor`) the pod's first
 process. The supervisor runs the harness a turn at a time (`--session-id`
 first, `--resume` after), reports each step at `/v1/lifecycle/report` as
-`lifecycle.session.*` events (`pod`, `turn`, `idle`, `held`, `hot`,
+`lifecycle.session.*` events (`pod`, `launch`, `turn`, `idle`, `held`, `hot`,
 `command.registered`, `command.exited`, `gate.refused`, `gate.ended`, `gate.left`,
 `failed`), and between turns listens for the session: every wake is a
 message to it (a timer's, a child's end from the dispatcher, a registered
@@ -2489,8 +2493,8 @@ hand-over, which wakes it. The session writes what is done, what is left and whe
 are, and gives it with `dispatcher task handover ID --file F`: in one
 transaction the session ends and the hand-over is kept on the task. After
 compactions the task goes on at once in a new session (a new id, the next
-of the task's sessions, the old one's model and effort), which takes over
-the old one's volume on the record (its pod waits for the old pod, which
+of the task's sessions, the old one's assignment unless a tier was named),
+which takes over the old one's volume on the record (its pod waits for the old pod, which
 ends when the hand-over's turn does) and is started with the brief and the
 hand-over; the old session's tier is then `passed`, its transcript left on
 the volume beside the new one, to go cold and be archived with it, and the
@@ -2585,11 +2589,21 @@ available. Fixed starts keep the same model across weight changes.
 Other choices retain qualified names such as `work-codex` for releases
 and pins. The earlier pair of tiers with `split` remains readable.
 A queue item's task keeps its assignment.
+
 The split includes the strongest tier and decision children. It leaves
 fixed requests (`--fixed-tier`), conversations, standing sessions,
 routine ladders and inherited harnesses alone. The task records the
 request, side and reason. `dispatcher tiers split-report` compares the
 outcomes by initial side, with forced assignments counted separately. With no split configured nothing changes.
+
+At each launch, including an attach or a wake in the same pod, a
+session takes its assigned tier's current model and effort on the
+original harness from the dispatcher (ADR new-sessions-follow-tier).
+It keeps the conversation, any explicit effort and the original split
+decision. A named model without a tier stays pinned. If the pair
+disappears, keep the last settings and record a warning. The session
+list and `carman top` show the last change. Changing model may cost one read of
+the conversation without cache.
 
 The fallback by rule (ADR 0148, decision 12, slice C8): a tier may name
 the tier that takes its work when its provider refuses (`tiers.NAME.else`,

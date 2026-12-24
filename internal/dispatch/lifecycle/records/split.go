@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // AssignedTier is the operational tier. On a split the requested tier
@@ -26,6 +27,7 @@ func (p Profile) AssignedTier() string {
 }
 func (t *Task) changeTier(name string) {
 	t.InheritedHard = nil
+	t.Follow = modeltier.Follow{}
 	if t.Split != nil {
 		t.TierAnswered = name
 	} else {
@@ -110,4 +112,26 @@ func (s *Service) SplitReport(ctx context.Context, c message.Caller, since time.
 		return cmp.Or(cmp.Compare(a.Tier, b.Tier), cmp.Compare(a.Side, b.Side), cmp.Compare(a.Selection, b.Selection))
 	})
 	return rows, nil
+}
+
+// Start uses the assignment, not the tier guessed from an answer. This
+// works on profiles written before Follow was kept too.
+func (p Profile) Start() modeltier.Start {
+	follow := p.Follow
+	// A weighted draw recorded the map even before Follow existed.
+	if follow.Group == "" && p.Split != nil && len(p.Split.Weights) > 0 && p.AssignedTier() == p.Split.Answered {
+		follow.Group = p.Split.Asked
+	}
+	return modeltier.Start{Tier: p.AssignedTier(), Harness: p.HarnessName, Model: p.Model, Effort: p.Effort, Follow: follow}
+}
+
+// Refresh changes only the launch settings. In particular TierAnswered
+// on a split identifies the selected side, even after an effort override.
+func (p *Profile) Refresh(tiers modeltier.Set) string {
+	a, note := tiers.Refresh(p.Start())
+	p.Model, p.Effort, p.Follow = a.Model, a.Effort, a.Follow
+	if a.Follows() && !a.Follow.Missing && p.Split == nil {
+		p.TierAnswered = tiers.Answered(a.Model, a.Effort, a.Tier)
+	}
+	return note
 }

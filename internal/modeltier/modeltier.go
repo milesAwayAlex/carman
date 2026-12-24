@@ -15,6 +15,7 @@ import (
 // Tier is a fixed start. Weights names the choices for new work only.
 // Legacy tiers can still specify a split or an explicit fallback (Else).
 type Tier struct {
+	Group   string         `json:"group,omitempty"` // original map name, filled only by expand
 	Model   string         `json:"model"`
 	Effort  string         `json:"effort,omitempty"`
 	Harness string         `json:"harness,omitempty"`

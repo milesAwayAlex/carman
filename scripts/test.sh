@@ -3607,6 +3607,11 @@ plan='claude\nclaude-opus-5-5\nmax\n\n\n' runcx - - -
 grep -qxF "[--name][cx][--model][claude-opus-5-5][--effort][max]" "$fake/harness" && [ ! -s "$fake/codex.args" ] ||
     { echo "agent-open does not start the first harness on the seam's model and effort: $(cat "$fake/harness" "$fake/codex.args")" >&2; rm -rf "$fake"; exit 1; }
 : > "$fake/codex.args"; : > "$fake/harness"
+# R6: a failed resume on a followed tier never starts another thread.
+FAKE_CODEX_EXIT=1 plan="codex\ngpt-6.3-astra\nultra\nconv-9\n$fake/rollout-conv-9.jsonl\n{}\nfollow\n" runcx conv-9 - reopen
+[ "$(wc -l < "$fake/codex.args")" -eq 1 ] && grep -qF "$bypass[resume][conv-9]" "$fake/codex.args" ||
+    { echo "a failed tier resume replaced its thread: $(cat "$fake/codex.args")" >&2; exit 1; }
+: > "$fake/codex.args"
 planexit=2 runcx - - -
 [ ! -s "$fake/codex.args" ] && [ ! -s "$fake/harness" ] ||
     { echo "agent-open starts a harness the seam refused: $(cat "$fake/harness" "$fake/codex.args")" >&2; rm -rf "$fake"; exit 1; }

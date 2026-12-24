@@ -1,7 +1,7 @@
 // Package records keeps the task and session records of the session
 // lifecycle (ADR 0099): what a task is, who made it and
 // on whose behalf, its state and children, and of each of its sessions
-// the tier, the activity, the frozen profile, the volume and what the
+// the tier, the activity, the start profile, the volume and what the
 // meter last saw of it. The dispatcher's records are the source of truth;
 // what a session writes about itself is not used for them. Every change
 // is one transaction that also appends its event (types lifecycle.*,
@@ -166,7 +166,8 @@ type Task struct {
 	// (or it inherited its parent's, or is a decision child): Model and
 	// Effort are then that tier's as it was (ADR 0106). Not the
 	// storage tier of its sessions.
-	TierAsked string `json:"tier_asked,omitempty"`
+	TierAsked string           `json:"tier_asked,omitempty"`
+	Follow    modeltier.Follow `json:"follow,omitzero"`
 	// For a split, keep the request and initial choice across moves.
 	TierAnswered string            `json:"tier_answered,omitempty"`
 	Split        *modeltier.Choice `json:"split,omitempty"`
@@ -695,15 +696,16 @@ type ProgressLine struct {
 // ProgressKept is how many of a task's progress lines its record keeps.
 const ProgressKept = 20
 
-// Profile is what a session runs on, frozen at its start.
+// Profile keeps the first setup and the latest model and effort selected for this session.
 // A field added here goes on to the next session at a hand-over
 // (nextProfile) unless a first start fills it in (startFilled, its test).
 type Profile struct {
-	Image       string `json:"image,omitempty"`
-	ImageDigest string `json:"image_digest,omitempty"`
-	Harness     string `json:"harness,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Effort      string `json:"effort,omitempty"`
+	Follow      modeltier.Follow `json:"follow,omitzero"`
+	Image       string           `json:"image,omitempty"`
+	ImageDigest string           `json:"image_digest,omitempty"`
+	Harness     string           `json:"harness,omitempty"`
+	Model       string           `json:"model,omitempty"`
+	Effort      string           `json:"effort,omitempty"`
 	// TierAsked is the tier its task asked for, else its agent's entry's
 	// where the task named no model; TierAnswered the tier whose model and
 	// effort these are, "none" where none's are. Both empty where the

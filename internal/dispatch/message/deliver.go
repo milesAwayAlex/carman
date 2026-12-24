@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/modeltier"
 )
 
 // waiters are the sessions whose idle waiter is connected, each told when
@@ -330,7 +331,8 @@ type Presence struct {
 	// there was, and did not begin one.
 	Resumed bool `json:"resumed,omitempty"`
 	// Model, with a start: the model its harness says it starts on.
-	Model string `json:"model,omitempty"`
+	Model     string          `json:"model,omitempty"`
+	Selection modeltier.Start `json:"selection,omitzero"`
 	// Attended, with a kind: its harness says a person is at its terminal
 	// (an interactive run, not one a program started with a prompt): on
 	// the owner's machine, what is typed there is his machine's only
@@ -407,6 +409,7 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		// Nor the model its harness moved it to: that is taken off when
 		// the harness's own record says it is back.
 		x.Switched = known.Switched
+		x.Selection = known.Selection
 	}
 	// A session that starts: one never seen, one that had ended, or one
 	// whose pod is another. Who opened it is put on its record now. So is
@@ -418,9 +421,18 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	// At a start, which model answered it before is not told again: the
 	// line says the model it starts on, if its harness says, until its
 	// hook says which answers it.
+	// A container can restart with the same pod UID before the watcher
+	// reports the old process gone. Take the launch from SessionStart.
+	selected := p.Selection.ValidSelection() && p.Kind == "interactive" && p.Compacted == "" && state != Ended
+	if selected {
+		x.Selection = p.Selection
+	}
 	var startsOn string
-	if starts {
+	if starts || selected {
 		startsOn = modelName(p.Model)
+		if startsOn == "" && selected {
+			startsOn = modelName(x.Selection.Model)
+		}
 		x.ModelAtStart = startsOn
 	}
 	if starts {
@@ -478,20 +490,33 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if err != nil {
 		return err
 	}
-	if starts && had {
+	if (starts || selected) && had {
 		// Who opened it again, on the record as it is now: a whole record
 		// does not change that of a session there is a record of.
 		// And the model: the one it starts on, and none yet answers it.
 		opened, reopened := x.Opened, x.Reopened
 		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) {
-			y.Opened, y.Reopened, y.Closed, y.Model, y.ModelAtStart = opened, reopened, nil, "", startsOn
+			if starts {
+				y.Opened, y.Reopened, y.Closed, y.Model, y.ModelAtStart = opened, reopened, nil, "", startsOn
+			}
+			if selected {
+				y.Selection = x.Selection
+				y.Model, y.ModelAtStart = "", startsOn
+			}
 		}); err != nil {
 			return err
 		}
 	}
-	if state != Ended && (!had || prev.State == Ended || prev.PodUID != c.PodUID || rekinded) {
-		data, _ := json.Marshal(x)
-		if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionStarted + "/" + x.ID + "/" + c.PodUID + "/" + s.now().UTC().Format(time.RFC3339),
+	changed := selected && prev.Selection != x.Selection
+	if state != Ended && (!had || prev.State == Ended || prev.PodUID != c.PodUID || rekinded || changed) {
+		// The session list retains the last transition. Only the start
+		// that observed a new selection announces it in the log.
+		event := x
+		if !changed {
+			event.Selection.Follow.Change = ""
+		}
+		data, _ := json.Marshal(event)
+		if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionStarted + "/" + x.ID + "/" + c.PodUID + "/" + s.now().UTC().Format(time.RFC3339Nano),
 			Type: TypeSessionStarted, Source: Source, Subject: x.ID, Data: data}); err != nil {
 			return err
 		}

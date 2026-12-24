@@ -402,3 +402,59 @@ func TestR6_WhatSetUpCouldNotInstallIsToldAtAttach(t *testing.T) {
 		t.Errorf("the pod's start reports %+v", d.reports)
 	}
 }
+
+func TestR6NewHarnessInSamePodRefreshesTier(t *testing.T) {
+	quickAttach(t, 100*time.Millisecond, 5*time.Second)
+	s, d, h := termSupervisor(t, runner.Woken)
+	set := func(model, effort string) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		p := &d.reply.Profile
+		p.TierAsked, p.HarnessName, p.Model, p.Effort = "work", "claude", model, effort
+	}
+	set("first", "low")
+	d.send(message.Message{ID: "m1", From: "owner", Body: "one"})
+	done := run(t, s)
+	until(t, "first turn", 2*time.Second, func() bool { return len(h.all()) == 1 })
+	set("second", "high")
+	askUntilOpen(t, s)
+	h.set(1, true)
+	h.tm.Lock()
+	o := h.opened[0]
+	h.tm.Unlock()
+	if !o.Resume || o.Model != "second" || o.Effort != "high" {
+		t.Fatal(o)
+	}
+	set("third", "medium")
+	d.send(message.Message{ID: "m2", From: "owner", Body: "two"})
+	h.set(0, false)
+	wait(t, done, 5*time.Second)
+	got := h.all()
+	if len(got) != 2 || got[0].Model != "first" || got[1].Model != "third" || got[1].Effort != "medium" || !got[1].Resume || got[1].Session != o.Session {
+		t.Fatal(got)
+	}
+}
+
+type offlineLaunch struct{ *fakeD }
+
+func (d offlineLaunch) Report(context.Context, runner.Report) (runner.PodReply, error) {
+	return runner.PodReply{}, errors.New("dispatcher offline")
+}
+
+func TestR6LaunchKeepsLastGoodReply(t *testing.T) {
+	s, d, _ := newSupervisor(t, runner.Woken)
+	s.reply.Profile = runner.Profile{Model: "at-pod", TierAsked: "work", HarnessName: "claude"}
+	d.reply.Profile = runner.Profile{Model: "new", Effort: "high", TierAsked: "work", HarnessName: "claude"}
+	good := s.launch(t.Context())
+	if good.Model != "new" {
+		t.Fatal(good)
+	}
+	d.reply.Profile.HarnessName = "codex"
+	if p := s.launch(t.Context()); p.Model != good.Model || p.HarnessName != "claude" {
+		t.Fatal(p)
+	}
+	s.D = offlineLaunch{d}
+	if p := s.launch(t.Context()); p.Model != good.Model || p.Effort != "high" {
+		t.Fatal(p)
+	}
+}

@@ -1460,6 +1460,9 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	priorities.Tiers = tiers
+	if messages != nil {
+		messages.Tiers = tiers
+	}
 	// A trial trying a kind of start the harness seam's list refuses
 	// (harness.trying, ADR 0148): said, since such a start is not built.
 	if tried := os.Getenv(harness.TryingEnv); tried != "" {

@@ -113,6 +113,9 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 		}
 		return err
 	}
+	// Supply current settings for setup. Commit them only when the pod
+	// actually reports, so failed submissions cannot consume a change.
+	s.Profile.Refresh(r.ModelTiers)
 	return r.amend(job, s, vol, kind)
 }
 
@@ -284,7 +287,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		env["GOMODCACHE"] = CacheMount + "/go-mod"
 		env["npm_config_cache"] = CacheMount + "/npm"
 	}
-	if s.Profile.Effort != "" {
+	if s.Profile.Effort != "" || s.Profile.Start().Follows() {
 		env["AGENT_EFFORT"] = s.Profile.Effort
 	}
 	// Its memory's scope: its task's, over its agent's (ADR 0111).

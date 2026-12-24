@@ -96,9 +96,10 @@ type Message struct {
 	Effort string `json:"effort,omitempty"`
 	// Tier is the tier the queue's item asked for, where it named one
 	// (ADR 0106): Model and Effort are already its.
-	Tier   string            `json:"tier,omitempty"`
-	Split  *modeltier.Choice `json:"split,omitempty"`
-	Queued bool              `json:"queued,omitempty"`
+	Tier           string            `json:"tier,omitempty"`
+	Split          *modeltier.Choice `json:"split,omitempty"`
+	Queued         bool              `json:"queued,omitempty"`
+	EffortOverride bool              `json:"effort_override,omitempty"`
 	// Kind is a short label of what the run it starts is for, as its
 	// sender said; it goes on that run's record (run.usage).
 	Kind string `json:"kind,omitempty"`
@@ -275,7 +276,8 @@ type Session struct {
 	// its last start, or else the first that answered it since, or the
 	// one a switch said it was moved off before any did. Model is emptied
 	// at a start.
-	ModelAtStart string `json:"model_at_start,omitempty"`
+	ModelAtStart string          `json:"model_at_start,omitempty"`
+	Selection    modeltier.Start `json:"selection,omitzero"` // standing session, separate from the harness answer
 	// Turn is what began its latest turn and what came into it, and
 	// Pending what it was handed while no turn ran (ADR
 	// 0127): only its takes and words change them, through
@@ -498,6 +500,7 @@ type Service struct {
 	// timed: the messages asked for at a time (timed.go).
 	timed timing
 
+	Tiers   modeltier.Set
 	Store   Store
 	Cluster Cluster
 	// Context and Namespace name the cluster in what the owner is told.
@@ -774,9 +777,10 @@ type SendOptions struct {
 	Model  string
 	Effort string
 	// Tier: the tier Model and Effort are of, where the item named one.
-	Tier   string
-	Split  *modeltier.Choice
-	queued bool
+	Tier           string
+	Split          *modeltier.Choice
+	queued         bool
+	EffortOverride bool
 	// Kind: a short lowercase label of what the run it starts is for.
 	Kind string
 	// Scope: the repository its run's memory is about (SendQueued only).
@@ -838,7 +842,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Split: o.Split, Queued: o.queued, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession, Root: o.Root, Timed: o.timed}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Split: o.Split, Queued: o.queued, EffortOverride: o.queued && o.EffortOverride, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession, Root: o.Root, Timed: o.timed}
 	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
 		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
 	}
