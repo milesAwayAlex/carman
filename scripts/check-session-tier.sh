@@ -167,6 +167,8 @@ sed -i "s|gitdir: $local_work/whole/|gitdir: /session/|" "$w/linked/.git"
 printf '.env\nbuild/\n' > "$w/sub/mod/.gitignore" && echo secret > "$w/sub/mod/.env"
 git init -q "$w/sub/mod/build/inner" && echo precious > "$w/sub/mod/build/inner/notes"
 git -C "$w/sub/mod" config branch.side.remote 'https://user:secret@example.invalid/r.git?token=secret'
+git -C "$w/sub/mod" update-ref -m 'pull https://user:secret@example.invalid/r.git?token=secret' refs/heads/side HEAD
+mkdir "$w/sub/mod/logs" && echo 'https://user:keep@example.invalid/file' > "$w/sub/mod/logs/file"
 git -C "$w/sub/mod" remote add other 'https://user:secret@example.invalid/r.git?token=secret'
 # The linked checkout that did not initialize a submodule can be
 # dropped. Only the main one needs to retain an off-volume module.
@@ -229,6 +231,8 @@ done
     [ "$(git --git-dir="$a/work/other/.git/worktrees/outside/modules/mod" log -1 --format=%s)" = precious ] &&
     grep -qx local "$a/work/notes/mod/notes" || fail "the archive lost a submodule's work"
 [ "$(git -C "$a/work/sub/mod" config branch.side.remote)" = https://example.invalid/r.git ] &&
+    [ "$(git -C "$a/work/sub/mod" reflog show -1 --format=%gs side)" = 'pull https://example.invalid/r.git' ] &&
+    grep -Fqx 'https://user:keep@example.invalid/file' "$a/work/sub/mod/logs/file" &&
     [ "$(git -C "$a/work/sub/mod" remote get-url other)" = https://example.invalid/r.git ] &&
     [ ! -e "$a/work/sub/mod/.env" ] && grep -q '^work/sub/mod/.env	' "$a/ignored.tsv" ||
     fail "the archive kept a submodule's ignored file or remote credential"
@@ -391,6 +395,11 @@ holed tracked && mkdir -p "$repo/d/config" && echo base > "$repo/d/config/file" 
     git -C "$repo" add d && git -C "$repo" commit -qm tracked && git init -q "$repo/d" &&
     echo config/ >> "$repo/d/.git/info/exclude" && echo .env >> "$repo/.git/info/exclude" &&
     echo edited > "$repo/d/config/file" && echo untracked > "$repo/d/config/notes" && echo secret > "$repo/d/config/.env"
+# An inner exclude must not open a third checkout and discard its .git.
+holed third && mkdir -p "$repo/d/e" && echo tracked > "$repo/d/e/file" &&
+    git -C "$repo" add d && git -C "$repo" commit -qm third && git init -q "$repo/d" &&
+    echo e/ >> "$repo/d/.git/info/exclude" && git init -q "$repo/d/e" &&
+    git -C "$repo/d/e" add file && git -C "$repo/d/e" commit -qm precious
 # The patch against HEAD would lose the staged version (MM) and the
 # new file staged and then removed from the checkout (AD).
 holed both && echo staged > "$repo/file" && git -C "$repo" add file && echo edited > "$repo/file"
@@ -465,6 +474,8 @@ grep -qx "work/rebase	whole (it has staged and unstaged changes to the same path
 grep -qx 'work/inner	whole (it has a repository among its files)' "$kept" &&
     grep -qx 'work/away	whole (a worktree outside the copy has commits on no branch)' "$kept" ||
     fail "the archive did not explain the nested repository or detached worktree"
+[ "$(git -C "$holes/archive/work/third/d/e" log -1 --format=%s)" = precious ] ||
+    fail "a nested ignore dropped the third checkout's git directory"
 [ "$(git -C "$holes/archive/work/both" show :file)" = staged ] && grep -qx edited "$holes/archive/work/both/file" &&
     [ "$(git -C "$holes/archive/work/removed" show :new)" = staged ] && [ ! -e "$holes/archive/work/removed/new" ] ||
     fail "the archive lost the index or later changes to the checkout"

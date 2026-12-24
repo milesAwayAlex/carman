@@ -1104,7 +1104,9 @@ def collect_ignored(r, protected=()):
         if full in protected:
             # A nested exclude can cover a whole directory with both
             # outer tracked files and files only the inner ignores.
-            if os.path.isdir(full) and not os.path.islink(full):
+            # If it is itself a checkout, omit() will ask it what to
+            # ignore. Its .git directory must go with it.
+            if os.path.isdir(full) and not os.path.islink(full) and not os.path.lexists(os.path.join(full, ".git")):
                 pending.extend(os.path.join(full, n) for n in os.listdir(full))
             continue
         ignored.add(full)
@@ -1125,6 +1127,17 @@ def copy_file(src, dst):
     if stat.S_ISFIFO(mode):
         os.mkfifo(dst, stat.S_IMODE(mode))
         return shutil.copystat(src, dst)
+    # Git can write a pull URL into its reflog. Scrub it in the
+    # archived copy, keeping all entries (including the stash history).
+    # Match only Git's own logs, never a project's files called logs.
+    if os.sep + "logs" + os.sep in src:
+        path = os.path.realpath(src)
+        if any(path.startswith(d + os.sep + "logs" + os.sep) for d in tamed):
+            with open(src, "rb") as inp, open(dst, "wb") as out:
+                for line in inp:
+                    out.write(re.sub(rb"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s]+",
+                                     lambda m: os.fsencode(scrub(os.fsdecode(m.group()))), line))
+            return shutil.copystat(src, dst)
     return shutil.copy2(src, dst)
 
 def keep_whole(r, dest, dirs, ignored):
