@@ -25,6 +25,17 @@ import (
 // repository is put back from them.
 const ArchiveDir = ".archive"
 
+// UnfinishedFile is at the root of a session's volume restored from an
+// archive until putBack has gone through all the archive kept
+// (deploy/agent/session-tier writes it at the restore, and does not reduce
+// a volume that has it to another archive): a pod cut off before that
+// leaves the rest to the next, whatever tier the volume is on by then.
+const UnfinishedFile = ".archive.unfinished"
+
+// madeHere marks, in its git directory, a repository made beside its place
+// to be moved in: one of that name without it is the session's own.
+const madeHere = "archive-putback"
+
 // resumedWords is what the first turn of a session resumed for a
 // follow-up is told (ADR 0101): that its task stays finished, who
 // asked and what the follow-up may spend, and where its storage came back
@@ -67,6 +78,10 @@ func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) strin
 	default:
 		b.WriteString("Its volume was kept: /session/work is as it was left.\n")
 	}
+	if r.From != records.TierArchive && there(filepath.Join(s.Dir, UnfinishedFile)) {
+		b.WriteString("It came from the session's archive before that, and that wake was cut off before all the archive kept was put back; the rest is now.\n")
+		b.WriteString(putBack(ctx, s.Dir, s.logf))
+	}
 	b.WriteString(historyWords(s.Dir, t, s.Session))
 	return b.String()
 }
@@ -81,12 +96,26 @@ func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) strin
 // (pushed.tsv), to be cloned again. Done again, a repository put back is
 // left as it is.
 func putBack(ctx context.Context, dir string, logf func(string, ...any)) string {
+	unfinished := filepath.Join(dir, UnfinishedFile)
+	if err := os.WriteFile(unfinished, nil, 0o640); err != nil {
+		logf("the volume is not marked as being put back: %v", err)
+	}
 	var back, failed, whole, codex, earlier []string
 	for _, line := range readTSV(filepath.Join(dir, "kept.tsv")) {
 		if len(line) < 2 {
 			continue
 		}
 		rel, why := filepath.Clean(line[0]), line[1]
+		if rel == "." {
+			// The volume's own directory was a repository: whole, its files
+			// are all in place; by an archive from before that was so, not.
+			if strings.HasPrefix(why, "whole") {
+				whole = append(whole, "/session itself")
+			} else {
+				failed = append(failed, "/session itself (its bundle, patch and untracked files are in /session)")
+			}
+			continue
+		}
 		if !local(rel) {
 			continue // "N files in no repository", kept as they were
 		}
@@ -117,6 +146,12 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 			continue
 		}
 		back = append(back, fmt.Sprintf("%s (%s)", rel, why))
+	}
+	// Ended by its pod's end, it is not done: the next pod goes on with it.
+	if ctx.Err() == nil {
+		if err := removed(unfinished); err != nil {
+			logf("the volume stays marked as being put back: %v", err)
+		}
 	}
 	var b strings.Builder
 	if len(back) > 0 {
@@ -319,8 +354,13 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	target := filepath.Join(dir, rel)
 	kept := filepath.Join(dir, ArchiveDir, rel)
 	// Made beside its place, from where a remote that is a relative path
-	// is the same, by a name no repository has, and moved in from there.
+	// is the same, and moved in from there. What a try cut off left by that
+	// name is made anew; one without the mark is a repository an archive
+	// kept, which may have the session's work.
 	tmp := filepath.Join(filepath.Dir(target), ".git.putback."+filepath.Base(target))
+	for there(tmp) && !there(filepath.Join(tmp, ".git", madeHere)) {
+		tmp += ".1"
+	}
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
@@ -328,8 +368,11 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	// There while the repository's own files move in, which may have the
 	// names of the archive's (a head it tracks).
 	moving := filepath.Join(target, ".git.putback")
+	done := func() error {
+		return errors.Join(removed(filepath.Join(target, ".git", madeHere)), removed(moving))
+	}
 	if there(filepath.Join(target, ".git")) { // put back already
-		return removed(moving)
+		return done()
 	}
 	if !there(moving) {
 		if err := moveAside(target, kept); err != nil {
@@ -353,6 +396,12 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 		return nil
 	}
 	git := func(args ...string) error { return run(nil, args...) }
+	if err := os.MkdirAll(filepath.Join(tmp, ".git"), 0o750); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ".git", madeHere), nil, 0o640); err != nil {
+		return err
+	}
 	if out, err := exec.CommandContext(ctx, "git", "init", "-q", tmp).CombinedOutput(); err != nil {
 		return fmt.Errorf("git init: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -483,10 +532,13 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	if err := merge(tmp, target); err != nil {
 		return err
 	}
-	return removed(moving)
+	return done()
 }
 
 func removed(path string) error {
+	if !there(path) {
+		return nil // nor what it would be in
+	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"carman/internal/dispatch/lifecycle/records"
 )
 
 // archived is a session's volume to be reduced to an archive and woken.
@@ -66,10 +68,7 @@ func (a *archived) repo(rel string, files map[string]string) string {
 // as restored onto the session's new volume.
 func (a *archived) reduce() string {
 	a.Helper()
-	_, here, _, _ := runtime.Caller(0)
-	cmd := exec.Command("sh", filepath.Join(filepath.Dir(here), "..", "..", "..", "..", "deploy", "agent", "session-tier"), "archive-reduce")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "SESSION_SCRATCH=" + a.scratch}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := a.tier(); err != nil {
 		a.Fatalf("archive-reduce: %v: %s", err, out)
 	}
 	dir := filepath.Join(a.TempDir(), "session")
@@ -345,4 +344,231 @@ func TestR6_APartialCloneOfARelativePathIsPutBack(t *testing.T) {
 		t.Errorf("commits: %q", got)
 	}
 	a.has(filepath.Join(r, "f"), "mine\n")
+}
+
+// tier runs the archive's reducing step on the volume, as its pod does.
+func (a *archived) tier() ([]byte, error) {
+	_, here, _, _ := runtime.Caller(0)
+	cmd := exec.Command("sh", filepath.Join(filepath.Dir(here), "..", "..", "..", "..", "deploy", "agent", "session-tier"), "archive-reduce")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "SESSION_SCRATCH=" + a.scratch}
+	return cmd.CombinedOutput()
+}
+
+// again archives the volume a wake left at dir.
+func (a *archived) again(dir string) string {
+	a.Helper()
+	if err := os.Rename(dir, filepath.Join(a.scratch, "whole")); err != nil {
+		a.Fatal(err)
+	}
+	return a.reduce()
+}
+
+// R6: a wake cut off once an outer repository is back, and before the one
+// in a directory it ignores is, is not archived over: the reduce leaves the
+// cold copy, and the next wake, whatever tier the volume is on by then,
+// puts the rest back.
+func TestR6_AWakeCutOffIsNotArchivedAndIsGoneOnWith(t *testing.T) {
+	a := newArchived(t)
+	a.nest()
+	dir := a.reduce()
+	cut, cancel := context.WithCancel(context.Background())
+	cancel() // the pod ends as the wake begins
+	putBack(cut, dir, t.Logf)
+	if !there(filepath.Join(dir, UnfinishedFile)) {
+		t.Fatal("a wake cut off does not mark the volume")
+	}
+	if err := putBackRepo(context.Background(), dir, "work/b"); err != nil {
+		t.Fatal(err)
+	}
+	whole := filepath.Join(a.scratch, "whole")
+	if err := os.RemoveAll(whole); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, whole); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := a.tier(); err == nil || !strings.Contains(string(out), "was cut off before its repositories were put back") {
+		t.Errorf("the volume was archived: %v: %s", err, out)
+	}
+	for _, from := range []string{records.TierCold, records.TierHot} {
+		a.write(filepath.Join(whole, UnfinishedFile), "")
+		s := &Supervisor{}
+		s.Dir = whole
+		words := s.resumedWords(context.Background(), &records.Resumed{From: from})
+		if !strings.Contains(words, "that wake was cut off") || !strings.Contains(words, "Put back, ") || strings.Contains(words, "Not put back") {
+			t.Errorf("woken from %s, the session is told: %s", from, words)
+		}
+		a.nested(whole)
+		if there(filepath.Join(whole, UnfinishedFile)) {
+			t.Error("a volume put back whole stays marked")
+		}
+		if words := s.resumedWords(context.Background(), &records.Resumed{From: from}); strings.Contains(words, "Put back") {
+			t.Errorf("a volume that was put back is put back again: %s", words)
+		}
+	}
+	os.RemoveAll(filepath.Join(a.scratch, "archive"))
+	dir = a.reduce()
+	a.wake(dir)
+	a.nested(dir)
+}
+
+// R6: a repository an archive kept that has the name a repository is made
+// by beside its place, left there by a wake cut off, is the session's: a
+// wake does not delete it.
+func TestR6_ARepositoryNamedAsOneBeingPutBackIsKept(t *testing.T) {
+	a := newArchived(t)
+	a.repo("work/b", map[string]string{"f": "f\n"})
+	left := a.repo("work/.git.putback.b", map[string]string{"f": "left\n"})
+	a.write(filepath.Join(left, "new"), "work done there\n")
+	for _, reversed := range []bool{false, true} {
+		dir := a.reduce()
+		if reversed {
+			kept := strings.Split(strings.TrimSpace(readFile(filepath.Join(dir, "kept.tsv"))), "\n")
+			slices.Reverse(kept)
+			a.write(filepath.Join(dir, "kept.tsv"), strings.Join(kept, "\n")+"\n")
+		}
+		// And one that a try cut off did leave is made anew.
+		a.write(filepath.Join(dir, "work", ".git.putback..git.putback.b", ".git", madeHere), "")
+		a.wake(dir)
+		a.wake(dir)
+		a.has(filepath.Join(dir, "work", "b", "f"), "f\n")
+		a.has(filepath.Join(dir, "work", ".git.putback.b", "f"), "left\n")
+		a.has(filepath.Join(dir, "work", ".git.putback.b", "new"), "work done there\n")
+		if got := a.git(filepath.Join(dir, "work", ".git.putback.b"), "log", "--format=%s"); got != "first of work/.git.putback.b" {
+			t.Errorf("its commits: %q", got)
+		}
+		if es, _ := os.ReadDir(filepath.Join(dir, "work")); len(es) != 2 {
+			t.Errorf("beside them there is more: %v", es)
+		}
+		if there(filepath.Join(dir, "work", "b", ".git", madeHere)) {
+			t.Error("the mark is left in the repository")
+		}
+		if err := os.Rename(dir, filepath.Join(a.scratch, "whole")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// R6: states of a repository that no bundle, patch or tar carries come back
+// from an archive, and from a second one made after the wake; and the lists
+// of what the first dropped are not taken for the second's.
+func TestR6_RareStatesAreBackAfterTwoArchives(t *testing.T) {
+	a := newArchived(t)
+	whole := filepath.Join(a.scratch, "whole")
+	seed := a.repo("work/seed", map[string]string{"f": "f\n"})
+	a.write(filepath.Join(seed, "f"), "second\n")
+	a.git(seed, "commit", "-q", "-am", "second")
+	server := filepath.Join(a.scratch, "server.git")
+	a.git(a.scratch, "clone", "-q", "--bare", seed, server)
+	clone := func(name string, args ...string) string {
+		r := filepath.Join(whole, "work", name)
+		a.git(a.scratch, append(append([]string{"clone", "-q"}, args...), "file://"+server, r)...)
+		return r
+	}
+	clone("pushed")
+	shallow := clone("shallow", "--depth", "1")
+	a.write(filepath.Join(shallow, "f"), "mine\n")
+	a.git(shallow, "commit", "-q", "-am", "mine")
+	stashes := clone("stashes")
+	for _, s := range []string{"older\n", "newer\n"} {
+		a.write(filepath.Join(stashes, "f"), s)
+		a.git(stashes, "stash", "-q")
+	}
+	hidden := clone("hidden")
+	a.git(hidden, "update-index", "--skip-worktree", "f")
+	a.write(filepath.Join(hidden, "f"), "hidden\n")
+	tagged := clone("tagged")
+	a.git(tagged, "tag", "-am", "mine", "v1")
+	// A worktree in another clone, by a relative path.
+	a.git(clone("owner"), "worktree", "add", "-q", "--relative-paths", "-b", "side", filepath.Join(clone("holder"), "side"))
+	// A .bare, a .git file that names it, and a worktree.
+	project := filepath.Join(whole, "work", "project")
+	a.git(a.scratch, "clone", "-q", "--bare", server, filepath.Join(project, ".bare"))
+	a.write(filepath.Join(project, ".git"), "gitdir: ./.bare\n")
+	a.git(project, "worktree", "add", "-q", "--relative-paths", "-b", "topic", filepath.Join(project, "topic"))
+	a.write(filepath.Join(project, "topic", "f"), "topic\n")
+	reftable := exec.Command("git", "init", "-q", "-b", "main", "--ref-format=reftable", filepath.Join(whole, "work", "tables")).Run() == nil
+	if reftable {
+		tables := filepath.Join(whole, "work", "tables")
+		a.git(tables, "commit", "-q", "--allow-empty", "-m", "first")
+		a.git(tables, "worktree", "add", "-q", "--relative-paths", "-b", "linked", filepath.Join(whole, "work", "linked"))
+		a.git(filepath.Join(whole, "work", "linked"), "commit", "-q", "--allow-empty", "-m", "linked")
+	}
+	dir := a.reduce()
+	for n := range 2 {
+		if n == 1 {
+			if err := os.RemoveAll(filepath.Join(dir, "work", "pushed")); err != nil {
+				t.Fatal(err)
+			}
+			dir = a.again(dir)
+		}
+		words := a.wake(dir)
+		if told := strings.Contains(words, "work/pushed (from"); told != (n == 0) {
+			t.Errorf("archive %d: the session is told: %s", n+1, words)
+		}
+		work := filepath.Join(dir, "work")
+		for _, c := range []struct{ rel, want, args string }{
+			{"shallow", "mine", "log -1 --format=%s"},
+			{"stashes", "older", "show stash@{1}:f"},
+			{"stashes", "newer", "show stash@{0}:f"},
+			{"tagged", "mine", "for-each-ref --format=%(subject) refs/tags/v1"},
+			{"owner", "", "status --porcelain"},
+			{"holder/side", "side", "branch --show-current"},
+			{"project", "true", "rev-parse --is-bare-repository"},
+			{"project/topic", "M f", "status --porcelain"},
+		} {
+			if got := a.git(filepath.Join(work, c.rel), strings.Fields(c.args)...); got != c.want {
+				t.Errorf("archive %d: %s: git %s: %q, want %q", n+1, c.rel, c.args, got, c.want)
+			}
+		}
+		a.has(filepath.Join(work, "hidden", "f"), "hidden\n")
+		a.has(filepath.Join(work, "project", "topic", "f"), "topic\n")
+		if reftable {
+			if got := a.git(filepath.Join(work, "linked"), "log", "-1", "--format=%s"); got != "linked" {
+				t.Errorf("archive %d: the linked reftable worktree's commit: %q", n+1, got)
+			}
+		}
+	}
+}
+
+// R6: a repository at the volume's own directory is archived with the
+// conversation and the platform's files where they were, twice over, and
+// one an archive before kept as a bundle is said not to be put back.
+func TestR6_ARepositoryAtTheVolumesTopIsBack(t *testing.T) {
+	a := newArchived(t)
+	whole := a.repo(".", map[string]string{"f": "f\n", ".gitignore": "projects/\n.env\n"})
+	a.write(filepath.Join(whole, "f"), "changed\n")
+	a.write(filepath.Join(whole, ".env"), "secret\n")
+	a.write(filepath.Join(whole, "projects", "-session-work", "c.jsonl"), "{}\n")
+	a.write(filepath.Join(whole, "codex", "sessions", "rollout-1.jsonl"), "{}\n")
+	a.write(filepath.Join(whole, "codex", "auth.json"), "{}\n")
+	inner := a.repo("work/b", map[string]string{"g": "g\n"})
+	a.write(filepath.Join(inner, "g"), "inner\n")
+	dir := a.reduce()
+	for n := range 2 {
+		if n == 1 {
+			dir = a.again(dir)
+		}
+		a.write(filepath.Join(dir, "record.json"), "{}\n")
+		if words := a.wake(dir); !strings.Contains(words, "Kept whole (see kept.tsv for why): /session itself.") {
+			t.Errorf("the session is told: %s", words)
+		}
+		a.has(filepath.Join(dir, "f"), "changed\n")
+		a.has(filepath.Join(dir, "projects", "-session-work", "c.jsonl"), "{}\n")
+		a.has(filepath.Join(dir, "codex", "sessions", "rollout-1.jsonl"), "{}\n")
+		a.has(filepath.Join(dir, "work", "b", "g"), "inner\n")
+		if got := a.git(dir, "log", "--format=%s"); got != "first of ." {
+			t.Errorf("commits: %q", got)
+		}
+		if there(filepath.Join(dir, ".env")) || there(filepath.Join(dir, "codex", "auth.json")) {
+			t.Error("the archive kept an ignored file or a sign-in")
+		}
+		if strings.Contains(readFile(filepath.Join(dir, "ignored.tsv")), "projects") {
+			t.Error("the conversation is listed as dropped")
+		}
+	}
+	a.write(filepath.Join(dir, "kept.tsv"), ".\tchanges\n")
+	if words := putBack(context.Background(), dir, t.Logf); !strings.Contains(words, "Not put back: /session itself (") {
+		t.Errorf("the session is told: %s", words)
+	}
 }
