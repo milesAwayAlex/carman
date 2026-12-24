@@ -2302,7 +2302,9 @@ seconds, from the records alone:
   and marks the bundle as git marks a filtered one, so that the absent
   ones, which the copy did not have either, are fetched from the promisor
   when asked for, if it still serves them. If the checkout or its patch
-  needs an absent object, the archive keeps the checkout and its
+  needs an absent object, or such a clone has what a bundle and a patch do
+  not carry (a submodule, a file git was told not to look at, a shallow
+  history, more than one stash), the archive keeps the checkout and its
   sanitized git directory instead, and `kept.tsv` and the archived event
   say which step refused and git's reason, with no path outside the copy
   and no credential.
