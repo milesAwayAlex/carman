@@ -198,6 +198,8 @@ git -C "$t/wtref-wt" update-ref refs/worktree/only "$(git -C "$t/wtref-wt" commi
 mkdir "$w/inner/d" && echo tracked > "$w/inner/d/file" && git -C "$w/inner" add d &&
     git -C "$w/inner" commit -qm tracked && git -C "$w/inner" push -q origin HEAD:refs/heads/inner
 git init -q "$w/inner/d" && git -C "$w/inner/d" commit -q --allow-empty -m precious
+git init -q "$w/intent"
+echo local > "$w/intent/notes" && git -C "$w/intent" add -N notes
 git init -q "$w/unborn"
 echo staged > "$w/unborn/file" && git -C "$w/unborn" add file && echo edited > "$w/unborn/file"
 # A linked worktree in an unrelated clone is carried by that clone's
@@ -251,8 +253,9 @@ done
     [ "$(git --git-dir="$a/work/wtref/.git/worktrees/wtref-wt" log -1 --format=%s refs/worktree/only)" = precious ] ||
     fail "the archive lost a detached commit, staged file or private ref of a worktree outside the volume"
 [ "$(git -C "$a/work/inner/d" log -1 --format=%s)" = precious ] &&
+    grep -qx local "$a/work/intent/notes" &&
     [ "$(git -C "$a/work/unborn" show :file)" = staged ] && grep -qx edited "$a/work/unborn/file" ||
-    fail "the archive lost a nested commit or edits made after staging the first file"
+    fail "the archive lost a nested commit, an intent-to-add file or edits made after staging the first file"
 
 # A worktree of a bare repository becomes a standalone checkout.
 bare="$t/bare-tree"

@@ -2293,9 +2293,9 @@ seconds, from the records alone:
   (`kept.tsv` says why), and every file in no repository. The check for
   unpushed commits includes notes and other local refs. The archive keeps
   the checkout and its sanitized git directory whole when HEAD has no
-  commit but other refs exist, or a file has both staged and unstaged
-  changes. It does the same for a submodule with files or its own git
-  directory, a repository among tracked files, a linked worktree inside
+  commit but other refs or unstaged changes exist, or a file has both
+  staged and unstaged changes. It does the same for a submodule with files
+  or its own git directory, a repository among tracked files, a linked worktree inside
   another checkout, worktree-specific refs, and staged changes or detached
   commits in worktrees outside the volume. If a checkout to be kept whole
   borrows objects from another repository, reduction fails and the cold

@@ -889,10 +889,15 @@ def worktree_dirs(common):
 def needs_whole(r, dirs, has_head, apart, status):
     # Without HEAD the archive writes only a patch and untracked files.
     # Only a repository with no refs can be put back that way.
-    if not has_head and git(r, "show-ref", "--quiet", check=False).returncode != 1:
-        return "HEAD has no commit but the repository has other refs"
-    # A patch against HEAD keeps only the checkout, a patch against the
-    # empty tree only the index. When both columns are set we need both.
+    if not has_head:
+        if git(r, "show-ref", "--quiet", check=False).returncode != 1:
+            return "HEAD has no commit but the repository has other refs"
+        # The patch against the empty tree keeps only the index. Even
+        # git add -N hides the file from the list of untracked paths.
+        if any(p and p[1:2] != b" " for p in status.split(b"\0")):
+            return "HEAD has no commit and the checkout differs from the index"
+    # A patch against HEAD keeps only the checkout. When both status
+    # columns are set we also need the staged version.
     if any(p and b" " not in p[:2] for p in status.split(b"\0")):
         return "it has staged and unstaged changes to the same path"
     # Neither the outer tracking refs nor its bundle say anything about
