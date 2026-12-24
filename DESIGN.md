@@ -2307,7 +2307,13 @@ seconds, from the records alone:
   take as a git directory, whatever its `HEAD` says). It notes where each kept
   repository's HEAD was and its remotes, names the repositories it
   dropped as all pushed (`pushed.tsv`), and reduces a repository in a
-  directory another ignores as one of its own. An archive is
+  directory another ignores as one of its own. As for those in
+  `pushed.tsv`, a partial clone depends on the remote continuing to
+  serve its history. Reduce checks that every bundle prerequisite is
+  reachable from the promisor's tracking refs. If the remote later
+  loses that history, the session still starts, told why the checkout
+  could not be restored and where its archive files are in
+  `/session/.archive`. An archive is
   forgotten from the store `sessions.archiveDays` (180; 0 for ever) after
   it was made (`session-tier forget`, only that session's archive
   snapshot), the record kept, the tier `forgotten`; a wake while it runs

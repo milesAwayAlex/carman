@@ -871,6 +871,21 @@ def partial_bundle(r, dest, promises):
     # empty bundle. Any other failure keeps the git directory instead.
     if packed.returncode and packed.stderr.strip() != b"fatal: Refusing to create empty bundle.":
         return False
+    if not packed.returncode:
+        # A bundle header names each prerequisite as "-OID subject".
+        # Before giving up the cold copy, check the actual boundary
+        # against the tracking refs of the remotes wake will fetch.
+        bases = []
+        with open(bundle, "rb") as f:
+            for line in f:
+                if line == b"\n":
+                    break
+                if line.startswith(b"-"):
+                    bases.append(line[1:].split()[0].decode("ascii"))
+        if bases:
+            local = git(r, "rev-list", "-1", *bases, "--not", *exclude, check=False)
+            if local.returncode or local.stdout:
+                return False
     # The bundle omits refs at excluded commits, including HEAD's own
     # branch when only the stash is local. Pin them even if upstream moves.
     skip = ["--exclude=refs/remotes/" + name for name in promises]
@@ -879,12 +894,42 @@ def partial_bundle(r, dest, promises):
     open(os.path.join(dest, "promisors"), "w").writelines("%s\t%s\n" % pair for pair in promises.items())
     return True
 
+def repo_dirs(r):
+    # What git reads here, as git names it (reading config, running
+    # nothing), tamed before any other command; none read outside the copy.
+    where = git(r, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", check=False)
+    dirs = [inside(x) for x in where.stdout.decode(errors="replace").splitlines()]
+    if where.returncode or len(dirs) != 2 or None in dirs:
+        return None, "cannot be read" if where.returncode else "is outside the copy"
+    for x in dirs:
+        tame_dir(x)
+    return dirs, None
+
+def ignored_paths(r):
+    paths = git(r, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+    for p in paths.stdout.split(b"\0"):
+        if p:
+            yield os.path.normpath(os.path.join(r, os.fsdecode(p)))
+
+def record_ignored(path, size):
+    rel = os.fsencode(os.path.relpath(path, whole)).decode(errors="replace")
+    ignored_tsv.append("%s\t%d" % (rel, size))
+
 def keep_partial(r, dest, dirs, ignored):
     # Discard the bundle attempt, then keep the checkout with its tamed
     # git directory. Still leave out ignored files (including credentials)
     # and the repositories under them, reduced separately.
     shutil.rmtree(dest)
     def omit(d, names):
+        # The outer repository cannot say what a submodule ignores.
+        # Ask each nested checkout as we enter it, before copying files.
+        if d != r and ".git" in names:
+            _, error = repo_dirs(d)
+            if error:
+                raise RuntimeError("nested .git %s in %s" % (error, d))
+            for path in ignored_paths(d):
+                ignored.add(path)
+                record_ignored(path, size_of(path))
         return [n for n in names if os.path.join(d, n) in ignored or (d == r and n == ".git")]
     shutil.copytree(r, dest, symlinks=True, ignore=omit)
     gd, common = dirs
@@ -900,18 +945,12 @@ def keep_partial(r, dest, dirs, ignored):
 repos = sorted(repos)
 for rel in repos:
     r = os.path.join(whole, rel)
-    # What git reads here, as git names it (reading config, running
-    # nothing), tamed before any other command; none read outside the copy.
-    where = git(r, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", check=False)
-    dirs = [inside(x) for x in where.stdout.decode(errors="replace").splitlines()]
-    if where.returncode or len(dirs) != 2 or None in dirs:
+    dirs, why = repo_dirs(r)
+    if why:
         copy(rel)
-        why = "cannot be read" if where.returncode else "is outside the copy"
         kept_tsv.append("%s\twhole (its .git %s)" % (rel, why))
         said.append("%s(whole)" % rel)
         continue
-    for x in dirs:
-        tame_dir(x)
     why = []
     has_head = git(r, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
     if not has_head:
@@ -926,17 +965,15 @@ for rel in repos:
     if git(r, "rev-parse", "--verify", "-q", "refs/stash", check=False).returncode == 0:
         why.append("stash")
     ignored = set()
-    for p in git(r, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").stdout.split(b"\0"):
-        if p:
-            full = os.path.normpath(os.path.join(r, p.decode(errors="replace")))
-            ignored.add(full)
-            inner = nested(full) if os.path.isdir(full) and not os.path.islink(full) else []
-            if os.path.lexists(os.path.join(full, ".git")):
-                inner = [full]
-            repos.extend(os.path.relpath(x, whole) for x in inner)
-            size = size_of(full, set(inner))
-            if not inner or size:
-                ignored_tsv.append("%s\t%d" % (os.path.normpath(os.path.join(rel, p.decode(errors="replace"))), size))
+    for full in ignored_paths(r):
+        ignored.add(full)
+        inner = nested(full) if os.path.isdir(full) and not os.path.islink(full) else []
+        if os.path.lexists(os.path.join(full, ".git")):
+            inner = [full]
+        repos.extend(os.path.relpath(x, whole) for x in inner)
+        size = size_of(full, set(inner))
+        if not inner or size:
+            record_ignored(full, size)
     remotes = [l.split(" ", 1) for l in git(r, "config", "--get-regexp", r"^remote\..*\.url$", check=False).stdout.decode(errors="replace").splitlines() if " " in l]
     remotes = [(k[len("remote."):-len(".url")], scrub(v)) for k, v in remotes]
     if not why:

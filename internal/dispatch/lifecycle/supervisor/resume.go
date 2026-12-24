@@ -237,7 +237,7 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 		// the local refs at their saved commits in either case.
 		if exists(bundle) {
 			if err := git("bundle", "unbundle", bundle); err != nil {
-				return err
+				return fmt.Errorf("cannot import the bundle using the prerequisites fetched from the promisor: %w", err)
 			}
 		}
 		refs, err := os.Open(filepath.Join(kept, "local-refs"))

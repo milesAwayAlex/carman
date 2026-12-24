@@ -145,6 +145,10 @@ git -C "$t/server.git" config uploadpack.allowFilter true
 git clone -q --filter=blob:none "file://$t/server.git" "$repo"
 old="$(git -C "$repo" rev-parse HEAD~:file)"
 git -C "$repo" rev-list --objects --missing=print --all | grepq -Fx "?$old" || fail "the partial clone has the old blob"
+git -C "$repo" -c protocol.file.allow=always submodule add -q "$t/server.git" mod
+echo .env > "$repo/mod/.gitignore"
+echo secret > "$repo/mod/.env"
+echo local > "$repo/mod/file"
 mv "$t/server.git" "$t/server-away.git"
 git -C "$repo" update-index --add --cacheinfo "100644,$old,absent"
 tree="$(git -C "$repo" write-tree --missing-ok)"
@@ -161,6 +165,7 @@ repo="$offline/archive/work/partial"
 grep -q '^work/partial	whole (partial clone' "$offline/archive/kept.tsv" &&
     [ "$(git -C "$repo" rev-parse HEAD)" = "$tip" ] && grep -qx edited "$repo/file" && grep -qx untracked "$repo/notes" &&
     [ "$(git -C "$repo" remote get-url other)" = https://example.invalid/r.git ] &&
+    [ ! -e "$repo/mod/.env" ] && grep -qx local "$repo/mod/file" && grep -q '^work/partial/mod/.env	' "$offline/archive/ignored.tsv" &&
     [ ! -e "$repo/.env" ] && [ ! -e "$repo/repo.bundle" ] && [ ! -e "$repo/remotes" ] ||
     fail "the offline fallback lost work, retained ignored files or credentials, or left archive files in the checkout"
 
