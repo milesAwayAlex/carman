@@ -1545,3 +1545,26 @@ func TestR7RefreshRespectsHardRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestR7StrongestEntryFollowsRename(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	h.records.Strongest = "strong-1"
+	h.records.Strong = func(model string) bool { return model == h.records.Strongest }
+	c := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	setEnv(c, map[string]string{"CMEM_ROUTINE_MODELS": "strong-1", "AGENT_TIER": "custom", "AGENT_TIERS": `{"custom":{"model":"strong-1"}}`})
+	h.records.Tiers = modeltier.Set{"custom": {Model: "strong-1"}}
+	tk, err := h.records.Create(ctx, message.Caller{Owner: true}, records.NewTask{Title: "entry", Done: "done", Agent: "builder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _, err := h.records.Session(ctx, tk.Sessions[0])
+	if err != nil || ss.Profile.Model != "strong-1" || !ss.Profile.HardRequest {
+		t.Fatal(ss.Profile, err)
+	}
+	h.records.Strongest = "strong-2"
+	h.records.RefreshProfile(&ss.Profile, modeltier.Set{"custom": {Model: "strong-2"}})
+	if ss.Profile.Model != "strong-2" {
+		t.Fatal(ss.Profile)
+	}
+}

@@ -39,7 +39,11 @@ read of the conversation.
   was granted, keep the last settings and warn once if a refresh
   would promote it to that model. Retry on later starts. An older
   fixed assignment whose tier now selects the strongest model reserves
-  a slot even when the original charge is unknown.
+  a slot even when the original charge is unknown. For an older
+  unsplit session, assignment to the configured strongest tier is
+  evidence of a rename. A recorded negative decision takes precedence.
+  An entry already using the strongest model can follow a rename
+  without a new child grant.
 * For an explicitly named task tier, take the first available effort
   from the task override, tier, entry and installation default. An
   entry's own explicit effort takes priority over its default tier.
@@ -72,7 +76,9 @@ the default. A later explicit choice in the list takes effect at the
 next start, even when the window was already open. A concrete entry
 default is read at each start. A session already assigned a tier
 keeps that tier. An explicit open by name can choose another harness
-and its own conversation. A wake with an id uses that conversation.
+and its own conversation. This includes resetting to the entry default.
+A wake with an id uses that conversation on its own harness. A saved
+choice for the other harness applies on the next open by name.
 Where only a name is available and both harnesses have a transcript,
 use the one written most recently.
 

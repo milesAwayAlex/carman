@@ -45,20 +45,23 @@ func standingStart(word, name, id, dir string, getenv func(string) string) (sess
 	}
 	// A name can live on both harnesses. Only an explicit choice
 	// without an id may start a different conversation.
-	selectByName := id == "" && getenv("AGENT_SELECTION_SOURCE") == "select"
+	source := getenv("AGENT_SELECTION_SOURCE")
+	byName := id == ""
+	explicit := source == "select" || source == "reset"
+	if source == "reset" {
+		word = cmp.Or(getenv("AGENT_TIER"), getenv("AGENT_SESSION_MODEL"))
+	}
 	var cx, claude string
-	if id == "" {
+	if byName {
 		var file string
 		cx, file = harness.CodexSessionOf(getenv("HOME"), home, name, dir)
 		claude = getenv("AGENT_CLAUDE_RESUME")
-		if !selectByName {
-			id = cmp.Or(cx, claude)
-			if cx != "" && claude != "" {
-				cf, cerr := os.Stat(harness.ClaudeFile(projectsDir(), claude))
-				xf, xerr := os.Stat(file)
-				if cerr == nil && xerr == nil && cf.ModTime().After(xf.ModTime()) {
-					id = claude
-				}
+		id = cmp.Or(cx, claude)
+		if cx != "" && claude != "" {
+			cf, cerr := os.Stat(harness.ClaudeFile(projectsDir(), claude))
+			xf, xerr := os.Stat(file)
+			if cerr == nil && xerr == nil && cf.ModTime().After(xf.ModTime()) {
+				id = claude
 			}
 		}
 	}
@@ -66,11 +69,30 @@ func standingStart(word, name, id, dir string, getenv func(string) string) (sess
 	if err != nil {
 		return at, empty, err
 	}
-	if selectByName {
+	prev := settings.Previous
+	// A later --model (including default) may have only updated
+	// the list because the window was already open.
+	changed := prev.Harness != "" && (source == "remembered" && !matchesSelection(prev, word) || source == "entry" && !prev.FromEntry)
+	if changed && source == "entry" {
+		word = cmp.Or(getenv("AGENT_TIER"), getenv("AGENT_SESSION_MODEL"))
+	}
+	if byName && (explicit || changed) {
 		id = claude
 		if settings.Tiers.Harness(word) == harness.Codex {
 			id = cx
 		}
+		settings.Previous, settings.Model = modeltier.Start{}, ""
+		if changed {
+			source = "select"
+			if getenv("AGENT_SELECTION_SOURCE") == "entry" {
+				source = "reset"
+			}
+		}
+	} else if !byName && changed && settings.Tiers.Harness(word) != harness.Kind(prev.Harness) {
+		// The pod is resuming a particular id. Leave a different
+		// harness's request in the list for the next open by name.
+		word = cmp.Or(prev.Tier, prev.Model)
+		source = "recovered"
 	}
 	var conv harness.Conversation
 	if id != "" {
@@ -81,7 +103,7 @@ func standingStart(word, name, id, dir string, getenv func(string) string) (sess
 		}
 		at.ID, at.File = id, conv.File
 	}
-	a, err := standingChoice(settings, word, conv, getenv)
+	a, err := resolveStanding(settings, word, source, conv, getenv)
 	if err != nil {
 		return at, empty, err
 	}
@@ -107,14 +129,17 @@ func readStandingSettings(c *api.Client, id string) (message.Settings, error) {
 	}
 }
 
-func standingChoice(settings message.Settings, word string, conv harness.Conversation, getenv func(string) string) (modeltier.Start, error) {
+func matchesSelection(a modeltier.Start, word string) bool {
+	return !a.FromEntry && word == cmp.Or(a.Tier, a.Model)
+}
+
+func resolveStanding(settings message.Settings, word, source string, conv harness.Conversation, getenv func(string) string) (modeltier.Start, error) {
 	local, err := modeltier.Parse(getenv("AGENT_TIERS"))
 	if err != nil {
 		return modeltier.Start{}, err
 	}
 	tiers := settings.Tiers
 	entry := getenv("AGENT_TIER")
-	source := getenv("AGENT_SELECTION_SOURCE")
 	a := settings.Previous
 	previous := a.Harness != ""
 	explicit := source == "select" || source == "reset"
@@ -125,7 +150,7 @@ func standingChoice(settings message.Settings, word string, conv harness.Convers
 	case source == "remembered":
 		// The durable list can change while its window is still open.
 		// Respect a later --model even if the first launch failed.
-		previous = previous && !a.FromEntry && word == cmp.Or(a.Tier, a.Model)
+		previous = previous && matchesSelection(a, word)
 		explicit = !previous && a.Harness != ""
 	case fromEntry:
 		// A model supplied by --start-one is only the last launch.

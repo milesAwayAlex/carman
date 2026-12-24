@@ -452,9 +452,13 @@ case "${1:-}" in
     if [ -z "$known" ]; then
         by="$(opener)" first="$(date -u +%Y-%m-%dT%H:%MZ)"
     fi
+    origin=""
+    if [ -z "$choice" ]; then
+        origin="$(awk -F '\t' -v n="$name" '$1 == n {print $6; exit}' "$list")"
+    fi
     tell opening "$name" "agent-open"
     forget "$name"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$model" "$by" "$first" >> "$list"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$model" "$by" "$first" "$origin" >> "$list"
     open_window "$name" "$dir" "${3:-}" "" "$choice"
     ;;
 -*)

@@ -354,3 +354,20 @@ func TestR7LegacySplitRefreshUsesRecordedCharge(t *testing.T) {
 		}
 	}
 }
+
+func TestR7LegacyStrongestTierRename(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.StrongestTier = "highest"
+	s.Strong = func(m string) bool { return m == "strong-2" }
+	s.Tiers = modeltier.Set{"highest": {Model: "strong-2"}, "work": {Model: "strong-2"}}
+	for _, tc := range []struct {
+		tier          string
+		known, follow bool
+	}{{"highest", false, true}, {"highest", true, false}, {"work", false, false}} {
+		p := Profile{TierAsked: tc.tier, Model: "strong-1", ChargeKnown: tc.known}
+		s.RefreshProfile(&p, s.Tiers)
+		if (p.Model == "strong-2") != tc.follow || p.Follow.Missing == tc.follow {
+			t.Fatal(tc, p)
+		}
+	}
+}

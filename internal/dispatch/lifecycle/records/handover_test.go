@@ -317,7 +317,7 @@ func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 	// again; every other field goes on, ADR 0111's scope among them.
 	// Each start takes Attended and HardRequest from this task. It
 	// is an ordinary task with no hard request.
-	startFilled := map[string]bool{"ImageDigest": true, "Harness": true, "Flags": true, "MCP": true, "Attended": true, "HardRequest": true}
+	startFilled := map[string]bool{"ImageDigest": true, "Harness": true, "Flags": true, "MCP": true, "Attended": true, "HardRequest": true, "ChargeKnown": true}
 	s, _, _, _ := newService(t)
 	ctx := context.Background()
 	pa := agent("platform")

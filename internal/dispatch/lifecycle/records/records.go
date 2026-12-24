@@ -706,6 +706,8 @@ const ProgressKept = 20
 // A field added here goes on to the next session at a hand-over
 // (nextProfile) unless a first start fills it in (startFilled, its test).
 type Profile struct {
+	// ChargeKnown distinguishes an explicit negative from an old profile.
+	ChargeKnown bool `json:"charge_known,omitempty"`
 	// HardRequest permits a refresh to the strongest model on this assignment.
 	HardRequest bool             `json:"hard_request,omitempty"`
 	Follow      modeltier.Follow `json:"follow,omitzero"`

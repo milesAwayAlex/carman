@@ -963,19 +963,19 @@ func TestR6StandingPinsAndLegacy(t *testing.T) {
 		if c.fresh {
 			conv = harness.Conversation{}
 		}
-		a, err := standingChoice(settings, c.word, conv, os.Getenv)
+		a, err := resolveStanding(settings, c.word, c.source, conv, os.Getenv)
 		if err != nil || a.Tier != c.tier || a.Model != c.want || a.Harness != "claude" || c.tier != "" && a.Effort != "medium" {
 			t.Fatal(c, a, err)
 		}
 	}
 	t.Setenv("AGENT_SELECTION_SOURCE", "recovered")
 	settings.Previous = modeltier.Start{Harness: "claude", Model: "my-model"}
-	if a, err := standingChoice(settings, "work", old, os.Getenv); err != nil || a != settings.Previous {
+	if a, err := resolveStanding(settings, "work", "recovered", old, os.Getenv); err != nil || a != settings.Previous {
 		t.Fatal(a, err)
 	}
 	settings.Previous = modeltier.Start{Harness: "claude", Model: "last", Tier: "work", Effort: "medium"}
 	settings.Tiers["work"] = modeltier.Tier{Harness: "codex", Model: "different"}
-	if a, err := standingChoice(settings, "work", old, os.Getenv); err != nil || !a.Follow.Missing || a.Model != "last" || a.Harness != "claude" {
+	if a, err := resolveStanding(settings, "work", "recovered", old, os.Getenv); err != nil || !a.Follow.Missing || a.Model != "last" || a.Harness != "claude" {
 		t.Fatal(a, err)
 	}
 }
@@ -995,7 +995,7 @@ func TestR6StandingChoiceAfterWindowReopens(t *testing.T) {
 	launch := func(source, word, tier, model, effort string) {
 		t.Helper()
 		t.Setenv("AGENT_SELECTION_SOURCE", source)
-		a, err := standingChoice(s, word, conv, os.Getenv)
+		a, err := resolveStanding(s, word, source, conv, os.Getenv)
 		if err != nil || a.Tier != tier || a.Model != model || a.Effort != effort {
 			t.Fatalf("%s %s: %+v %v", source, word, a, err)
 		}
@@ -1045,7 +1045,11 @@ func TestM8StandingNameOnBothHarnesses(t *testing.T) {
 			http.Error(w, "starting", http.StatusServiceUnavailable)
 			return
 		}
-		json.NewEncoder(w).Encode(message.Settings{Tiers: tiers})
+		settings := message.Settings{Tiers: tiers}
+		if r.URL.Query().Get("session") == "c-1" {
+			settings.Previous = modeltier.Start{Tier: "work", Harness: "claude", Model: "old"}
+		}
+		json.NewEncoder(w).Encode(settings)
 	}))
 	defer srv.Close()
 	t.Setenv("DISPATCHER_URL", srv.URL)
@@ -1058,6 +1062,11 @@ func TestM8StandingNameOnBothHarnesses(t *testing.T) {
 		}
 	}
 	check("select", "work-codex", "", harness.Codex)
+	check("remembered", "work-codex", "", harness.Codex)
+	t.Setenv("AGENT_SELECTION_SOURCE", "remembered")
+	if at, a, err := standingStart("work-codex", "notes", "c-1", "/work/project", os.Getenv); err != nil || at.ID != "c-1" || at.Kind != harness.Claude || a.Tier != "work" {
+		t.Fatal(at, a, err)
+	}
 	if err := harness.KeepCodexSession(home, "notes", c2Conv); err != nil {
 		t.Fatal(err)
 	}
@@ -1066,6 +1075,8 @@ func TestM8StandingNameOnBothHarnesses(t *testing.T) {
 	}
 	check("remembered", "work-codex", c2Conv, harness.Codex)
 	check("select", "work", "c-1", harness.Claude)
+	t.Setenv("AGENT_TIER", "work")
+	check("reset", "work", "c-1", harness.Claude)
 	t.Setenv("AGENT_SELECTION_ID", c2Conv)
 	t.Setenv("AGENT_SESSION_SELECTION", `{"harness":"codex","tier":"work-codex"}`)
 	t.Setenv("DISPATCHER_SESSION_NAME", "notes")

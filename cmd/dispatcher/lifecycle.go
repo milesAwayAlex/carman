@@ -107,6 +107,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	// The strongest model, as the queue names it (ADR 0095's hard items),
 	// which a decision child runs on.
 	s.Strongest = strongest
+	s.StrongestTier = strings.TrimSpace(os.Getenv("DISPATCHER_STRONGEST"))
 	s.Strong = func(model string) bool {
 		model = strings.TrimPrefix(model, "-")
 		return message.SameModel(model, strongest)

@@ -129,6 +129,13 @@ func (p Profile) Start() modeltier.Start {
 // dispatch path, including setup before the first report. Keep the last
 // settings and warn once if following would introduce an ungranted model.
 func (s *Service) RefreshProfile(p *Profile, tiers modeltier.Set) string {
+	// An old fixed assignment to the strongest tier is evidence even
+	// after its model was retired. Never infer it from the new model alone.
+	if !p.ChargeKnown && p.Split == nil && p.Start().Follows() {
+		if s.strong(p.Model) || p.AssignedTier() == cmp.Or(s.StrongestTier, "hard") && s.strong(tiers[p.AssignedTier()].Model) {
+			p.HardRequest = true
+		}
+	}
 	before := *p
 	note := p.Refresh(tiers)
 	// A pre-upgrade split already recorded the original grant decision.

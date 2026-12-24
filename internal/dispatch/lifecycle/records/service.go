@@ -48,7 +48,8 @@ type Service struct {
 	HardPerTask int
 	// Strongest is the strongest model's name, which a decision child
 	// (NewTask.Decide) runs on; empty: none is named.
-	Strongest string
+	Strongest     string
+	StrongestTier string // strongest tier name, when configured as a tier
 	// Tiers are the installation's tiers: a tier's name given for a task
 	// stands for its model and effort (ADR 0106).
 	Tiers  modeltier.Set
@@ -1884,7 +1885,13 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 func (s *Service) startIn(tx Tx, t *Task, p Profile, data map[string]any) (Session, error) {
 	now := tx.Now()
 	p.Attended = t.Conversation()
+	p.ChargeKnown = t.HardRequest != nil || t.InheritedHard != nil || t.Split != nil
 	p.HardRequest = t.hardRequest(s.strong)
+	// An entry default is authorized by the definition. It does not
+	// charge a child's grant, even on the strongest tier.
+	if t.Model == "" && !p.ChargeKnown && s.strong(p.Model) {
+		p.HardRequest = true
+	}
 	out := Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,
 		Activity: NoHarn, Profile: p, Created: now, Changed: now}
 	if err := tx.PutSession(out); err != nil {
