@@ -2290,12 +2290,17 @@ seconds, from the records alone:
   all that is not pushed: for each repository or worktree with commits on
   no remote (a detached HEAD's too), changes, untracked files or a stash, a
   git bundle of all its refs, a patch and a tar of its untracked files
-  (`kept.tsv` says why), and every file in no repository. If HEAD has no
-  commit but other refs exist, the archive keeps the checkout and its
-  sanitized git directory whole. It does the same for a submodule whose
-  files or git directory are present, even when the outer repository has
-  everything pushed. Its bundle cannot carry the submodule's commits.
-  For a partial clone the promisor's tracking refs supply the bundle's prerequisites.
+  (`kept.tsv` says why), and every file in no repository. The check for
+  unpushed commits includes notes and other local refs. The archive keeps
+  the checkout and its sanitized git directory whole when HEAD has no
+  commit and there are other refs or edits beyond the index. It does
+  the same for a submodule with files or its own git directory, a
+  repository among tracked files, worktree-specific refs, and staged
+  changes or detached commits in worktrees outside the volume. If these
+  checkouts borrow objects from another repository, keeping them whole
+  could still lose those objects, so reduction fails and the cold copy
+  stays. For a partial clone the promisor's tracking refs supply the
+  bundle's prerequisites.
   The archive records the filters and the local refs, even when there
   are only edits and no bundle. On wake the session fetches from the
   promisor with the saved filter before importing the local objects and
@@ -2329,7 +2334,8 @@ seconds, from the records alone:
   take as a git directory, whatever its `HEAD` says). It notes where each kept
   repository's HEAD was and its remotes, names the repositories it
   dropped as all pushed (`pushed.tsv`), and reduces a repository in a
-  directory another ignores as one of its own. As for those in
+  directory another ignores as one of its own. An inner repository's
+  excludes never hide a file the outer repository tracks. As for those in
   `pushed.tsv`, a partial clone depends on the remote continuing to
   serve its history. Reduce checks that every bundle prerequisite is
   reachable from the promisor's tracking refs. If the remote later

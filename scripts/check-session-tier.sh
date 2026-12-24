@@ -158,6 +158,7 @@ git -C "$w/sub/mod" commit -qam private
 mod_tip="$(git -C "$w/sub/mod" rev-parse HEAD)"
 cp -R "$w/sub" "$w/deinit"
 git -C "$w/deinit" submodule --quiet deinit -f mod
+mkfifo "$w/sub/mod/pipe"
 git -C "$w/sub" worktree add -q -b linked "$w/linked"
 git -C "$w/linked" -c protocol.file.allow=always submodule --quiet update --init
 echo linked > "$w/linked/mod/file"
@@ -165,10 +166,36 @@ git -C "$w/linked/mod" commit -qam linked
 sed -i "s|gitdir: $local_work/whole/|gitdir: /session/|" "$w/linked/.git"
 printf '.env\nbuild/\n' > "$w/sub/mod/.gitignore" && echo secret > "$w/sub/mod/.env"
 git init -q "$w/sub/mod/build/inner" && echo precious > "$w/sub/mod/build/inner/notes"
+git -C "$w/sub/mod" config branch.side.remote 'https://user:secret@example.invalid/r.git?token=secret'
 git -C "$w/sub/mod" remote add other 'https://user:secret@example.invalid/r.git?token=secret'
+# The linked checkout that did not initialize a submodule can be
+# dropped. Only the main one needs to retain an off-volume module.
+git -C "$w/sub" worktree add -q -b clean "$w/clean"
+sed -i "s|gitdir: $local_work/whole/|gitdir: /session/|" "$w/clean/.git"
+git clone -q "$t/outer.git" "$w/other"
+git -C "$w/other" worktree add -q -b outside "$t/outside"
+git -C "$t/outside" -c protocol.file.allow=always submodule --quiet update --init
+git -C "$t/outside/mod" commit -q --allow-empty -m precious
 # A never-initialized submodule with an empty directory needs no space.
 git clone -q "$t/outer.git" "$w/empty"
 cp -R "$w/empty" "$w/notes" && echo local > "$w/notes/mod/notes"
+# R6: work that an otherwise clean clone cannot get back from its remote.
+for n in noted private away staged wtref inner; do
+    git clone -q "$t/server.git" "$w/$n"
+done
+git -C "$w/noted" notes add -m precious
+git -C "$w/private" update-ref refs/keep/only "$(git -C "$w/private" commit-tree -m precious 'HEAD^{tree}')"
+for n in away staged wtref; do
+    git -C "$w/$n" worktree add -q --detach "$t/$n-wt"
+done
+git -C "$t/away-wt" commit -q --allow-empty -m precious
+echo precious > "$t/staged-wt/file" && git -C "$t/staged-wt" add file
+git -C "$t/wtref-wt" update-ref refs/worktree/only "$(git -C "$t/wtref-wt" commit-tree -m precious 'HEAD^{tree}')"
+mkdir "$w/inner/d" && echo tracked > "$w/inner/d/file" && git -C "$w/inner" add d &&
+    git -C "$w/inner" commit -qm tracked && git -C "$w/inner" push -q origin HEAD:refs/heads/inner
+git init -q "$w/inner/d" && git -C "$w/inner/d" commit -q --allow-empty -m precious
+git init -q "$w/unborn"
+echo staged > "$w/unborn/file" && git -C "$w/unborn" add file && echo edited > "$w/unborn/file"
 env -i PATH="$PATH" SESSION_SCRATCH="$local_work" sh deploy/agent/session-tier archive-reduce >/dev/null ||
     fail "an orphan branch or a submodule failed the archive"
 a="$local_work/archive"
@@ -178,20 +205,64 @@ grep -q '^work/orphan	whole (HEAD has no commit' "$a/kept.tsv" &&
     [ "$(git -C "$a/work/orphan" show main:file)" = private ] &&
     [ "$(git -C "$a/work/orphan" show :new)" = staged ] && grep -qx edited "$a/work/orphan/new" ||
     fail "the archive lost the orphan branch, its index, its edits or another branch's commit"
-[ "$(cut -f1 "$a/pushed.tsv")" = work/empty ] || fail "the archive mistook a submodule's work for pushed work"
-for n in sub linked deinit notes; do
+[ "$(cut -f1 "$a/pushed.tsv")" = $'work/clean\nwork/empty' ] || fail "the archive mistook a submodule's work for pushed work"
+for n in sub linked deinit notes other; do
     grep -q "^work/$n	whole (.*submodule" "$a/kept.tsv" || fail "the archive did not say why it kept $n whole"
 done
 [ "$(git -C "$a/work/sub/mod" rev-parse HEAD)" = "$mod_tip" ] &&
-    [ "$(git -C "$a/work/sub/mod" show HEAD:file)" = private ] &&
+    [ "$(git -C "$a/work/sub/mod" show HEAD:file)" = private ] && [ -p "$a/work/sub/mod/pipe" ] &&
     [ "$(git -C "$a/work/linked/mod" show HEAD:file)" = linked ] &&
     [ "$(git --git-dir="$a/work/deinit/.git/modules/mod" show HEAD:file)" = private ] &&
+    [ "$(git --git-dir="$a/work/other/.git/worktrees/outside/modules/mod" log -1 --format=%s)" = precious ] &&
     grep -qx local "$a/work/notes/mod/notes" || fail "the archive lost a submodule's work"
-[ "$(git -C "$a/work/sub/mod" remote get-url other)" = https://example.invalid/r.git ] &&
+[ "$(git -C "$a/work/sub/mod" config branch.side.remote)" = https://example.invalid/r.git ] &&
+    [ "$(git -C "$a/work/sub/mod" remote get-url other)" = https://example.invalid/r.git ] &&
     [ ! -e "$a/work/sub/mod/.env" ] && grep -q '^work/sub/mod/.env	' "$a/ignored.tsv" ||
     fail "the archive kept a submodule's ignored file or remote credential"
 tar -xOf "$a/work/sub/mod/build/inner/untracked.tar" notes | grepq -x precious ||
     fail "the archive lost a repository in a directory a submodule ignores"
+
+for n in noted private; do
+    git init -q "$t/read-$n"
+    git -C "$t/read-$n" fetch -q --update-head-ok "$a/work/$n/repo.bundle" '+refs/*:refs/*'
+done
+[ "$(git -C "$t/read-noted" notes show main)" = precious ] &&
+    [ "$(git -C "$t/read-private" log -1 --format=%s refs/keep/only)" = precious ] ||
+    fail "the bundle lost a note or a local commit on a private ref"
+[ "$(git -C "$a/work/away" log -1 --format=%s worktrees/away-wt/HEAD)" = precious ] &&
+    [ "$(git --git-dir="$a/work/staged/.git/worktrees/staged-wt" show :file)" = precious ] &&
+    [ "$(git --git-dir="$a/work/wtref/.git/worktrees/wtref-wt" log -1 --format=%s refs/worktree/only)" = precious ] ||
+    fail "the archive lost a detached commit, staged file or private ref of a worktree outside the volume"
+[ "$(git -C "$a/work/inner/d" log -1 --format=%s)" = precious ] &&
+    [ "$(git -C "$a/work/unborn" show :file)" = staged ] && grep -qx edited "$a/work/unborn/file" ||
+    fail "the archive lost a nested commit or edits made after staging the first file"
+
+# A worktree of a bare repository becomes a standalone checkout.
+bare="$t/bare-tree"
+git clone -q --bare "$t/server.git" "$bare/whole/r.git"
+git -C "$bare/whole/r.git" worktree add -q -b side "$bare/whole/w"
+git -C "$bare/whole/w" switch -q --orphan fresh
+sed -i "s|gitdir: $bare/whole/|gitdir: /session/|" "$bare/whole/w/.git"
+env -i PATH="$PATH" SESSION_SCRATCH="$bare" sh deploy/agent/session-tier archive-reduce >/dev/null &&
+    [ "$(git -C "$bare/archive/w" rev-parse --is-inside-work-tree)" = true ] ||
+    fail "a worktree of a bare repository was restored as bare"
+
+# R6: a shared clone may borrow the only copy of a commit from a
+# checkout the archive will drop. Keeping the borrower whole is not
+# enough. The reduce must fail before it can give up the cold copy.
+shared="$t/shared"
+w="$shared/whole/work"
+git clone -q "$t/server.git" "$w/lender"
+echo borrowed > "$w/lender/file" && git -C "$w/lender" commit -qam borrowed
+git clone -q --shared "$w/lender" "$w/borrower"
+git -C "$w/borrower" switch -q --orphan fresh
+git -C "$w/lender" reset -q --hard origin/main
+echo /session/work/lender/.git/objects > "$w/borrower/.git/objects/info/alternates"
+if env -i PATH="$PATH" SESSION_SCRATCH="$shared" sh deploy/agent/session-tier archive-reduce > "$t/shared.log" 2>&1; then
+    fail "the archive dropped a shared clone's borrowed commit"
+fi
+grep -q 'cannot keep work/borrower whole: it borrows git objects' "$t/shared.log" && [ -d "$w/lender/.git" ] ||
+    fail "the archive did not stop and explain the borrowed objects"
 
 # R6: the wake test (TestR6_AnArchiveIsPutBack) takes a partial clone
 # through reduce and the session's actual restore. Here a local commit
@@ -290,12 +361,28 @@ holed rebase && git -C "$repo" switch -qc mine origin/main~2 && echo mine > "$re
 holed inner && mkdir "$repo/d" && echo t > "$repo/d/t" && git -C "$repo" add d && git -C "$repo" commit -qm d && git init -q "$repo/d" && git -C "$repo/d" commit -q --allow-empty -m precious
 holed store && mkdir "$repo/.git/worktrees" && echo stray > "$repo/.git/worktrees/stray" && mkdir -p "$repo/.git/store/a" && echo precious > "$repo/.git/store/a/b"
 holed borrows && echo /session/work/tag/.git/objects > "$repo/.git/objects/info/alternates"
-holed away && git -C "$repo" worktree add -q --detach "$t/away-wt" && git -C "$t/away-wt" commit -q --allow-empty -m precious && away="$(git -C "$t/away-wt" rev-parse HEAD)"
+holed away && git -C "$repo" worktree add -q --detach "$t/partial/away-wt" && git -C "$t/partial/away-wt" commit -q --allow-empty -m precious && away="$(git -C "$t/partial/away-wt" rev-parse HEAD)"
 # And what is none of these does not: a store with no file in it, a
 # repository in an untracked or an ignored directory, a worktree on a
 # branch, a submodule never checked out.
 holed plain && own plain && mkdir -p "$repo/.git/store/a" && git init -q "$repo/new/inner" && echo x > "$repo/new/inner/x" && echo out/ > "$repo/.gitignore" && git init -q "$repo/out/deep/inner" && echo x > "$repo/out/deep/inner/x" &&
     git -C "$repo" worktree add -q -b side "$t/side-wt" && git -C "$repo" update-index --add --cacheinfo "160000,$(git -C "$repo" rev-parse HEAD),mod" && git -C "$repo" commit -qm mod && mkdir -p "$repo/mod"
+# A finished rebase can leave REBASE_HEAD. Only a rebase still under way
+# needs its git directory. A store can hold just a symlink to a directory.
+git -C "$repo" update-ref REBASE_HEAD HEAD
+holed link && mkdir "$repo/.git/store" && ln -s ../objects "$repo/.git/store/link"
+# A whole copy must not lose a file tracked by the outer checkout even
+# if the inner ignores its whole directory. Leave out its ignored sibling.
+holed tracked && mkdir -p "$repo/d/config" && echo base > "$repo/d/config/file" &&
+    git -C "$repo" add d && git -C "$repo" commit -qm tracked && git init -q "$repo/d" &&
+    echo config/ >> "$repo/d/.git/info/exclude" && echo edited > "$repo/d/config/file" && echo secret > "$repo/d/config/.env"
+# Force the whole fallback with an extra git directory entry. One nested
+# repository ignores another, and one .git file names a missing directory.
+holed nested && echo keep > "$repo/.git/store" && git init -q "$repo/new/inner" &&
+    echo deps/ > "$repo/new/inner/.gitignore" && git init -q -b main "$repo/new/inner/deps/lib" &&
+    git -C "$repo/new/inner/deps/lib" commit -q --allow-empty -m precious
+holed dangling && echo keep > "$repo/.git/store" && mkdir "$repo/old" &&
+    echo 'gitdir: /nonexistent/w' > "$repo/old/.git" && echo local > "$repo/old/file"
 holed hidden && git -C "$repo" update-index --skip-worktree file && echo precious > "$repo/file" && echo new > "$repo/new"
 holed assumed && git -C "$repo" update-index --assume-unchanged file && echo precious > "$repo/file" && echo new > "$repo/new"
 holed shallow && git -C "$repo" fetch -q --depth 1 origin pull/7/head && git -C "$repo" switch -qc mine FETCH_HEAD && own shallow
@@ -313,7 +400,14 @@ for n in deleted rewritten pull tag sparse replaced return plain; do
 done
 grep -qx "?$(git -C "$seed" rev-parse main:sub/theirs)" "$t/holes-sparse" && git -C "$holes/whole/work/sparse" ls-files -t sub | grepq '^S sub/theirs$' &&
     git -C "$holes/whole/work/sparse-pull" ls-files -t sub | grepq '^S sub/only$' || fail "the sparse checkouts have the files they should leave out"
+# A clone at the top of the volume: an untracked repository goes in
+# the tar as usual, including when its parent has no path prefix.
+mkdir "$t/root-clone"
+cp -R "$holes/whole/work/plain" "$t/root-clone/whole"
 mv "$server" "$server.away"
+env -i PATH="$PATH" SESSION_SCRATCH="$t/root-clone" sh deploy/agent/session-tier archive-reduce >/dev/null &&
+    [ -s "$t/root-clone/archive/repo.bundle" ] && tar -xOf "$t/root-clone/archive/untracked.tar" new/inner/x | grepq -x x ||
+    fail "a clone at the top of the volume lost an untracked repository"
 cp -R "$holes" "$t/holes-refused"
 env -i PATH="$PATH" SESSION_SCRATCH="$holes" sh deploy/agent/session-tier archive-reduce >/dev/null || fail "partial clones with absent objects failed the archive"
 kept="$holes/archive/kept.tsv"
@@ -336,15 +430,26 @@ while IFS=: read -r n why; do
     grep -q "^work/$n	whole (partial clone could not be packed offline: bundle create refused: fatal: .*; $why)\$" "$kept" || fail "the partial clone $n was not kept whole, or does not say why: $(cat "$kept")"
 done <<'WHOLE'
 rebase:its git directory has MERGE_MSG
-inner:it has a repository among its files
+link:its git directory has store
+nested:its git directory has store
 store:its git directory has store
 borrows:its git directory has objects/info/alternates
-away:a worktree outside the copy has commits on no branch
 hidden:a file is marked assume-unchanged or skip-worktree
 assumed:a file is marked assume-unchanged or skip-worktree
 shallow:its git directory has shallow
 stashes:it has more than one stash
 WHOLE
+grep -qx 'work/inner	whole (it has a repository among its files)' "$kept" &&
+    grep -qx 'work/away	whole (a worktree outside the copy has commits on no branch)' "$kept" ||
+    fail "the archive did not explain the nested repository or detached worktree"
+grep -qx edited "$holes/archive/work/tracked/d/config/file" && [ ! -e "$holes/archive/work/tracked/d/config/.env" ] &&
+    grep -q '^work/tracked/d/config/.env	' "$holes/archive/ignored.tsv" ||
+    fail "a nested ignore hid an outer tracked edit or kept an ignored sibling"
+[ -L "$holes/archive/work/link/.git/store/link" ] &&
+    grep -qx "work/dangling	whole (it has a repository among its files)" "$kept" &&
+    grep -qx local "$holes/archive/work/dangling/old/file" && grep -qx 'gitdir: /nonexistent/w' "$holes/archive/work/dangling/old/.git" &&
+    git bundle list-heads "$holes/archive/work/nested/new/inner/deps/lib/repo.bundle" | grepq ' refs/heads/main$' ||
+    fail "the archive lost a link, a dangling checkout or a repository ignored by a nested checkout"
 grep -qx 'work/submodule	whole (it has a submodule git directory)' "$kept" &&
     grep -qx 'work/unfilled	whole (it has files at a submodule path)' "$kept" ||
     fail "a partial clone with submodule work should be kept whole before bundling"
