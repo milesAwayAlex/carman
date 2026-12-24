@@ -1336,7 +1336,7 @@ whose home holds that conversation; refused, with the reason, where the
 pod's mode is not one decision 9 lets that tier start in). A standing
 pod asks the dispatcher for current tiers and the previous selection
 before each launch. The start hook records the choice against the
-conversation id (ADR new-sessions-follow-tier). On a Codex tier
+conversation id (ADR 0183). On a Codex tier
 `agent-open --run` lays out Codex's home and starts Codex's TUI in its
 window in bypass, its directory trusted on the command line, on the
 session's conversation (`codex resume ID`) where it has one. Codex runs
@@ -2030,7 +2030,7 @@ from the agent's own suspended CronJob, as ADR 0040 makes one: the image,
 credentials and mounts are the template's, current at each wake; the runner
 puts the session's volume at `/session` and, for an agent whose tools
 are all, the shared caches at `/var/cache/agent`, gives the session's
-current model and effort (ADR new-sessions-follow-tier), and makes the
+current model and effort (ADR 0183), and makes the
 supervisor (`dispatcher supervise`,
 `internal/dispatch/lifecycle/supervisor`) the pod's first
 process. The supervisor runs the harness a turn at a time (`--session-id`
@@ -2598,7 +2598,7 @@ outcomes by initial side, with forced assignments counted separately. With no sp
 
 At each launch, including an attach or a wake in the same pod, a
 session takes its assigned tier's current model and effort on the
-original harness from the dispatcher (ADR new-sessions-follow-tier).
+original harness from the dispatcher (ADR 0183).
 It keeps the conversation, any explicit effort and the original split
 decision. A named model without a tier stays pinned. If the pair
 disappears, keep the last settings and record a warning. The session

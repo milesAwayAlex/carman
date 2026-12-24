@@ -1,4 +1,4 @@
-# new-sessions-follow-tier: Sessions follow their tier on the same harness
+# 0183: Sessions follow their tier on the same harness
 
 Status: Proposed (2026-12-24). Changes the lifetime of the model and
 effort in ADR 0099's session profile. Extends ADRs 0106, 0172 and 0179.
