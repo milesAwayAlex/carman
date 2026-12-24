@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/modeltier"
@@ -459,5 +461,76 @@ func TestR7QueueHoldsChangedHarness(t *testing.T) {
 	q.cfg.tiers["work"] = modeltier.Tier{Model: "next", Harness: "codex"}
 	if why := q.unsent(it); why != "" {
 		t.Fatal(why)
+	}
+}
+
+func TestR7QueuePreHarnessTierStaysOnClaude(t *testing.T) {
+	q := &queueRunner{cfg: queueConfig{Agent: "builder", tiers: modeltier.Set{"work": {Model: "next", Harness: "codex"}}}}
+	it := budget.Item{Tier: "work", Model: "old"}
+	if why := q.unsent(it); !strings.Contains(why, "claude") {
+		t.Fatal(why)
+	}
+	q.cfg.tiers["work"] = modeltier.Tier{Model: "next"}
+	if why := q.unsent(it); why != "" {
+		t.Fatal(why)
+	}
+}
+
+// Capture the stored message before it is routed.
+type queueCapture struct {
+	message.Store
+	msg message.Message
+}
+
+var errCaptured = errors.New("captured")
+
+func (c *queueCapture) Emit(_ context.Context, e dispatch.Event) error {
+	c.msg = message.Message{}
+	if err := json.Unmarshal(e.Data, &c.msg); err != nil {
+		return err
+	}
+	return errCaptured
+}
+
+func TestR7QueueCarriesHardRequestOnlyFromDispatcher(t *testing.T) {
+	ctx := t.Context()
+	l := &queueLog{now: time.Now()}
+	now := func() time.Time { return l.now }
+	list := &budget.Service{Store: l, Now: now, Strongest: "strong-1", Tiers: modeltier.Set{"hard": {Model: "strong-1"}}}
+	if _, err := list.Set(ctx, queueOwner, budget.Priority{Name: "jobs", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := list.Change(ctx, queueOwner, budget.Change{Priority: "jobs", Title: "task", Tier: "hard"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &queueCapture{}
+	m := message.Service{Store: c}
+	if _, err := m.SendWith(ctx, queueOwner, "", message.Owner, "ordinary", "", message.SendOptions{HardRequest: new(true)}); !errors.Is(err, errCaptured) || c.msg.HardRequest != nil {
+		t.Fatal(err, c.msg)
+	}
+	list.Strongest = "strong-2"
+	list.Tiers["hard"] = modeltier.Tier{Model: list.Strongest}
+	q := queueRunner{list: list, store: l, now: now, cfg: queueConfig{Agent: "worker", tiers: list.Tiers}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	q.send = func(ctx context.Context, id, to, body string, o message.SendOptions) error {
+		if _, err := m.SendQueued(ctx, id, message.Owner, body, o); !errors.Is(err, errCaptured) {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	if err := q.start(ctx, it, it.Model); err != nil {
+		t.Fatal(err)
+	}
+	w := &sessionRunning{}
+	rec := &records.Service{Store: records.NewMemory(), Tiers: list.Tiers, Strong: func(m string) bool { return m == list.Strongest }}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	sid, _, err := w.FromMessage(ctx, c.msg, "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _, _ := rec.Session(ctx, sid)
+	if !ss.Profile.HardRequest {
+		t.Fatal(c.msg, ss.Profile)
 	}
 }

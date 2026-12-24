@@ -99,6 +99,7 @@ type Message struct {
 	Tier           string            `json:"tier,omitempty"`
 	Split          *modeltier.Choice `json:"split,omitempty"`
 	Queued         bool              `json:"queued,omitempty"`
+	HardRequest    *bool             `json:"hard_request,omitempty"`
 	EffortOverride bool              `json:"effort_override,omitempty"`
 	// Kind is a short label of what the run it starts is for, as its
 	// sender said; it goes on that run's record (run.usage).
@@ -780,6 +781,7 @@ type SendOptions struct {
 	Tier           string
 	Split          *modeltier.Choice
 	queued         bool
+	HardRequest    *bool // decision at item creation, SendQueued only
 	EffortOverride bool
 	// Kind: a short lowercase label of what the run it starts is for.
 	Kind string
@@ -843,6 +845,9 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
 	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Split: o.Split, Queued: o.queued, EffortOverride: o.queued && o.EffortOverride, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession, Root: o.Root, Timed: o.timed}
+	if o.queued {
+		m.HardRequest = o.HardRequest
+	}
 	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
 		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
 	}

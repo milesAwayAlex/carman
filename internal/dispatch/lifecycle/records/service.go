@@ -240,7 +240,7 @@ func (s *Service) hardLimit(t Task) int {
 	switch {
 	case t.HardLimit > 0:
 		return t.HardLimit
-	case t.hardRequest(s.strong):
+	case s.countsHard(t):
 		return 0
 	case s.HardPerTask < 0:
 		return 0
@@ -414,6 +414,7 @@ type NewTask struct {
 	// though the tier has changed since (CreateAs only).
 	Resolved       bool      `json:"-"`
 	EffortOverride bool      `json:"-"` // a queue effort given explicitly
+	HardRequest    *bool     `json:"-"` // the queue's grant decision, CreateAs only
 	Budget         int64     `json:"budget,omitempty"`
 	Deadline       time.Time `json:"deadline,omitzero"`
 	// Parent is given by the owner or his machine to make a child; a
@@ -966,6 +967,12 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			t.Model, t.Effort, t.HarnessName = side.Model, cmp.Or(explicitEffort, side.Effort), string(s.Tiers.Harness(choice.Answered))
 		}
 	}
+	if t.Split == nil && t.Model != "" {
+		t.HardRequest = new(strong(t.Model))
+		if a.dispatcher && a.owns && (in.Resolved || in.HardRequest != nil) {
+			t.HardRequest = in.HardRequest
+		}
+	}
 	t.Follow.Group = s.Tiers[t.AssignedTier()].Group
 	if !in.Resolved || in.EffortOverride {
 		t.Follow.Override = explicitEffort
@@ -996,7 +1003,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			}
 			hard := 0
 			for _, m := range made {
-				if m.hardRequest(strong) || m.RanStrong {
+				if s.countsHard(m) || m.RanStrong {
 					hard++
 				}
 			}
@@ -1053,8 +1060,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 				// Inherit the request's charge too. An entry default
 				// cost no grant before the split, even on a hard tier.
 				if p.Split != nil || p.InheritedHard != nil {
-					hard := p.hardRequest(strong)
-					t.InheritedHard = &hard
+					t.InheritedHard = new(s.countsHard(p))
+				} else if p.Model != "" {
+					t.HardRequest = new(s.countsHard(p))
 				}
 				// A parent's tier is inherited whole: its effort too.
 				if t.TierAsked = p.AssignedTier(); t.TierAsked != "" && t.Effort == "" {
@@ -1074,7 +1082,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			// to), then within its agent's grant; past both, one it did not
 			// name takes its agent's own model.
 			if !a.owns && t.hardRequest(strong) {
-				own := hardMade(kids, strong)
+				own := s.hardMade(kids)
 				if own >= s.hardLimit(p) {
 					made, err := tx.ChildrenMadeBy(a.who, t.Created.Add(-24*time.Hour))
 					if err != nil {
@@ -1082,7 +1090,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 					}
 					hard := 0
 					for _, m := range made {
-						if (m.hardRequest(strong) || m.RanStrong) && m.HardGrant {
+						if (s.countsHard(m) || m.RanStrong) && m.HardGrant {
 							hard++
 						}
 					}
@@ -1091,7 +1099,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 							return fmt.Errorf("%w: %s", ErrForbidden, s.hardWords(p, own, a.who, hard, allowed))
 						}
 						notInherited, t.Model, t.Decision = t.Model, "", false
-						t.InheritedHard = nil
+						t.InheritedHard, t.HardRequest = nil, nil
 						if effortInherited {
 							t.Effort = ""
 						}
@@ -1177,22 +1185,40 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 // hardRequest counts the original request on either side of a split.
 // RanStrong keeps a prior charge after a move.
 func (t Task) hardRequest(strong func(string) bool) bool {
+	if t.HardRequest != nil {
+		return *t.HardRequest || strong(t.Model)
+	}
 	if t.InheritedHard != nil {
 		return *t.InheritedHard
 	}
 	if t.Split != nil && t.AssignedTier() == t.Split.Answered {
 		return t.Split.Hard
 	}
-	return strong(t.Model)
+	return strong(t.Model) || !t.RanStrong && (t.Decision || t.HardGrant)
+}
+
+// countsHard also reserves a place for an old unsplit assignment whose
+// pair now names the strongest model. That alone cannot authorize an
+// upgrade. A split's original charge and entry defaults stay as recorded.
+func (s *Service) countsHard(t Task) bool {
+	if t.hardRequest(s.strong) {
+		return true
+	}
+	if t.HardRequest != nil || t.InheritedHard != nil || t.AssignedTier() == "" || t.Split != nil && t.AssignedTier() == t.Split.Answered {
+		return false
+	}
+	p := Profile{TierAsked: t.AssignedTier(), HarnessName: t.HarnessName, Model: t.Model, Follow: t.Follow}
+	a, _ := s.Tiers.Refresh(p.Start())
+	return s.strong(a.Model)
 }
 
 // hardMade counts a task's children on the strongest model made within
 // what it may itself: not the owner's or his machine's, nor those its
 // agent's grant gave.
-func hardMade(kids []Task, strong func(string) bool) int {
+func (s *Service) hardMade(kids []Task) int {
 	n := 0
 	for _, k := range kids {
-		if (k.hardRequest(strong) || k.RanStrong) && !k.HardGrant && strings.HasPrefix(k.Creator, "agent/") {
+		if (s.countsHard(k) || k.RanStrong) && !k.HardGrant && strings.HasPrefix(k.Creator, "agent/") {
 			n++
 		}
 	}
@@ -1841,7 +1867,7 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 				return fmt.Errorf("%w: %s", ErrNoRoom, why)
 			}
 		}
-		out, err = startIn(tx, &t, p, nil)
+		out, err = s.startIn(tx, &t, p, nil)
 		if err != nil {
 			return err
 		}
@@ -1855,9 +1881,10 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 
 // startIn records the next session of a task in a transaction, on the
 // tier pod, and adds it to the task, which the caller puts.
-func startIn(tx Tx, t *Task, p Profile, data map[string]any) (Session, error) {
+func (s *Service) startIn(tx Tx, t *Task, p Profile, data map[string]any) (Session, error) {
 	now := tx.Now()
 	p.Attended = t.Conversation()
+	p.HardRequest = t.hardRequest(s.strong)
 	out := Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,
 		Activity: NoHarn, Profile: p, Created: now, Changed: now}
 	if err := tx.PutSession(out); err != nil {

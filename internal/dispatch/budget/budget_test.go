@@ -924,3 +924,59 @@ func TestR7QueueSplitHardAndFixed(t *testing.T) {
 		t.Fatalf("a second hard item: %v", err)
 	}
 }
+
+func TestR7QueueStrongestRenameKeepsCharge(t *testing.T) {
+	ctx := t.Context()
+	s := service()
+	s.Strongest = "strong-1"
+	s.Tiers = modeltier.Set{"hard": {Model: s.Strongest}}
+	s.Adders = map[string]Grant{"desk": {Items: 3, Hard: 1}}
+	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	ch := Change{Priority: "work", Title: "one", Tier: "hard", FixedTier: true, HardRequest: new(false)}
+	it, err := s.Change(ctx, agent, ch)
+	if err != nil || it.HardRequest == nil || !*it.HardRequest {
+		t.Fatal(it, err)
+	}
+	s.Strongest = "strong-2"
+	s.Tiers["hard"] = modeltier.Tier{Model: s.Strongest}
+	if _, err := s.Change(ctx, agent, ch); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a second hard item: %v", err)
+	}
+	// An edit replaces the assignment, but it cannot return the maker's slot.
+	edited, err := s.Change(ctx, owner, Change{ID: it.ID, Model: "plain", HardRequest: new(true)})
+	if err != nil || edited.HardRequest == nil || *edited.HardRequest {
+		t.Fatal(edited, err)
+	}
+	if _, err := s.Change(ctx, agent, ch); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("edit refunded a hard item: %v", err)
+	}
+}
+
+func TestR7OldQueueEffortEvidence(t *testing.T) {
+	s := service()
+	ctx := t.Context()
+	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Replay changes from before effort_override. A tier could have
+	// supplied its default, but an effort-only edit had no such source.
+	for i, raw := range []string{
+		`{"id":"work-1","priority":"work","title":"one","effort":"low"}`,
+		`{"id":"work-2","priority":"work","title":"two","tier":"work","model":"old","effort":"high"}`,
+		`{"id":"work-2","effort":"max"}`,
+	} {
+		if _, err := s.Store.Claim(ctx, dispatch.Event{ID: raw, Type: TypeItem, Data: []byte(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 && itemOf(t, s, "work-2").EffortOverride {
+			t.Fatal("ambiguous old effort became a pin")
+		}
+	}
+	for _, id := range []string{"work-1", "work-2"} {
+		if it := itemOf(t, s, id); !it.EffortOverride {
+			t.Fatal(it)
+		}
+	}
+}

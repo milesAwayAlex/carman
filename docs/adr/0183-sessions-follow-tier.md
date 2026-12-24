@@ -31,8 +31,19 @@ read of the conversation.
   A queue item keeps its original selection. Hold dispatch if the named
   side is gone or has changed harness. The resulting task's session
   follows the pair from its first launch.
-* Preserve an explicit effort. Otherwise use the tier's effort, then
-  the recorded default if any. Removing an effort can clear it.
+* Record the original strongest-model charge on fixed tasks and queue
+  items as well as splits. Carry it through dispatch and inheritance.
+  A rename cannot free a slot. A move keeps the earlier charge for
+  accounting and classifies the new assignment separately.
+* For a non-attended task with no evidence that the strongest model
+  was granted, keep the last settings and warn once if a refresh
+  would promote it to that model. Retry on later starts. An older
+  fixed assignment whose tier now selects the strongest model reserves
+  a slot even when the original charge is unknown.
+* For an explicitly named task tier, take the first available effort
+  from the task override, tier, entry and installation default. An
+  entry's own explicit effort takes priority over its default tier.
+  Removing an effort can clear it.
 * If the pair is gone, keep the last model and effort and record the
   warning once. Check again on each start. Without a usable previous
   selection, refuse a missing tier. A failed standing resume on a tier

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -438,6 +440,7 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	// The run carries the item's own request (ADR 0127).
 	root := itemRequest(it).Through("queue item " + it.ID)
 	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Split: it.Split, Kind: it.Kind, Scope: it.Scope, Budget: it.Budget, Root: &root}
+	o.HardRequest = it.HardRequest
 	o.EffortOverride = it.EffortOverride || it.Hard && it.Split == nil && it.Effort == "" && q.cfg.StrongestEffort != ""
 	if it.AddedOnBehalf() {
 		// An agent's words, on the owner's behalf: never his own.
@@ -462,8 +465,10 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 func (q *queueRunner) unsent(it budget.Item) string {
 	// A waiting item has no conversation to resume. Hold it if its
 	// provider check or task creation would use a different assignment.
-	if it.Tier != "" && it.HarnessName != "" && (q.cfg.tiers[it.Tier].Model == "" || string(q.cfg.tiers.Harness(it.Tier)) != it.HarnessName) {
-		return fmt.Sprintf("the item's tier %s on %s is unavailable", it.Tier, it.HarnessName)
+	// An item made before harness_name was assigned Claude.
+	assigned := cmp.Or(it.HarnessName, string(harness.Claude))
+	if it.Tier != "" && (q.cfg.tiers[it.Tier].Model == "" || string(q.cfg.tiers.Harness(it.Tier)) != assigned) {
+		return fmt.Sprintf("the item's tier %s on %s is unavailable", it.Tier, assigned)
 	}
 	agent := q.agent(it)
 	if agent == q.cfg.Agent || slices.Contains(q.cfg.Agents, agent) {

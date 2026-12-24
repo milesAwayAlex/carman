@@ -1182,7 +1182,7 @@ func (s *Supervisor) launch(ctx context.Context) runner.Profile {
 		return p
 	}
 	next := reply.Profile
-	if next.HarnessName != p.HarnessName || next.AssignedTier() != p.AssignedTier() || next.Model == "" {
+	if next.Start().Harness != p.Start().Harness || next.AssignedTier() != p.AssignedTier() || next.Model == "" {
 		s.logf("keeping last settings for %s: dispatcher did not return the same tier and harness", p.AssignedTier())
 		return p
 	}

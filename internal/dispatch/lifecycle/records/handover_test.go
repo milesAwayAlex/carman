@@ -315,9 +315,9 @@ func fill(t *testing.T, p *Profile) {
 func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 	// What a first start fills in, and the next session's first start fills
 	// again; every other field goes on, ADR 0111's scope among them.
-	// Attended is its task's, said again at each session's start: this
-	// task is no conversation.
-	startFilled := map[string]bool{"ImageDigest": true, "Harness": true, "Flags": true, "MCP": true, "Attended": true}
+	// Each start takes Attended and HardRequest from this task. It
+	// is an ordinary task with no hard request.
+	startFilled := map[string]bool{"ImageDigest": true, "Harness": true, "Flags": true, "MCP": true, "Attended": true, "HardRequest": true}
 	s, _, _, _ := newService(t)
 	ctx := context.Background()
 	pa := agent("platform")

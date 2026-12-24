@@ -2603,7 +2603,10 @@ session takes its assigned tier's current model and effort on the
 original harness from the dispatcher (ADR 0183).
 It keeps the conversation, any explicit effort and the original split
 decision. A named model without a tier stays pinned. If the pair
-disappears, keep the last settings and record a warning. The session
+disappears, keep the last settings and record a warning. The same
+applies to a task that would acquire the strongest model without a
+grant. Fixed assignments retain their original grant charge across
+renames just as split assignments do. The session
 list and `carman top` show the last change. Changing model may cost one read of
 the conversation without cache.
 

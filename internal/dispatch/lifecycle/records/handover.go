@@ -538,8 +538,9 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 		// its model inherits this, and a session started again from its
 		// record starts on it. What it ran on before is kept for the
 		// counts of work on the strongest model.
-		t.RanStrong = t.RanStrong || t.hardRequest(s.strong)
+		t.RanStrong = t.RanStrong || s.countsHard(*t)
 		t.changeTier(h.Tier)
+		t.HardRequest = h.HardRequest
 		p.Follow.Group = s.Tiers[h.Tier].Group
 		t.Follow = p.Follow
 		t.Model, t.Effort, t.HarnessName = h.Model, h.Effort, h.Harness
@@ -557,7 +558,7 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	if restored {
 		data["from_copy"] = ss.Cold.Snapshot
 	}
-	n, err := startIn(tx, t, p, data)
+	n, err := s.startIn(tx, t, p, data)
 	if err != nil {
 		return n, err
 	}
