@@ -455,13 +455,14 @@ for n in deleted rewritten pull tag sparse replaced return plain; do
 done
 grep -qx "?$(git -C "$seed" rev-parse main:sub/theirs)" "$t/holes-sparse" && git -C "$holes/whole/work/sparse" ls-files -t sub | grepq '^S sub/theirs$' &&
     git -C "$holes/whole/work/sparse-pull" ls-files -t sub | grepq '^S sub/only$' || fail "the sparse checkouts have the files they should leave out"
-# A clone at the top of the volume: an untracked repository goes in
-# the tar as usual, including when its parent has no path prefix.
+# A clone at the top of the volume is kept whole, with an untracked
+# repository in it: a wake puts nothing back over the volume's own files.
 mkdir "$t/root-clone"
 cp -R "$holes/whole/work/plain" "$t/root-clone/whole"
 mv "$server" "$server.away"
 env -i PATH="$PATH" SESSION_SCRATCH="$t/root-clone" sh deploy/agent/session-tier archive-reduce >/dev/null &&
-    [ -s "$t/root-clone/archive/repo.bundle" ] && tar -xOf "$t/root-clone/archive/untracked.tar" new/inner/x | grepq -x x ||
+    grep -q '^\.	whole (it is the volume.s own directory)$' "$t/root-clone/archive/kept.tsv" &&
+    grep -qx x "$t/root-clone/archive/new/inner/x" && [ -d "$t/root-clone/archive/new/inner/.git" ] ||
     fail "a clone at the top of the volume lost an untracked repository"
 if env -i PATH="$PATH" SESSION_SCRATCH="$t/partial-borrow" sh deploy/agent/session-tier archive-reduce > "$t/partial-borrow.log" 2>&1; then
     fail "an offline fallback that depends on borrowed objects was accepted"
@@ -486,15 +487,16 @@ grep -q '^work/moved	whole (partial clone could not be packed offline: diff refu
     fail "the fallback of a patch that cannot be made does not say so: $(cat "$kept")"
 grep -q '^work/sparse-pull	whole (partial clone could not be packed offline: bundle create refused: fatal: .*; HEAD has a file never fetched)$' "$kept" ||
     fail "a checkout with files only its own commit has, never fetched, was not kept whole: $(cat "$kept")"
+grep -q '^work/shallow	whole (partial clone could not be packed offline: bundle create refused: fatal: .*; its git directory has shallow)$' "$kept" ||
+    fail "the shallow partial clone was not kept whole, or does not say why: $(cat "$kept")"
 while IFS=: read -r n why; do
-    grep -q "^work/$n	whole (partial clone could not be packed offline: bundle create refused: fatal: .*; $why)\$" "$kept" || fail "the partial clone $n was not kept whole, or does not say why: $(cat "$kept")"
+    grep -qx "work/$n	whole ($why)" "$kept" || fail "the partial clone $n was not kept whole, or does not say why: $(cat "$kept")"
 done <<'WHOLE'
 link:its git directory has store
 nested:its git directory has store
 store:its git directory has store
 hidden:a file is marked assume-unchanged or skip-worktree
 assumed:a file is marked assume-unchanged or skip-worktree
-shallow:its git directory has shallow
 stashes:it has more than one stash
 WHOLE
 grep -qx "work/rebase	whole (it has staged and unstaged changes to the same path)" "$kept" || fail "the conflicted rebase was not kept whole"
@@ -530,6 +532,121 @@ mkdir "$t/refusing" && printf '#!/bin/sh\ncase " $* " in *" rev-list -1 --stdin 
 env -i PATH="$t/refusing:$PATH" SESSION_SCRATCH="$t/holes-refused" sh deploy/agent/session-tier archive-reduce >/dev/null || fail "a refused prerequisite check failed the archive"
 grep -Fqx "work/tag	whole (partial clone could not be packed offline: prerequisite check refused: fatal: work/tag/x (a path) https://example.invalid/r.git (a path))" "$t/holes-refused/archive/kept.tsv" ||
     fail "the reason of a refused prerequisite check is not said, or not scrubbed: $(cat "$t/holes-refused/archive/kept.tsv")"
+
+# R6: rarer states of a repository whose work a bundle, a patch and a tar
+# do not carry, or that git says nothing of. Each stays, whole where
+# nothing less would do; a clone beside them with none is still dropped.
+rare="$t/rare"
+w="$rare/whole/work" a="$rare/archive/work"
+git clone -q --bare "$t/seed" "$t/rare.git"
+GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' git -C "$t/rare.git" tag -am theirs v0 main
+for n in skipped assumed tagged blob tool stashes rebasing away away-old plain outer keeper; do git clone -q "$t/rare.git" "$w/$n"; done
+git -C "$w/skipped" update-index --skip-worktree file && echo precious > "$w/skipped/file"
+git -C "$w/assumed" update-index --assume-unchanged file && echo precious > "$w/assumed/file"
+git -C "$w/tagged" tag -am precious v1
+git -C "$w/blob" tag words "$(echo precious | git -C "$w/blob" hash-object -w --stdin)"
+mkdir "$w/tool/.git/tool" && echo precious > "$w/tool/.git/tool/notes"
+for n in precious later; do echo "$n" > "$w/stashes/file" && git -C "$w/stashes" stash -q; done
+# Stopped with a clean checkout: only the rebase's own directory names
+# the edits it put aside. The second is in a worktree outside the volume.
+aside() {  # CHECKOUT ROOT: prints the edit's object
+    git -C "$1" switch -q "${@:3}" HEAD~ && git -C "$1" commit -q --allow-empty -m mine && echo precious > "$1/file"
+    ! quiet git -C "$1" rebase --autostash -x false "$2" && git -C "$1" rev-parse "$(cat "$(git -C "$1" rev-parse --path-format=absolute --git-path rebase-merge/autostash)"):file"
+}
+autostash="$(aside "$w/rebasing" HEAD~ -c mine)" && git -C "$w/rebasing" diff --quiet || fail "the rebase did not stop with a clean checkout"
+git -C "$w/away" worktree add -q "$t/rare-away" -b theirs origin/main && away="$(aside "$t/rare-away" HEAD~ -c topic)"
+# The main checkout moved after a worktree was made of it.
+git -C "$w/away-old" worktree add -q --detach "$w/detached" && git -C "$w/detached" commit -q --allow-empty -m precious &&
+    detached="$(git -C "$w/detached" rev-parse HEAD)" && mv "$w/away-old" "$w/moved"
+# Shallow clones: one to be kept, one with nothing of its own.
+for n in shallow shallow-edit shallow-pushed; do git clone -q --depth 1 "file://$t/rare.git" "$w/$n"; done
+echo precious > "$w/shallow/file" && git -C "$w/shallow" commit -qam precious && echo precious > "$w/shallow-edit/file"
+# Bare repositories in a directory another ignores: one with a commit of
+# its own, one with a tag; one a cache of what it fetched, by its tracking
+# refs or by what git noted of the fetch; and worktrees beside a .bare.
+echo cache/ >> "$w/outer/.git/info/exclude" && mkdir "$w/outer/cache" && echo built > "$w/outer/cache/file"
+for n in own tag; do git init -q --bare -b main "$w/outer/cache/$n.git"; done
+git -C "$w/plain" push -q "$w/outer/cache/own.git" main && git -C "$w/outer/cache/own.git" pack-refs --all &&
+    git -C "$w/outer/cache/own.git" remote add origin 'https://user:secret@example.invalid/r.git'
+git init -q --bare "$w/outer/cache/tracking.git" && git -C "$w/outer/cache/tracking.git" fetch -q "$t/rare.git" '+refs/heads/*:refs/remotes/origin/*'
+git init -q --bare "$w/outer/cache/fetched.git" && git -C "$w/outer/cache/fetched.git" fetch -q "$t/rare.git" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' &&
+    sed -i 's|of .*|of https://example.invalid/r|' "$w/outer/cache/fetched.git/FETCH_HEAD"
+git -C "$w/outer/cache/tag.git" fetch -q "$t/rare.git" '+refs/heads/*:refs/remotes/origin/*' && git -C "$w/outer/cache/tag.git" tag -am precious v1 refs/remotes/origin/main
+layout() {  # DIR: a .bare, a .git file that names it, and worktrees
+    git clone -q --bare "$t/rare.git" "$1/.bare" && echo 'gitdir: ./.bare' > "$1/.git" && git -C "$1" worktree add -q "$1/main" main &&
+        git -C "$1" worktree add -q --detach "$1/topic" && git -C "$1/topic" commit -q --allow-empty -m precious
+    sed -i "s|$rare/whole/|/session/|" "$1"/{main,topic}/.git "$1"/.bare/worktrees/*/gitdir
+}
+layout "$w/project" && layout "$w/outer/cache/project"
+git clone -q --bare "$t/rare.git" "$w/dotgit/.git" && git -C "$w/dotgit" worktree add -q "$w/dotgit/main" main
+# A bare repository with packed refs, in no repository and untracked in one.
+git clone -q --bare "$t/rare.git" "$w/packed.git" && git clone -q --bare "$t/rare.git" "$w/keeper/packed.git"
+# A worktree in another clone, its paths relative.
+git -C "$w/plain" worktree add -q -b linked --relative-paths "$w/keeper/linked"
+# An inner repository's files the outer one's excludes name.
+git clone -q "$t/rare.git" "$w/around" && mkdir "$w/around/d" && echo t > "$w/around/d/t" && git -C "$w/around" add d && git -C "$w/around" commit -qm d &&
+    printf '*.log\nout/\n' >> "$w/around/.git/info/exclude" && git init -q "$w/around/d" && mkdir "$w/around/d/out" && echo old > "$w/around/d/a.log" && echo old > "$w/around/d/out/b" &&
+    git -C "$w/around/d" add a.log out/b && git -C "$w/around/d" commit -qm logs && echo precious > "$w/around/d/a.log" && echo precious > "$w/around/d/out/b" &&
+    echo '*.tmp' >> "$w/around/d/.git/info/exclude" && echo built > "$w/around/d/out/c.tmp" && echo built > "$w/around/b.log"
+# The lists of an earlier archive, on the volume since the wake from it.
+printf 'work/tagged\t\tmain\t0\n' > "$rare/whole/pushed.tsv" && printf 'work/tagged/.env\t7\n' > "$rare/whole/ignored.tsv"
+sed -i "s|$rare/whole/|/session/|" "$w/detached/.git" "$w/moved/.git/worktrees/detached/gitdir" "$w/dotgit/main/.git"
+env -i PATH="$PATH" SESSION_SCRATCH="$rare" sh deploy/agent/session-tier archive-reduce > "$t/rare.log" 2>&1 || fail "a rare state failed the archive: $(tail -n 3 "$t/rare.log")"
+kept="$rare/archive/kept.tsv"
+while IFS=: read -r n why; do
+    grep -qx "work/$n	$why" "$kept" || fail "the archive does not say why it kept $n: $(cat "$kept")"
+done <<'KEPT'
+skipped:whole (a file is marked assume-unchanged or skip-worktree)
+assumed:whole (a file is marked assume-unchanged or skip-worktree)
+tagged:tag
+blob:tag
+tool:whole (its git directory has tool)
+stashes:whole (it has more than one stash)
+rebasing:whole (its git directory has rebase-merge)
+away:whole (a worktree outside the copy has rebase-merge)
+moved:whole (a worktree outside the copy has commits on no branch)
+shallow:whole (its history is shallow)
+shallow-edit:whole (its history is shallow)
+plain:whole (a linked worktree is inside another repository)
+around:whole (it has a repository among its files)
+outer/cache/own.git:whole (a bare repository in an ignored directory, with commits or tags it does not have from a remote)
+outer/cache/tag.git:whole (a bare repository in an ignored directory, with commits or tags it does not have from a remote)
+outer/cache/project/.bare:whole (a bare repository in an ignored directory, with commits or tags it does not have from a remote)
+KEPT
+for f in skipped/file assumed/file tool/.git/tool/notes shallow/file shallow-edit/file around/d/a.log around/d/out/b; do
+    grep -qsx precious "$a/$f" || fail "the archive lost work/$f"
+done
+git bundle list-heads "$a/tagged/repo.bundle" | grepq ' refs/tags/v1$' || fail "the archive lost an annotated tag"
+quiet git init -q "$t/read-blob" && quiet git -C "$t/read-blob" fetch -q "$a/blob/repo.bundle" 'refs/tags/*:refs/tags/*' && [ "$(git -C "$t/read-blob" cat-file -p words)" = precious ] || fail "the archive lost a tag of a file"
+[ "$(git -C "$a/stashes" show 'stash@{1}:file')" = precious ] || fail "the archive lost a stash older than the latest"
+[ "$(git -C "$a/rebasing" cat-file -p "$autostash")" = precious ] && [ -s "$a/rebasing/.git/rebase-merge/autostash" ] || fail "the archive lost the edits a stopped rebase put aside"
+[ "$(git -C "$a/away" cat-file -p "$away")" = precious ] || fail "the archive lost the edits a rebase in a worktree outside the volume put aside"
+[ "$(git -C "$a/moved" log -1 --format=%s "$detached")" = precious ] && [ "$(git -C "$a/moved" log -1 --format=%s worktrees/detached/HEAD)" = precious ] || fail "the archive lost a detached worktree's commit once its main checkout moved"
+[ "$(git -C "$a/shallow" log -1 --format=%s)" = precious ] || fail "the archive lost a shallow clone's commit"
+[ "$(git --git-dir="$a/outer/cache/tag.git" for-each-ref --format='%(subject)' refs/tags/v1)" = precious ] && ! grep -q secret "$a/outer/cache/own.git/config" ||
+    fail "the archive lost a bare repository's tag, or kept its remote's credential"
+[ ! -e "$a/outer/cache/tracking.git" ] && [ ! -e "$a/outer/cache/fetched.git" ] && [ ! -e "$a/outer/cache/file" ] && grep -q '^work/outer/cache	' "$rare/archive/ignored.tsv" ||
+    fail "the archive kept an ignored cache of what a remote has"
+for d in project outer/cache/project; do
+    grep -qx 'gitdir: ./.bare' "$a/$d/.git" && [ "$(git -C "$a/$d" log -1 --format=%s worktrees/topic/HEAD)" = precious ] && git bundle list-heads "$a/$d/topic/repo.bundle" | grepq ' HEAD$' ||
+        fail "the archive lost the worktrees of a .bare, or the .git file that names it: $d"
+done
+for r in packed.git dotgit/.git outer/cache/own.git; do git --git-dir="$a/$r" rev-parse -q --verify main >/dev/null || fail "the archive's bare repository $r cannot be read"; done
+mkdir "$t/keeper" && tar -xf "$a/keeper/untracked.tar" -C "$t/keeper" && git --git-dir="$t/keeper/packed.git" rev-parse -q --verify main >/dev/null || fail "an untracked bare repository cannot be read"
+grep -q '^work/around/b.log	' "$rare/archive/ignored.tsv" && [ ! -e "$a/around/b.log" ] && [ ! -e "$a/around/d/out/c.tmp" ] && ! grep -q '^work/around/d/\(a.log\|out\)	' "$rare/archive/ignored.tsv" ||
+    fail "a file an inner repository tracks is listed as ignored, or one it ignores was kept: $(cat "$rare/archive/ignored.tsv")"
+[ "$(cut -f1 "$rare/archive/pushed.tsv" | tr '\n' ' ')" = 'work/outer work/shallow-pushed ' ] ||
+    fail "the archive did not drop just what is on a remote, or carries the earlier archive's list: $(cat "$rare/archive/pushed.tsv")"
+! grep -q '^work/tagged/' "$rare/archive/ignored.tsv" && grep -q '^work/tagged	' "$rare/archive/.archive/pushed.tsv.1" && grep -q '^work/tagged/' "$rare/archive/.archive/ignored.tsv.1" ||
+    fail "the earlier archive's lists are not kept beside this one's"
+
+# R6: a volume whose wake from an archive was cut off is not reduced.
+mkdir -p "$t/unfinished/whole" && echo x > "$t/unfinished/whole/file" && : > "$t/unfinished/whole/.archive.unfinished"
+if env -i PATH="$PATH" SESSION_SCRATCH="$t/unfinished" sh deploy/agent/session-tier archive-reduce > "$t/unfinished.log" 2>&1; then
+    fail "a volume whose wake was cut off was reduced to an archive"
+fi
+grep -q 'was cut off before its repositories were put back' "$t/unfinished.log" && [ -f "$t/unfinished/whole/file" ] && [ ! -e "$t/unfinished/archive" ] ||
+    fail "the refusal of a volume whose wake was cut off does not say why, or left something: $(cat "$t/unfinished.log")"
 
 # A session's volume as a session's pod lays it out: the harness's projects
 # directory, the working directory with checkouts in it (one with everything
@@ -932,7 +1049,7 @@ for w in ("ahead(commits)", "dirty(changes untracked)", "hostile(changes)", "loc
 assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
 restic -r "$t/repo" snapshots --json --tag "tier=cold" | grepq '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
-[ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-01a279c0-0000-7000-8000-000000000000.jsonl ./codex/carman-session-$pred ./codex/carman-session-$s ./codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$cpred.jsonl ./codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl ./commands/1.exit ./commands/1.log ./handovers/1-$pred.md ./home/.codex/sessions/2026/12/10/rollout-2026-12-10T08-00-00-01a279c1-0000-7000-8000-000000000000.jsonl ./ignored.tsv ./kept.tsv ./projects/-session-work/$pred.jsonl ./projects/-session-work/$s.jsonl ./pushed.tsv ./record.json ./supervisor.log ./turns/$pred.jsonl ./turns/$s.jsonl ./work/ahead/head ./work/ahead/remotes ./work/ahead/repo.bundle ./work/detached/head ./work/detached/remotes ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/head ./work/dirty/remotes ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/headlink/changes.patch ./work/headlink/head ./work/headlink/remotes ./work/headlink/repo.bundle ./work/hostile/changes.patch ./work/hostile/head ./work/hostile/remotes ./work/hostile/repo.bundle ./work/local/head ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/head ./work/main-wt/remotes ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/head ./work/nospace/remotes ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/head ./work/shared-wt/remotes ./work/shared-wt/repo.bundle ./work/stashed/head ./work/stashed/remotes ./work/stashed/repo.bundle " ] ||
+[ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./.archive.unfinished ./codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-01a279c0-0000-7000-8000-000000000000.jsonl ./codex/carman-session-$pred ./codex/carman-session-$s ./codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$cpred.jsonl ./codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl ./commands/1.exit ./commands/1.log ./handovers/1-$pred.md ./home/.codex/sessions/2026/12/10/rollout-2026-12-10T08-00-00-01a279c1-0000-7000-8000-000000000000.jsonl ./ignored.tsv ./kept.tsv ./projects/-session-work/$pred.jsonl ./projects/-session-work/$s.jsonl ./pushed.tsv ./record.json ./supervisor.log ./turns/$pred.jsonl ./turns/$s.jsonl ./work/ahead/head ./work/ahead/remotes ./work/ahead/repo.bundle ./work/detached/head ./work/detached/remotes ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/head ./work/dirty/remotes ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/headlink/changes.patch ./work/headlink/head ./work/headlink/remotes ./work/headlink/repo.bundle ./work/hostile/changes.patch ./work/hostile/head ./work/hostile/remotes ./work/hostile/repo.bundle ./work/local/head ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/head ./work/main-wt/remotes ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/head ./work/nospace/remotes ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/head ./work/shared-wt/remotes ./work/shared-wt/repo.bundle ./work/stashed/head ./work/stashed/remotes ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
 codex_archived "$t/arch" "$v"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"

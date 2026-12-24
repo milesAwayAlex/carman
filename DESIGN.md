@@ -2298,7 +2298,14 @@ seconds, from the records alone:
   or its own git directory, a repository among tracked files, a linked
   worktree inside another checkout, worktrees sharing a reftable,
   worktree-specific refs, and staged changes or detached
-  commits in worktrees outside the volume. If a checkout to be kept whole
+  commits in worktrees outside the volume, or that no longer name the
+  repository since it moved. And for what git says nothing of or a bundle
+  does not carry: a file git was told not to look at, a stash older than
+  the latest, a shallow history, and anything in the git directory not
+  known to be covered (a rebase under way with the edits it put aside, a
+  tool's own files). An annotated tag counts as work unless it is older
+  than the clone or the last fetch brought it, as git does not record
+  where a tag is from. If a checkout to be kept whole
   borrows objects from another repository, reduction fails and the cold
   copy stays. For a partial clone the promisor's tracking refs supply the
   bundle's prerequisites.
@@ -2312,10 +2319,7 @@ seconds, from the records alone:
   and marks the bundle as git marks a filtered one, so that the absent
   ones, which the copy did not have either, are fetched from the promisor
   when asked for, if it still serves them. If the checkout or its patch
-  needs an absent object, or such a clone has what a bundle and a patch do
-  not carry (a file git was told not to look at, a shallow
-  history, more than one stash, or anything in its git directory not known
-  to be covered, as a rebase under way), the archive keeps the checkout and its
+  needs an absent object, or such a clone's history is shallow, the archive keeps the checkout and its
   sanitized git directory instead, and `kept.tsv` and the archived event
   say which step refused and git's reason, with no path outside the copy
   and no credential.
@@ -2335,9 +2339,17 @@ seconds, from the records alone:
   take as a git directory, whatever its `HEAD` says). It notes where each kept
   repository's HEAD was and its remotes, names the repositories it
   dropped as all pushed (`pushed.tsv`), and reduces a repository in a
-  directory another ignores as one of its own. An inner repository's
+  directory another ignores as one of its own. A bare repository there is
+  kept whole if it has a commit or a tag that it does not say is a
+  remote's (by its tracking refs or its last fetch), as is any in no
+  repository; a `.git` that is or names a bare repository, with worktrees
+  beside it, is no checkout, and its worktrees are reduced each by itself.
+  An inner repository's
   excludes never hide a file the outer repository tracks or lists as
-  untracked. As for those in
+  untracked, nor the outer's one of the inner's. A repository at the
+  volume's own directory is kept whole, its conversations and a Codex home
+  as in any archive. The lists of an earlier archive that a wake left on
+  the volume go to `.archive` as `NAME.1` and so on. As for those in
   `pushed.tsv`, a partial clone depends on the remote continuing to
   serve its history. Reduce checks that every bundle prerequisite is
   reachable from the promisor's tracking refs. If the remote later
@@ -2348,7 +2360,12 @@ seconds, from the records alone:
   where a file that is not the same is in its way it is not put back, and
   the session is told. Its files of an earlier archive of the session,
   found in `/session/.archive`, are kept there as `NAME.1` and so on, and
-  not read. An archive is
+  not read. A volume restored from an archive is marked
+  (`.archive.unfinished`) until its session's pod has gone through all the
+  archive kept. A pod cut off before that leaves the rest to the next wake,
+  whatever tier the volume is on by then, and a marked volume is not
+  reduced to another archive: the step fails, says so, and the cold copy
+  stays. An archive is
   forgotten from the store `sessions.archiveDays` (180; 0 for ever) after
   it was made (`session-tier forget`, only that session's archive
   snapshot), the record kept, the tier `forgotten`; a wake while it runs
