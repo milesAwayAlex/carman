@@ -509,7 +509,7 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 			if t.Model == "" && p.Follow.Override == "" {
 				p.Follow.Override = env["AGENT_SESSION_EFFORT_OVERRIDE"]
 			}
-			p.Follow.Default = env["AGENT_SESSION_EFFORT_DEFAULT"]
+			p.Follow.Default = cmp.Or(env["AGENT_SESSION_EFFORT_OVERRIDE"], env["AGENT_SESSION_EFFORT_DEFAULT"])
 			if p.Follow.Default == "" && tiers[asked].Effort == "" {
 				p.Follow.Default = env["AGENT_EFFORT"]
 			}

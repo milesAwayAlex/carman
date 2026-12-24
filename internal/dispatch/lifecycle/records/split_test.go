@@ -260,3 +260,97 @@ func TestM8ProfileFollowsAfterHandover(t *testing.T) {
 		t.Fatal(moved)
 	}
 }
+
+func TestR7StrongestRenameKeepsGrants(t *testing.T) {
+	ctx := t.Context()
+	s, _, _, _ := newService(t)
+	s.MaxLive = 100
+	s.Strong = func(model string) bool { return model == s.Strongest }
+	s.Strongest = "strong-1"
+	s.Tiers = modeltier.Set{"hard": {Model: s.Strongest}, "work": {Model: "plain"}}
+	hard := NewTask{Title: "strong", Done: "done", Agent: "platform", Tier: "hard"}
+	parent := must[Task](t)(s.Create(ctx, agent("platform"), hard))
+	p := top(t, s, owner, "siblings")
+	first := must[Task](t)(child(t, s, p, "first", hard))
+	s.HardChildren = map[string]int{"platform": 1}
+	grant := must[Task](t)(child(t, s, p, "agent grant", hard))
+	if !grant.HardGrant || first.HardGrant {
+		t.Fatal(first, grant)
+	}
+	s.Strongest = "strong-2"
+	s.Tiers["hard"] = modeltier.Tier{Model: s.Strongest}
+	if s.hardLimit(parent) != 0 || s.hardLimit(first) != 0 {
+		t.Error("hard tasks got new decision allowances")
+	}
+	if _, err := s.Create(ctx, agent("platform"), hard); !errors.Is(err, ErrForbidden) {
+		t.Errorf("added another hard task: %v", err)
+	}
+	if _, err := child(t, s, p, "third", hard); !errors.Is(err, ErrForbidden) {
+		t.Errorf("made a third hard sibling: %v", err)
+	}
+	for range 5 {
+		k := must[Task](t)(child(t, s, parent, "inherited", NewTask{}))
+		if k.Model != "" || k.AssignedTier() != "" || k.HardGrant {
+			t.Errorf("inherited without room: %+v", k)
+		}
+	}
+	parent = must[Task](t)(s.Handover(ctx, agent("platform"), parent.Sessions[0], parent.ID, "Done: half. Left: more.", "work"))
+	if !parent.RanStrong || s.hardLimit(parent) != 1 {
+		t.Fatal(parent)
+	}
+}
+
+func TestM8PreHarnessProfileFollowsOnlyClaude(t *testing.T) {
+	p := Profile{TierAsked: "work", Model: "old", Effort: "low"}
+	p.Refresh(modeltier.Set{"work": {Model: "next", Effort: "high"}})
+	if p.Model != "next" || p.Effort != "high" || p.Start().Harness != "claude" {
+		t.Fatal(p)
+	}
+	p.Refresh(modeltier.Set{"work": {Model: "other", Harness: "codex"}})
+	if p.Model != "next" || !p.Follow.Missing {
+		t.Fatal(p)
+	}
+}
+
+func TestR7RefreshLegacyChargesAndFixedQueue(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.Strong = func(m string) bool { return m == "strong-2" }
+	s.Tiers = modeltier.Set{"hard": {Model: "strong-2"}}
+	legacy := Task{TierAsked: "hard", Model: "strong-1"}
+	if s.hardLimit(legacy) != 0 || legacy.hardRequest(s.strong) {
+		t.Fatal("an old tier reserves a place but cannot prove permission")
+	}
+	for _, charged := range []bool{true, false} {
+		tk := must[Task](t)(s.CreateAs(t.Context(), "owner", "", NewTask{Title: "queue", Agent: "worker", Tier: "hard", Model: "strong-1", Resolved: true, HardRequest: &charged}))
+		if tk.hardRequest(s.strong) != charged || (s.hardLimit(tk) == 0) != charged {
+			t.Fatal(tk)
+		}
+		ss, _, _ := s.Session(t.Context(), tk.Sessions[0])
+		if ss.Profile.HardRequest != charged {
+			t.Fatal(ss.Profile)
+		}
+	}
+	// A direct task cannot self-authorize or exempt itself.
+	for _, hard := range []bool{true, false} {
+		model := "plain"
+		if hard {
+			model = "strong-2"
+		}
+		tk := must[Task](t)(s.Create(t.Context(), agent("platform"), NewTask{Title: "direct", Done: "done", Agent: "platform", Model: model, HardRequest: new(!hard)}))
+		if tk.hardRequest(s.strong) != hard {
+			t.Fatal(tk)
+		}
+	}
+}
+
+func TestR7LegacySplitRefreshUsesRecordedCharge(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.Strong = func(model string) bool { return model == "strong" }
+	for _, charged := range []bool{true, false} {
+		p := Profile{Model: "old", HarnessName: "codex", TierAsked: "work", TierAnswered: "other", Split: &modeltier.Choice{Asked: "work", Answered: "other", Hard: charged}}
+		s.RefreshProfile(&p, modeltier.Set{"other": {Model: "strong", Harness: "codex"}})
+		if (p.Model == "strong") != charged || p.Follow.Missing == charged {
+			t.Fatal(p)
+		}
+	}
+}

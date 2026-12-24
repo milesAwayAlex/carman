@@ -960,7 +960,7 @@ func (r *Runner) stopAfter(ctx context.Context, s Session) time.Duration {
 // refresh runs under the session lock, before its event is appended.
 // Retried reports therefore cannot announce the same transition twice.
 func (r *Runner) refresh(x *Session, detail map[string]any) {
-	if note := x.Profile.Refresh(r.ModelTiers); note != "" {
+	if note := r.Records.RefreshProfile(&x.Profile, r.ModelTiers); note != "" {
 		detail["tier_change"] = x.Profile.Start().Words()
 	}
 }

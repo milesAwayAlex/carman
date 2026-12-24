@@ -58,8 +58,9 @@ func (s *Service) StartOnElse(ctx context.Context, id, asked, from, tier, why st
 		data := map[string]any{"from": t.AssignedTier(), "tier": on.tier, "model": on.model, "harness_name": string(on.harness),
 			"before": cmp.Or(t.HarnessName, "its agent's"), "by": ByRule, "words": why, "rule": true}
 		a.intervene(t, now, fmt.Sprintf("started on tier %s (harness %s), its tier %s's else: %s", on.tier, on.harness, before, why))
-		t.RanStrong = t.RanStrong || t.hardRequest(s.strong)
+		t.RanStrong = t.RanStrong || s.countsHard(*t)
 		t.changeTier(on.tier)
+		t.HardRequest = new(on.hard)
 		t.Follow.Group = s.Tiers[on.tier].Group
 		t.Model, t.Effort, t.HarnessName = on.model, on.effort, string(on.harness)
 		return TaskFallback, data, nil

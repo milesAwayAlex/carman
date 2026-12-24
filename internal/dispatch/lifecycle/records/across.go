@@ -39,6 +39,7 @@ type Admitter interface {
 // onward is the tier a hand-over or a move names for the next session,
 // resolved as it is named.
 type onward struct {
+	hard                bool
 	tier, model, effort string
 	harness             harness.Kind
 }
@@ -46,6 +47,7 @@ type onward struct {
 // put writes the tier named on the hand-over, and on its event.
 func (o *onward) put(h *Handover, before Profile, data map[string]any) {
 	h.Tier, h.Model, h.Effort, h.Harness = o.tier, o.model, o.effort, string(o.harness)
+	h.HardRequest = new(o.hard)
 	h.Before = harnessOf(before)
 	data["tier"], data["model"], data["harness_name"], data["before"] = o.tier, o.model, h.Harness, h.Before
 	if h.Before != h.Harness {
@@ -82,7 +84,7 @@ func (s *Service) onward(ctx context.Context, a actor, t Task, cur Profile, tier
 		return nil, fmt.Errorf("%w: task %s runs routine %s, on its entry's ladder of models: it is not handed over or moved to a tier", ErrInvalid, t.ID, t.Routine)
 	}
 	model, effort, _ := s.Tiers.Resolve(tier)
-	o := &onward{tier: tier, model: model, effort: effort, harness: s.Tiers.Harness(tier)}
+	o := &onward{hard: s.strong(model), tier: tier, model: model, effort: effort, harness: s.Tiers.Harness(tier)}
 	if err := s.refusedOn(o.harness, t.Agent); err != nil {
 		return nil, err
 	}

@@ -461,3 +461,15 @@ func TestR7QueueHoldsChangedHarness(t *testing.T) {
 		t.Fatal(why)
 	}
 }
+
+func TestR7QueuePreHarnessTierStaysOnClaude(t *testing.T) {
+	q := &queueRunner{cfg: queueConfig{Agent: "builder", tiers: modeltier.Set{"work": {Model: "next", Harness: "codex"}}}}
+	it := budget.Item{Tier: "work", Model: "old"}
+	if why := q.unsent(it); !strings.Contains(why, "claude") {
+		t.Fatal(why)
+	}
+	q.cfg.tiers["work"] = modeltier.Tier{Model: "next"}
+	if why := q.unsent(it); why != "" {
+		t.Fatal(why)
+	}
+}

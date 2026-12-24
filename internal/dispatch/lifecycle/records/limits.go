@@ -153,7 +153,7 @@ func (s *Service) childLimitWords(r reader, p Task, n int) string {
 // its parent's own and its agent's grant.
 func (s *Service) hardWords(p Task, own int, who string, granted, allowed int) string {
 	mine := fmt.Sprintf("task %s may make %d children on the strongest model and has made %d", p.ID, s.hardLimit(p), own)
-	if s.hardLimit(p) == 0 && s.strong(p.Model) {
+	if s.hardLimit(p) == 0 && s.countsHard(p) {
 		mine = fmt.Sprintf("task %s runs on the strongest model itself, so makes none of its own", p.ID)
 	}
 	return fmt.Sprintf("%s, and %s has made %d children on it under its agent's grant in the last 24 hours, all the grant gives (hardChildren: %d). "+
@@ -213,7 +213,7 @@ func (s *Service) standing(tx Tx, t Task, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	hard := hardMade(kids, s.strong)
+	hard := s.hardMade(kids)
 	of := "children ever made"
 	if t.Conversation() {
 		of = "children not yet finished"

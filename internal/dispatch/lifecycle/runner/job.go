@@ -115,7 +115,7 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	}
 	// Supply current settings for setup. Commit them only when the pod
 	// actually reports, so failed submissions cannot consume a change.
-	s.Profile.Refresh(r.ModelTiers)
+	r.Records.RefreshProfile(&s.Profile, r.ModelTiers)
 	return r.amend(job, s, vol, kind)
 }
 

@@ -1465,3 +1465,83 @@ func TestR1AttendedTierAndPins(t *testing.T) {
 		})
 	}
 }
+
+func TestR6NamedTierUsesEntryBeforeGlobalEffort(t *testing.T) {
+	h := newHarness(t)
+	c := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	setEnv(c, map[string]string{"AGENT_EFFORT": "xhigh", "AGENT_SESSION_EFFORT_OVERRIDE": "xhigh", "AGENT_SESSION_EFFORT_DEFAULT": "medium", "AGENT_TIERS": `{"work":{"model":"plain"}}`})
+	p, err := h.runner.freeze(t.Context(), "agent-builder", Task{TierAsked: "work", Model: "plain", HarnessName: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ tier, want string }{{"", "xhigh"}, {"high", "high"}, {"", "xhigh"}} {
+		p.Refresh(modeltier.Set{"work": {Model: "plain", Effort: tc.tier}})
+		if p.Effort != tc.want {
+			t.Fatalf("tier %q, want %s: %+v", tc.tier, tc.want, p)
+		}
+	}
+}
+
+// R7. Check the Job's settings, the first pod report and later turns.
+// A tier edit is not a new grant. A paid assignment follows its rename.
+func TestR7RefreshRespectsHardRequest(t *testing.T) {
+	for _, charged := range []bool{true, false} {
+		t.Run(fmt.Sprintf("charged=%v", charged), func(t *testing.T) {
+			h := newHarness(t)
+			ctx := t.Context()
+			h.records.Strongest = "strong-1"
+			h.records.Strong = func(model string) bool { return model == h.records.Strongest }
+			old, want := "plain", "plain"
+			if charged {
+				old, want = "strong-1", "strong-2"
+			}
+			h.records.Tiers = modeltier.Set{"named": {Model: old, Effort: "low"}}
+			tk, err := h.records.Create(ctx, message.Caller{Owner: true}, records.NewTask{Title: "task", Done: "done", Agent: "builder", Tier: "named"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sid := tk.Sessions[0]
+			h.pod("p", sid)
+			h.records.Strongest = "strong-2"
+			h.runner.ModelTiers = modeltier.Set{"named": {Model: "strong-2", Effort: "high"}}
+			h.records.Tiers = h.runner.ModelTiers
+			a := dispatch.Attempt{Task: h.submitted[0], Number: 1, Name: dispatch.AttemptName(h.submitted[0].ID, 1)}
+			if err := h.starter.Start(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			job := h.api.jobs[kube.JobName(a.Task.ID, 1)]
+			e := env(asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any))
+			var setup Profile
+			if json.Unmarshal([]byte(e[EnvProfile]), &setup) != nil || setup.Model != want {
+				t.Fatal(setup)
+			}
+			report := func(kind string) Profile {
+				t.Helper()
+				v, err := h.runner.Report(ctx, "builder", "p", Report{Session: sid, Kind: kind, Lifecycle: Start, Harness: "version"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v.(PodReply).Profile
+			}
+			for _, kind := range []string{KindPod, KindLaunch, KindLaunch} {
+				got := report(kind)
+				if got.Model != want || got.Follow.Missing == charged || !charged && (got.Effort != "low" || !strings.Contains(got.Follow.Change, "not granted")) {
+					t.Fatal(got)
+				}
+			}
+			n := 0
+			for _, e := range h.mem.Events() {
+				if strings.Contains(string(e.Data), `"tier_change"`) {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("%d transitions", n)
+			}
+			h.runner.ModelTiers["named"] = modeltier.Tier{Model: "ordinary", Effort: "medium"}
+			if p := report(KindLaunch); p.Model != "ordinary" || p.Follow.Missing || p.Effort != "medium" {
+				t.Fatal(p)
+			}
+		})
+	}
+}

@@ -122,7 +122,27 @@ func (p Profile) Start() modeltier.Start {
 	if follow.Group == "" && p.Split != nil && len(p.Split.Weights) > 0 && p.AssignedTier() == p.Split.Answered {
 		follow.Group = p.Split.Asked
 	}
-	return modeltier.Start{Tier: p.AssignedTier(), Harness: p.HarnessName, Model: p.Model, Effort: p.Effort, Follow: follow}
+	return modeltier.Start{Tier: p.AssignedTier(), Harness: harnessOf(p), Model: p.Model, Effort: p.Effort, Follow: follow}
+}
+
+// RefreshProfile checks the charge recorded at assignment on every
+// dispatch path, including setup before the first report. Keep the last
+// settings and warn once if following would introduce an ungranted model.
+func (s *Service) RefreshProfile(p *Profile, tiers modeltier.Set) string {
+	before := *p
+	note := p.Refresh(tiers)
+	// A pre-upgrade split already recorded the original grant decision.
+	authorized := p.Attended || p.HardRequest || p.Split != nil && p.Split.Hard
+	if !authorized && p.Model != before.Model && s.strong(p.Model) && !s.strong(before.Model) {
+		*p = before
+		const why = "strongest model not granted, keeping last settings"
+		if p.Follow.Missing && p.Follow.Change == why {
+			return ""
+		}
+		p.Follow.Missing, p.Follow.Change = true, why
+		return why
+	}
+	return note
 }
 
 // Refresh changes only the launch settings. In particular TierAnswered
@@ -130,6 +150,9 @@ func (p Profile) Start() modeltier.Start {
 func (p *Profile) Refresh(tiers modeltier.Set) string {
 	a, note := tiers.Refresh(p.Start())
 	p.Model, p.Effort, p.Follow = a.Model, a.Effort, a.Follow
+	if a.Follows() {
+		p.HarnessName = a.Harness
+	}
 	if a.Follows() && !a.Follow.Missing && p.Split == nil {
 		p.TierAnswered = tiers.Answered(a.Model, a.Effort, a.Tier)
 	}

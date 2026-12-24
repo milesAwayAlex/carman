@@ -76,8 +76,11 @@ type Change struct {
 	Title    string `json:"title,omitempty"`
 	// Hard: it is for the strongest model. Otherwise it runs on the
 	// queue's model.
-	Hard  *bool  `json:"hard,omitempty"`
-	Model string `json:"model,omitempty"` // the model it must run on, when the owner says
+	Hard *bool `json:"hard,omitempty"`
+	// HardRequest is the dispatcher's charge before routing. A client
+	// cannot set it. Nil on changes made before it was recorded.
+	HardRequest *bool  `json:"hard_request,omitempty"`
+	Model       string `json:"model,omitempty"` // the model it must run on, when the owner says
 	// Tier is a tier's name in place of Model (ADR 0106): its
 	// model, and its effort unless Effort says one. Recorded resolved:
 	// Model the tier's model, Tier its name.
@@ -127,6 +130,8 @@ type Item struct {
 	Priority       string `json:"priority"`
 	Title          string `json:"title"`
 	Hard           bool   `json:"hard,omitempty"`
+	HardRequest    *bool  `json:"hard_request,omitempty"`
+	chargedHard    bool   // the original grant charge survives later edits
 	Model          string `json:"model,omitempty"`
 	Effort         string `json:"effort,omitempty"`
 	EffortOverride bool   `json:"effort_override,omitempty"`
@@ -379,6 +384,19 @@ func (s *Service) strong(hard bool, model string) bool {
 	return hard || message.SameModel(model, s.Strongest)
 }
 
+// countsHard uses the original decision where available. Older fixed
+// assignments may have a stale model after a rename. Reserve a place
+// if their tier now names the strongest, without authorizing a change.
+func (s *Service) countsHard(it Item) bool {
+	if it.Split != nil {
+		return it.Split.Hard
+	}
+	if it.HardRequest != nil {
+		return *it.HardRequest
+	}
+	return s.strong(it.Hard, it.Model) || it.Tier != "" && s.strong(false, s.Tiers[it.Tier].Model)
+}
+
 // tierOf reads a tier's name given for an item, as its Tier or its Model:
 // Model becomes the tier's model and Effort its effort, unless one was
 // said, and Tier the name. A model named is no tier.
@@ -520,12 +538,23 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 					it.Model, it.Tier = strings.TrimPrefix(c.Model, "-"), c.Tier
 					it.Split, it.TierAsked, it.TierAnswered = c.Split, c.TierAsked, c.TierAnswered
 				}
+				if !ok || c.Model != "" || c.Hard != nil {
+					it.HardRequest = c.HardRequest
+					if it.HardRequest == nil && it.Hard {
+						it.HardRequest = new(true)
+					}
+					if !ok {
+						it.chargedHard = s.countsHard(*it)
+					}
+				}
 				if c.HarnessName != "" {
 					it.HarnessName = c.HarnessName
 				}
 				if c.Effort != "" {
 					it.Effort = c.Effort
-					it.EffortOverride = c.EffortOverride
+					// Before the flag existed, a change without a tier
+					// could only have obtained an effort explicitly.
+					it.EffortOverride = c.EffortOverride || c.Tier == ""
 				}
 				if c.Kind != "" {
 					it.Kind = c.Kind
@@ -688,6 +717,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		return Item{}, err
 	}
 	ch.Who = by
+	ch.HardRequest = nil
 	ch.Split, ch.TierAsked, ch.TierAnswered = nil, "", "" // dispatcher only
 	explicitEffort := ch.Effort
 	ch.EffortOverride = explicitEffort != ""
@@ -745,6 +775,17 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			return Item{}, fmt.Errorf("%w: the queue does not send items to agent %s; it sends them to %s (queue.agents)", ErrInvalid, ch.Agent, strings.Join(s.queueAgents(), ", "))
 		}
 	}
+	if ch.ID == "" || ch.Model != "" || ch.Hard != nil {
+		hard := ch.Hard != nil && *ch.Hard
+		model := ch.Model
+		if it := st.items[ch.ID]; it != nil {
+			if ch.Hard == nil {
+				hard = it.Hard
+			}
+			model = orElse(model, it.Model)
+		}
+		ch.HardRequest = new(s.strong(hard, model))
+	}
 	if ch.ID == "" {
 		// Whose words it traces to (ADR 0127), before the
 		// session the owner's machine named is let go.
@@ -777,7 +818,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			// It goes where it was let go, whatever the default is when it
 			// starts.
 			ch.Agent = to
-			hard := s.strong(ch.Hard != nil && *ch.Hard, ch.Model)
+			hard := *ch.HardRequest
 			if hard && grant.Hard <= 0 {
 				return Item{}, fmt.Errorf("%w: %s may not add an item for the strongest model (--hard, or --model naming it): the installation gives it no hard items (addsHardItems on its entry). Add it without, or ask the owner", ErrForbidden, ch.Who)
 			}
@@ -787,7 +828,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 					n++
 					// The assignment may name a strongest model
 					// that the maker never requested (or vice versa).
-					if it.Split != nil && it.Split.Hard || it.Split == nil && s.strong(it.Hard, it.Model) {
+					if it.chargedHard || s.countsHard(*it) {
 						nHard++
 					}
 				}
@@ -815,7 +856,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			asked := ch.Tier
 			if asked == "" {
 				asked = s.DefaultTier
-				if s.strong(ch.Hard != nil && *ch.Hard, ch.Model) {
+				if *ch.HardRequest {
 					asked = s.HardTier
 				}
 			}
@@ -825,7 +866,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 				start = harness.Job
 			}
 			forbidden := ""
-			if adds && !s.strong(ch.Hard != nil && *ch.Hard, ch.Model) {
+			if adds && !*ch.HardRequest {
 				forbidden = s.Strongest
 			}
 			if asked != "" {
@@ -835,7 +876,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 				}
 				defer release()
 				if choice != nil {
-					choice.Hard = s.strong(ch.Hard != nil && *ch.Hard, ch.Model)
+					choice.Hard = *ch.HardRequest
 					if choice.Hard {
 						hard := true
 						ch.Hard = &hard

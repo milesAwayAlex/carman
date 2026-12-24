@@ -5,6 +5,7 @@ import (
 
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // The records' types, as the runner names them.
@@ -19,6 +20,7 @@ type (
 // Records is what the runner needs of the session and task records
 // (records.Service).
 type Records interface {
+	RefreshProfile(p *Profile, tiers modeltier.Set) string
 	Session(ctx context.Context, id string) (Session, bool, error)
 	Task(ctx context.Context, id string) (Task, bool, error)
 	Children(ctx context.Context, taskID string) ([]Task, error)

@@ -237,6 +237,10 @@ type Task struct {
 	// parent's session could not after gathering data; it decides, or
 	// escalates to the owner, who is told.
 	Decision bool `json:"decision,omitempty"`
+	// HardRequest records an unsplit assignment's charge at the time it
+	// was made. Nil on older records and where the split or inheritance
+	// records the charge. A later model rename cannot refund a grant.
+	HardRequest *bool `json:"hard_request,omitempty"`
 	// InheritedHard keeps a split parent's grant charge when the
 	// child takes its assignment without making a draw of its own.
 	InheritedHard *bool `json:"inherited_hard,omitempty"`
@@ -678,6 +682,8 @@ type Handover struct {
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
 	Harness string `json:"harness_name,omitempty"`
+	// HardRequest keeps the decision even if the hand-over waits for room.
+	HardRequest *bool `json:"hard_request,omitempty"`
 	// Before is the harness of the session that handed over, where a tier
 	// was named: the next session is told when it crosses harnesses.
 	Before string `json:"before,omitempty"`
@@ -700,6 +706,8 @@ const ProgressKept = 20
 // A field added here goes on to the next session at a hand-over
 // (nextProfile) unless a first start fills it in (startFilled, its test).
 type Profile struct {
+	// HardRequest permits a refresh to the strongest model on this assignment.
+	HardRequest bool             `json:"hard_request,omitempty"`
 	Follow      modeltier.Follow `json:"follow,omitzero"`
 	Image       string           `json:"image,omitempty"`
 	ImageDigest string           `json:"image_digest,omitempty"`

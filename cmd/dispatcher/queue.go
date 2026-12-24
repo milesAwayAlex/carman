@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -462,8 +464,10 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 func (q *queueRunner) unsent(it budget.Item) string {
 	// A waiting item has no conversation to resume. Hold it if its
 	// provider check or task creation would use a different assignment.
-	if it.Tier != "" && it.HarnessName != "" && (q.cfg.tiers[it.Tier].Model == "" || string(q.cfg.tiers.Harness(it.Tier)) != it.HarnessName) {
-		return fmt.Sprintf("the item's tier %s on %s is unavailable", it.Tier, it.HarnessName)
+	// An item made before harness_name was assigned Claude.
+	assigned := cmp.Or(it.HarnessName, string(harness.Claude))
+	if it.Tier != "" && (q.cfg.tiers[it.Tier].Model == "" || string(q.cfg.tiers.Harness(it.Tier)) != assigned) {
+		return fmt.Sprintf("the item's tier %s on %s is unavailable", it.Tier, assigned)
 	}
 	agent := q.agent(it)
 	if agent == q.cfg.Agent || slices.Contains(q.cfg.Agents, agent) {

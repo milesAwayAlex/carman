@@ -458,3 +458,16 @@ func TestR6LaunchKeepsLastGoodReply(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestR6PreHarnessLaunchAcceptsOnlyClaude(t *testing.T) {
+	s, d, _ := newSupervisor(t, runner.Woken)
+	s.reply.Profile = runner.Profile{Model: "old", TierAsked: "work"}
+	d.reply.Profile = runner.Profile{Model: "other", TierAsked: "work", HarnessName: "codex"}
+	if p := s.launch(t.Context()); p.Model != "old" {
+		t.Fatal(p)
+	}
+	d.reply.Profile = runner.Profile{Model: "next", TierAsked: "work", HarnessName: "claude"}
+	if p := s.launch(t.Context()); p.Model != "next" {
+		t.Fatal(p)
+	}
+}
