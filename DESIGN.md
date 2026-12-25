@@ -2309,11 +2309,13 @@ seconds, from the records alone:
   A clone that borrows git objects from the session's shared work tree
   may hold none of its history locally. Its tracking refs may name work
   only the lender holds. Before inspecting any checkout, the reduce runs
-  `git pack-objects` in each such repository in scratch. It includes
-  the refs, reflogs and indexes, and supplies the extra heads of a fetch,
-  merge or unfinished sequence that a plain repack misses. It removes the
-  alternates file and the commit-graph cache (its base can also be
-  borrowed) and checks connectivity without the lender. This
+  `git repack -a` in each such repository in scratch to include the refs,
+  reflogs and indexes and preserve a partial lender's promisor packs.
+  It gives `git pack-objects` the extra heads of a fetch, merge or
+  unfinished sequence and each worktree's private refs. It discards the
+  commit-graph cache (its base can also be borrowed), removes the
+  alternates file and checks connectivity, including the extra heads,
+  without the lender. This
   reaches even a bare repository or submodule that will travel inside
   another checkout. It keeps the borrower whole, with the usual exclusions,
   so the index, reflogs and local refs come back together. A mark in

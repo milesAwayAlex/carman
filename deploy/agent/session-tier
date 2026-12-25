@@ -813,6 +813,15 @@ def other_roots(d):
     # merge or cherry-pick, or the rest of a sequence of commits. Give
     # pack-objects their ids too, from each worktree's private state.
     for gd in [d, *worktree_dirs(d)]:
+        # Ask Git in each worktree for its private refs (bisect, for
+        # instance) and any heads in a reftable instead of files.
+        if gd != d and (inside(gd) != gd or gd not in tamed or common_dir(gd) != d):
+            raise ValueError("cannot read a worktree's private refs")
+        refs = git(gd, "--git-dir=" + gd, "for-each-ref", "--include-root-refs",
+                   "--format=%(objectname)", check=False)
+        if refs.returncode:
+            raise ValueError("cannot list refs")
+        yield refs.stdout
         names = [n for n in os.listdir(gd) if re.fullmatch(r"[A-Z_]+_HEAD|AUTO_MERGE|MERGE_AUTOSTASH|BISECT_EXPECTED_REV", n)]
         names += ["sequencer/head", "sequencer/abort-safety", "sequencer/todo",
                   "rebase-merge/git-rebase-todo", "rebase-merge/done", "rebase-merge/onto",
@@ -881,16 +890,26 @@ def dissociate(d):
         os.makedirs(pack, exist_ok=True)
         drop_graph(objects)
         args = ["--git-dir=" + d, "--no-replace-objects"]
-        packed = git(d, *args, "-c", "core.commitGraph=false", "pack-objects", "-q", "--revs", "--all", "--reflog",
-                     "--indexed-objects", "--missing=allow-promisor", "--non-empty", os.path.join(pack, "pack"),
-                     stdin=b"".join(other_roots(d)), check=False)
-        if packed.returncode:
-            refuse("could not pack the borrowed objects")
+        # Repack knows how to carry the lender's promisor packs. Keep
+        # the existing packs too. A second pack takes just the history
+        # of the extra roots beyond what --all already reached.
+        extra = b"".join(other_roots(d))
+        if git(d, *args, "repack", "-a", check=False).returncode:
+            refuse("could not repack the borrowed objects")
+        covered = git(d, *args, "for-each-ref", "--format=^%(objectname)", check=False)
+        if covered.returncode or git(d, *args, "pack-objects", "-q", "--revs", "--missing=allow-promisor",
+                                    "--non-empty", os.path.join(pack, "pack"),
+                                    stdin=extra + covered.stdout, check=False).returncode:
+            refuse("could not pack the worktree and operation heads")
         if not borrowed(d):
             open(os.path.join(objects, "info/archive-borrowed"), "x").close()
         os.unlink(alt)
-        if git(d, *args, "fsck", "--connectivity-only", "--no-dangling", check=False).returncode:
-            refuse("missing objects without the lender")
+        # fsck alone does not check the additional roots. Walk those
+        # again without the lender, allowing only promised omissions.
+        if git(d, *args, "fsck", "--connectivity-only", "--no-dangling", check=False).returncode or git(
+                d, *args, "rev-list", "--objects", "--missing=allow-promisor", "--stdin",
+                stdin=extra, stdout=subprocess.DEVNULL, check=False).returncode:
+            refuse("cannot verify the objects without the lender")
     except (OSError, ValueError):
         refuse("cannot read the lender or make an independent copy")
 for d in sorted(tamed):

@@ -702,3 +702,62 @@ func TestR6_ABorrowedOperationSurvivesTwoArchives(t *testing.T) {
 		}
 	}
 }
+
+// R6: --all in the main checkout can miss private refs of a linked
+// worktree. With reftable even a cherry-pick head need not be a file.
+func TestR6_ABorrowersPrivateRefsArePutBack(t *testing.T) {
+	a := newArchived(t)
+	lender := filepath.Join(a.scratch, "shared", "source")
+	a.git(a.scratch, "init", "-q", "-b", "main", lender)
+	a.git(lender, "commit", "-qm", "base", "--allow-empty")
+	work := filepath.Join(a.scratch, "whole", "work")
+	main, linked, tables := filepath.Join(work, "main"), filepath.Join(work, "linked"), filepath.Join(work, "tables")
+	a.git(a.scratch, "clone", "-q", "--shared", lender, main)
+	a.git(main, "worktree", "add", "-q", "--relative-paths", "-b", "side", linked)
+	a.git(a.scratch, "clone", "-q", "--shared", "--ref-format=reftable", lender, tables)
+	a.git(lender, "commit", "-qm", "only borrowed", "--allow-empty")
+	oid := a.git(lender, "rev-parse", "HEAD")
+	a.git(linked, "update-ref", "refs/bisect/bad", oid)
+	a.git(tables, "update-ref", "CHERRY_PICK_HEAD", oid)
+	dir := a.reduce()
+	if err := os.Rename(lender, lender+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	a.wake(dir)
+	for name, ref := range map[string]string{"linked": "refs/bisect/bad", "tables": "CHERRY_PICK_HEAD"} {
+		if got := a.git(filepath.Join(dir, "work", name), "log", "-1", "--format=%s", ref); got != "only borrowed" {
+			t.Errorf("%s lost %s: %s", name, ref, got)
+		}
+	}
+}
+
+// R6: a lender can itself be a partial clone. Objects available only
+// from the remote remain promised after the borrower is made independent.
+func TestR6_ABorrowerOfAPartialCloneIsPutBack(t *testing.T) {
+	a := newArchived(t)
+	server := a.repo("seed", map[string]string{"f": "first\n"})
+	a.write(filepath.Join(server, "f"), "second\n")
+	a.git(server, "commit", "-qam", "second")
+	origin := filepath.Join(a.scratch, "origin")
+	if err := os.Rename(server, origin); err != nil {
+		t.Fatal(err)
+	}
+	a.git(origin, "config", "uploadpack.allowfilter", "true")
+	lender := filepath.Join(a.scratch, "shared", "source")
+	r := filepath.Join(a.scratch, "whole", "work", "clone")
+	a.git(a.scratch, "clone", "-q", "--filter=blob:none", "file://"+origin, lender)
+	a.git(a.scratch, "clone", "-q", "--filter=blob:none", "--reference", lender, "file://"+origin, r)
+	dir := a.reduce()
+	if err := os.Rename(lender, lender+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	a.wake(dir)
+	r = filepath.Join(dir, "work", "clone")
+	a.git(r, "--no-lazy-fetch", "fsck", "--full")
+	if got := a.git(r, "--no-lazy-fetch", "show", "HEAD:f"); got != "second" {
+		t.Errorf("the checked out blob was lost: %q", got)
+	}
+	if got := a.git(r, "show", "HEAD^:f"); got != "first" {
+		t.Errorf("the promisor did not supply the old blob: %q", got)
+	}
+}
