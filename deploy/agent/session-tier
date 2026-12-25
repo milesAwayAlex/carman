@@ -795,13 +795,60 @@ for d, dirs, files in os.walk(whole):
         if "commondir" in files and common_dir(d):
             tame_dir(common_dir(d))
 # A clone made with --shared or --reference may have no objects of its
-# own, not even HEAD's. Do this after taming every config, before *any*
-# decision about a repository, including bare and nested ones. Repack
-# without -l brings in borrowed objects, without -d keeps the old packs.
-# Only the scratch copy changes. Do not count even a clean borrower's
-# tracking refs as pushed: its "remote" can be the lender itself.
-borrowers = set()
+# own, not even HEAD's. Do this after taming every config, before any
+# decision about a repository, including bare and nested ones.
 work = os.path.realpath(os.environ.get("SESSION_WORK", "/home/agent/work"))
+def borrowed(d):
+    # A tracking ref can name a commit only the lender had. Remember
+    # this even when a wake's checkout comes back for another archive.
+    return os.path.lexists(os.path.join(d, "objects/info/archive-borrowed"))
+
+def worktree_dirs(common):
+    trees = os.path.join(common, "worktrees")
+    trees = [os.path.join(trees, w) for w in sorted(os.listdir(trees))] if os.path.isdir(trees) else []
+    return [d for d in trees if os.path.isdir(d)]
+
+def other_roots(d):
+    # Neither repack -a nor fsck follows the heads left by a fetch,
+    # merge or cherry-pick, or the rest of a sequence of commits. Give
+    # pack-objects their ids too, from each worktree's private state.
+    for gd in [d, *worktree_dirs(d)]:
+        names = [n for n in os.listdir(gd) if re.fullmatch(r"[A-Z_]+_HEAD|AUTO_MERGE|MERGE_AUTOSTASH|BISECT_EXPECTED_REV", n)]
+        names += ["sequencer/head", "sequencer/abort-safety", "sequencer/todo",
+                  "rebase-merge/git-rebase-todo", "rebase-merge/done", "rebase-merge/onto",
+                  "rebase-merge/orig-head", "rebase-merge/stopped-sha", "rebase-merge/autostash",
+                  "rebase-apply/onto", "rebase-apply/orig-head", "rebase-apply/autostash"]
+        for name in names:
+            file = os.path.join(gd, name)
+            if not os.path.lexists(file):
+                continue
+            if not os.path.isfile(file) or os.path.realpath(file) != file:
+                raise ValueError("not a private state file")
+            with open(file, "rb") as f:
+                for line in f:
+                    if name.endswith(("todo", "done")):
+                        m = re.match(rb"(?:pick|revert|edit|reword|squash|fixup|merge|[presfm]) (?:-[cC] )?([0-9a-f]{4,64})(?:\s|$)", line)
+                    else:
+                        m = re.match(rb"([0-9a-f]{40}|[0-9a-f]{64})(?:\s|$)", line)
+                    if m and m[1].strip(b"0"):
+                        yield m[1] + b"\n"
+
+def drop_graph(objects):
+    # A split commit-graph can have its base in the lender. Even a
+    # single graph may list commits only the lender still has. These
+    # are caches. Leave anything else in their directory alone.
+    info = os.path.join(objects, "info")
+    single = os.path.join(info, "commit-graph")
+    if os.path.lexists(single):
+        os.unlink(single)
+    graphs = os.path.join(info, "commit-graphs")
+    if os.path.islink(graphs):
+        raise ValueError("not a private commit-graph directory")
+    if os.path.isdir(graphs):
+        for name in os.listdir(graphs):
+            if name == "commit-graph-chain" or re.fullmatch(r"graph-(?:[0-9a-f]{40}|[0-9a-f]{64})\.graph", name):
+                os.unlink(os.path.join(graphs, name))
+
 def dissociate(d):
     objects = os.path.join(d, "objects")
     alt = os.path.join(objects, "info/alternates")
@@ -822,19 +869,30 @@ def dissociate(d):
             refuse("cannot read a private alternates file")
         with open(alt, "rb") as f:
             lenders = [os.fsdecode(line.rstrip(b"\n")) for line in f if line.strip() and not line.startswith(b"#")]
-        for lender in lenders:
-            path = os.path.realpath(os.path.join(objects, lender))
-            if not path.startswith(work + os.sep) or not os.path.isdir(path) or not os.access(path, os.R_OK | os.X_OK):
-                refuse("lender unavailable in the shared work tree")
+        paths = [os.path.realpath(os.path.join(objects, x)) for x in lenders]
+        for path in paths:
+            if not (path.startswith(work + os.sep) or inside(path)) or not os.path.isdir(path) or not os.access(path, os.R_OK | os.X_OK):
+                refuse("lender unavailable")
+        if paths and all(inside(path) for path in paths):
+            return  # as before, bundle in-copy borrowers or refuse to keep them whole
+        pack = os.path.join(objects, "pack")
+        if os.path.islink(pack) or os.path.lexists(os.path.join(d, "commondir")):
+            refuse("cannot pack into a private object directory")
+        os.makedirs(pack, exist_ok=True)
+        drop_graph(objects)
         args = ["--git-dir=" + d, "--no-replace-objects"]
-        if git(d, *args, "repack", "-a", check=False).returncode:
+        packed = git(d, *args, "-c", "core.commitGraph=false", "pack-objects", "-q", "--revs", "--all", "--reflog",
+                     "--indexed-objects", "--missing=allow-promisor", "--non-empty", os.path.join(pack, "pack"),
+                     stdin=b"".join(other_roots(d)), check=False)
+        if packed.returncode:
             refuse("could not pack the borrowed objects")
+        if not borrowed(d):
+            open(os.path.join(objects, "info/archive-borrowed"), "x").close()
         os.unlink(alt)
         if git(d, *args, "fsck", "--connectivity-only", "--no-dangling", check=False).returncode:
             refuse("missing objects without the lender")
     except (OSError, ValueError):
         refuse("cannot read the lender or make an independent copy")
-    borrowers.add(d)
 for d in sorted(tamed):
     dissociate(d)
 def repo_dirs(r):
@@ -974,13 +1032,8 @@ def refused(step, stderr):
     line = re.sub(r"'/[^']*'|(?<![\w.:/-])/.*", "(a path)", line)
     return "%s refused: %s" % (step, line.encode("ascii", "replace").decode()[:240])
 
-def worktree_dirs(common):
-    trees = os.path.join(common, "worktrees")
-    trees = [os.path.join(trees, w) for w in sorted(os.listdir(trees))] if os.path.isdir(trees) else []
-    return [d for d in trees if os.path.isdir(d)]
-
 def needs_whole(r, dirs, has_head, apart, status):
-    if dirs[1] in borrowers:
+    if borrowed(dirs[1]):
         return "it borrowed git objects from the shared work tree"
     # Without HEAD the archive writes only a patch and untracked files.
     # Only a repository with no refs can be put back that way.
@@ -1169,7 +1222,7 @@ def bare_has_work(gd):
     """Whether a bare repository has a commit or a tag that, by what it says
     itself, no remote gave it, or what a worktree outside the copy left in
     it. One that cannot be read may."""
-    if os.path.realpath(gd) in borrowers:
+    if borrowed(gd):
         return True
     try:
         if any(not checkout_of(d) and left_behind(gd, d) for d in worktree_dirs(gd)):

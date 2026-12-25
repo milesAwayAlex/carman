@@ -607,6 +607,7 @@ func TestR6_ABorrowingCloneIsPutBackWithoutItsLender(t *testing.T) {
 	a.git(lender, "add", "f")
 	a.git(lender, "commit", "-qm", "only here")
 	original := a.git(lender, "rev-parse", "HEAD")
+	a.git(lender, "commit-graph", "write", "--reachable", "--split=no-merge")
 	for _, name := range []string{"clean", "dirty", "bare.git"} {
 		r := filepath.Join(a.scratch, "whole", "work", name)
 		args := []string{"clone", "-q", "--shared"}
@@ -616,6 +617,8 @@ func TestR6_ABorrowingCloneIsPutBackWithoutItsLender(t *testing.T) {
 		a.git(a.scratch, append(args, lender, r)...)
 		if name == "dirty" {
 			a.git(r, "commit", "-q", "--allow-empty", "-m", "mine")
+			// The base of this graph lives only in the lender.
+			a.git(r, "commit-graph", "write", "--reachable", "--split=no-merge")
 			a.write(filepath.Join(r, "f"), "staged\n")
 			a.git(r, "add", "f")
 			a.write(filepath.Join(r, "f"), "later\n")
@@ -648,4 +651,54 @@ func TestR6_ABorrowingCloneIsPutBackWithoutItsLender(t *testing.T) {
 	}
 	a.has(filepath.Join(r, "f"), "later\n")
 	a.has(filepath.Join(r, "new"), "untracked\n")
+	dir = a.again(dir)
+	a.wake(dir)
+	if a.git(filepath.Join(dir, "work", "clean"), "rev-parse", "HEAD") != original {
+		t.Error("a later archive dropped the clean clone")
+	}
+}
+
+// R6: a fetch, a merge and a cherry-pick sequence can each be the
+// only name for a commit the borrower needs from the lender.
+func TestR6_ABorrowedOperationSurvivesTwoArchives(t *testing.T) {
+	a := newArchived(t)
+	lender := filepath.Join(a.scratch, "shared", "source")
+	a.git(a.scratch, "init", "-q", "-b", "main", lender)
+	a.write(filepath.Join(lender, "f"), "base\n")
+	a.git(lender, "add", "f")
+	a.git(lender, "commit", "-qm", "base")
+	r := filepath.Join(a.scratch, "whole", "work", "clone")
+	a.git(a.scratch, "clone", "-q", "--shared", lender, r)
+	side := func(branch string) string {
+		a.git(lender, "switch", "-qc", branch, "main")
+		a.write(filepath.Join(lender, "f"), branch+"\n")
+		a.git(lender, "commit", "-qam", branch)
+		return a.git(lender, "rev-parse", "HEAD")
+	}
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "ORIG_HEAD", "FETCH_HEAD"} {
+		oid := side("only-" + name)
+		a.write(filepath.Join(r, ".git", name), oid+"\n")
+	}
+	next := side("next")
+	a.write(filepath.Join(r, ".git", "sequencer", "todo"), "pick "+next[:10]+" next\n")
+	dir := a.reduce()
+	if err := os.Rename(lender, lender+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 2; n++ {
+		a.wake(dir)
+		r = filepath.Join(dir, "work", "clone")
+		for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "ORIG_HEAD", "FETCH_HEAD", next} {
+			want := "only-" + name
+			if name == next {
+				want = "next"
+			}
+			if got := a.git(r, "show", name+":f"); got != want {
+				t.Errorf("archive %d lost %s: got %q", n, name, got)
+			}
+		}
+		if n == 1 {
+			dir = a.again(dir)
+		}
+	}
 }

@@ -2309,12 +2309,16 @@ seconds, from the records alone:
   A clone that borrows git objects from the session's shared work tree
   may hold none of its history locally. Its tracking refs may name work
   only the lender holds. Before inspecting any checkout, the reduce runs
-  `git repack -a` in each such repository in scratch, removes its
-  alternates file and checks connectivity without the lender. This
+  `git pack-objects` in each such repository in scratch. It includes
+  the refs, reflogs and indexes, and supplies the extra heads of a fetch,
+  merge or unfinished sequence that a plain repack misses. It removes the
+  alternates file and the commit-graph cache (its base can also be
+  borrowed) and checks connectivity without the lender. This
   reaches even a bare repository or submodule that will travel inside
   another checkout. It keeps the borrower whole, with the usual exclusions,
-  so the index, reflogs and local refs come back together. If a lender
-  is outside that tree, cannot be read or cannot supply the objects, the
+  so the index, reflogs and local refs come back together. A mark in
+  `objects/info/archive-borrowed` keeps the same rule after a wake.
+  If a lender cannot be read or cannot supply the objects, the
   reduce names the repository and lender and the cold copy stays.
   For a partial clone the promisor's tracking refs supply the
   bundle's prerequisites.
