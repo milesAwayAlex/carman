@@ -2349,7 +2349,7 @@ seconds, from the records alone:
   between them the reduce from the bare template `session-reduce` (no
   credential, account identity, token or network, no label the proxy
   admits). Only the reduce can also read the shared work tree of the
-  session's agent (ADR new-archive-lender). Git there runs nothing a
+  session's agent (ADR 0184). Git there runs nothing a
   repository's configuration names (its
   config is cut to what names the repository and its remotes, a remote's
   address without user, password or query, in every directory git could
@@ -2513,7 +2513,7 @@ every pod of its sessions mounts at `/home/agent/work`, with
 store there. The Job policy admits the claim to a session's Job only
 where the Job's pod label names that agent; these rules are rendered only
 where an entry names `sharedWork`. That agent's archive reduce can read
-the claim under the same restriction by `archive-agent` (ADR new-archive-lender).
+the claim under the same restriction by `archive-agent` (ADR 0184).
 In the tree (`internal/sharedtree`):
 `mirrors/NAME.git`, one bare clone of each repository with its remote's
 branches under `refs/remotes/origin` and no `refs/heads` but the tasks';
@@ -2761,7 +2761,7 @@ record absolute paths) and `.claude/projects` read-only at
 tree. The Job policy admits that claim to a session's Job only where the
 Job's pod label names an agent whose `workFrom` names it, and each mount
 of it only as those two, never as a device. The same agent's archive
-reduce can mount only `work`, read-only (ADR new-archive-lender). Other
+reduce can mount only `work`, read-only (ADR 0184). Other
 Jobs mount a standing home only as the backup's, read-only. These rules are rendered only where
 an entry names `workFrom`, which needs the Job policy
 (`scripts/check-dispatcher-admission.sh CONTEXT` tries them on the

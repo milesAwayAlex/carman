@@ -1,4 +1,4 @@
-# ADR new-archive-lender: An archive can read the work tree its session shared
+# ADR 0184: An archive can read the work tree its session shared
 
 Status: Proposed (2026-12-25). Amends the volume and Job rules of
 ADRs 0099, 0119 and 0142.
