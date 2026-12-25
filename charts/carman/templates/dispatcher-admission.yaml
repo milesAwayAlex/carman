@@ -262,6 +262,29 @@ spec:
         has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) && "agent" in object.spec.template.metadata.labels
         ? object.spec.template.metadata.labels["agent"] : ""
     {{- end }}
+    {{- $lender := and $v.backup.enabled (or $workClaims $sharedClaims) }}
+    {{- if $lender }}
+    # A reduce is never an agent pod. Its archive-agent label names
+    # whose work tree it can read, by the session's own claim rules.
+    - name: archiveLabels
+      expression: >-
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.labels)
+        ? object.spec.template.metadata.labels : {}
+    - name: archiveAgent
+      expression: >-
+        "archive-agent" in variables.archiveLabels ? variables.archiveLabels["archive-agent"] : ""
+    - name: lenderClaims
+      expression: >-
+        variables.kind == "volume-job" && variables.account == "session-reduce"
+        ? variables.claims.filter(c, false
+          {{- if $workClaims }}
+          || (c in variables.workFrom && variables.archiveAgent in variables.workFrom[c])
+          {{- end }}
+          {{- if $sharedClaims }}
+          || (c in variables.sharedWork && variables.archiveAgent in variables.sharedWork[c])
+          {{- end }})
+        : []
+    {{- end }}
     {{- $held := or $sessionBound $templateBound }}
     {{- if $held }}
     {{- if not $workClaims }}
@@ -342,7 +365,7 @@ spec:
           {{- if $sharedClaims }}
           || (c in variables.sharedWork && variables.sharedAgent in variables.sharedWork[c])
           {{- end }})
-        : variables.kind == "volume-job" ? variables.claims.all(c, c.startsWith("session-"))
+        : variables.kind == "volume-job" ? variables.claims.all(c, c.startsWith("session-"){{ if $lender }} || c in variables.lenderClaims{{ end }})
         : variables.claims.all(c, c in {{ $claims | uniq | toJson }}
           {{- if $workClaims }} && (!c.startsWith("home-agent-") || variables.account == "backup"){{ end }})
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a claim its kind does not: " + variables.claims.join(", ")'
@@ -445,13 +468,34 @@ spec:
              + (has(m.subPath) || has(m.subPathExpr) || has(m.mountPropagation) ? ":more" : "")) == variables.toolJob[c.name].mounts))
       messageExpression: '"the tool cache''s Job " + object.metadata.name + " is not as its template makes it (its steps, their image, variables, mounts and security context, its volumes, its pod''s labels) or is given more: a token, an argument, a hook, a probe, a shared process namespace, a confinement of its own, host names or DNS of its own, a runtime class or user namespace"'
     {{- end }}
+    {{- if $lender }}
+    # The only extra volume is read-only at both layers. Bind its name
+    # and check every mount, including an alias or a second mount.
+    - expression: >-
+        variables.lenderClaims.size() == 0 ||
+        (variables.lenderClaims.size() == 1 &&
+         "app" in variables.archiveLabels && variables.archiveLabels["app"] == "session-reduce" &&
+         !("app.kubernetes.io/component" in variables.archiveLabels) && !("agent" in variables.archiveLabels) &&
+         variables.volumes.all(v, !has(v.persistentVolumeClaim) || !(v.persistentVolumeClaim.claimName in variables.lenderClaims) ||
+           (v.name == "lender" && has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly)) &&
+         variables.containers.size() == 1 &&
+         variables.containers.all(c, has(c.command) && c.command == ["session-tier", "archive-reduce"] && !has(c.args) &&
+           !has(c.volumeDevices) && has(c.volumeMounts) &&
+           c.volumeMounts.filter(m, m.name == "lender").size() == 1 &&
+           c.volumeMounts.all(m, m.name != "lender" ||
+             (m.mountPath == "/home/agent/work" && has(m.readOnly) && m.readOnly &&
+              !has(m.subPathExpr) && !has(m.mountPropagation) &&
+              (variables.lenderClaims[0].startsWith("home-agent-") ? has(m.subPath) && m.subPath == "work" : !has(m.subPath))))))
+      messageExpression: '"the archive reduce " + object.metadata.name + " may only read its agent''s work tree at /home/agent/work"'
+    {{- end }}
     - expression: >-
         variables.account != "session-reduce" ||
         (variables.kind == "volume-job" &&
          has(variables.spec.automountServiceAccountToken) && !variables.spec.automountServiceAccountToken &&
-         variables.volumes.all(v, has(v.emptyDir) || (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith("session-"))) &&
+         variables.volumes.all(v, has(v.emptyDir) || (has(v.persistentVolumeClaim) &&
+           (v.persistentVolumeClaim.claimName.startsWith("session-"){{ if $lender }} || v.persistentVolumeClaim.claimName in variables.lenderClaims{{ end }}))) &&
          variables.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom)))))
-      messageExpression: '"the reduce''s Job " + object.metadata.name + " is given nothing: no token, secret, variable from elsewhere, or volume but its scratch and the session''s"'
+      messageExpression: '"the reduce''s Job " + object.metadata.name + " may take no token, secret, variable from elsewhere or unrelated volume"'
 {{- range ternary (list "deletes" "volumes" "jobs") (list "jobs") (not (empty $lifecycle)) }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

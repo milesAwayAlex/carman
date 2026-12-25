@@ -794,6 +794,49 @@ for d, dirs, files in os.walk(whole):
         tame_dir(d)
         if "commondir" in files and common_dir(d):
             tame_dir(common_dir(d))
+# A clone made with --shared or --reference may have no objects of its
+# own, not even HEAD's. Do this after taming every config, before *any*
+# decision about a repository, including bare and nested ones. Repack
+# without -l brings in borrowed objects, without -d keeps the old packs.
+# Only the scratch copy changes. Do not count even a clean borrower's
+# tracking refs as pushed: its "remote" can be the lender itself.
+borrowers = set()
+work = os.path.realpath(os.environ.get("SESSION_WORK", "/home/agent/work"))
+def dissociate(d):
+    objects = os.path.join(d, "objects")
+    alt = os.path.join(objects, "info/alternates")
+    if not os.path.lexists(alt):
+        return
+    rel = os.path.relpath(d, whole)
+    if rel.endswith("/.git") or rel == ".git":
+        rel = os.path.dirname(rel) or "."
+    def refuse(why):
+        # The shell takes this single line as the termination message.
+        names = ", ".join(lenders) or os.path.relpath(alt, whole)
+        print("cannot keep %s whole: it borrows git objects from %s (%s)" %
+              (" ".join(rel.split())[:400], " ".join(names.split())[:800], why))
+        sys.exit(1)
+    lenders = []
+    try:
+        if os.path.realpath(alt) != alt or not os.path.isfile(alt):
+            refuse("cannot read a private alternates file")
+        with open(alt, "rb") as f:
+            lenders = [os.fsdecode(line.rstrip(b"\n")) for line in f if line.strip() and not line.startswith(b"#")]
+        for lender in lenders:
+            path = os.path.realpath(os.path.join(objects, lender))
+            if not path.startswith(work + os.sep) or not os.path.isdir(path) or not os.access(path, os.R_OK | os.X_OK):
+                refuse("lender unavailable in the shared work tree")
+        args = ["--git-dir=" + d, "--no-replace-objects"]
+        if git(d, *args, "repack", "-a", check=False).returncode:
+            refuse("could not pack the borrowed objects")
+        os.unlink(alt)
+        if git(d, *args, "fsck", "--connectivity-only", "--no-dangling", check=False).returncode:
+            refuse("missing objects without the lender")
+    except (OSError, ValueError):
+        refuse("cannot read the lender or make an independent copy")
+    borrowers.add(d)
+for d in sorted(tamed):
+    dissociate(d)
 def repo_dirs(r):
     # What git reads here, as git names it (reading config, running
     # nothing), tamed before any other command; none read outside the copy.
@@ -937,6 +980,8 @@ def worktree_dirs(common):
     return [d for d in trees if os.path.isdir(d)]
 
 def needs_whole(r, dirs, has_head, apart, status):
+    if dirs[1] in borrowers:
+        return "it borrowed git objects from the shared work tree"
     # Without HEAD the archive writes only a patch and untracked files.
     # Only a repository with no refs can be put back that way.
     if not has_head:
@@ -1124,6 +1169,8 @@ def bare_has_work(gd):
     """Whether a bare repository has a commit or a tag that, by what it says
     itself, no remote gave it, or what a worktree outside the copy left in
     it. One that cannot be read may."""
+    if os.path.realpath(gd) in borrowers:
+        return True
     try:
         if any(not checkout_of(d) and left_behind(gd, d) for d in worktree_dirs(gd)):
             return True
@@ -1692,7 +1739,10 @@ archive-reduce)
         [ ! -e "$scratch/whole/$unfinished" ] ||
             fail_own "the session's wake from an earlier archive was cut off before its repositories were put back: the next wake goes on with it, and until then the cold copy is kept"
         mkdir "$scratch/archive"
-        reduce "$scratch/whole" "$scratch/archive" > "$scratch/kept" || fail "the copy could not be reduced to an archive"
+        if ! reduce "$scratch/whole" "$scratch/archive" > "$scratch/kept"; then
+            if [ -s "$scratch/kept" ]; then fail_own "$(cat "$scratch/kept")"; fi
+            fail "the copy could not be reduced to an archive"
+        fi
         rm -rf "$scratch/whole"
         cat "$scratch/kept"
     fi

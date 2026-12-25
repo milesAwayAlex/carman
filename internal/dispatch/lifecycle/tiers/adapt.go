@@ -193,7 +193,7 @@ func (p Pods) RunOnVolume(ctx context.Context, j Job) error {
 		}
 	}
 	return p.Runner.RunOnVolume(ctx, runner.VolumeJob{Template: tmpl, Name: j.Name, Session: j.Session, Volume: j.Volume,
-		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command, Scratch: j.Scratch, Bare: j.Bare})
+		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command, Scratch: j.Scratch, Bare: j.Bare, WorkAgent: j.WorkAgent})
 }
 
 func (p Pods) VolumeJobResult(ctx context.Context, name string) (JobResult, error) {

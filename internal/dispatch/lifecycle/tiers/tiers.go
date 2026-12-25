@@ -345,14 +345,15 @@ type Store interface {
 // names. A Bare one is made from the template that hands it nothing: no
 // credential, account token, network or label the proxy admits.
 type Job struct {
-	Name     string
-	Session  string
-	Volume   string
-	ReadOnly bool
-	Env      map[string]string
-	Command  []string
-	Scratch  string
-	Bare     bool
+	WorkAgent string // only the reduce may read this agent's shared work tree
+	Name      string
+	Session   string
+	Volume    string
+	ReadOnly  bool
+	Env       map[string]string
+	Command   []string
+	Scratch   string
+	Bare      bool
 }
 
 // JobResult is what a Job came to. Exists is false when there is no Job by
@@ -1857,7 +1858,7 @@ func (r *Reconciler) archiveJobs(s Session) (fetch, reduce, keep Job) {
 		snap = s.Cold.Snapshot
 	}
 	fetch = Job{Name: n.fetch, Session: s.ID, Scratch: n.scratch, Command: []string{"session-tier", "archive-fetch", s.ID, snap, n.copy}}
-	reduce = Job{Name: n.reduce, Session: s.ID, Scratch: n.scratch, Bare: true, Command: []string{"session-tier", "archive-reduce"}}
+	reduce = Job{Name: n.reduce, Session: s.ID, WorkAgent: s.Agent, Scratch: n.scratch, Bare: true, Command: []string{"session-tier", "archive-reduce"}}
 	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: fromEnv(s, env), Command: []string{"session-tier", "archive", s.ID, snap, n.copy}}
 	return fetch, reduce, keep
 }

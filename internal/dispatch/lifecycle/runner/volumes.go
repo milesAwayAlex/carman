@@ -298,6 +298,8 @@ type VolumeJob struct {
 	// or volume of the template's, and none of the labels that admit a pod
 	// to the egress proxy or the store's identity.
 	Bare bool
+	// WorkAgent names the session's agent for archive-reduce alone.
+	WorkAgent string
 }
 
 // EnvJobStarted tells a volume job with a deadline when it was made, in
@@ -327,6 +329,46 @@ func (r *Runner) scratchLimit() string {
 		return ""
 	}
 	return strconv.FormatInt(2*n, 10)
+}
+
+// archiveWork finds the claim in the same template a wake uses (including
+// a trial's prefix). Take only its name. A removed entry or missing claim
+// leaves the reduce to name any unavailable lender instead of waiting on
+// an unschedulable pod, or preventing an independent archive.
+func (r *Runner) archiveWork(ctx context.Context, agent string) (claim, subPath string, err error) {
+	if !r.Runs(agent) {
+		return "", "", nil
+	}
+	class, err := r.class(ctx, agent)
+	if err != nil {
+		return "", "", err
+	}
+	tmpl, _, err := r.Starter.Template(ctx, class)
+	if err != nil {
+		return "", "", err
+	}
+	for _, raw := range asList(kube.Dig(tmpl, "spec", "template", "spec", "volumes")) {
+		v, _ := raw.(map[string]any)
+		switch v["name"] {
+		case "work-from":
+			subPath = "work"
+		case "shared-work":
+			subPath = ""
+		default:
+			continue
+		}
+		claim, _ = kube.Dig(v, "persistentVolumeClaim", "claimName").(string)
+		if claim == "" {
+			return "", "", fmt.Errorf("no claim for %s in %s", v["name"], class)
+		}
+		var pvc map[string]any
+		err = r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("persistentvolumeclaims")+"/"+claim, nil, &pvc)
+		if kube.IsStatus(err, http.StatusNotFound) {
+			return "", "", nil
+		}
+		return claim, subPath, err
+	}
+	return "", "", nil
 }
 
 // RunOnVolume makes a VolumeJob's Job, unless one of that name is there.
@@ -420,11 +462,32 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 		volumes = append(volumes, map[string]any{"name": "session",
 			"persistentVolumeClaim": map[string]any{"claimName": j.Volume, "readOnly": j.ReadOnly}})
 	}
+	labels := map[string]any{LabelVolume: kube.LabelValue(j.Name), LabelLifecycle: kube.LifecycleVolumeJob}
+	if j.WorkAgent != "" {
+		if !j.Bare || !slices.Equal(j.Command, []string{"session-tier", "archive-reduce"}) {
+			return fmt.Errorf("%w: only the bare archive reduce reads a work tree", dispatch.ErrInvalid)
+		}
+		claim, subPath, err := r.archiveWork(ctx, j.WorkAgent)
+		if err != nil {
+			return err
+		}
+		if claim != "" {
+			// Never label this pod as an agent. No other part of a
+			// standing home (including its transcripts) goes with it.
+			labels["archive-agent"] = j.WorkAgent
+			mount := map[string]any{"name": "lender", "mountPath": "/home/agent/work", "readOnly": true}
+			if subPath != "" {
+				mount["subPath"] = subPath
+			}
+			mounts = append(mounts, mount)
+			volumes = append(volumes, map[string]any{"name": "lender",
+				"persistentVolumeClaim": map[string]any{"claimName": claim, "readOnly": true}})
+		}
+	}
 	c["volumeMounts"] = mounts
 	podSpec["volumes"] = volumes
 	podSpec["restartPolicy"] = "Never"
 	spec["backoffLimit"] = 0
-	labels := map[string]any{LabelVolume: kube.LabelValue(j.Name), LabelLifecycle: kube.LifecycleVolumeJob}
 	if j.Session != "" {
 		labels[LabelSession] = kube.LabelValue(j.Session)
 	}

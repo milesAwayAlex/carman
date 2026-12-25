@@ -142,8 +142,8 @@ spec:
 # proxy admits (app.kubernetes.io/component: agent) or the store's identity
 # policy does (app: session-tier); no variable, secret or volume of its own;
 # all its traffic denied (session-reduce-reaches-nothing). The dispatcher
-# refuses to run it from a template that is not so, and gives it only the
-# archive's scratch volume, which the fetch fills and the keep reads.
+# refuses to run it from a template that is not so. It adds the scratch
+# volume and, where the session shares a work tree, that tree read-only.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

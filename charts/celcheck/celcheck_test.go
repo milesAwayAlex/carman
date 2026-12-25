@@ -59,7 +59,7 @@ var base = []string{"--namespace", "inst", "--api-versions", servesMAP,
 // volumes, and the storage classes a claim in the sandbox may ask for.
 var branches = []string{"--set-json", `agents=[{"name":"platform","interactive":true,"hostPaths":["/srv/p"]},` +
 	`{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},` +
-	`{"name":"w","lifecycle":"sessions","hostPaths":["/srv/shared"]},{"name":"j","routines":["x"],"hostPaths":["/srv/j"]}]`,
+	`{"name":"w","lifecycle":"sessions","sharedWork":"1Gi","hostPaths":["/srv/shared"]},{"name":"j","routines":["x"],"hostPaths":["/srv/j"]}]`,
 	"--set-json", `agent.sandbox.storageClasses=["local-path"]`}
 
 // renders are the value sets the policies are checked with: with every
@@ -76,6 +76,8 @@ var renders = map[string][]string{
 // policy template is to be added here, with values that render it.
 var branchMarks = []string{
 	"variables.held",                    // dispatcher-admission.yaml: $held
+	"variables.lenderClaims",            // dispatcher-admission.yaml: $lender
+	"variables.sharedWork",              // dispatcher-admission.yaml: $sharedClaims
 	"variables.workFrom",                // dispatcher-admission.yaml: $workClaims
 	"variables.toolJob",                 // dispatcher-admission.yaml: $toolCache
 	".storageClassName in",              // sandbox-admission.yaml: storageClasses

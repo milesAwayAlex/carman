@@ -308,6 +308,23 @@ fi
 grep -q 'cannot keep work/borrower whole: it borrows git objects' "$t/shared.log" && [ -d "$w/lender/.git" ] ||
     fail "the archive did not stop and explain the borrowed objects"
 
+# R6: the lender was on the shared claim. Missing, or present but
+# missing the objects, it is named in the reason the dispatcher gets.
+for state in gone empty; do
+    scratch="$t/lender-$state"
+    lender="$scratch/shared/source"
+    git clone -q "$t/server.git" "$lender"
+    git clone -q --shared "$lender" "$scratch/whole/work/clone"
+    mv "$lender" "$scratch/aside"
+    if [ "$state" = empty ]; then git init -q "$lender"; fi
+    if env -i PATH="$PATH" SESSION_WORK="$scratch/shared" SESSION_SCRATCH="$scratch" sh deploy/agent/session-tier archive-reduce > "$t/refused" 2>&1; then
+        fail "the archive accepted a $state lender"
+    fi
+    [ -d "$scratch/whole/work/clone" ] && ! grep -q Traceback "$t/refused" &&
+        tail -1 "$t/refused" | grep -F "work/clone whole: it borrows git objects from $lender/.git/objects" >/dev/null ||
+        fail "the $state lender or its borrower is missing from the refusal: $(cat "$t/refused")"
+done
+
 # R6: the wake test (TestR6_AnArchiveIsPutBack) takes a partial clone
 # through reduce and the session's actual restore. Here a local commit
 # names a historical blob the clone never fetched, even as part of its

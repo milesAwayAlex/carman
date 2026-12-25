@@ -350,7 +350,7 @@ func TestR6_APartialCloneOfARelativePathIsPutBack(t *testing.T) {
 func (a *archived) tier() ([]byte, error) {
 	_, here, _, _ := runtime.Caller(0)
 	cmd := exec.Command("sh", filepath.Join(filepath.Dir(here), "..", "..", "..", "..", "deploy", "agent", "session-tier"), "archive-reduce")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "SESSION_SCRATCH=" + a.scratch}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "SESSION_SCRATCH=" + a.scratch, "SESSION_WORK=" + filepath.Join(a.scratch, "shared")}
 	return cmd.CombinedOutput()
 }
 
@@ -594,4 +594,58 @@ func TestR6_ACheckoutsOwnCodexDirectoryIsBack(t *testing.T) {
 			a.has(filepath.Join(dir, "codex", "new"), "new\n")
 		})
 	}
+}
+
+// R6: the only copy of the parent is in the pod's shared work tree.
+// A local tracking ref in a clean clone is no proof it was pushed.
+func TestR6_ABorrowingCloneIsPutBackWithoutItsLender(t *testing.T) {
+	a := newArchived(t)
+	work := filepath.Join(a.scratch, "shared")
+	lender := filepath.Join(work, "source")
+	a.git(a.scratch, "init", "-q", "-b", "main", lender)
+	a.write(filepath.Join(lender, "f"), "borrowed\n")
+	a.git(lender, "add", "f")
+	a.git(lender, "commit", "-qm", "only here")
+	original := a.git(lender, "rev-parse", "HEAD")
+	for _, name := range []string{"clean", "dirty", "bare.git"} {
+		r := filepath.Join(a.scratch, "whole", "work", name)
+		args := []string{"clone", "-q", "--shared"}
+		if name == "bare.git" {
+			args = append(args, "--bare")
+		}
+		a.git(a.scratch, append(args, lender, r)...)
+		if name == "dirty" {
+			a.git(r, "commit", "-q", "--allow-empty", "-m", "mine")
+			a.write(filepath.Join(r, "f"), "staged\n")
+			a.git(r, "add", "f")
+			a.write(filepath.Join(r, "f"), "later\n")
+			a.write(filepath.Join(r, "new"), "untracked\n")
+			a.write(filepath.Join(r, ".git", "info", "exclude"), "ignored\n")
+			a.write(filepath.Join(r, "ignored"), "private\n")
+		}
+	}
+	dir := a.reduce()
+	if got := a.git(lender, "rev-parse", "HEAD"); got != original {
+		t.Fatalf("the lender changed to %s", got)
+	}
+	if err := os.Rename(work, work+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	a.wake(dir)
+	for _, name := range []string{"clean", "dirty", "bare.git"} {
+		r := filepath.Join(dir, "work", name)
+		if there(filepath.Join(r, a.git(r, "rev-parse", "--git-dir"), "objects/info/alternates")) {
+			t.Errorf("%s still borrows", name)
+		}
+		a.git(r, "fsck", "--full")
+		if got := a.git(r, "show", "HEAD:f"); got != "borrowed" {
+			t.Errorf("%s lost its borrowed file: %s", name, got)
+		}
+	}
+	r := filepath.Join(dir, "work", "dirty")
+	if a.git(r, "rev-parse", "HEAD^") != original || a.git(r, "show", ":f") != "staged" || there(filepath.Join(r, "ignored")) {
+		t.Error("lost the parent, staging or ignored-file rule")
+	}
+	a.has(filepath.Join(r, "f"), "later\n")
+	a.has(filepath.Join(r, "new"), "untracked\n")
 }

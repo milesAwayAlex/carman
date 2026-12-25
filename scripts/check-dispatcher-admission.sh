@@ -68,7 +68,7 @@ helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set age
     --set dispatcher.image=d:0 --set backup.enabled=true --set backup.repository=r --set sessions.cache.storage=1Gi \
     --set cloud.google.audience=aud \
     --set-json "$tc_tools" \
-    --set-json 'agents=[{"name":"w","lifecycle":"sessions","hostPaths":["/srv/w"]},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
+    --set-json 'agents=[{"name":"w","lifecycle":"sessions","sharedWork":"1Gi","hostPaths":["/srv/w"]},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
     --show-only templates/dispatcher-admission.yaml | "${k[@]}" apply -f - >/dev/null
 # Held for sessions only (an attended agent's node directory), and for
 # templates only (a job's): the other map is empty.
@@ -238,6 +238,36 @@ try refused "the dispatcher starts a volume job on a node directory" "${as[@]}" 
     -f <(job j6 '{lifecycle: volume-job}' "serviceAccountName: backup, volumes: [{name: h, hostPath: {path: /}}], $plain")
 try refused "the dispatcher starts a session's Job on an agent's home" "${as[@]}" create "${d[@]}" \
     -f <(job j7 '{lifecycle: session}' "serviceAccountName: agent, $(claims session-trial home-agent-x-0), $plain")
+
+# R6: only the bare reduce may read its agent's shared tree. A
+# standing home still needs the exact work subpath, even read-only.
+reduce_job() { # NAME AGENT CLAIM MOUNT-FIELDS [PVC-RO] [ACCOUNT] [MORE-MOUNTS]
+    job "$1" '{lifecycle: volume-job}' "serviceAccountName: ${6:-session-reduce}, automountServiceAccountToken: false,
+        volumes: [{name: lender, persistentVolumeClaim: {claimName: $3, readOnly: ${5:-true}}}],
+        containers: [{name: session-reduce, image: a:0, command: [session-tier, archive-reduce],
+          volumeMounts: [{name: lender, mountPath: /home/agent/work, $4}${7:-}]}]" "{app: session-reduce, archive-agent: $2}"
+}
+ro='subPath: work, readOnly: true'
+try allowed "the reduce reads its standing work tree" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r1 director home-agent-platform-0 "$ro")
+try allowed "the reduce reads its shared claim" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r2 w shared-work-w 'readOnly: true')
+try refused "another agent's reduce reads the work tree" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r3 studio home-agent-platform-0 "$ro")
+try refused "another agent's reduce reads the shared claim" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r4 director shared-work-w 'readOnly: true')
+try refused "the reduce reads the whole home" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r5 director home-agent-platform-0 'readOnly: true')
+try refused "the reduce reads the transcripts" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r6 director home-agent-platform-0 'subPath: .claude/projects, readOnly: true')
+try refused "the reduce takes a writable claim" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r7 director home-agent-platform-0 "$ro" false)
+try refused "the reduce takes a writable mount" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r8 w shared-work-w 'readOnly: false')
+try refused "a volume Job with the store's account reads the tree" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r9 director home-agent-platform-0 "$ro" true backup)
+try refused "a second mount takes the rest of the home" "${as[@]}" create "${d[@]}" \
+    -f <(reduce_job r10 director home-agent-platform-0 "$ro" true session-reduce ', {name: lender, mountPath: /more, readOnly: true}')
 
 # A standing agent's home in a session's Job (workFrom, ADR
 # 0119): only the agent whose workFrom names it, only as

@@ -671,8 +671,8 @@ func TestR6_Volumes(t *testing.T) {
 }
 
 // TestR6_BareJob: the archive's reduce, which reads what a session wrote,
-// is a Job of its own made from a bare template, its only volume the
-// archive's scratch claim (review M1): a template that would hand it a
+// is a Job of its own made from a bare template, its only volume by
+// default the archive's scratch claim (review M1): a template that would hand it a
 // token, a variable, a mount, or a label the egress proxy or the store's
 // identity admits is refused. A failed init container is a job's result.
 func TestR6_BareJob(t *testing.T) {
@@ -713,6 +713,49 @@ func TestR6_BareJob(t *testing.T) {
 	labels := kube.Dig(job, "spec", "template", "metadata", "labels").(map[string]any)
 	if labels["app"] != "session-reduce" || labels["app.kubernetes.io/component"] != nil || labels["lifecycle"] != "volume-job" {
 		t.Errorf("the bare job's pod labels: %v", labels)
+	}
+	// The session's own shared tree is the one exception, read-only
+	// at both layers. A claim that is gone does not block the pod.
+	for _, tc := range []struct{ volume, claim, subPath string }{
+		{"work-from", "home-agent-standing-0", "work"},
+		{"shared-work", "shared-work-builder", ""},
+	} {
+		cj := cronJob("agent-builder")
+		h.api.cronjobs["agent-builder"] = cj
+		p := podOf(cj)
+		p["volumes"] = append(asList(p["volumes"]), map[string]any{"name": tc.volume,
+			"persistentVolumeClaim": map[string]any{"claimName": tc.claim}})
+		work := j
+		work.WorkAgent, work.Name = "builder", tc.volume+"-missing"
+		if err := h.runner.RunOnVolume(ctx, work); err != nil {
+			t.Fatal(err)
+		}
+		if got := asList(kube.Dig(h.api.jobs[work.Name], "spec", "template", "spec", "volumes")); len(got) != 1 {
+			t.Errorf("a missing claim was mounted: %v", got)
+		}
+		h.api.claims[tc.claim] = map[string]any{"metadata": map[string]any{"name": tc.claim}}
+		work.Name = tc.volume
+		if err := h.runner.RunOnVolume(ctx, work); err != nil {
+			t.Fatal(err)
+		}
+		tp := kube.Dig(h.api.jobs[work.Name], "spec", "template").(map[string]any)
+		vols := asList(kube.Dig(tp, "spec", "volumes"))
+		container := asList(kube.Dig(tp, "spec", "containers"))[0].(map[string]any)
+		mounts := asList(container["volumeMounts"])
+		if len(vols) != 2 || len(mounts) != 2 || kube.Dig(tp, "metadata", "labels", "archive-agent") != "builder" ||
+			kube.Dig(tp, "metadata", "labels", "agent") != nil {
+			t.Fatalf("the reduce's template: %v", tp)
+		}
+		vol, m := vols[1].(map[string]any), mounts[1].(map[string]any)
+		sub, _ := m["subPath"].(string)
+		if kube.Dig(vol, "persistentVolumeClaim", "claimName") != tc.claim || kube.Dig(vol, "persistentVolumeClaim", "readOnly") != true ||
+			m["name"] != vol["name"] || m["mountPath"] != "/home/agent/work" || m["readOnly"] != true || sub != tc.subPath {
+			t.Errorf("wrong lender: %v %v", vol, m)
+		}
+		work.Name, work.Bare = tc.volume+"-store", false
+		if err := h.runner.RunOnVolume(ctx, work); err == nil {
+			t.Error("a job with store credentials could read the lender")
+		}
 	}
 	// Templates that would hand it something.
 	for name, spoil := range map[string]func(cj map[string]any){

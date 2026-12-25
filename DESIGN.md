@@ -2305,9 +2305,18 @@ seconds, from the records alone:
   known to be covered (a rebase under way with the edits it put aside, a
   tool's own files). An annotated tag counts as work unless it is older
   than the clone or the last fetch brought it, as git does not record
-  where a tag is from. If a checkout to be kept whole
-  borrows objects from another repository, reduction fails and the cold
-  copy stays. For a partial clone the promisor's tracking refs supply the
+  where a tag is from.
+  A clone that borrows git objects from the session's shared work tree
+  may hold none of its history locally. Its tracking refs may name work
+  only the lender holds. Before inspecting any checkout, the reduce runs
+  `git repack -a` in each such repository in scratch, removes its
+  alternates file and checks connectivity without the lender. This
+  reaches even a bare repository or submodule that will travel inside
+  another checkout. It keeps the borrower whole, with the usual exclusions,
+  so the index, reflogs and local refs come back together. If a lender
+  is outside that tree, cannot be read or cannot supply the objects, the
+  reduce names the repository and lender and the cold copy stays.
+  For a partial clone the promisor's tracking refs supply the
   bundle's prerequisites.
   The archive records the filters and the local refs, even when there
   are only edits and no bundle. On wake the session fetches from the
@@ -2333,7 +2342,9 @@ seconds, from the records alone:
   scratch volume: the fetch and the keep with the store's credentials, and
   between them the reduce from the bare template `session-reduce` (no
   credential, account identity, token or network, no label the proxy
-  admits); git there runs nothing a repository's configuration names (its
+  admits). Only the reduce can also read the shared work tree of the
+  session's agent (ADR new-archive-lender). Git there runs nothing a
+  repository's configuration names (its
   config is cut to what names the repository and its remotes, a remote's
   address without user, password or query, in every directory git could
   take as a git directory, whatever its `HEAD` says). It notes where each kept
@@ -2495,7 +2506,9 @@ every pod of its sessions mounts at `/home/agent/work`, with
 `AGENT_SHARED_WORK` naming it and `npm_config_store_dir` putting pnpm's
 store there. The Job policy admits the claim to a session's Job only
 where the Job's pod label names that agent; these rules are rendered only
-where an entry names `sharedWork`. In the tree (`internal/sharedtree`):
+where an entry names `sharedWork`. That agent's archive reduce can read
+the claim under the same restriction by `archive-agent` (ADR new-archive-lender).
+In the tree (`internal/sharedtree`):
 `mirrors/NAME.git`, one bare clone of each repository with its remote's
 branches under `refs/remotes/origin` and no `refs/heads` but the tasks';
 `tasks/TASK/NAME`, a git worktree per task on the branch `task/TASK`,
@@ -2741,8 +2754,9 @@ record absolute paths) and `.claude/projects` read-only at
 `/var/lib/agent/standing/projects`; the agent's `--dir` may name the
 tree. The Job policy admits that claim to a session's Job only where the
 Job's pod label names an agent whose `workFrom` names it, and each mount
-of it only as those two, never as a device; a Job of another kind mounts
-a standing home only as the backup's, read-only. These rules are rendered only where
+of it only as those two, never as a device. The same agent's archive
+reduce can mount only `work`, read-only (ADR new-archive-lender). Other
+Jobs mount a standing home only as the backup's, read-only. These rules are rendered only where
 an entry names `workFrom`, which needs the Job policy
 (`scripts/check-dispatcher-admission.sh CONTEXT` tries them on the
 cluster). Its workers are the conversation's children, which mount the

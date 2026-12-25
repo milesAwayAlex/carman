@@ -792,7 +792,7 @@ func TestArchive(t *testing.T) {
 	fetch := rn.job(t, rn.last(t, "archive-"))
 	name := strings.TrimSuffix(fetch.Name, "-fetch")
 	scratch := fmt.Sprintf("session-%s-scratch-%d", sid, c.now().Unix())
-	if fetch.Name == name || fetch.Bare || fetch.Scratch != scratch || !rn.volumes[scratch] || fetch.Volume != "" ||
+	if fetch.WorkAgent != "" || fetch.Name == name || fetch.Bare || fetch.Scratch != scratch || !rn.volumes[scratch] || fetch.Volume != "" ||
 		strings.Join(fetch.Command, " ") != "session-tier archive-fetch "+sid+" 5e5e "+name {
 		t.Fatalf("the archive's fetch: %+v", fetch)
 	}
@@ -803,14 +803,14 @@ func TestArchive(t *testing.T) {
 	rn.finish(fetch.Name, 0, "fetched")
 	tick(t, r)
 	reduce := rn.job(t, rn.last(t, "archive-"))
-	if reduce.Name != name+"-reduce" || !reduce.Bare || reduce.Scratch != scratch || len(reduce.Env) != 0 || reduce.Volume != "" ||
+	if reduce.WorkAgent != "platform" || reduce.Name != name+"-reduce" || !reduce.Bare || reduce.Scratch != scratch || len(reduce.Env) != 0 || reduce.Volume != "" ||
 		strings.Join(reduce.Command, " ") != "session-tier archive-reduce" {
 		t.Fatalf("the archive's reduce: %+v", reduce)
 	}
 	rn.finish(reduce.Name, 0, "work(commits)")
 	tick(t, r)
 	j := rn.job(t, rn.last(t, "archive-"))
-	if j.Name != name || j.Bare || j.Scratch != scratch || strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+name ||
+	if j.WorkAgent != "" || j.Name != name || j.Bare || j.Scratch != scratch || strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+name ||
 		!strings.Contains(j.Env["SESSION_RECORD"], `"task":"t1"`) {
 		t.Fatalf("the archive's keep: %+v", j)
 	}
@@ -1300,10 +1300,11 @@ func TestR6_ArchiveReduceFails(t *testing.T) {
 	scratch := rn.job(t, fetch).Scratch
 	rn.finish(fetch, 0, "fetched")
 	tick(t, r)
-	rn.finish(rn.last(t, "archive-"), 1, "the step failed")
+	const reason = "cannot keep work/clone whole: it borrows git objects from /home/agent/work/gone/.git/objects"
+	rn.finish(rn.last(t, "archive-"), 1, "session-tier: "+reason)
 	tick(t, r)
 	s := st.get(t, sid)
-	if s.Tier != TierCold || s.Cold == nil || s.Tiering == nil || s.Tiering.Op != OpNone || !strings.Contains(s.Tiering.LastError, "archive-reduce ended with code 1") {
+	if s.Tier != TierCold || s.Cold == nil || s.Tiering == nil || s.Tiering.Op != OpNone || !strings.Contains(s.Tiering.LastError, "archive-reduce ended with code 1") || !strings.Contains(s.Tiering.LastError, reason) {
 		t.Fatalf("after a failed reduce: %+v %+v", s, s.Tiering)
 	}
 	if rn.volumes[scratch] || strings.HasSuffix(rn.last(t, "archive-"), "-reduce") == false {
