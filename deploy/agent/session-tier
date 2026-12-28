@@ -357,9 +357,8 @@ for p in lists:
 out = []
 for d, dirs, files in os.walk(root, onerror=broken):
     rel = os.path.relpath(d, root)
-    if "HEAD" in files and ("objects" in dirs or "commondir" in files):
-        # A git directory's own: a branch may have one of the names.
-        dirs[:] = [x for x in dirs if x not in ("refs", "logs", "objects")]
+    checkout = ".git" in dirs + files
+    dirs[:] = [x for x in dirs if x != ".git"]  # a branch may have one of the names
     if rel == ".archive" or rel.startswith(".archive/"):
         names = [n for n in files if ASIDE.fullmatch(n)]
     else:
@@ -369,7 +368,7 @@ for d, dirs, files in os.walk(root, onerror=broken):
         at = lambda n: os.path.join(d, n)
         moved = [n for n in NAMES if os.path.isfile(os.path.join(aside, rel, n))]
         try:
-            if not (rel in listed and ".git" not in dirs + files
+            if not (rel in listed and not checkout
                     or moved and "head" not in moved
                     or len(names) > 1 and "head" in names and regular(at("head")) and begins(at("head"), rb"(ref: refs/[^\n]*|[0-9a-f]{40,64})\n\Z")
                     or rel in listed and "repo.bundle" in names and regular(at("repo.bundle")) and begins(at("repo.bundle"), rb"# v[0-9]+ git bundle\n")):

@@ -81,6 +81,13 @@ func TestR6_WhatAWakeDidNotPutBackIsArchivedAgain(t *testing.T) {
 			rel:  "work/b/clones/a\tb",
 			make: func(a *archived) { a.repo("work/b", map[string]string{".gitignore": "clones/\n"}) },
 		},
+		"in what only looks like a git directory": {
+			rel: "work/b/fix/logs/x",
+			make: func(a *archived) {
+				a.repo("work/b", map[string]string{".gitignore": "/fix/logs/x\n", "fix/HEAD": "ref: refs/heads/main\n", "fix/objects/o": "o\n"})
+			},
+			stop: func(a *archived, dir string) { a.write(filepath.Join(dir, ArchiveDir, "work/b/fix"), "in the way\n") },
+		},
 		"in a directory that is untracked": {
 			rel: "work/b/tools/c",
 			make: func(a *archived) {
