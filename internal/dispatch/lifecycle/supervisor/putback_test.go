@@ -846,25 +846,40 @@ func TestR6_AReadOnlyArchiveDirectoryTakesARepositorysFiles(t *testing.T) {
 		t.Skip("root writes in any directory")
 	}
 	a := newArchived(t)
-	top := a.repo(".", map[string]string{".gitignore": "/ig/\n"})
+	top := a.repo(".", map[string]string{".gitignore": "/ig/\n/ig2/\n"})
 	for _, n := range []string{"clone", "other"} {
 		a.repo("ig/"+n, map[string]string{"f": n + "\n"})
 	}
 	earlier := filepath.Join(top, ArchiveDir, "ig", "clone")
 	a.write(filepath.Join(earlier, "head"), "earlier\n")
-	for _, d := range []string{earlier, filepath.Dir(earlier), filepath.Join(top, ArchiveDir)} {
+	// A link there of the session's: what it names keeps its modes.
+	outside := filepath.Join(a.TempDir(), "outside")
+	a.repo("ig2/linked", map[string]string{"f": "linked\n"})
+	a.write(filepath.Join(outside, "linked", "f"), "not the session's\n")
+	if err := os.Symlink(outside, filepath.Join(top, ArchiveDir, "ig2")); err != nil {
+		t.Fatal(err)
+	}
+	a.Cleanup(func() { os.Chmod(filepath.Join(outside, "linked"), 0o755) })
+	for _, d := range []string{filepath.Join(outside, "linked"), earlier, filepath.Dir(earlier), filepath.Join(top, ArchiveDir)} {
 		if err := os.Chmod(d, 0o555); err != nil {
 			t.Fatal(err)
 		}
 	}
 	dir := a.reduce()
 	a.Cleanup(func() { removeAll(dir) })
-	a.wake(dir)
+	if err := os.Chmod(filepath.Join(dir, "ig/other"), 0o555); err != nil { // its own place, too
+		t.Fatal(err)
+	}
+	if words := putBack(context.Background(), dir, func(string, ...any) {}); !strings.Contains(words, "Not put back: ig2/linked") || strings.Contains(words, "Not put back: ig/") {
+		t.Error(words)
+	}
 	for _, n := range []string{"clone", "other"} {
 		a.has(filepath.Join(dir, "ig", n, "f"), n+"\n")
 	}
 	a.has(filepath.Join(dir, ArchiveDir, "ig/clone/head.1"), "earlier\n")
-	if fi, err := os.Stat(filepath.Join(dir, ArchiveDir)); err != nil || fi.Mode().Perm() != 0o555 {
-		t.Errorf("%s: %v, %v; want mode 555", ArchiveDir, fi, err)
+	for _, d := range []string{ArchiveDir, "ig/other"} {
+		if fi, err := os.Stat(filepath.Join(dir, d)); err != nil || fi.Mode().Perm() != 0o555 {
+			t.Errorf("%s: %v, %v; want mode 555", d, fi, err)
+		}
 	}
 }

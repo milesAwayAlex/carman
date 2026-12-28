@@ -396,8 +396,8 @@ func move(from, to string) error {
 
 // removeAll is os.RemoveAll, of a tree with directories that have no write
 // permission too. It changes the modes of that tree's directories alone,
-// and follows no link. What is in .git, where a repository's mark is
-// (madeHere), goes last: cut off before, the next try finds the mark.
+// and follows no link. A repository's mark (madeHere) goes last: cut off
+// before, the next try finds the tree by it.
 func removeAll(path string) error {
 	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
@@ -405,16 +405,19 @@ func removeAll(path string) error {
 		}
 		return nil
 	})
-	if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
-		entries, err := os.ReadDir(path)
+	for dir, last := range map[string]string{path: ".git", filepath.Join(path, ".git"): madeHere} {
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
-			if e.Name() == ".git" {
+			if e.Name() == last {
 				continue
 			}
-			if err := os.RemoveAll(filepath.Join(path, e.Name())); err != nil {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
 		}
@@ -437,18 +440,21 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	for there(tmp) && !there(filepath.Join(tmp, ".git", madeHere)) {
 		tmp += ".1"
 	}
-	// All it writes in, from the volume's directory down to where the
-	// archive's files go.
-	in := []string{filepath.Dir(target), target}
-	for p := kept; p != dir; p = filepath.Dir(p) {
-		in = append(in, p)
-	}
-	for _, p := range in {
-		shut, err := opened(p)
-		if err != nil {
-			return err
+	// All it writes in: down to its place, and to where the archive's files
+	// of it go.
+	for _, down := range []string{rel, filepath.Join(ArchiveDir, rel)} {
+		p := dir
+		for _, name := range strings.Split(down, string(filepath.Separator)) {
+			p = filepath.Join(p, name)
+			if fi, err := os.Lstat(p); err == nil && !fi.IsDir() {
+				break // a link: what it names is not the archive's
+			}
+			shut, err := opened(p)
+			if err != nil {
+				return err
+			}
+			defer shut()
 		}
-		defer shut()
 	}
 	if err := removeAll(tmp); err != nil {
 		return err
