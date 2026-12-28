@@ -38,7 +38,8 @@ for c in restic python3 git; do
     command -v "$c" >/dev/null || harness_skip "$c is not here"
 done
 t="$(mktemp -d)"
-trap 'chmod -R u+rwX "$t" 2>/dev/null || true; rm -rf "$t"' EXIT
+tidy() { chmod -R u+rwX "$t" 2>/dev/null || true; rm -rf "$t"; }  # read-only directories too
+trap tidy EXIT
 fail() { echo "check-session-tier: $*" >&2; exit 1; }
 tier() { sh deploy/agent/session-tier "$@"; }
 # The archive's three Jobs, the scratch volume all they share; the middle
@@ -869,21 +870,21 @@ chmod -R u+w "$t/ro" "$rv" && rm -rf "$t/ro"
 # modes as they were, and no link out of the scratch is followed. Root
 # writes in any directory: as root this shows nothing.
 [ "$(id -u)" != 0 ] || echo "check-session-tier: run as root, which does not see a read-only directory: that an archive takes one is not shown" >&2
-g=13131313-2222-4333-8444-555555555555 gv="$t/volume-gomod"
+g=17171717-2222-4333-8444-555555555555 gv="$t/volume-gomod"
 mod="$gv/work/go/pkg/mod/example.invalid/m@v1.0.0" frozen="$gv/work/frozen"
-mkdir -p "$gv/projects/-session-work" "$mod/http2" "$mod/node_modules/dep" "$t/outside/d" &&
+mkdir -p "$gv/projects/-session-work" "$mod/http2" "$mod/node_modules/dep" "$t/elsewhere/d" &&
     echo '{}' > "$gv/projects/-session-work/$g.jsonl" && echo package > "$mod/http2/write.go" && echo x > "$mod/node_modules/dep/x" &&
-    git init -q --bare "$mod/testdata/r.git" && echo kept > "$t/outside/d/f" && ln -s "$t/outside" "$mod/http2/out" && ln -s "$t/outside" "$gv/out"
+    git init -q --bare "$mod/testdata/r.git" && echo kept > "$t/elsewhere/d/f" && ln -s "$t/elsewhere" "$mod/http2/out" && ln -s "$t/elsewhere" "$gv/out"
 git init -q -b main "$frozen" && mkdir "$frozen/ro" && echo tracked > "$frozen/ro/f" && echo ro/clone/ > "$frozen/.gitignore" &&
     git -C "$frozen" add . && git -C "$frozen" commit -qm frozen && echo store > "$frozen/.git/store" &&
-    git init -q "$frozen/ro/clone" && echo precious > "$frozen/ro/clone/notes" && ln -s "$t/outside" "$frozen/ro/out"
+    git init -q "$frozen/ro/clone" && echo precious > "$frozen/ro/clone/notes" && ln -s "$t/elsewhere" "$frozen/ro/out"
 # A worktree of it, whose .git the reduce rewrites; and a clone that
 # borrows from the shared work tree, whose objects it completes.
 git -C "$frozen" worktree add -q -b side "$gv/work/frozen-wt" && sed -i "s|gitdir: $gv/|gitdir: /session/|" "$gv/work/frozen-wt/.git"
-git clone -q "$t/server.git" "$t/shared-tree/lender" && git clone -q --shared "$t/shared-tree/lender" "$gv/work/borrower" &&
+git clone -q "$t/seed" "$t/shared-tree/lender" && git clone -q --shared "$t/shared-tree/lender" "$gv/work/borrower" &&
     git -C "$gv/work/borrower" commit -q --allow-empty -m precious
 chmod 444 "$mod/http2/write.go" "$frozen/ro/f" "$gv/work/frozen-wt/.git"
-find "$gv/work/go/pkg/mod" "$frozen" "$gv/work/borrower" "$t/outside" -type d -exec chmod a-w {} +
+find "$gv/work/go/pkg/mod" "$frozen" "$gv/work/borrower" "$t/elsewhere" -type d -exec chmod a-w {} +
 SESSION_COLD_EXCLUDE=node_modules tier copy "$g" "$g-c1" "$gv" >/dev/null 2> "$t/g.err" || fail "a copy of a volume with a module cache was not kept: $(tail -n 2 "$t/g.err")"
 gs="$t/scratch-gomod" && mkdir "$gs"
 gfetch() { SESSION_SCRATCH="$gs" tier archive-fetch "$g" "$g-c1" "$g-a1" >/dev/null 2> "$t/g.err" || fail "the archive's fetch $1 failed: $(tail -n 2 "$t/g.err")"; }
@@ -901,7 +902,7 @@ SESSION_SCRATCH="$gs" SESSION_RECORD='{}' tier archive "$g" "$g-c1" "$g-a1" >/de
 tier restore "$g" "$g-a1" "$t/g-arch" >/dev/null || fail "the archive of a volume with a module cache was not restored"
 gm="$t/g-arch/${mod#"$gv/"}"
 grep -q '^work/frozen	whole (its git directory has store)$' "$t/g-arch/kept.tsv" && grep -qx tracked "$t/g-arch/work/frozen/ro/f" &&
-    grep -qx package "$gm/http2/write.go" && [ -f "$gm/testdata/r.git/HEAD" ] && [ "$(readlink "$gm/http2/out")" = "$t/outside" ] &&
+    grep -qx package "$gm/http2/write.go" && [ -f "$gm/testdata/r.git/HEAD" ] && [ "$(readlink "$gm/http2/out")" = "$t/elsewhere" ] &&
     tar -xOf "$t/g-arch/work/frozen/ro/clone/untracked.tar" notes | grepq -x precious ||
     fail "the archive lost some of a module cache or a read-only checkout: $(cat "$t/g-arch/kept.tsv")"
 grep -q '^work/frozen-wt	commits$' "$t/g-arch/kept.tsv" && [ ! -e "$t/g-arch/work/borrower/.git/objects/info/alternates" ] &&
@@ -914,10 +915,10 @@ grep -q '^work/frozen-wt	commits$' "$t/g-arch/kept.tsv" && [ ! -e "$t/g-arch/wor
 # Again over a restore cut off; and links in the scratch where the steps'
 # own directories go are removed, not what they name.
 tier restore "$g" "$g-a1" "$t/g-arch" >/dev/null || fail "an archive with read-only directories was not restored over a try cut off"
-chmod -R u+w "$gs" && rm -rf "$gs" && mkdir "$gs" && ln -s "$t/outside" "$gs/whole" && ln -s "$t/outside" "$gs/archive" && ln -s "$t/outside/d/f" "$gs/kept"
+chmod -R u+w "$gs" && rm -rf "$gs" && mkdir "$gs" && ln -s "$t/elsewhere" "$gs/whole" && ln -s "$t/elsewhere" "$gs/archive" && ln -s "$t/elsewhere/d/f" "$gs/kept"
 SESSION_SCRATCH="$gs" tier archive-fetch "$g" "$g-a1" "$g-a1" >/dev/null && [ -z "$(ls -A "$gs")" ] || fail "a fetch left links in the scratch: $(ls -A "$gs")"
-[ "$(stat -c %a "$t/outside" "$t/outside/d" | tr '\n' ' ')" = "555 555 " ] && grep -qx kept "$t/outside/d/f" ||
-    fail "a removal followed a link out of the scratch: $(stat -c '%a %n' "$t/outside" "$t/outside/d")"
+[ "$(stat -c %a "$t/elsewhere" "$t/elsewhere/d" | tr '\n' ' ')" = "555 555 " ] && grep -qx kept "$t/elsewhere/d/f" ||
+    fail "a removal followed a link out of the scratch: $(stat -c '%a %n' "$t/elsewhere" "$t/elsewhere/d")"
 # Hard links (pnpm's node_modules are links into its store): restic
 # restores the names of one file as links of one file, and the room a
 # read-back takes counts that file once, a file with the same content
@@ -1401,7 +1402,7 @@ token=tok-998877 access_token=at-556677" RESTIC_REST_PASSWORD=restpw-123456 AZUR
 p="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 mkdir "$t/rest" && : > "$t/conns"
 STORE_CONNECTIONS_LOG="$t/conns" python3 scripts/restic-store-stand-in.py "$t/rest" "$p" & store=$!
-trap 'kill "$store" 2>/dev/null || true; rm -rf "$t"' EXIT
+trap 'kill "$store" 2>/dev/null || true; tidy' EXIT
 for _ in $(seq 50); do python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$p" 2>/dev/null && break; sleep 0.1; done
 mkdir "$t/many" && head -c 40000000 /dev/urandom > "$t/many/big" && for i in $(seq 100); do echo "$i" > "$t/many/f$i"; done
 BACKUP_REPOSITORY="rest:http://127.0.0.1:$p/" RESTIC_CACHE_DIR="$t/rest-cache" tier copy "$k" "$k-n1" "$t/many" > "$t/n1.out" 2> "$t/n1.err" ||
