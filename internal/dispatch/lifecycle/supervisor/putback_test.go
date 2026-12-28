@@ -825,4 +825,46 @@ func TestR6_ReadOnlyDirectoriesArePutBack(t *testing.T) {
 	}
 	a.has(filepath.Join(outside, "f"), "not the session's\n")
 	mode(outside, 0o555)
+
+	// Cut off as its files moved in: those there already are moved over.
+	if err := removeAll(filepath.Join(dir, "work/outer/.git")); err != nil {
+		t.Fatal(err)
+	}
+	a.write(filepath.Join(dir, "work/outer/.git.putback"), "")
+	a.wake(dir)
+	a.has(filepath.Join(dir, "work/outer/nested/deep/f"), "nested\n")
+	a.git(filepath.Join(dir, "work/outer"), "rev-parse", "HEAD")
+	mode(filepath.Join(dir, "work/outer/nested"), 0o555)
+	mode(filepath.Join(dir, "work/outer/nested/deep"), 0o555)
+}
+
+// A volume that is a repository is kept whole, with the modes of what
+// earlier wakes left in .archive: read-only, a repository's files are still
+// moved there, and it is put back.
+func TestR6_AReadOnlyArchiveDirectoryTakesARepositorysFiles(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes in any directory")
+	}
+	a := newArchived(t)
+	top := a.repo(".", map[string]string{".gitignore": "/ig/\n"})
+	for _, n := range []string{"clone", "other"} {
+		a.repo("ig/"+n, map[string]string{"f": n + "\n"})
+	}
+	earlier := filepath.Join(top, ArchiveDir, "ig", "clone")
+	a.write(filepath.Join(earlier, "head"), "earlier\n")
+	for _, d := range []string{earlier, filepath.Dir(earlier), filepath.Join(top, ArchiveDir)} {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := a.reduce()
+	a.Cleanup(func() { removeAll(dir) })
+	a.wake(dir)
+	for _, n := range []string{"clone", "other"} {
+		a.has(filepath.Join(dir, "ig", n, "f"), n+"\n")
+	}
+	a.has(filepath.Join(dir, ArchiveDir, "ig/clone/head.1"), "earlier\n")
+	if fi, err := os.Stat(filepath.Join(dir, ArchiveDir)); err != nil || fi.Mode().Perm() != 0o555 {
+		t.Errorf("%s: %v, %v; want mode 555", ArchiveDir, fi, err)
+	}
 }

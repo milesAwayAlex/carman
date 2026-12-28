@@ -892,6 +892,7 @@ greduce() { env -i PATH="$PATH" SESSION_WORK="$t/shared-tree" SESSION_SCRATCH="$
 gfetch "of a volume with a module cache"
 [ ! -e "$gs/whole/${mod#"$gv/"}/node_modules" ] && grep -qx "${mod#"$gv/"}/node_modules" "$gs/whole/cold-copy-left-out.txt" ||
     fail "a dependency directory in a read-only one was not taken out and named"
+[ "$(stat -c %a "$gs/whole/${mod#"$gv/"}")" = "$(stat -c %a "$mod")" ] || fail "the directory a dependency directory was taken out of lost its mode"
 gfetch "over a copy a try cut off left"
 greduce
 [ "$(ls -A "$gs" | tr '\n' ' ')" = "archive kept " ] || fail "the reduce left the scratch with $(ls -A "$gs")"

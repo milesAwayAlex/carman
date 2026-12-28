@@ -2342,7 +2342,8 @@ seconds, from the records alone:
   `ignored.tsv` lists them with their sizes. Directories with no write
   permission (a Go module cache's, a checkout made read-only) are archived,
   removed from the scratch and put back at a wake as any other; one kept by
-  copying its tree keeps its mode. No removal follows a link out of the
+  copying its tree keeps its mode (one a wake was putting a repository into
+  as it was cut off may stay writable). No removal follows a link out of the
   scratch, or changes a mode outside it. The session's other copies
   are forgotten once the archive reads back, as a cold copy forgets those
   it replaces, and with them the copies of the sessions whose volume went

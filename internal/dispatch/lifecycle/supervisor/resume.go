@@ -396,17 +396,29 @@ func move(from, to string) error {
 
 // removeAll is os.RemoveAll, of a tree with directories that have no write
 // permission too. It changes the modes of that tree's directories alone,
-// and follows no link.
+// and follows no link. What is in .git, where a repository's mark is
+// (madeHere), goes last: cut off before, the next try finds the mark.
 func removeAll(path string) error {
-	if os.RemoveAll(path) == nil {
-		return nil
-	}
 	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			_ = os.Chmod(p, 0o700)
 		}
 		return nil
 	})
+	if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.Name() == ".git" {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(path, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
 	return os.RemoveAll(path)
 }
 
@@ -425,11 +437,19 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	for there(tmp) && !there(filepath.Join(tmp, ".git", madeHere)) {
 		tmp += ".1"
 	}
-	shut, err := opened(filepath.Dir(target))
-	if err != nil {
-		return err
+	// All it writes in, from the volume's directory down to where the
+	// archive's files go.
+	in := []string{filepath.Dir(target), target}
+	for p := kept; p != dir; p = filepath.Dir(p) {
+		in = append(in, p)
 	}
-	defer shut()
+	for _, p := range in {
+		shut, err := opened(p)
+		if err != nil {
+			return err
+		}
+		defer shut()
+	}
 	if err := removeAll(tmp); err != nil {
 		return err
 	}
