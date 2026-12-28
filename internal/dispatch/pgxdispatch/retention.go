@@ -57,6 +57,23 @@ func (d *Dispatcher) prune(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// A message task is itself the guard against starting a run
+		// twice. For rules and notices the reader's saved place takes
+		// over once it has passed the event. The marks table is in 0004.
+		readers := ""
+		if d.schema >= 4 {
+			readers = `AND CASE
+				WHEN t.id LIKE 'rule/%' THEN NOT EXISTS (
+					SELECT 1 FROM events x, marks m WHERE m.name = 'rules'
+					AND x.id = regexp_replace(t.id, '^rule/[^/]+/', '')
+					AND x.seq > (m.value->>'seq')::bigint)
+				WHEN t.id LIKE 'notice/%' THEN NOT EXISTS (
+					SELECT 1 FROM events x, marks m WHERE m.name = 'notices'
+					AND x.id IN (substr(t.id, length('notice/')+1),
+						regexp_replace(substr(t.id, length('notice/')+1), '/tools$', ''))
+					AND x.seq > (m.value->>'seq')::bigint)
+				ELSE true END`
+		}
 		for {
 			var n int
 			err := d.pool.QueryRow(ctx, `WITH gone AS (
@@ -64,6 +81,7 @@ func (d *Dispatcher) prune(ctx context.Context) error {
 						WHERE state IN ('done', 'failed') AND ended_at < statement_timestamp() - $1 * interval '1 millisecond'
 						AND (t.id NOT LIKE 'message/%' OR NOT EXISTS
 								(SELECT 1 FROM events x WHERE x.id = 'message.sent/' || substr(t.id, length('message/')+1)))
+						`+readers+`
 						ORDER BY ended_at LIMIT $2)
 					RETURNING id),
 				evs AS (DELETE FROM events e WHERE subject IN (SELECT id FROM gone)
@@ -128,17 +146,20 @@ const canPruneEvent = `CASE
 	WHEN e.type = 'message.timed.done' THEN
 		NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.timed/' || e.subject)
 	WHEN e.type = 'message.sent' THEN
+		-- A late delivery needs time for a reply, or for the pod to
+		-- report a lost wake. Count from the last delivery in that case.
+		NOT EXISTS (SELECT 1 FROM events x WHERE x.type IN ('message.delivered', 'message.read', 'message.refused')
+			AND x.subject = e.subject AND x.added >= statement_timestamp() - $1 * interval '1 millisecond')
 		-- A timed send also proves the send happened if writing done failed.
-		NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.timed/' || e.subject)
+		AND NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.timed/' || e.subject)
 		AND NOT EXISTS (SELECT 1 FROM events x WHERE x.type = 'session.reopen.owed'
 			AND x.id = e.data->'because'->>'event')
 		AND NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.sent/' || (e.data->>'instead'))
 		AND (e.subject NOT LIKE 'fwd-%' OR NOT EXISTS
 			(SELECT 1 FROM events x WHERE x.id = 'message.sent/' || substr(e.subject, 5)))
-		-- Owner mail goes straight to the inbox. A lost wake still waits
-		-- for its second delivery (the same rule as Unmarked).
-		AND (e.data->>'to' = 'owner'
-			OR EXISTS (SELECT 1 FROM events x WHERE x.id IN
+		-- Owner mail has a read mark, no delivery claim. A lost wake
+		-- still waits for its second delivery (as in Unmarked).
+		AND (EXISTS (SELECT 1 FROM events x WHERE x.id IN
 				('message.read/' || e.subject, 'message.refused/' || e.subject,
 				 'message.sent/own-' || e.subject))
 			OR (EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.delivered/' || e.subject)
@@ -155,6 +176,8 @@ const canPruneEvent = `CASE
 			(SELECT 1 FROM events x WHERE x.id = 'message.limited/' || e.subject))
 		AND (e.type NOT IN ('message.questions.closed','message.questions.followed') OR NOT EXISTS
 			(SELECT 1 FROM events x WHERE x.id = 'message.questions.routed/' || e.subject))
+	WHEN e.type = 'session.watch' THEN
+		EXISTS (SELECT 1 FROM events x WHERE x.id = 'session.watched/' || substr(e.id, length('session.watch/')+1))
 	WHEN e.type = 'session.watched' THEN
 		NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'session.watch/' || substr(e.id, length('session.watched/')+1))
 	WHEN e.type IN ('session.reopen.noted','session.reopen.stalled') THEN

@@ -177,21 +177,36 @@ func TestR2RetentionMarks(t *testing.T) {
 }
 
 func TestR2RetentionPending(t *testing.T) {
-	d := retentionLog(t, logEntry("message.timed", "t", "t"), logEntry("message.sent", "m", "m"),
+	owner := logEntry("message.sent", "o", "o")
+	owner.Data = []byte(`{"id":"o","to":"owner"}`)
+	d := retentionLog(t, owner, logEntry("session.watch", "w", "s"), logEntry("message.timed", "t", "t"), logEntry("message.sent", "m", "m"),
 		logEntry("message.sent", "lost", "lost"), deliveredEvent("lost"), logEntry("message.undelivered", "lost", "lost"))
+	pruneType(t, d, "session.watch")
 	pruneType(t, d, "message.timed")
 	pruneType(t, d, "message.sent")
-	for _, id := range []string{"message.timed/t", "message.sent/m", "message.sent/lost"} {
+	for _, id := range []string{"message.sent/o", "session.watch/w", "message.timed/t", "message.sent/m", "message.sent/lost"} {
 		if !hasEvent(t, d, id) {
 			t.Errorf("lost %s", id)
 		}
 	}
+	emit(t, d, logEntry("message.read", "o", "o"))
+	emit(t, d, logEntry("session.watched", "w", "s"))
 	emit(t, d, logEntry("message.timed.done", "t", "t"))
 	emit(t, d, deliveredEvent("m"))
 	emit(t, d, logEntry("message.delivered", "lost/again", "lost"))
+	pruneType(t, d, "message.sent")
+	for _, id := range []string{"message.sent/m", "message.sent/lost"} {
+		if !hasEvent(t, d, id) {
+			t.Errorf("lost %s before its late delivery could be answered or a failed wake reported", id)
+		}
+	}
+	if _, err := d.pool.Exec(t.Context(), "UPDATE events SET added=now()-interval '31 days'"); err != nil {
+		t.Fatal(err)
+	}
+	pruneType(t, d, "session.watch")
 	pruneType(t, d, "message.timed")
 	pruneType(t, d, "message.sent")
-	for _, id := range []string{"message.timed/t", "message.sent/m", "message.sent/lost"} {
+	for _, id := range []string{"message.sent/o", "session.watch/w", "message.timed/t", "message.sent/m", "message.sent/lost"} {
 		if hasEvent(t, d, id) {
 			t.Errorf("kept %s after completion", id)
 		}
@@ -272,5 +287,73 @@ func TestR2RetentionStalePage(t *testing.T) {
 				t.Errorf("expired timer: %+v, %v", got, err)
 			}
 		}
+	}
+}
+
+// Rule and notice readers save their places after submission. A crash
+// between those operations can leave the task ID as the only deduplication.
+func TestR2RetentionReaderRestart(t *testing.T) {
+	ctx := t.Context()
+	d := retentionLog(t, logEntry("job.ended", "j", "job"))
+	ids := []string{"rule/start/job.ended/j", "notice/job.ended/j"}
+	for _, name := range []string{"rules", "notices"} {
+		if err := d.SetMark(ctx, name, map[string]int{"seq": 0}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range ids {
+		submit(t, d, id, 0)
+		waitEvent(t, d, dispatch.TransitionID(dispatch.TypeStarted, id, id+"#1"))
+		finish(t, d, id+"#1", dispatch.OutcomeDone, nil)
+		waitEvent(t, d, dispatch.TransitionID(dispatch.TypeDone, id, id+"#1"))
+	}
+	if _, err := d.pool.Exec(ctx, "UPDATE tasks SET ended_at=now()-interval '2 days'"); err != nil {
+		t.Fatal(err)
+	}
+	p := &Dispatcher{pool: d.pool, schema: d.schema, id: d.id, opts: Options{Retention: 24 * time.Hour, RetentionUnowned: 60 * 24 * time.Hour}}
+	if err := p.prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if _, err := d.Explain(ctx, id); err != nil {
+			t.Errorf("task ID free before checkpoint: %s: %v", id, err)
+		}
+	}
+	for _, name := range []string{"rules", "notices"} {
+		if err := d.SetMark(ctx, name, map[string]int{"seq": 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if _, err := d.Explain(ctx, id); !errors.Is(err, dispatch.ErrNotFound) {
+			t.Errorf("task retained past checkpoint: %s: %v", id, err)
+		}
+	}
+}
+
+// A message may wait beyond the last word from its host session. A new
+// conversation of the same name must still find and take it (ADR 0049).
+func TestR2RetentionAwaitingHost(t *testing.T) {
+	ctx := t.Context()
+	s, _, d := messaging(t)
+	s.Place = "host"
+	hostStart(t, s, "old", "project", message.Idle)
+	hostStart(t, s, "old", "project", message.Ended)
+	m, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/old", "waiting", "")
+	if err != nil || m.State == "refused" {
+		t.Fatal(m, err)
+	}
+	now := time.Now().Add(31 * 24 * time.Hour)
+	s.Now = func() time.Time { return now }
+	if err := d.ForgetSessions(ctx, now.Add(-720*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	hostStart(t, s, "new", "project", message.Idle)
+	got, err := s.Take(ctx, host, "new", "tool", nil, 0)
+	if err != nil || len(got.Messages) != 1 || got.Messages[0].ID != m.ID {
+		t.Fatalf("pending message lost: %v, %v", got, err)
 	}
 }

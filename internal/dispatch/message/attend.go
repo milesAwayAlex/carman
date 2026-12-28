@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"carman/internal/dispatch"
 )
@@ -62,7 +63,9 @@ func (s *Service) Attending(ctx context.Context, c Caller) (Attend, error) {
 	if err := s.podOnly(c); err != nil {
 		return out, err
 	}
-	all, err := s.Store.Sessions(ctx, c.Agent, s.now().Add(-s.keep()))
+	// A message can outlast the ordinary session retention. ForgetSessions
+	// keeps its addressee so another session of the name can take it.
+	all, err := s.Store.Sessions(ctx, c.Agent, time.Time{})
 	if err != nil {
 		return out, err
 	}

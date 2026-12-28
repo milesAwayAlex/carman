@@ -266,7 +266,7 @@ func (d *Dispatcher) Correspondents(ctx context.Context, since time.Time) ([]str
 }
 
 // ForgetSessions removes sessions last seen before a time, but those
-// named in keep.
+// named in keep or still needed to find a message's addressee by name.
 func (d *Dispatcher) ForgetSessions(ctx context.Context, before time.Time, keep ...string) error {
 	if d.schema < 4 {
 		return nil
@@ -276,6 +276,9 @@ func (d *Dispatcher) ForgetSessions(ctx context.Context, before time.Time, keep 
 		names = append(names, sessionMark+id)
 	}
 	_, err := d.pool.Exec(ctx, `DELETE FROM marks WHERE name LIKE 'session/%' AND (value->>'seen')::timestamptz < $1
-		AND NOT (name = ANY($2))`, before, names)
+		AND NOT (name = ANY($2))
+		AND NOT EXISTS (SELECT 1 FROM events w WHERE w.type='session.watch' AND name='session/' || w.subject)
+		AND name NOT IN (SELECT e.data->>'to' FROM events e
+			WHERE e.type IN ('message.sent', 'message.timed') AND e.data->>'to' LIKE 'session/%')`, before, names)
 	return err
 }
