@@ -66,6 +66,8 @@ type Options struct {
 	// Retention is how long the log keeps a finished (done or failed) task,
 	// with its events, counted from its end, and an event that belongs to
 	// no task (its subject is no task's ID), counted from its appending.
+	// These periods are minimums: pending mail and the records that
+	// prevent duplicate work can live longer (see retention.go).
 	// Zero keeps everything. What belongs to a task that is not finished
 	// is kept however old. A task or event submitted again with an ID that
 	// retention removed is new: "one ID, one effect" holds within the period.

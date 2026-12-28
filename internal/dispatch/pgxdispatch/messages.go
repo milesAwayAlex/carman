@@ -277,8 +277,10 @@ func (d *Dispatcher) ForgetSessions(ctx context.Context, before time.Time, keep 
 	}
 	_, err := d.pool.Exec(ctx, `DELETE FROM marks WHERE name LIKE 'session/%' AND (value->>'seen')::timestamptz < $1
 		AND NOT (name = ANY($2))
-		AND NOT EXISTS (SELECT 1 FROM events w WHERE w.type='session.watch' AND name='session/' || w.subject)
-		AND name NOT IN (SELECT e.data->>'to' FROM events e
-			WHERE e.type IN ('message.sent', 'message.timed') AND e.data->>'to' LIKE 'session/%')`, before, names)
+		AND NOT EXISTS (SELECT 1 FROM events w WHERE w.type = 'session.watch'
+			AND (name = 'session/' || w.subject OR name = w.data->>'by'))
+		AND name NOT IN (SELECT addr FROM events e,
+			LATERAL (VALUES (e.data->>'to'), (e.data->>'from')) a(addr)
+			WHERE e.type IN ('message.sent', 'message.timed') AND addr LIKE 'session/%')`, before, names)
 	return err
 }

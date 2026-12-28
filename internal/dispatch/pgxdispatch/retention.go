@@ -146,25 +146,36 @@ const canPruneEvent = `CASE
 	WHEN e.type = 'message.timed.done' THEN
 		NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.timed/' || e.subject)
 	WHEN e.type = 'message.sent' THEN
-		-- A late delivery needs time for a reply, or for the pod to
-		-- report a lost wake. Count from the last delivery in that case.
-		NOT EXISTS (SELECT 1 FROM events x WHERE x.type IN ('message.delivered', 'message.read', 'message.refused')
-			AND x.subject = e.subject AND x.added >= statement_timestamp() - $1 * interval '1 millisecond')
 		-- A timed send also proves the send happened if writing done failed.
-		AND NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.timed/' || e.subject)
+		NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.timed/' || e.subject)
 		AND NOT EXISTS (SELECT 1 FROM events x WHERE x.type = 'session.reopen.owed'
 			AND x.id = e.data->'because'->>'event')
 		AND NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.sent/' || (e.data->>'instead'))
 		AND (e.subject NOT LIKE 'fwd-%' OR NOT EXISTS
 			(SELECT 1 FROM events x WHERE x.id = 'message.sent/' || substr(e.subject, 5)))
-		-- Owner mail has a read mark, no delivery claim. A lost wake
-		-- still waits for its second delivery (as in Unmarked).
-		AND (EXISTS (SELECT 1 FROM events x WHERE x.id IN
-				('message.read/' || e.subject, 'message.refused/' || e.subject,
-				 'message.sent/own-' || e.subject))
-			OR (EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.delivered/' || e.subject)
-				AND (NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.undelivered/' || e.subject)
-					OR EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.delivered/' || e.subject || '/again'))))
+		-- A forward is answered by the original's ID, even across
+		-- several hand-overs. Each step looks up one unique event ID.
+		AND NOT EXISTS (
+			WITH RECURSIVE chain(msg) AS (
+				SELECT e.subject
+				UNION ALL
+				SELECT 'fwd-' || chain.msg FROM chain
+				JOIN events f ON f.id = 'message.sent/fwd-' || chain.msg
+			)
+			SELECT 1 FROM chain WHERE NOT (
+				-- A late delivery needs time for a reply, or for the pod to
+				-- report a lost wake. Count from the last delivery in that case.
+				NOT EXISTS (SELECT 1 FROM events x WHERE x.type IN ('message.delivered', 'message.undelivered', 'message.read', 'message.refused')
+					AND x.subject = chain.msg AND x.added >= statement_timestamp() - $1 * interval '1 millisecond')
+				-- Owner mail has a read mark, no delivery claim. A lost wake
+				-- still waits for its second delivery (as in Unmarked).
+				AND (EXISTS (SELECT 1 FROM events x WHERE x.id IN
+						('message.read/' || chain.msg, 'message.refused/' || chain.msg,
+						 'message.sent/own-' || chain.msg))
+					OR (EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.delivered/' || chain.msg)
+						AND (NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.undelivered/' || chain.msg)
+							OR EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.delivered/' || chain.msg || '/again'))))
+			))
 	WHEN e.type IN ('message.run','message.held') THEN
 		NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.sent/' || substr(e.id, length(e.type)+2))
 	WHEN e.type = 'message.task' THEN

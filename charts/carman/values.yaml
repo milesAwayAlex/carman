@@ -78,7 +78,9 @@ dispatcher:
   retentionUnowned: 4320h
   # Messages between sessions, agents and the owner (ADR 0045): a message,
   # what became of it, and the sessions' word of where they run, are kept
-  # this long; a task a message became is kept as any task is.
+  # at least this long. Pending messages, timers and watches stay. A
+  # delivery, read or refusal starts the period again. A message task
+  # keeps its ID while the message remains (ADR new-retain-marks).
   messages:
     retention: 720h
     # How many runs one sender's new messages (not answers) may start in

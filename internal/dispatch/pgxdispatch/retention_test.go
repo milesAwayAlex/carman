@@ -277,6 +277,9 @@ func TestR2RetentionStalePage(t *testing.T) {
 				t.Errorf("expired delivery: %+v, %v", got, err)
 			}
 		case message.TypeWatch:
+			if n, err := s.HarnessLimited(ctx, c, "s", "stop", "usage limit"); err != nil || n != 0 {
+				t.Errorf("told an expired watch about a limit: %d, %v", n, err)
+			}
 			start(t, s, cl, c, "s", "beta", message.Idle)
 			if hasEvent(t, d, "session.watched/w") {
 				t.Error("answered expired watch")
@@ -355,5 +358,107 @@ func TestR2RetentionAwaitingHost(t *testing.T) {
 	got, err := s.Take(ctx, host, "new", "tool", nil, 0)
 	if err != nil || len(got.Messages) != 1 || got.Messages[0].ID != m.ID {
 		t.Fatalf("pending message lost: %v, %v", got, err)
+	}
+}
+
+// The pod can report a lost wake after retention has run. The next take
+// must get it exactly once, and must still be able to answer it.
+func TestR2RetentionLateWake(t *testing.T) {
+	ctx := t.Context()
+	s, cl, d := messaging(t)
+	a, b := pod("trial", "pod-a"), pod("trial", "pod-b")
+	start(t, s, cl, a, "s-a", "alpha", message.Idle)
+	start(t, s, cl, b, "s-b", "beta", message.Idle)
+	m, err := s.Send(ctx, a, "s-a", "session/s-b", "waiting", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.pool.Exec(ctx, "UPDATE events SET added=now()-interval '31 days'"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Take(ctx, b, "s-b", "wake", nil, time.Second)
+	if err != nil || len(got.Messages) != 1 {
+		t.Fatalf("wake: %v, %v", got, err)
+	}
+	pruneType(t, d, message.TypeSent)
+	if err := s.HarnessGone(ctx, b, "s-b", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	start(t, s, cl, b, "s-b", "beta", message.Busy)
+	got, err = s.Take(ctx, b, "s-b", "prompt", nil, 0)
+	if err != nil || len(got.Messages) != 1 || !got.Messages[0].Again {
+		t.Fatalf("lost wake: %v, %v", got, err)
+	}
+	pruneType(t, d, message.TypeSent)
+	if _, err := s.Send(ctx, b, "s-b", "", "done", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Take(ctx, b, "s-b", "prompt", nil, 0)
+	if err != nil || len(got.Messages) != 0 {
+		t.Fatalf("delivered yet again: %v, %v", got, err)
+	}
+}
+
+// A hand-over can forward more than once. The recipient answers by the
+// first message's ID, so the chain stays until the last copy is taken.
+func TestR2RetentionForward(t *testing.T) {
+	d := retentionLog(t, logEntry("message.sent", "m", "m"), deliveredEvent("m"),
+		logEntry("message.sent", "fwd-m", "fwd-m"), deliveredEvent("fwd-m"),
+		logEntry("message.sent", "fwd-fwd-m", "fwd-fwd-m"))
+	pruneType(t, d, message.TypeSent)
+	if !hasEvent(t, d, "message.sent/m") {
+		t.Fatal("cannot answer the pending forward")
+	}
+	emit(t, d, deliveredEvent("fwd-fwd-m"))
+	pruneType(t, d, message.TypeSent)
+	if !hasEvent(t, d, "message.sent/m") {
+		t.Fatal("cannot answer the late forward")
+	}
+	if _, err := d.pool.Exec(t.Context(), "UPDATE events SET added=now()-interval '31 days'"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		pruneType(t, d, message.TypeSent)
+	}
+	if msgs, err := d.Last(t.Context(), message.TypeSent, 3); err != nil || len(msgs) != 0 {
+		t.Fatalf("expired forward chain retained: %v, %v", msgs, err)
+	}
+}
+
+// The first thousand marks all have live requests. They must neither
+// disappear nor block the next orphan from expiring, even while a writer
+// holds the cursor. Seed the rows in bulk in a single transaction.
+func TestR2RetentionBatch(t *testing.T) {
+	d := retentionLog(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT cursor FROM meta FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	// Negative sequences put the fixture below the current cursor.
+	if _, err := d.pool.Exec(ctx, `INSERT INTO events (seq,id,type,source,subject,time,added)
+		SELECT -i*2, 'message.sent/' || i, 'message.sent','messages',i,now(),now()-interval '32 days'
+		FROM generate_series(1,1000) i
+		UNION ALL
+		SELECT -i*2+1, 'message.delivered/' || i, 'message.delivered','messages',i,now(),now()-interval '32 days'
+		FROM generate_series(1,1000) i
+		UNION ALL
+		SELECT -2001,'message.delivered/0','message.delivered','messages',0,now(),now()-interval '31 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.pruneEvents(ctx, 720*time.Hour, "type = $3", message.TypeDelivered); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.pool.QueryRow(ctx, "SELECT count(*) FROM events WHERE type='message.delivered'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != pruneEvents || hasEvent(t, d, "message.delivered/0") {
+		t.Fatalf("kept %d deliveries, want just the %d with live requests", n, pruneEvents)
 	}
 }
