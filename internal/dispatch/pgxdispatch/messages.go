@@ -21,13 +21,21 @@ import (
 // Claim appends e unless the log has an event with its ID, and says whether
 // this call appended it.
 func (d *Dispatcher) Claim(ctx context.Context, e dispatch.Event) (bool, error) {
+	return d.ClaimFor(ctx, e, "")
+}
+
+// ClaimFor claims work read in an earlier snapshot. Even if a concurrent
+// DELETE frees the unique ID while the INSERT waits, both the source and
+// the absence of the mark must be visible together. No extra round trip
+// or row lock under meta.
+func (d *Dispatcher) ClaimFor(ctx context.Context, e dispatch.Event, sourceID string) (bool, error) {
 	if err := validEvent(e); err != nil {
 		return false, err
 	}
 	var added bool
 	err := d.write(ctx, func(w *wtx) error {
 		before := w.seq
-		if err := w.append(e); err != nil {
+		if err := w.appendFor(e, sourceID); err != nil {
 			return err
 		}
 		added = w.seq > before

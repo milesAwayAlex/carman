@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/message"
 )
 
 // TestR2Retention: with a short period, finished tasks and their events go,
@@ -61,4 +62,215 @@ func TestR2Retention(t *testing.T) {
 	}
 	emit(t, inst, dispatch.Event{ID: "wake", Type: "x", Subject: "y", Source: "test"})
 	waitEvent(t, inst, tr(dispatch.TypeStarted, "waiter", "waiter#2"))
+}
+
+// Open without a periodic pruner so the test can choose the order in which
+// the per-type DELETEs run. Age the rows only once the loop has seen them.
+func retentionLog(t *testing.T, events ...dispatch.Event) *Dispatcher {
+	t.Helper()
+	d, err := Open(t.Context(), factory(t).(db).url, newFake().config(1), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Kill)
+	for _, e := range events {
+		emit(t, d, e)
+	}
+	eventually(t, "the cursor to catch up", func() bool {
+		var caught bool
+		if err := d.pool.QueryRow(t.Context(), "SELECT cursor = seq FROM meta").Scan(&caught); err != nil {
+			t.Fatal(err)
+		}
+		return caught
+	})
+	if _, err := d.pool.Exec(t.Context(), "UPDATE events SET added = now() - interval '31 days'"); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func pruneType(t *testing.T, d *Dispatcher, typ string) {
+	t.Helper()
+	if err := d.pruneEvents(t.Context(), 720*time.Hour, "type = $3", typ); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestR2RetentionDelivery stops after the mark's DELETE, just where a
+// waiter can ask for the next message before message.sent's turn.
+func TestR2RetentionDelivery(t *testing.T) {
+	d := retentionLog(t,
+		dispatch.Event{ID: "message.sent/m", Type: "message.sent", Source: "messages", Subject: "m", Data: []byte(`{"id":"m","to":"session/s"}`)},
+		dispatch.Event{ID: "message.delivered/m", Type: "message.delivered", Source: "messages", Subject: "m"},
+	)
+	pruneType(t, d, "message.delivered")
+	recs, err := d.Unmarked(t.Context(), []string{"session/s"}, "delivered", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 0 {
+		t.Fatalf("waiter offered %s a second time", recs[0].ID)
+	}
+	pruneType(t, d, "message.sent")
+	pruneType(t, d, "message.delivered")
+	if hasEvent(t, d, "message.sent/m") || hasEvent(t, d, "message.delivered/m") {
+		t.Fatal("expired message or mark left behind")
+	}
+}
+
+func logEntry(typ, key, subject string) dispatch.Event {
+	return dispatch.Event{ID: typ + "/" + key, Type: typ, Subject: subject, Source: "messages"}
+}
+
+// A shorter period, a separate batch, or a task pinning only the first
+// record must not undo a decision. Exercise the DELETE for the mark alone.
+func TestR2RetentionMarks(t *testing.T) {
+	sent := logEntry("message.sent", "m", "m")
+	limited := logEntry("message.limited", "m", "m")
+	routed := logEntry("message.questions.routed", "m", "m")
+	owed := logEntry("session.reopen.owed", "s/time", "s")
+	window := logEntry("maintenance.opened", "1", "1")
+	for _, pair := range [][2]dispatch.Event{
+		{sent, logEntry("message.delivered", "m/again", "m")},
+		{sent, logEntry("message.undelivered", "m", "m")},
+		{sent, logEntry("message.read", "m", "m")},
+		{sent, logEntry("message.waiting", "m/host", "m")},
+		{sent, logEntry("message.waited", "m", "m")},
+		{sent, logEntry("message.stalled", "m", "m")},
+		{sent, logEntry("message.lifecycle", "m", "m")},
+		{sent, logEntry("message.forwarded", "m", "m")},
+		{sent, logEntry("message.run", "m", "agent/a")},
+		{sent, logEntry("message.held", "m", "agent/a")},
+		{sent, logEntry("message.task", "s/message/m", "session/s")},
+		{sent, limited},
+		{limited, logEntry("message.resent", "m", "m")},
+		{sent, routed},
+		{routed, logEntry("message.questions.closed", "m", "m")},
+		{routed, logEntry("message.questions.followed", "m", "m")},
+		{logEntry("message.timed", "m", "m"), logEntry("message.timed.done", "m", "m")},
+		{logEntry("session.watch", "w", "s"), logEntry("session.watched", "w", "s")},
+		{owed, logEntry("session.reopen.noted", owed.ID, owed.ID)},
+		{owed, logEntry("session.reopen.stalled", owed.ID, owed.ID)},
+		{logEntry("client.refused", "pod/time", "pod"), logEntry("client.refused.ended", "pod/time", "pod")},
+		{logEntry("task.failed", "notice/job.ended/j/attempt", "notice/job.ended/j"), logEntry("notice.failed", "job.ended/j", "job")},
+		{window, logEntry("maintenance.closed", "1", "1")},
+		{window, logEntry("maintenance.settled", "1", "1")},
+	} {
+		base, mark := pair[0], pair[1]
+		t.Run(mark.ID, func(t *testing.T) {
+			d := retentionLog(t, base, mark)
+			pruneType(t, d, mark.Type)
+			if !hasEvent(t, d, mark.ID) {
+				t.Fatalf("removed %s before %s", mark.ID, base.ID)
+			}
+			// A mark without its source is ordinary history. In particular,
+			// deliveries made in a previous pruning gap do age out.
+			if _, err := d.pool.Exec(t.Context(), "DELETE FROM events WHERE id=$1", base.ID); err != nil {
+				t.Fatal(err)
+			}
+			pruneType(t, d, mark.Type)
+			if hasEvent(t, d, mark.ID) {
+				t.Fatalf("kept orphan %s", mark.ID)
+			}
+		})
+	}
+}
+
+func TestR2RetentionPending(t *testing.T) {
+	d := retentionLog(t, logEntry("message.timed", "t", "t"), logEntry("message.sent", "m", "m"),
+		logEntry("message.sent", "lost", "lost"), deliveredEvent("lost"), logEntry("message.undelivered", "lost", "lost"))
+	pruneType(t, d, "message.timed")
+	pruneType(t, d, "message.sent")
+	for _, id := range []string{"message.timed/t", "message.sent/m", "message.sent/lost"} {
+		if !hasEvent(t, d, id) {
+			t.Errorf("lost %s", id)
+		}
+	}
+	emit(t, d, logEntry("message.timed.done", "t", "t"))
+	emit(t, d, deliveredEvent("m"))
+	emit(t, d, logEntry("message.delivered", "lost/again", "lost"))
+	pruneType(t, d, "message.timed")
+	pruneType(t, d, "message.sent")
+	for _, id := range []string{"message.timed/t", "message.sent/m", "message.sent/lost"} {
+		if hasEvent(t, d, id) {
+			t.Errorf("kept %s after completion", id)
+		}
+	}
+}
+
+func TestR2RetentionRun(t *testing.T) {
+	d := retentionLog(t, logEntry("message.sent", "m", "m"), deliveredEvent("m"))
+	submit(t, d, "message/m", 0)
+	waitEvent(t, d, dispatch.TransitionID(dispatch.TypeStarted, "message/m", "message/m#1"))
+	finish(t, d, "message/m#1", dispatch.OutcomeDone, nil)
+	waitEvent(t, d, dispatch.TransitionID(dispatch.TypeDone, "message/m", "message/m#1"))
+	if _, err := d.pool.Exec(t.Context(), "UPDATE tasks SET ended_at=now()-interval '2 days'"); err != nil {
+		t.Fatal(err)
+	}
+	p := &Dispatcher{pool: d.pool, schema: d.schema, id: d.id, opts: Options{Retention: 24 * time.Hour, RetentionUnowned: 60 * 24 * time.Hour}}
+	if err := p.prune(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Explain(t.Context(), "message/m"); err != nil {
+		t.Fatalf("task ID free for a second run: %v", err)
+	}
+	pruneType(t, d, "message.sent")
+	if err := p.prune(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Explain(t.Context(), "message/m"); !errors.Is(err, dispatch.ErrNotFound) {
+		t.Fatalf("task retained past its message: %v", err)
+	}
+}
+
+// Return the page read just before pruning removed both records, as if
+// the reader stopped between that SELECT and the decision to act.
+type beforePruning struct {
+	message.Store
+	page dispatch.Record
+}
+
+func (b beforePruning) OfTypeAbout(ctx context.Context, typ, subject string) ([]dispatch.Record, error) {
+	if typ == b.page.Type && subject == b.page.Subject {
+		return []dispatch.Record{b.page}, nil
+	}
+	return b.Store.OfTypeAbout(ctx, typ, subject)
+}
+
+func (b beforePruning) EventsOfTypes(ctx context.Context, after int64, types []string, limit int) ([]dispatch.Record, error) {
+	if len(types) == 1 && types[0] == b.page.Type && after < b.page.Seq {
+		return []dispatch.Record{b.page}, nil
+	}
+	return b.Store.EventsOfTypes(ctx, after, types, limit)
+}
+
+func TestR2RetentionStalePage(t *testing.T) {
+	ctx := t.Context()
+	s, cl, d := messaging(t)
+	c := pod("trial", "pod-b")
+	start(t, s, cl, c, "s", "beta", message.Busy)
+	for _, e := range []dispatch.Event{
+		{ID: "message.sent/m", Type: message.TypeSent, Subject: "m", Data: []byte(`{"id":"m","to":"session/s"}`)},
+		{ID: "session.watch/w", Type: message.TypeWatch, Subject: "s", Data: []byte(`{"id":"w","by":"owner"}`)},
+		{ID: "message.timed/t", Type: message.TypeTimed, Subject: "t", Data: []byte(`{"id":"t","given":"trial"}`)},
+	} {
+		s.Store = beforePruning{Store: d, page: dispatch.Record{Seq: 1, Event: e}}
+		switch e.Type {
+		case message.TypeSent:
+			got, err := s.Take(ctx, c, "s", "prompt", []string{"m"}, 0)
+			if err != nil || len(got.Messages) != 0 {
+				t.Errorf("expired delivery: %+v, %v", got, err)
+			}
+		case message.TypeWatch:
+			start(t, s, cl, c, "s", "beta", message.Idle)
+			if hasEvent(t, d, "session.watched/w") {
+				t.Error("answered expired watch")
+			}
+		case message.TypeTimed:
+			got, err := s.Timed(ctx, message.Caller{Owner: true}, "")
+			if err != nil || len(got) != 0 {
+				t.Errorf("expired timer: %+v, %v", got, err)
+			}
+		}
+	}
 }

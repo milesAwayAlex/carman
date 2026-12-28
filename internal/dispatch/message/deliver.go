@@ -170,7 +170,7 @@ func (s *Service) take(ctx context.Context, c Caller, session, how string, ids [
 	}
 	for _, m := range ms {
 		d := Delivery{Session: SessionAddress(session), How: how, Pod: c.Pod, Agent: c.Agent}
-		ok, err := s.Store.Claim(ctx, s.mark(TypeDelivered, m.ID, d))
+		ok, err := s.Store.ClaimFor(ctx, s.mark(TypeDelivered, m.ID, d), TypeSent+"/"+m.ID)
 		if err != nil {
 			return t, err
 		}
@@ -184,7 +184,7 @@ func (s *Service) take(ctx context.Context, c Caller, session, how string, ids [
 			if len(lost) > 0 {
 				again := s.mark(TypeDelivered, m.ID, d)
 				again.ID += "/again"
-				if ok, err = s.Store.Claim(ctx, again); err != nil {
+				if ok, err = s.Store.ClaimFor(ctx, again, TypeSent+"/"+m.ID); err != nil {
 					return t, err
 				}
 				m.Again = ok
@@ -763,7 +763,7 @@ func (s *Service) watched(ctx context.Context, x Session) error {
 		if json.Unmarshal(r.Data, &w) != nil {
 			continue
 		}
-		ok, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeWatched + "/" + w.ID, Type: TypeWatched, Source: Source, Subject: x.ID})
+		ok, err := s.Store.ClaimFor(ctx, dispatch.Event{ID: TypeWatched + "/" + w.ID, Type: TypeWatched, Source: Source, Subject: x.ID}, r.ID)
 		if err != nil || !ok {
 			if err != nil {
 				return err

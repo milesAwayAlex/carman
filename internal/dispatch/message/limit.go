@@ -167,7 +167,7 @@ func (s *Service) SendAgain(ctx context.Context) error {
 		m := orig
 		m.ID, m.Resends, m.AgainAfterLimit, m.Sent = newID(), orig.ID, false, s.now().UTC()
 		data, _ := json.Marshal(map[string]string{"message": orig.ID, "again": m.ID})
-		if claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeResent + "/" + orig.ID, Type: TypeResent, Source: Source, Subject: orig.ID, Data: data}); err != nil || !claimed {
+		if claimed, err := s.Store.ClaimFor(ctx, dispatch.Event{ID: TypeResent + "/" + orig.ID, Type: TypeResent, Source: Source, Subject: orig.ID, Data: data}, TypeSent+"/"+orig.ID); err != nil || !claimed {
 			if err != nil {
 				return err
 			}

@@ -211,7 +211,7 @@ func (s *Service) reopenStep(ctx context.Context, owed string, o ReopenOwed) (bo
 		id := newID()
 		data, _ := json.Marshal(reopenNoted{Message: id, To: SessionAddress(to), Agent: o.Agent, Name: o.Name})
 		ev := dispatch.Event{ID: TypeReopenNoted + "/" + owed, Type: TypeReopenNoted, Source: Source, Subject: owed, Data: data}
-		claimed, err := s.Store.Claim(ctx, ev)
+		claimed, err := s.Store.ClaimFor(ctx, ev, owed)
 		if err != nil || !claimed {
 			return false, err
 		}
@@ -282,7 +282,7 @@ func (s *Service) tellStalled(ctx context.Context, owed string, o ReopenOwed, n 
 	}
 	data, _ := json.Marshal(map[string]any{"session": o.Session, "agent": o.Agent, "name": o.Name, "message": n.Message, "why": why})
 	ev := dispatch.Event{ID: TypeReopenStalled + "/" + owed, Type: TypeReopenStalled, Source: Source, Subject: owed, Data: data}
-	claimed, err := s.Store.Claim(ctx, ev)
+	claimed, err := s.Store.ClaimFor(ctx, ev, owed)
 	if err != nil || !claimed {
 		return err
 	}
