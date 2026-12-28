@@ -945,7 +945,10 @@ nwake() { rm "$t/nb-$1/.archive.unfinished" && git clone -q "$t/nb-$1/work/outer
 nwake 1
 mkdir -p "$t/nb-1/work/outer/deps/dep" "$t/nb-1/other/node_modules/dep" && echo dep > "$t/nb-1/work/outer/deps/dep/x" && echo x > "$t/nb-1/other/node_modules/dep/x"
 nskip='deps node_modules'
+# One that cannot be read, where the copy leaves it out, stops nothing.
+mkdir "$t/nb-1/other/node_modules/shut" && chmod 000 "$t/nb-1/other/node_modules/shut"
 nround 2 "$t/nb-1"
+chmod 755 "$t/nb-1/other/node_modules/shut"
 grep -q '^other/node_modules$' "$t/nb-2/cold-copy-left-out.txt" && [ ! -e "$t/nb-2/other/node_modules" ] || fail "the cold copy left out nothing: the check shows less than it says"
 nhas 2 ".archive/not-put-back.1/$np"
 grep -qx ".archive/not-put-back.1/$np	whole (files of an earlier archive, not put back by the wake from it)" "$t/nb-2/kept.tsv" && grepq "earlier archive, not put back since: 1 places" "$t/nb.out" ||

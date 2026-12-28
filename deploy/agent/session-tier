@@ -319,11 +319,13 @@ unlock_stale() {
 # wake from it moved to .archive, and those still in a repository's place,
 # as a wake that could not put it back may leave them. They may be all that
 # is left of the session's commits, so no copy drops them by where they lie.
-# A place is known by what is in it, or by a list of an archive's that
-# names it, where no repository is now. Nothing for a volume on which there
-# is no sign of an earlier archive.
-kept_earlier() {  # DIR
-    python3 -I - "$1" <<'PY'
+# A place is known by a list of an archive's that names it, by the head an
+# archive writes, or by files of it in .archive with no head, which goes
+# there last. Nothing for a volume on which there is no sign of an earlier
+# archive. For a COLD copy, what cannot be read is said and passed over:
+# restic fails on it, unless it is where the copy leaves it out.
+kept_earlier() {  # DIR [cold]
+    python3 -I - "$@" <<'PY'
 import os, re, stat, sys
 root = sys.argv[1]
 # As resume.go's keptAs names them; there NAME.1 is an earlier one's.
@@ -334,7 +336,9 @@ aside = os.path.join(root, ".archive")
 if not any(os.path.lexists(p) for p in (*lists, aside)):
     sys.exit()
 def broken(e):
-    raise e
+    if sys.argv[2:] != ["cold"]:
+        raise e
+    print("session-tier: %s: what an earlier archive may have kept there is not looked for" % e, file=sys.stderr)
 def regular(p):
     return stat.S_ISREG(os.lstat(p).st_mode)
 def begins(p, pattern):
@@ -360,9 +364,15 @@ for d, dirs, files in os.walk(root, onerror=broken):
         if not names:
             continue
         at = lambda n: os.path.join(d, n)
-        if not ("repo.bundle" in names and regular(at("repo.bundle")) and begins(at("repo.bundle"), rb"# v[0-9]+ git bundle\n")
-                or len(names) > 1 and "head" in names and regular(at("head")) and begins(at("head"), rb"(ref: refs/[^\n]*|[0-9a-f]{40,64})\n\Z")
-                or rel in listed and ".git" not in dirs + files):
+        moved = [n for n in NAMES if os.path.isfile(os.path.join(aside, rel, n))]
+        try:
+            if not (rel in listed and ".git" not in dirs + files
+                    or moved and "head" not in moved
+                    or len(names) > 1 and "head" in names and regular(at("head")) and begins(at("head"), rb"(ref: refs/[^\n]*|[0-9a-f]{40,64})\n\Z")
+                    or rel in listed and "repo.bundle" in names and regular(at("repo.bundle")) and begins(at("repo.bundle"), rb"# v[0-9]+ git bundle\n")):
+                continue
+        except OSError as e:
+            broken(e)
             continue
     out += [os.path.normpath(os.path.join(rel, n)) for n in sorted(names) if regular(os.path.join(d, n))]
 sys.stdout.buffer.write(b"".join(os.fsencode(p) + b"\0" for p in out))
@@ -389,7 +399,7 @@ PY
 # out (one so named since): this copy then leaves out none of that name.
 if [ "$cmd" = copy ] && [ -d "$4" ] && [ -n "$exclude" ]; then
     kept="$(mktemp)"
-    kept_earlier "$4" > "$kept" || { rm -f "$kept"; fail_own "what an earlier archive kept on $4 cannot be read"; }
+    kept_earlier "$4" cold > "$kept" || { rm -f "$kept"; fail_own "what an earlier archive kept on $4 cannot be read"; }
     holding="$(python3 -I -c 'import os, sys
 parts = {x for p in open(sys.argv[1], "rb").read().split(b"\0") for x in os.fsdecode(p).split("/")[:-1]}
 print(" ".join(n for n in sys.argv[2].split() if n in parts))' "$kept" "$exclude")" || { rm -f "$kept"; fail_own "what an earlier archive kept on $4 cannot be read"; }
@@ -786,8 +796,9 @@ cut_forgot() {  # LIST
 #
 # What an earlier archive kept a repository as (EARLIER lists it, as
 # kept_earlier says it) is kept wherever it lies, as no repository's file:
-# in its place in the archive if it is there, else under
-# .archive/not-put-back.N, and kept.tsv says which was not put back.
+# in its place in the archive if it is there, else in a directory of its
+# own under .archive/not-put-back.N, never among another's files, and
+# kept.tsv says which was not put back.
 reduce() {  # WHOLE ARCHIVE EARLIER
     python3 -I - "$1" "$2" "$3" <<'PY'
 import contextlib, filecmp, functools, os, re, shutil, stat, subprocess, sys
@@ -1059,7 +1070,7 @@ def bare_here(d):
 transcripts, repos, loose, codex_homes, loose_git = [], [], [], [], []
 # The lists of what an earlier archive of the session dropped, on the
 # volume since the wake from it, say nothing of this one.
-earlier_lists = [n for n in ("kept.tsv", "pushed.tsv", "ignored.tsv") if os.path.isfile(os.path.join(whole, n))]
+earlier_lists = [n for n in ("kept.tsv", "pushed.tsv", "ignored.tsv") if os.path.isfile(os.path.join(whole, n)) or os.path.islink(os.path.join(whole, n))]
 at_top = False  # the volume's own directory is a checkout
 # A session's mark in a Codex home: WORD-session-SESSION (a half-written
 # one ends .new and is not one).
@@ -1689,7 +1700,7 @@ def carry_earlier():
     places, told, listed = {}, set(), set()
     for p in earlier:
         places.setdefault(os.path.dirname(p), []).append(os.path.basename(p))
-    if "kept.tsv" in earlier_lists:
+    if "kept.tsv" in earlier_lists and not os.path.islink(os.path.join(whole, "kept.tsv")):
         with open(os.path.join(whole, "kept.tsv"), errors="surrogateescape") as f:
             for line in f.read().split("\n"):
                 rel, _, why = line.partition("\t")
@@ -1707,31 +1718,38 @@ def carry_earlier():
             if not same(os.path.join(at, n), os.path.join(whole, d, n)):
                 shutil.copy2(os.path.join(whole, d, n), os.path.join(at, n))
     top = os.path.join(arch, ".archive")
-    k = 1
-    while any(os.path.lexists(os.path.join(x, ".archive", "not-put-back.%d" % k)) for x in (whole, arch)):
-        k += 1
+    def through_link(at):
+        return os.path.realpath(at) != os.path.join(os.path.realpath(arch), os.path.relpath(at, arch))
     # Those in .archive first: one still in its place may be there too.
     for d, names in sorted(places.items(), key=lambda x: (x[0] != ".archive" and not x[0].startswith(".archive/"), x[0])):
         aside = d == ".archive" or d.startswith(".archive/")
         # Where the repository was, whichever archive it is from.
         place = re.sub(r"\A(\.archive(/|\Z)(not-put-back\.[0-9]+(/|\Z))?)*", "", d)
         at = os.path.normpath(os.path.join(arch, d))
-        if not has(at, d, names):
+        # Not where this archive has the files of a repository the session
+        # made there: a wake would take these for that one's.
+        if at in bundled or not has(at, d, names):
             before = [os.path.normpath(os.path.join(top, x, place)) for x in (sorted(os.listdir(top)) if os.path.isdir(top) else [])
                       if x.startswith("not-put-back.")]
-            held = next((x for x in before if has(x, d, names)), None)
-            if held:
-                at = held
-            else:
-                # As it was in .archive, where nothing else has its place.
-                free = aside and not any(os.path.lexists(os.path.join(at, n)) and not same(os.path.join(at, n), os.path.join(whole, d, n)) for n in names)
+            held = next((x for x in before if x not in bundled and not through_link(x) and has(x, d, names)), None)
+            # As it was in .archive, where nothing else has its place.
+            free = aside and at not in bundled and not any(
+                os.path.lexists(os.path.join(at, n)) and not same(os.path.join(at, n), os.path.join(whole, d, n)) for n in names)
+            k = 0
+            while not held:
                 try:
                     if not free:
-                        raise FileExistsError
+                        k += 1
+                        rel = os.path.normpath(os.path.join(".archive/not-put-back.%d" % k, place))
+                        at = os.path.join(arch, rel)
+                        # One of its own, that no other set has had or has.
+                        if os.path.lexists(at) or os.path.lexists(os.path.join(whole, rel)) or through_link(at):
+                            continue
                     put(at, d, names)
+                    break
                 except (FileExistsError, NotADirectoryError):
-                    at = os.path.normpath(os.path.join(top, "not-put-back.%d" % k, place))
-                    put(at, d, names)
+                    free = False
+            at = held or at
         rel = os.path.relpath(at, arch)
         if (not aside or rel.startswith(".archive/not-put-back.") or in_a_list(d) in told
                 or place in listed and any(not n[-1].isdigit() for n in names) and not os.path.lexists(os.path.join(whole, place, ".git"))):
@@ -1740,6 +1758,7 @@ def carry_earlier():
 # A repository found inside an ignored directory of another (a clone kept
 # in a path the outer ignores) is one of its own, after the outer.
 repos, kept_bare = sorted(repos), []
+bundled = set()  # where the archive has a repository's files, not itself
 top_repos = {os.path.realpath(os.path.join(whole, rel)) for rel in repos}
 for rel in repos:
     r = os.path.normpath(os.path.join(whole, rel))
@@ -1798,6 +1817,7 @@ for rel in repos:
         said.append("%s(whole: its history is shallow)" % rel)
         continue
     os.makedirs(dest, exist_ok=True)
+    bundled.add(dest)
     # What puts it back needs: where HEAD was, and its remotes.
     head = git(r, "symbolic-ref", "-q", "HEAD", check=False).stdout.decode(errors="replace").strip()
     if head:
@@ -1816,6 +1836,7 @@ for rel in repos:
                     refusal = refused("diff", changes.stderr)
             if refusal:
                 shutil.rmtree(dest)  # discard the bundle attempt
+                bundled.discard(dest)
                 keep_whole(r, dest, dirs, ignored)
                 kept_tsv.append("%s\twhole (partial clone could not be packed offline: %s)" % (rel, refusal))
                 said.append("%s(whole partial clone: %s)" % (rel, refusal))
@@ -1877,7 +1898,7 @@ for n in earlier_lists:
     while any(os.path.lexists(os.path.join(top, ".archive", "%s.%d" % (n, k))) for top in (whole, arch)):
         k += 1
     os.makedirs(os.path.join(arch, ".archive"), exist_ok=True)
-    shutil.copy2(os.path.join(whole, n), os.path.join(arch, ".archive", "%s.%d" % (n, k)))
+    shutil.copy2(os.path.join(whole, n), os.path.join(arch, ".archive", "%s.%d" % (n, k)), follow_symlinks=False)
 not_back = sorted(set(carry_earlier()))
 kept_tsv += ["%s\t%s" % (rel, NOT_BACK) for rel in not_back]
 if not_back:

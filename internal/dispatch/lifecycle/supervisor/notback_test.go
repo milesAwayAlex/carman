@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -261,5 +262,269 @@ func TestR6_AnOldArchiveOfTheVolumesTopIsArchivedAgain(t *testing.T) {
 		if words := putBack(context.Background(), dir, t.Logf); len(at) != 1 || !strings.Contains(words, "/session/"+filepath.Dir(at[0])) {
 			t.Fatalf("the archive has it at %q, and the session is told: %s", at, words)
 		}
+	}
+}
+
+// kept is the files an archive kept a repository as in dir, by name.
+func (a *archived) kept(dir string) map[string]string {
+	a.Helper()
+	files := map[string]string{}
+	for _, f := range keptAs {
+		if p := filepath.Join(dir, f); regular(p) {
+			files[f] = readFile(p)
+		}
+	}
+	if len(files) == 0 {
+		a.Fatalf("nothing is kept in %s", dir)
+	}
+	return files
+}
+
+// together says in which directories under dir all of files are, with the
+// names an archive gives them.
+func (a *archived) together(dir string, files map[string]string) (at []string) {
+	a.Helper()
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		for _, end := range []string{"", ".1", ".2"} {
+			all := true
+			for f, s := range files {
+				b := filepath.Join(p, f+end)
+				all = all && regular(b) && readFile(b) == s
+			}
+			if all {
+				rel, _ := filepath.Rel(dir, p)
+				at = append(at, rel)
+			}
+		}
+		return nil
+	})
+	return at
+}
+
+// mine makes a new repository of the session's where dir/rel is, which
+// ignores all else there.
+func (a *archived) mine(dir, rel string) {
+	a.Helper()
+	r := filepath.Join(dir, rel)
+	a.git(dir, "init", "-q", "-b", "main", r)
+	a.write(filepath.Join(r, ".git/info/exclude"), "*\n")
+	a.write(filepath.Join(r, "mine"), "mine\n")
+	a.git(r, "add", "-f", "mine")
+	a.git(r, "commit", "-q", "-m", "mine in "+rel)
+	a.write(filepath.Join(r, "mine"), "mine, changed\n")
+}
+
+// R6: two sets of files of one place, each where the session made another
+// repository since, are each kept whole, apart from the other and from the
+// new repositories' own.
+func TestR6_TwoSetsOfOnePlaceAreKeptApart(t *testing.T) {
+	a := newArchived(t)
+	rel := "work/b/tools/clones/c"
+	a.repo("work/b", map[string]string{".gitignore": "tools/clones/\n"})
+	a.precious(rel)
+	dir := a.reduce()
+	first := a.kept(filepath.Join(dir, rel))
+	a.write(filepath.Join(dir, ArchiveDir, "work/b/tools"), "in the way\n")
+	putBack(context.Background(), dir, t.Logf)
+	a.mine(dir, rel)
+	dir = a.again(dir)
+	second := a.kept(filepath.Join(dir, rel))
+	putBack(context.Background(), dir, t.Logf)
+	a.mine(dir, ArchiveDir+"/not-put-back.1/"+rel)
+	dir = a.again(dir)
+	third := a.kept(filepath.Join(dir, ArchiveDir, "not-put-back.1", rel))
+	for range 3 {
+		for name, files := range map[string]map[string]string{"first": first, "second": second, "third": third} {
+			// The third's are put back, and moved to .archive by each wake.
+			if at := a.together(dir, files); len(at) == 0 || len(at) != 1 && name != "third" {
+				t.Errorf("the %s repository's files are at %q", name, at)
+			}
+		}
+		putBack(context.Background(), dir, t.Logf)
+		dir = a.again(dir)
+		third = a.kept(filepath.Join(dir, ArchiveDir, "not-put-back.1", rel)) // archived as itself again
+	}
+}
+
+// R6: files of an earlier archive are not put among those of a repository
+// the session made from them in .archive: the wake would take them for its.
+func TestR6_ARepositoryMadeInArchiveIsBackAsItWas(t *testing.T) {
+	a := newArchived(t)
+	r := filepath.Join(a.scratch, "whole/work/x")
+	a.git(a.scratch, "init", "-q", "-b", "main", r) // no commit: a patch
+	a.write(filepath.Join(r, "a.txt"), "a\n")
+	a.git(r, "add", "a.txt")
+	dir := a.reduce()
+	files := a.kept(filepath.Join(dir, "work/x"))
+	a.write(filepath.Join(dir, "work/x/a.txt"), "in the way\n")
+	putBack(context.Background(), dir, t.Logf)
+	r = filepath.Join(dir, ArchiveDir, "work/x")
+	a.git(dir, "init", "-q", "-b", "main", r)
+	a.git(r, "apply", "--index", "changes.patch")
+	a.git(r, "commit", "-q", "-m", "recovered")
+	for range 2 {
+		dir = a.again(dir)
+		if words := putBack(context.Background(), dir, t.Logf); strings.Contains(words, "Not put back: ") {
+			t.Error(words)
+		}
+		r = filepath.Join(dir, ArchiveDir, "work/x")
+		a.has(filepath.Join(r, "a.txt"), "a\n")
+		if got := a.git(r, "log", "--format=%s"); got != "recovered" {
+			t.Errorf("its commits: %q", got)
+		}
+		if at := a.together(dir, files); len(at) == 0 {
+			t.Error("the files it was made from are lost")
+		}
+	}
+}
+
+// R6: files an archive kept that have no bundle, or no head, are known in
+// their place too, where the session made another repository around them.
+func TestR6_AnArchivesFilesAreKnownInTheirPlace(t *testing.T) {
+	const rel = "work/c"
+	for name, c := range map[string]struct {
+		make func(a *archived)
+		then func(a *archived, dir string)
+	}{
+		"no commits": {
+			make: func(a *archived) {
+				r := filepath.Join(a.scratch, "whole", rel)
+				a.git(a.scratch, "init", "-q", "-b", "main", r)
+				a.write(filepath.Join(r, "new"), "untracked\n")
+			},
+		},
+		"from before head was kept": {
+			make: func(a *archived) { a.precious(rel) },
+			then: func(a *archived, dir string) { removed(filepath.Join(dir, rel, "head")) },
+		},
+		"head alone, the rest moved aside": {
+			make: func(a *archived) { a.precious(rel) },
+			then: func(a *archived, dir string) {
+				for f, s := range a.kept(filepath.Join(dir, rel)) {
+					if f != "head" {
+						a.write(filepath.Join(dir, ArchiveDir, rel, f), s)
+						removed(filepath.Join(dir, rel, f))
+					}
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newArchived(t)
+			c.make(a)
+			dir := a.reduce()
+			if c.then != nil {
+				c.then(a, dir)
+			}
+			removed(filepath.Join(dir, UnfinishedFile))
+			files := a.kept(filepath.Join(dir, rel))
+			a.mine(dir, rel)
+			// Not an archive's: ignored, and so dropped.
+			a.write(filepath.Join(dir, rel, "build/repo.bundle"), "# v2 git bundle\n")
+			a.write(filepath.Join(dir, rel, "build/head"), "PASSWORD=secret\n")
+			for range 2 {
+				dir = a.again(dir)
+				if at := a.together(filepath.Join(dir, ArchiveDir), files); len(at) == 0 || there(filepath.Join(dir, ArchiveDir, "not-put-back.2")) {
+					t.Errorf("its files are at %q, or kept twice", at)
+				}
+				if at := a.together(dir, map[string]string{"head": "PASSWORD=secret\n"}); len(at) != 0 {
+					t.Errorf("an ignored file that is no archive's is kept, at %q", at)
+				}
+				putBack(context.Background(), dir, t.Logf)
+			}
+		})
+	}
+}
+
+// R6: all .archive has from archives before is kept where a repository at
+// the volume's top ignores it: what NAME.1 is, and the lists.
+func TestR6_EarlierSetsAndListsAreKeptUnderARepositoryAtTheTop(t *testing.T) {
+	a := newArchived(t)
+	top := a.repo(".", map[string]string{".gitignore": ".archive/\n"})
+	want := map[string]string{"work/c/repo.bundle.1": "one\n", "work/c/head.1": "one\n", "kept.tsv.1": "work/c\tcommits\n", "pushed.tsv.2": "x\n", "ignored.tsv.1": "y\n"}
+	for f, s := range want {
+		a.write(filepath.Join(top, ArchiveDir, f), s)
+	}
+	a.write(filepath.Join(top, ArchiveDir, "junk"), "ignored\n")
+	dir := a.reduce()
+	for range 2 {
+		for f, s := range want {
+			a.has(filepath.Join(dir, ArchiveDir, f), s)
+		}
+		if there(filepath.Join(dir, ArchiveDir, "junk")) {
+			t.Error("another ignored file is kept")
+		}
+		a.wake(dir)
+		dir = a.again(dir)
+	}
+}
+
+// R6: an archive that cannot keep what one before kept is refused; and no
+// list that is a link is read, or written through.
+func TestR6_AnArchiveThatCannotKeepAnEarlierOnesFilesIsRefused(t *testing.T) {
+	refused := func(a *archived, why string) {
+		a.Helper()
+		if out, err := a.tier(); err == nil || !strings.Contains(string(out), why) {
+			a.Errorf("not refused as it should be: %v: %s", err, out)
+		}
+	}
+	t.Run(".archive is a file", func(t *testing.T) {
+		a := newArchived(t)
+		a.write(filepath.Join(a.scratch, "whole", "kept.tsv"), "work/c\tcommits\n")
+		a.write(filepath.Join(a.scratch, "whole", ArchiveDir), "a file\n")
+		refused(a, "what an earlier archive kept cannot be kept again: .archive at the volume's root is not a directory")
+	})
+	t.Run("a directory cannot be read", func(t *testing.T) {
+		if os.Getuid() == 0 {
+			t.Skip("root reads any directory")
+		}
+		a := newArchived(t)
+		shut := filepath.Join(a.scratch, "whole", ArchiveDir, "work/c")
+		a.write(filepath.Join(shut, "repo.bundle"), "x\n")
+		os.Chmod(shut, 0)
+		t.Cleanup(func() { os.Chmod(shut, 0o755) })
+		refused(a, "what an earlier archive kept cannot be read, and so not kept again")
+	})
+	for _, name := range []string{"a list is a link", "a list is a link to nothing"} {
+		t.Run(name, func(t *testing.T) {
+			a := newArchived(t)
+			outside := filepath.Join(a.TempDir(), "outside")
+			if name == "a list is a link" {
+				a.write(outside, "not the session's\n")
+			}
+			before := readFile(outside)
+			a.write(filepath.Join(a.scratch, "whole", "work/f"), "f\n")
+			if err := os.Symlink(outside, filepath.Join(a.scratch, "whole", "kept.tsv")); err != nil {
+				t.Fatal(err)
+			}
+			dir := a.reduce()
+			if readFile(outside) != before || there(outside) != (before != "") {
+				t.Error("the archive wrote through the link")
+			}
+			if at, _ := os.Readlink(filepath.Join(dir, ArchiveDir, "kept.tsv.1")); at != outside || !regular(filepath.Join(dir, "kept.tsv")) {
+				t.Errorf("the link is not kept as one: %q", at)
+			}
+		})
+	}
+}
+
+// R6: files that nothing in them shows to be an archive's are known by its
+// list, where no repository is in their place.
+func TestR6_AnArchivesFilesAreKnownByItsList(t *testing.T) {
+	a := newArchived(t)
+	outer := a.repo("work/b", map[string]string{".gitignore": "clones/\n"})
+	want := map[string]string{"untracked.tar": "a tar\n"} // and no head: from before it was kept
+	a.write(filepath.Join(outer, "clones/c/untracked.tar"), want["untracked.tar"])
+	a.write(filepath.Join(outer, "clones/other/untracked.tar"), "in no list\n")
+	a.write(filepath.Join(a.scratch, "whole", "kept.tsv"), "work/b/clones/c\tno-commits untracked\n")
+	dir := a.reduce()
+	if at := a.together(dir, want); len(at) != 1 {
+		t.Errorf("it is at %q", at)
+	}
+	if at := a.together(dir, map[string]string{"untracked.tar": "in no list\n"}); len(at) != 0 {
+		t.Errorf("an ignored file that is no archive's is at %q", at)
 	}
 }
