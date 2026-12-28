@@ -528,3 +528,38 @@ func TestR6_AnArchivesFilesAreKnownByItsList(t *testing.T) {
 		t.Errorf("an ignored file that is no archive's is at %q", at)
 	}
 }
+
+// R6: a repository the session made in .archive is back though a branch, or
+// a file it tracks, has a name that an earlier archive's files have.
+func TestR6_ARepositoryInArchiveWithTheNamesOfAnArchivesFilesIsBack(t *testing.T) {
+	a := newArchived(t)
+	a.precious("work/x")
+	dir := a.reduce()
+	files := a.kept(filepath.Join(dir, "work/x"))
+	a.write(filepath.Join(dir, "work/x/g"), "in the way\n")
+	putBack(context.Background(), dir, t.Logf)
+	// The set's own place, and one where the set would go.
+	repos := map[string]string{ArchiveDir + "/work/x": "mine", ArchiveDir + "/not-put-back.1": "work"}
+	for rel, f := range repos {
+		r := filepath.Join(dir, rel)
+		a.git(dir, "init", "-q", "-b", "head", r)
+		a.write(filepath.Join(r, f), "mine\n")
+		a.git(r, "add", f)
+		a.git(r, "commit", "-q", "-m", "mine")
+	}
+	for range 2 {
+		dir = a.again(dir)
+		if words := putBack(context.Background(), dir, t.Logf); strings.Contains(words, "Not put back: ") {
+			t.Error(words)
+		}
+		for rel, f := range repos {
+			a.has(filepath.Join(dir, rel, f), "mine\n")
+			if got := a.git(filepath.Join(dir, rel), "log", "--format=%s", "refs/heads/head", "--"); got != "mine" {
+				t.Errorf("%s: its commits: %q", rel, got)
+			}
+		}
+		if len(a.together(dir, files)) == 0 {
+			t.Error("the set is lost")
+		}
+	}
+}

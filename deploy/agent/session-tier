@@ -357,6 +357,9 @@ for p in lists:
 out = []
 for d, dirs, files in os.walk(root, onerror=broken):
     rel = os.path.relpath(d, root)
+    if "HEAD" in files and ("objects" in dirs or "commondir" in files):
+        # A git directory's own: a branch may have one of the names.
+        dirs[:] = [x for x in dirs if x not in ("refs", "logs", "objects")]
     if rel == ".archive" or rel.startswith(".archive/"):
         names = [n for n in files if ASIDE.fullmatch(n)]
     else:
@@ -1718,6 +1721,13 @@ def carry_earlier():
             if not same(os.path.join(at, n), os.path.join(whole, d, n)):
                 shutil.copy2(os.path.join(whole, d, n), os.path.join(at, n))
     top = os.path.join(arch, ".archive")
+    def in_the_way(rel):
+        """Whether REL or a file for a directory on the way to it is on the
+        volume: a repository there may have it, and be put back."""
+        parts = rel.split("/")
+        above = [os.path.join(whole, *parts[:i]) for i in range(1, len(parts))]
+        return os.path.lexists(os.path.join(whole, rel)) or any(
+            os.path.lexists(p) and (os.path.islink(p) or not os.path.isdir(p)) for p in above)
     def through_link(at):
         return os.path.realpath(at) != os.path.join(os.path.realpath(arch), os.path.relpath(at, arch))
     # Those in .archive first: one still in its place may be there too.
@@ -1743,7 +1753,9 @@ def carry_earlier():
                         rel = os.path.normpath(os.path.join(".archive/not-put-back.%d" % k, place))
                         at = os.path.join(arch, rel)
                         # One of its own, that no other set has had or has.
-                        if os.path.lexists(at) or os.path.lexists(os.path.join(whole, rel)) or through_link(at):
+                        if k > 10000:
+                            raise RuntimeError("no directory can be made in .archive for what an earlier archive kept")
+                        if os.path.lexists(at) or in_the_way(rel) or through_link(at):
                             continue
                     put(at, d, names)
                     break
