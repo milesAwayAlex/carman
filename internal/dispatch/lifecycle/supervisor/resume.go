@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -325,6 +326,13 @@ func sameFile(a, b string) (bool, error) {
 // merge moves what is in src into dst, into the directories dst has too,
 // deleting nothing there; src's own .git last. Call clash first.
 func merge(src, dst string) error {
+	for _, d := range []string{src, dst} {
+		shut, err := opened(d)
+		if err != nil {
+			return err
+		}
+		defer shut()
+	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		return err
@@ -337,13 +345,69 @@ func merge(src, dst string) error {
 		if e.IsDir() && there(to) {
 			err = merge(from, to)
 		} else {
-			err = os.Rename(from, to)
+			err = move(from, to)
 		}
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// opened lets the directory at path be written in if it has no write
+// permission (a module cache's have none, and an archive keeps the modes of
+// what it keeps whole), until what it returns gives it its mode back. A pod
+// cut off before that leaves it so that it can be written in.
+func opened(path string) (shut func(), err error) {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return func() {}, nil // whoever needs it there finds that out
+	} else if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() || fi.Mode()&0o300 == 0o300 {
+		return func() {}, nil
+	}
+	if err := os.Chmod(path, fi.Mode()|0o300); err != nil {
+		return nil, err
+	}
+	return func() { _ = os.Chmod(path, fi.Mode()) }, nil
+}
+
+// move is os.Rename, of a directory with no write permission too: moved to
+// another, it is itself written in (its "..").
+func move(from, to string) error {
+	fi, err := os.Lstat(from)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() || fi.Mode()&0o200 != 0 {
+		return os.Rename(from, to)
+	}
+	if err := os.Chmod(from, fi.Mode()|0o200); err != nil {
+		return err
+	}
+	if err := os.Rename(from, to); err != nil {
+		_ = os.Chmod(from, fi.Mode())
+		return err
+	}
+	return os.Chmod(to, fi.Mode())
+}
+
+// removeAll is os.RemoveAll, of a tree with directories that have no write
+// permission too. It changes the modes of that tree's directories alone,
+// and follows no link.
+func removeAll(path string) error {
+	if os.RemoveAll(path) == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
 }
 
 // putBackRepo puts back one repository kept as a bundle under dir/rel. It
@@ -361,10 +425,15 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	for there(tmp) && !there(filepath.Join(tmp, ".git", madeHere)) {
 		tmp += ".1"
 	}
-	if err := os.RemoveAll(tmp); err != nil {
+	shut, err := opened(filepath.Dir(target))
+	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer shut()
+	if err := removeAll(tmp); err != nil {
+		return err
+	}
+	defer removeAll(tmp)
 	// There while the repository's own files move in, which may have the
 	// names of the archive's (a head it tracks).
 	moving := filepath.Join(target, ".git.putback")

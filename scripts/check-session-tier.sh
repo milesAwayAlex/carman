@@ -16,7 +16,9 @@
 # never taken as whole; two tries' snapshots of one copy taken as the
 # newest; dependency directories left out of a cold copy and named where
 # it is restored or archived; a volume with nothing to keep recorded empty,
-# with no snapshot and, the first time, no restic; the Job's time counted
+# with no snapshot and, the first time, no restic; read-only directories (a
+# Go module cache's) archived, over what a try cut off left too, their
+# modes kept and no link out followed; the Job's time counted
 # from its start; and a failure's reason said, with no credential. Needs
 # restic, python3 and git.
 #
@@ -36,13 +38,13 @@ for c in restic python3 git; do
     command -v "$c" >/dev/null || harness_skip "$c is not here"
 done
 t="$(mktemp -d)"
-trap 'rm -rf "$t"' EXIT
+trap 'chmod -R u+rwX "$t" 2>/dev/null || true; rm -rf "$t"' EXIT
 fail() { echo "check-session-tier: $*" >&2; exit 1; }
 tier() { sh deploy/agent/session-tier "$@"; }
 # The archive's three Jobs, the scratch volume all they share; the middle
 # one reads the session's repositories, with no credential.
 archive_steps() {  # SESSION FROM TO
-    rm -rf "$t/scratch" && mkdir "$t/scratch"
+    { [ ! -e "$t/scratch" ] || chmod -R u+rwX "$t/scratch"; } && rm -rf "$t/scratch" && mkdir "$t/scratch"
     SESSION_SCRATCH="$t/scratch" tier archive-fetch "$@" >/dev/null &&
         env -i PATH="$PATH" SESSION_SCRATCH="$t/scratch" sh deploy/agent/session-tier archive-reduce >/dev/null &&
         SESSION_SCRATCH="$t/scratch" tier archive "$@"
@@ -859,6 +861,63 @@ if SESSION_SCRATCH_RESERVE=lots quiet tier copy "$ro" "$ro-c2" "$rv"; then fail 
 SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Gi SESSION_SCRATCH_RESERVE=1Mi tier copy "$ro" "$ro-c2" "$rv" >/dev/null 2> "$t/room.err" ||
     fail "a read-back with room was refused: $(tail -n 1 "$t/room.err")"
 chmod -R u+w "$t/ro" "$rv" && rm -rf "$t/ro"
+# An archive of a volume with read-only directories: a Go module cache in
+# no repository (with a git directory among a module's files, and a
+# dependency directory the cold copy left out), and a checkout made
+# read-only that is kept whole, with a repository in an ignored directory
+# of it. Made over what tries cut off left in the scratch, too. It keeps
+# modes as they were, and no link out of the scratch is followed. Root
+# writes in any directory: as root this shows nothing.
+[ "$(id -u)" != 0 ] || echo "check-session-tier: run as root, which does not see a read-only directory: that an archive takes one is not shown" >&2
+g=13131313-2222-4333-8444-555555555555 gv="$t/volume-gomod"
+mod="$gv/work/go/pkg/mod/example.invalid/m@v1.0.0" frozen="$gv/work/frozen"
+mkdir -p "$gv/projects/-session-work" "$mod/http2" "$mod/node_modules/dep" "$t/outside/d" &&
+    echo '{}' > "$gv/projects/-session-work/$g.jsonl" && echo package > "$mod/http2/write.go" && echo x > "$mod/node_modules/dep/x" &&
+    git init -q --bare "$mod/testdata/r.git" && echo kept > "$t/outside/d/f" && ln -s "$t/outside" "$mod/http2/out" && ln -s "$t/outside" "$gv/out"
+git init -q -b main "$frozen" && mkdir "$frozen/ro" && echo tracked > "$frozen/ro/f" && echo ro/clone/ > "$frozen/.gitignore" &&
+    git -C "$frozen" add . && git -C "$frozen" commit -qm frozen && echo store > "$frozen/.git/store" &&
+    git init -q "$frozen/ro/clone" && echo precious > "$frozen/ro/clone/notes" && ln -s "$t/outside" "$frozen/ro/out"
+# A worktree of it, whose .git the reduce rewrites; and a clone that
+# borrows from the shared work tree, whose objects it completes.
+git -C "$frozen" worktree add -q -b side "$gv/work/frozen-wt" && sed -i "s|gitdir: $gv/|gitdir: /session/|" "$gv/work/frozen-wt/.git"
+git clone -q "$t/server.git" "$t/shared-tree/lender" && git clone -q --shared "$t/shared-tree/lender" "$gv/work/borrower" &&
+    git -C "$gv/work/borrower" commit -q --allow-empty -m precious
+chmod 444 "$mod/http2/write.go" "$frozen/ro/f" "$gv/work/frozen-wt/.git"
+find "$gv/work/go/pkg/mod" "$frozen" "$gv/work/borrower" "$t/outside" -type d -exec chmod a-w {} +
+SESSION_COLD_EXCLUDE=node_modules tier copy "$g" "$g-c1" "$gv" >/dev/null 2> "$t/g.err" || fail "a copy of a volume with a module cache was not kept: $(tail -n 2 "$t/g.err")"
+gs="$t/scratch-gomod" && mkdir "$gs"
+gfetch() { SESSION_SCRATCH="$gs" tier archive-fetch "$g" "$g-c1" "$g-a1" >/dev/null 2> "$t/g.err" || fail "the archive's fetch $1 failed: $(tail -n 2 "$t/g.err")"; }
+greduce() { env -i PATH="$PATH" SESSION_WORK="$t/shared-tree" SESSION_SCRATCH="$gs" sh deploy/agent/session-tier archive-reduce >/dev/null 2> "$t/g.err" || fail "the archive of a volume with a module cache was not reduced: $(tail -n 2 "$t/g.err")"; }
+gfetch "of a volume with a module cache"
+[ ! -e "$gs/whole/${mod#"$gv/"}/node_modules" ] && grep -qx "${mod#"$gv/"}/node_modules" "$gs/whole/cold-copy-left-out.txt" ||
+    fail "a dependency directory in a read-only one was not taken out and named"
+gfetch "over a copy a try cut off left"
+greduce
+[ "$(ls -A "$gs" | tr '\n' ' ')" = "archive kept " ] || fail "the reduce left the scratch with $(ls -A "$gs")"
+gfetch "over an archive a try cut off left"
+[ "$(ls -A "$gs")" = whole ] || fail "a fetch tried again left $(ls -A "$gs")"
+greduce
+SESSION_SCRATCH="$gs" SESSION_RECORD='{}' tier archive "$g" "$g-c1" "$g-a1" >/dev/null 2> "$t/g.err" || fail "a volume with a module cache was not archived: $(tail -n 2 "$t/g.err")"
+tier restore "$g" "$g-a1" "$t/g-arch" >/dev/null || fail "the archive of a volume with a module cache was not restored"
+gm="$t/g-arch/${mod#"$gv/"}"
+grep -q '^work/frozen	whole (its git directory has store)$' "$t/g-arch/kept.tsv" && grep -qx tracked "$t/g-arch/work/frozen/ro/f" &&
+    grep -qx package "$gm/http2/write.go" && [ -f "$gm/testdata/r.git/HEAD" ] && [ "$(readlink "$gm/http2/out")" = "$t/outside" ] &&
+    tar -xOf "$t/g-arch/work/frozen/ro/clone/untracked.tar" notes | grepq -x precious ||
+    fail "the archive lost some of a module cache or a read-only checkout: $(cat "$t/g-arch/kept.tsv")"
+grep -q '^work/frozen-wt	commits$' "$t/g-arch/kept.tsv" && [ ! -e "$t/g-arch/work/borrower/.git/objects/info/alternates" ] &&
+    quiet git -C "$t/g-arch/work/borrower" fsck --connectivity-only && [ "$(git -C "$t/g-arch/work/borrower" log -1 --format=%s)" = precious ] &&
+    [ "$(stat -c %a "$t/g-arch/work/borrower/.git/objects/pack")" = "$(stat -c %a "$gv/work/borrower/.git/objects/pack")" ] ||
+    fail "the archive lost a worktree of a read-only checkout, or a read-only clone that borrows: $(cat "$t/g-arch/kept.tsv")"
+[ "$(cd "$t/g-arch/work/frozen" && stat -c '%a %n' . ro ro/f .git .git/refs)" = "$(cd "$frozen" && stat -c '%a %n' . ro ro/f .git .git/refs)" ] &&
+    [ "$(stat -c %a "$gm/http2/write.go")" = 444 ] ||
+    fail "the archive did not keep the modes it was given: $(cd "$t/g-arch/work/frozen" && stat -c '%a %n' . ro ro/f .git .git/refs)"
+# Again over a restore cut off; and links in the scratch where the steps'
+# own directories go are removed, not what they name.
+tier restore "$g" "$g-a1" "$t/g-arch" >/dev/null || fail "an archive with read-only directories was not restored over a try cut off"
+chmod -R u+w "$gs" && rm -rf "$gs" && mkdir "$gs" && ln -s "$t/outside" "$gs/whole" && ln -s "$t/outside" "$gs/archive" && ln -s "$t/outside/d/f" "$gs/kept"
+SESSION_SCRATCH="$gs" tier archive-fetch "$g" "$g-a1" "$g-a1" >/dev/null && [ -z "$(ls -A "$gs")" ] || fail "a fetch left links in the scratch: $(ls -A "$gs")"
+[ "$(stat -c %a "$t/outside" "$t/outside/d" | tr '\n' ' ')" = "555 555 " ] && grep -qx kept "$t/outside/d/f" ||
+    fail "a removal followed a link out of the scratch: $(stat -c '%a %n' "$t/outside" "$t/outside/d")"
 # Hard links (pnpm's node_modules are links into its store): restic
 # restores the names of one file as links of one file, and the room a
 # read-back takes counts that file once, a file with the same content
@@ -1414,4 +1473,4 @@ if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon qui
     env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
     fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a volume with nothing to keep is recorded empty, with no snapshot; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection; Codex's home on the volume is kept whole by a cold copy, and of it the archive keeps its conversations and marks alone"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a volume with nothing to keep is recorded empty, with no snapshot; read-only directories are archived; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection; Codex's home on the volume is kept whole by a cold copy, and of it the archive keeps its conversations and marks alone"

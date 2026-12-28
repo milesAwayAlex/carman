@@ -2339,7 +2339,11 @@ seconds, from the records alone:
   say which step refused and git's reason, with no path outside the copy
   and no credential.
   Files a repository ignores (build output, caches, `.env`) are not kept;
-  `ignored.tsv` lists them with their sizes. The session's other copies
+  `ignored.tsv` lists them with their sizes. Directories with no write
+  permission (a Go module cache's, a checkout made read-only) are archived,
+  removed from the scratch and put back at a wake as any other; one kept by
+  copying its tree keeps its mode. No removal follows a link out of the
+  scratch, or changes a mode outside it. The session's other copies
   are forgotten once the archive reads back, as a cold copy forgets those
   it replaces, and with them the copies of the sessions whose volume went
   to this one at hand-overs; the nightly backup's prune removes their

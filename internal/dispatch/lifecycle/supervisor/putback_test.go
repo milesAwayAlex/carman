@@ -761,3 +761,68 @@ func TestR6_ABorrowerOfAPartialCloneIsPutBack(t *testing.T) {
 		t.Errorf("the promisor did not supply the old blob: %q", got)
 	}
 }
+
+// Directories with no write permission, as a module cache has and a
+// checkout made read-only is: the archive is made, is put back, also where
+// a wake before was cut off with such a tree half made, and what is kept
+// whole has its modes. No link out of what is removed is followed.
+func TestR6_ReadOnlyDirectoriesArePutBack(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes in any directory")
+	}
+	a := newArchived(t)
+	outside := filepath.Join(a.TempDir(), "outside")
+	a.write(filepath.Join(outside, "f"), "not the session's\n")
+	shut := func(dir string) {
+		a.Helper()
+		if err := os.Chmod(dir, 0o555); err != nil {
+			a.Fatal(err)
+		}
+		a.Cleanup(func() { os.Chmod(dir, 0o755) })
+	}
+	mode := func(p string, want os.FileMode) {
+		a.Helper()
+		if fi, err := os.Lstat(p); err != nil || fi.Mode().Perm() != want {
+			a.Errorf("%s: %v, %v; want mode %o", p, fi, err, want)
+		}
+	}
+	shut(outside)
+	// Untracked in a checkout, a repository of its own made read-only:
+	// the outer's tar has it, modes and all.
+	a.repo("work/outer", map[string]string{"f": "f\n"})
+	nested := a.repo("work/outer/nested", map[string]string{"deep/f": "nested\n"})
+	shut(filepath.Join(nested, "deep"))
+	shut(nested)
+	// One kept whole, with a repository kept as a bundle in a read-only
+	// directory of it.
+	whole := a.repo("work/whole", map[string]string{"ro/f": "tracked\n", ".gitignore": "ro/clone/\n"})
+	a.write(filepath.Join(whole, ".git", "store"), "kept whole for it\n")
+	a.repo("work/whole/ro/clone", map[string]string{"f": "clone\n"})
+	shut(filepath.Join(whole, "ro"))
+
+	dir := a.reduce()
+	a.Cleanup(func() { removeAll(dir) })
+	// The wake before was cut off as it unpacked the tar.
+	tmp := filepath.Join(dir, "work", ".git.putback.outer")
+	a.write(filepath.Join(tmp, ".git", madeHere), "")
+	a.write(filepath.Join(tmp, "nested", "deep", "f"), "half\n")
+	if err := os.Symlink(outside, filepath.Join(tmp, "nested", "out")); err != nil {
+		t.Fatal(err)
+	}
+	shut(filepath.Join(tmp, "nested", "deep"))
+	shut(filepath.Join(tmp, "nested"))
+
+	a.wake(dir)
+	a.has(filepath.Join(dir, "work/outer/f"), "f\n")
+	a.has(filepath.Join(dir, "work/outer/nested/deep/f"), "nested\n")
+	a.has(filepath.Join(dir, "work/whole/ro/f"), "tracked\n")
+	a.has(filepath.Join(dir, "work/whole/ro/clone/f"), "clone\n")
+	for _, d := range []string{"work/outer/nested", "work/outer/nested/deep", "work/whole/ro"} {
+		mode(filepath.Join(dir, d), 0o555)
+	}
+	if there(tmp) || there(filepath.Join(dir, "work/whole/ro/.git.putback.clone")) {
+		t.Error("what a repository was put back from is still beside it")
+	}
+	a.has(filepath.Join(outside, "f"), "not the session's\n")
+	mode(outside, 0o555)
+}

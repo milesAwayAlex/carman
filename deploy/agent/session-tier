@@ -114,12 +114,15 @@ esac
 errs="$(mktemp)"
 readback=""
 trap 'rm -f "$errs" "$errs.rc"; [ -z "$readback" ] || { clear_dir "$readback"; rm -f "$readback.listed" "$readback.room"; }' EXIT
-# Removes a tree restored from a copy, whose directories may have been
-# kept with no write permission (a module cache's are).
-clear_dir() {  # DIR
-    [ -e "$1" ] || return 0
-    chmod -R u+rwX "$1" 2>/dev/null || true
-    rm -rf "$1"
+# Removes trees restored or reduced from a copy, whose directories may
+# have been kept with no write permission (a module cache's are). A link is
+# removed as one: chmod -R changes what a link it is given names, though
+# not what the links it meets do.
+clear_dir() {  # PATH...
+    for gone; do
+        if [ -d "$gone" ] && [ ! -L "$gone" ]; then chmod -R u+rwX "$gone" 2>/dev/null || true; fi
+        rm -rf "$gone"
+    done
 }
 # The reason for a failure, in one line of at most 1500 bytes: WHY, then the
 # last lines restic said. What could be a credential is taken out of the
@@ -455,14 +458,19 @@ print(*{t[len("tier="):] for s in json.load(sys.stdin) or [] for t in s.get("tag
 left_out() {  # DIR NAMES
     [ -n "$2" ] || return 0
     python3 -I - "$1" "$2" <<'PY'
-import os, sys
+import os, stat, sys
 root, names = sys.argv[1], set(sys.argv[2].split())
 gone = []
 for d, dirs, files in os.walk(root):
     for x in sorted(dirs):
         p = os.path.join(d, x)
         if x in names and not os.path.islink(p) and not os.listdir(p):
+            mode = stat.S_IMODE(os.stat(d).st_mode)
+            if mode & 0o300 != 0o300:  # as in a module cache
+                os.chmod(d, mode | 0o300)
             os.rmdir(p)
+            if mode & 0o300 != 0o300:
+                os.chmod(d, mode)
             gone.append(os.path.relpath(p, root))
     dirs[:] = [x for x in dirs if os.path.isdir(os.path.join(d, x))]
 if gone:
@@ -699,9 +707,13 @@ cut_forgot() {  # LIST
 # thrown away), the remotes' addresses without user, password or query, and git is run with no system or user configuration, no
 # fsmonitor, hooks, transports, external diff or textconv, and submodules
 # left alone. Filters and diff drivers are configuration, and go with it.
+#
+# A directory may have no write permission (a module cache's, a checkout
+# made read-only). One written in here is given it for the moment, and one
+# kept by copying its tree has its own mode in the archive.
 reduce() {  # WHOLE ARCHIVE
     python3 -I - "$1" "$2" <<'PY'
-import functools, os, re, shutil, stat, subprocess, sys
+import contextlib, functools, os, re, shutil, stat, subprocess, sys
 whole, arch = sys.argv[1], sys.argv[2]
 ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", "LC_ALL": "C",
        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1",
@@ -728,6 +740,37 @@ def scrub(url):
     if m:
         url = m.group(1) + m.group(2)
     return re.sub(r"[\t\r\n]", " ", url)
+@contextlib.contextmanager
+def writable(*paths):
+    """Those of the paths that are there and are no links can be written
+    in, and have their modes back after."""
+    were = []
+    try:
+        for p in paths:
+            if os.path.lexists(p) and not os.path.islink(p):
+                mode = stat.S_IMODE(os.lstat(p).st_mode)
+                need = 0o300 if os.path.isdir(p) else 0o200
+                if mode & need != need:
+                    os.chmod(p, mode | need)
+                    were.append((p, mode))
+        yield
+    finally:
+        for p, mode in were:
+            os.chmod(p, mode)
+shut = {}  # directories of the archive with no write permission, and their modes
+def copy_tree(src, dst, **how):
+    """shutil.copytree, links as links. The directories it made with no
+    write permission can be written in until the archive is whole: a
+    repository may still be put in one."""
+    shutil.copytree(src, dst, symlinks=True, **how)
+    for d, dirs, _ in os.walk(src):
+        at = os.path.normpath(os.path.join(dst, os.path.relpath(d, src)))
+        mode = stat.S_IMODE(os.lstat(d).st_mode)
+        shut.pop(at, None)
+        if mode & 0o300 != 0o300:
+            os.chmod(at, mode | 0o300)
+            shut[at] = mode
+        dirs[:] = [x for x in dirs if os.path.isdir(os.path.join(at, x)) and not os.path.islink(os.path.join(at, x))]
 def tame(cfg):
     """Rewrites a git directory's config file with only the keys KEEP takes,
     its remotes' addresses scrubbed."""
@@ -740,16 +783,17 @@ def tame(cfg):
             if key and KEEP.fullmatch(key):
                 keep.append((key, scrub(value) if key.endswith((".url", ".remote")) else value))
     new = cfg + ".tamed"
-    open(new, "w").close()
-    for key, value in keep:
-        subprocess.run(["git", "config", "--file", new, "--add", key, value], env=ENV, stdin=subprocess.DEVNULL,
-                       capture_output=True, check=True)
-    os.replace(new, cfg)
+    with writable(os.path.dirname(cfg)):
+        open(new, "w").close()
+        for key, value in keep:
+            subprocess.run(["git", "config", "--file", new, "--add", key, value], env=ENV, stdin=subprocess.DEVNULL,
+                           capture_output=True, check=True)
+        os.replace(new, cfg)
 def copy(rel):
     src, dst = os.path.join(whole, rel), os.path.join(arch, rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.isdir(src) and not os.path.islink(src):
-        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+        copy_tree(src, dst, dirs_exist_ok=True)
     else:
         shutil.copy2(src, dst, follow_symlinks=False)
 # A worktree's .git names its gitdir by the pod's path. Make the
@@ -760,7 +804,8 @@ for d, dirs, files in os.walk(whole):
         text = open(f, errors="replace").read()
         if text.startswith("gitdir: /session/"):
             target = os.path.join(whole, text[len("gitdir: /session/"):].strip())
-            open(f, "w").write("gitdir: " + os.path.relpath(target, d) + "\n")
+            with writable(f), open(f, "w") as out:
+                out.write("gitdir: " + os.path.relpath(target, d) + "\n")
     dirs[:] = [x for x in dirs if x != ".git"]
 # Every git directory in the copy, a submodule's and a worktree's too: a
 # HEAD (whatever it says or is: git reads more forms than one, a link to a
@@ -913,7 +958,8 @@ def dissociate(d):
     except (OSError, ValueError):
         refuse("cannot read the lender or make an independent copy")
 for d in sorted(tamed):
-    dissociate(d)
+    with writable(d, *(os.path.join(d, x) for x in ("info", "objects", "objects/info", "objects/info/commit-graphs", "objects/pack"))):
+        dissociate(d)
 def repo_dirs(r):
     # What git reads here, as git names it (reading config, running
     # nothing), tamed before any other command; none read outside the copy.
@@ -1508,7 +1554,7 @@ def keep_whole(r, dest, dirs, ignored):
                 checkouts.append(d)
                 ignored.update(collect_ignored(d, protected))
         return [n for n in names if os.path.join(d, n) in ignored or (d == r and (n == ".git" or n in lists))]
-    shutil.copytree(r, dest, symlinks=True, ignore=omit, copy_function=copy_file, dirs_exist_ok=dest == arch)
+    copy_tree(r, dest, ignore=omit, copy_function=copy_file, dirs_exist_ok=dest == arch)
     if dest == arch and any(os.path.lexists(os.path.join(dest, n)) for n in ("record.json", "kept.tsv", "ignored.tsv", "pushed.tsv")):
         raise RuntimeError("a file at the volume root would be overwritten by archive metadata")
     gd, common = dirs
@@ -1537,18 +1583,18 @@ def keep_whole(r, dest, dirs, ignored):
         # the private one, using Git's own commondir indirection.
         # Woken from such a copy, the common directory is there already.
         alone = ["gitdir", "commondir"] + (["shared"] if common == os.path.join(gd, "shared") else [])
-        shutil.copytree(gd, target, symlinks=True, copy_function=copy_file,
-                        ignore=lambda d, names: alone if d == gd else [])
-        shutil.copytree(common, os.path.join(target, "shared"), symlinks=True,
-                        ignore=private_state, copy_function=copy_file)
+        copy_tree(gd, target, copy_function=copy_file,
+                  ignore=lambda d, names: alone if d == gd else [])
+        copy_tree(common, os.path.join(target, "shared"),
+                  ignore=private_state, copy_function=copy_file)
         with open(os.path.join(target, "commondir"), "w") as f:
             f.write("shared\n")
         return
-    shutil.copytree(common, target, symlinks=True, ignore=private_state, copy_function=copy_file)
+    copy_tree(common, target, ignore=private_state, copy_function=copy_file)
     if gd != common:
         # Make a linked worktree independent of the scratch paths.
-        shutil.copytree(gd, target, symlinks=True, dirs_exist_ok=True, copy_function=copy_file,
-                        ignore=lambda d, names: ["gitdir", "commondir"] if d == gd else [])
+        copy_tree(gd, target, dirs_exist_ok=True, copy_function=copy_file,
+                  ignore=lambda d, names: ["gitdir", "commondir"] if d == gd else [])
         # A bare common directory is now part of a checkout.
         subprocess.run(["git", "config", "--file", os.path.join(target, "config"), "core.bare", "false"],
                        env=ENV, check=True)
@@ -1667,7 +1713,7 @@ for path in kept_bare:
     top = os.path.realpath(path)
     if any((x + os.sep).startswith(top + os.sep) and os.path.lexists(os.path.join(x, "objects/info/alternates")) for x in tamed):
         raise RuntimeError("cannot keep %s whole: it borrows git objects" % rel)
-    shutil.copytree(path, dst, symlinks=True, copy_function=copy_file, dirs_exist_ok=True)
+    copy_tree(path, dst, copy_function=copy_file, dirs_exist_ok=True)
     if os.path.lexists(os.path.join(path, ".git")):
         kept_tsv.append("%s\twhole (a checkout in an ignored directory whose configuration says it is bare)" % rel)
     else:
@@ -1701,6 +1747,9 @@ if pushed_tsv:
 if ignored_tsv:
     open(os.path.join(arch, "ignored.tsv"), "w").write("\n".join(ignored_tsv) + "\n")
     said.append("ignored, not kept: %d paths, %d bytes" % (len(ignored_tsv), sum(int(x.split("\t")[1]) for x in ignored_tsv)))
+for d, mode in shut.items():
+    if d != arch:  # the next step puts the record there
+        os.chmod(d, mode)
 print("; ".join(said))
 PY
 }
@@ -1760,7 +1809,7 @@ restore)
     [ -n "$snap" ] || fail "no copy of $session is tagged copy=$copy"
     mkdir -p "$dir"
     # A try that was cut off left part of it: start again from empty.
-    find "$dir" -mindepth 1 -maxdepth 1 -exec chmod -R u+rwX {} + 2>/dev/null || true
+    find "$dir" -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+rwX {} + 2>/dev/null || true
     find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     # Read once: restic checks every blob it fetches, and --verify reads
     # every file restored again and checks it against the snapshot; what
@@ -1788,7 +1837,7 @@ restore)
 archive-fetch)
     from="$3" to="$4"
     # A try made again starts from nothing.
-    rm -rf "$scratch/whole" "$scratch/archive" "$scratch/kept"
+    clear_dir "$scratch/whole" "$scratch/archive" "$scratch/kept"
     if [ -z "$(snapshot_of "$to")" ]; then
         src="$(snapshot_of "$from")" || fail "the repository cannot be read"
         [ -n "$src" ] || fail "no copy of $session is tagged copy=$from"
@@ -1815,7 +1864,7 @@ archive-reduce)
             if [ -s "$scratch/kept" ]; then fail_own "$(cat "$scratch/kept")"; fi
             fail "the copy could not be reduced to an archive"
         fi
-        rm -rf "$scratch/whole"
+        clear_dir "$scratch/whole"
         cat "$scratch/kept"
     fi
     ;;
@@ -1827,7 +1876,7 @@ archive)
         [ -d "$scratch/archive" ] && [ ! -L "$scratch/archive" ] && [ -f "$scratch/kept" ] && [ ! -L "$scratch/kept" ] ||
             fail_own "nothing reduced in $scratch: archive-fetch and archive-reduce run first"
         kept="$(head -c 4000 "$scratch/kept" | tr -d '\000-\037')"
-        rm -rf "$scratch/archive/record.json"
+        clear_dir "$scratch/archive/record.json"
         [ -z "${SESSION_RECORD:-}" ] || printf '%s\n' "$SESSION_RECORD" > "$scratch/archive/record.json"
         keep "$to" archive "$scratch/archive"
     else
