@@ -1,4 +1,4 @@
-# ADR new-retain-marks: Retention keeps the evidence that work is done
+# ADR 0185: Retention keeps the evidence that work is done
 
 Status: Proposed (2026-12-28). Amends the retention periods in ADRs 0042 and 0045.
 
