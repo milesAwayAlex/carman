@@ -432,23 +432,25 @@ func TestR2RetentionBatch(t *testing.T) {
 	d := retentionLog(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	// Leave the two pool connections for the writer and the pruner.
+	d.cancel()
+	d.wg.Wait()
+	if _, err := d.pool.Exec(ctx, `INSERT INTO events (seq,id,type,source,subject,time,added)
+		SELECT i*2-1, 'message.sent/' || i, 'message.sent','messages',i,now(),now()-interval '32 days'
+		FROM generate_series(1,1000) i
+		UNION ALL
+		SELECT i*2, 'message.delivered/' || i, 'message.delivered','messages',i,now(),now()-interval '32 days'
+		FROM generate_series(1,1000) i
+		UNION ALL
+		SELECT 2001,'message.delivered/0','message.delivered','messages',0,now(),now()-interval '31 days'; UPDATE meta SET seq=2001, cursor=2001`); err != nil {
+		t.Fatal(err)
+	}
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, "SELECT cursor FROM meta FOR UPDATE"); err != nil {
-		t.Fatal(err)
-	}
-	// Negative sequences put the fixture below the current cursor.
-	if _, err := d.pool.Exec(ctx, `INSERT INTO events (seq,id,type,source,subject,time,added)
-		SELECT -i*2, 'message.sent/' || i, 'message.sent','messages',i,now(),now()-interval '32 days'
-		FROM generate_series(1,1000) i
-		UNION ALL
-		SELECT -i*2+1, 'message.delivered/' || i, 'message.delivered','messages',i,now(),now()-interval '32 days'
-		FROM generate_series(1,1000) i
-		UNION ALL
-		SELECT -2001,'message.delivered/0','message.delivered','messages',0,now(),now()-interval '31 days'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.pruneEvents(ctx, 720*time.Hour, "type = $3", message.TypeDelivered); err != nil {
