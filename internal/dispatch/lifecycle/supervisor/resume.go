@@ -399,6 +399,9 @@ func move(from, to string) error {
 // and follows no link. A repository's mark (madeHere) goes last: cut off
 // before, the next try finds the tree by it.
 func removeAll(path string) error {
+	if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
+		return os.RemoveAll(path) // a link's .git is that of what it names
+	}
 	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			_ = os.Chmod(p, 0o700)

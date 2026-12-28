@@ -883,3 +883,20 @@ func TestR6_AReadOnlyArchiveDirectoryTakesARepositorysFiles(t *testing.T) {
 		}
 	}
 }
+
+// What a repository is put back from may be a link by that name: it goes,
+// and the repository it names, marked as one put back is, stays whole.
+func TestR6_ALinkIsRemovedAsOne(t *testing.T) {
+	a := newArchived(t)
+	outside := a.repo("outside", map[string]string{"f": "f\n"})
+	a.write(filepath.Join(outside, ".git", madeHere), "")
+	link := filepath.Join(a.TempDir(), "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeAll(link); err != nil || there(link) {
+		t.Errorf("the link is still there: %v", err)
+	}
+	a.git(outside, "fsck")
+	a.git(outside, "rev-parse", "--verify", "HEAD")
+}
