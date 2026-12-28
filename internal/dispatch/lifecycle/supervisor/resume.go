@@ -33,6 +33,11 @@ const ArchiveDir = ".archive"
 // leaves the rest to the next, whatever tier the volume is on by then.
 const UnfinishedFile = ".archive.unfinished"
 
+// notBack is why kept.tsv names a directory of files that an earlier archive
+// kept a repository as and the wake from it did not put back
+// (session-tier's NOT_BACK): kept again, and not put back by itself.
+const notBack = "whole (files of an earlier archive, not put back by the wake from it)"
+
 // madeHere marks, in its git directory, a repository made beside its place
 // to be moved in: one of that name without it is the session's own.
 const madeHere = "archive-putback"
@@ -101,12 +106,16 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 	if err := os.WriteFile(unfinished, nil, 0o640); err != nil {
 		logf("the volume is not marked as being put back: %v", err)
 	}
-	var back, failed, whole, codex, earlier []string
+	var back, failed, whole, codex, earlier, left []string
 	for _, line := range readTSV(filepath.Join(dir, "kept.tsv")) {
 		if len(line) < 2 {
 			continue
 		}
 		rel, why := filepath.Clean(line[0]), line[1]
+		if why == notBack {
+			left = append(left, filepath.Join("/session", rel))
+			continue
+		}
 		if rel == "." {
 			// The volume's own directory was a repository: whole, its files
 			// are all in place; by an archive from before that was so, not.
@@ -142,6 +151,8 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 			at := ""
 			if has("") {
 				at = fmt.Sprintf("; its bundle, patch and untracked files are in /session/%s/%s", ArchiveDir, rel)
+			} else if slices.ContainsFunc(keptAs, func(f string) bool { return regular(filepath.Join(dir, rel, f)) }) {
+				at = "; its bundle, patch and untracked files are in its place, /session/" + rel
 			}
 			failed = append(failed, fmt.Sprintf("%s (%v%s)", rel, err, at))
 			continue
@@ -167,6 +178,9 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 	}
 	if len(failed) > 0 {
 		fmt.Fprintf(&b, "Not put back: %s.\n", strings.Join(failed, "; "))
+	}
+	if len(left) > 0 {
+		fmt.Fprintf(&b, "Not put back by an earlier wake, and kept since as an archive had them (a bundle, a patch, untracked files; perhaps the only copy of their work): %s.\n", strings.Join(left, ", "))
 	}
 	if len(earlier) > 0 {
 		fmt.Fprintf(&b, "Files that earlier archives of this session kept are still in /session/%s, as NAME.1 and so on, not used now: of %s.\n", ArchiveDir, strings.Join(earlier, ", "))

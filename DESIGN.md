@@ -2371,7 +2371,17 @@ seconds, from the records alone:
   untracked, nor the outer's one of the inner's. A repository at the
   volume's own directory is kept whole, its conversations and a Codex home
   as in any archive. The lists of an earlier archive that a wake left on
-  the volume go to `.archive` as `NAME.1` and so on. As for those in
+  the volume (`kept.tsv` too) go to `.archive` as `NAME.1` and so on.
+  What an earlier archive kept a repository as (its bundle, patch,
+  untracked files and what goes with them) and a wake did not put back may
+  be all that is left of its commits: the next archive keeps it wherever
+  it lies, in the repository's place or in `.archive`, ignored or not. Where
+  its place is not in the archive, it goes to `.archive/not-put-back.N`,
+  once; `kept.tsv` names each such directory, and each wake tells the
+  session. If `.archive` is not a directory, or such a file cannot be read,
+  the archive is refused, says so, and the cold copy stays. A cold
+  copy leaves out no directories of a name (`sessions.coldExclude`) that
+  one of these files lies under. As for those in
   `pushed.tsv`, a partial clone depends on the remote continuing to
   serve its history. Reduce checks that every bundle prerequisite is
   reachable from the promisor's tracking refs. If the remote later

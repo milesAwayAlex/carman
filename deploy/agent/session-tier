@@ -314,6 +314,60 @@ unlock_stale() {
         echo "session-tier: stale locks could not be removed; going on: $(tail -n 1 "$errs")" >&2
     fi
 }
+# The files under DIR that an earlier archive of the session kept
+# repositories as, and its lists, each path followed by a NUL: those the
+# wake from it moved to .archive, and those still in a repository's place,
+# as a wake that could not put it back may leave them. They may be all that
+# is left of the session's commits, so no copy drops them by where they lie.
+# A place is known by what is in it, or by a list of an archive's that
+# names it, where no repository is now. Nothing for a volume on which there
+# is no sign of an earlier archive.
+kept_earlier() {  # DIR
+    python3 -I - "$1" <<'PY'
+import os, re, stat, sys
+root = sys.argv[1]
+# As resume.go's keptAs names them; there NAME.1 is an earlier one's.
+NAMES = {"repo.bundle", "changes.patch", "untracked.tar", "remotes", "promisors", "local-refs", "head"}
+ASIDE = re.compile(r"(%s|(kept|pushed|ignored)\.tsv)(\.[0-9]+)?" % "|".join(map(re.escape, sorted(NAMES))))
+lists = [os.path.join(root, "kept.tsv")]
+aside = os.path.join(root, ".archive")
+if not any(os.path.lexists(p) for p in (*lists, aside)):
+    sys.exit()
+def broken(e):
+    raise e
+def regular(p):
+    return stat.S_ISREG(os.lstat(p).st_mode)
+def begins(p, pattern):
+    with open(p, "rb") as f:
+        return re.match(pattern, f.read(4096))
+if os.path.isdir(aside) and not os.path.islink(aside):
+    lists += [os.path.join(aside, n) for n in os.listdir(aside) if re.fullmatch(r"kept\.tsv\.[0-9]+", n)]
+listed = set()
+for p in lists:
+    if os.path.lexists(p) and regular(p):
+        with open(p, "rb") as f:
+            for line in f.read().split(b"\n"):
+                rel, _, why = line.partition(b"\t")
+                if why and not why.startswith((b"whole", b"Codex's conversations")):
+                    listed.add(os.path.normpath(os.fsdecode(rel)))
+out = []
+for d, dirs, files in os.walk(root, onerror=broken):
+    rel = os.path.relpath(d, root)
+    if rel == ".archive" or rel.startswith(".archive/"):
+        names = [n for n in files if ASIDE.fullmatch(n)]
+    else:
+        names = [n for n in files if n in NAMES]
+        if not names:
+            continue
+        at = lambda n: os.path.join(d, n)
+        if not ("repo.bundle" in names and regular(at("repo.bundle")) and begins(at("repo.bundle"), rb"# v[0-9]+ git bundle\n")
+                or len(names) > 1 and "head" in names and regular(at("head")) and begins(at("head"), rb"(ref: refs/[^\n]*|[0-9a-f]{40,64})\n\Z")
+                or rel in listed and ".git" not in dirs + files):
+            continue
+    out += [os.path.normpath(os.path.join(rel, n)) for n in sorted(names) if regular(os.path.join(d, n))]
+sys.stdout.buffer.write(b"".join(os.fsencode(p) + b"\0" for p in out))
+PY
+}
 # Whether DIR holds nothing a cold copy keeps: no entry at its root but
 # directories (not links) whose names SESSION_COLD_EXCLUDE gives, whose
 # contents a cold copy leaves out, and an empty lost+found (a filesystem
@@ -331,6 +385,24 @@ for e in os.scandir(root):
         sys.exit(1)
 PY
 }
+# What an earlier archive kept may lie in a directory this copy would leave
+# out (one so named since): this copy then leaves out none of that name.
+if [ "$cmd" = copy ] && [ -d "$4" ] && [ -n "$exclude" ]; then
+    kept="$(mktemp)"
+    kept_earlier "$4" > "$kept" || { rm -f "$kept"; fail_own "what an earlier archive kept on $4 cannot be read"; }
+    holding="$(python3 -I -c 'import os, sys
+parts = {x for p in open(sys.argv[1], "rb").read().split(b"\0") for x in os.fsdecode(p).split("/")[:-1]}
+print(" ".join(n for n in sys.argv[2].split() if n in parts))' "$kept" "$exclude")" || { rm -f "$kept"; fail_own "what an earlier archive kept on $4 cannot be read"; }
+    rm -f "$kept"
+    if [ -n "$holding" ]; then
+        echo "session-tier: directories named $holding hold what an earlier archive kept: this copy leaves out none of that name" >&2
+        left="" n=""
+        for n in $exclude; do
+            case " $holding " in *" $n "*) ;; *) left="${left:+$left }$n" ;; esac
+        done
+        exclude="$left"
+    fi
+fi
 empty=""
 if [ "$cmd" = copy ] && [ -d "$4" ] && holds_nothing "$4"; then
     empty=1
@@ -711,10 +783,17 @@ cut_forgot() {  # LIST
 # A directory may have no write permission (a module cache's, a checkout
 # made read-only). One written in here is given it for the moment, and one
 # kept by copying its tree has its own mode in the archive.
-reduce() {  # WHOLE ARCHIVE
-    python3 -I - "$1" "$2" <<'PY'
-import contextlib, functools, os, re, shutil, stat, subprocess, sys
+#
+# What an earlier archive kept a repository as (EARLIER lists it, as
+# kept_earlier says it) is kept wherever it lies, as no repository's file:
+# in its place in the archive if it is there, else under
+# .archive/not-put-back.N, and kept.tsv says which was not put back.
+reduce() {  # WHOLE ARCHIVE EARLIER
+    python3 -I - "$1" "$2" "$3" <<'PY'
+import contextlib, filecmp, functools, os, re, shutil, stat, subprocess, sys
 whole, arch = sys.argv[1], sys.argv[2]
+with open(sys.argv[3], "rb") as f:
+    earlier = [os.fsdecode(p) for p in f.read().split(b"\0") if p]
 ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", "LC_ALL": "C",
        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1",
        "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
@@ -980,7 +1059,7 @@ def bare_here(d):
 transcripts, repos, loose, codex_homes, loose_git = [], [], [], [], []
 # The lists of what an earlier archive of the session dropped, on the
 # volume since the wake from it, say nothing of this one.
-earlier_lists = [n for n in ("pushed.tsv", "ignored.tsv") if os.path.isfile(os.path.join(whole, n))]
+earlier_lists = [n for n in ("kept.tsv", "pushed.tsv", "ignored.tsv") if os.path.isfile(os.path.join(whole, n))]
 at_top = False  # the volume's own directory is a checkout
 # A session's mark in a Codex home: WORD-session-SESSION (a half-written
 # one ends .new and is not one).
@@ -1453,6 +1532,7 @@ def collect_ignored(r, protected=()):
     protected = inner_work(r).union(protected)
     ignored = set()
     platform = {os.path.join(whole, x) for x in transcripts + codex_homes}
+    carried = {os.path.join(whole, x) for x in earlier}  # kept below
     pending = list(ignored_paths(r))
     for full in pending:
         if full in platform:
@@ -1469,8 +1549,8 @@ def collect_ignored(r, protected=()):
         inner, bare = repositories(full) if os.path.isdir(full) and not os.path.islink(full) else ([], [])
         repos.extend(os.path.relpath(x, whole) for x in inner)
         kept_bare.extend(bare)
-        size = size_of(full, platform.union(inner, bare))
-        if not (inner or bare) or size:
+        size = size_of(full, platform.union(inner, bare, carried))
+        if not (inner or bare or any((x + os.sep).startswith(full + os.sep) for x in carried)) or size:
             record_ignored(full, size)
     return ignored
 
@@ -1598,6 +1678,64 @@ def keep_whole(r, dest, dirs, ignored):
         # A bare common directory is now part of a checkout.
         subprocess.run(["git", "config", "--file", os.path.join(target, "config"), "core.bare", "false"],
                        env=ENV, check=True)
+
+NOT_BACK = "whole (files of an earlier archive, not put back by the wake from it)"
+def in_a_list(rel):
+    return re.sub(r"[\t\r\n]", "?", os.fsencode(rel).decode(errors="replace"))
+def carry_earlier():
+    """Sees that the archive holds each file an earlier one kept a
+    repository as, and yields the directories it has those in that were not
+    put back."""
+    places, told, listed = {}, set(), set()
+    for p in earlier:
+        places.setdefault(os.path.dirname(p), []).append(os.path.basename(p))
+    if "kept.tsv" in earlier_lists:
+        with open(os.path.join(whole, "kept.tsv"), errors="surrogateescape") as f:
+            for line in f.read().split("\n"):
+                rel, _, why = line.partition("\t")
+                if why == NOT_BACK:
+                    told.add(rel)
+                elif why and not why.startswith(("whole", "Codex's conversations")):
+                    listed.add(os.path.normpath(rel))
+    def same(a, b):
+        return os.path.isfile(a) and not os.path.islink(a) and filecmp.cmp(a, b, shallow=False)
+    def has(at, d, names):
+        return all(same(os.path.join(at, n), os.path.join(whole, d, n)) for n in names)
+    def put(at, d, names):
+        os.makedirs(at, exist_ok=True)
+        for n in names:
+            if not same(os.path.join(at, n), os.path.join(whole, d, n)):
+                shutil.copy2(os.path.join(whole, d, n), os.path.join(at, n))
+    top = os.path.join(arch, ".archive")
+    k = 1
+    while any(os.path.lexists(os.path.join(x, ".archive", "not-put-back.%d" % k)) for x in (whole, arch)):
+        k += 1
+    # Those in .archive first: one still in its place may be there too.
+    for d, names in sorted(places.items(), key=lambda x: (x[0] != ".archive" and not x[0].startswith(".archive/"), x[0])):
+        aside = d == ".archive" or d.startswith(".archive/")
+        # Where the repository was, whichever archive it is from.
+        place = re.sub(r"\A(\.archive(/|\Z)(not-put-back\.[0-9]+(/|\Z))?)*", "", d)
+        at = os.path.normpath(os.path.join(arch, d))
+        if not has(at, d, names):
+            before = [os.path.normpath(os.path.join(top, x, place)) for x in (sorted(os.listdir(top)) if os.path.isdir(top) else [])
+                      if x.startswith("not-put-back.")]
+            held = next((x for x in before if has(x, d, names)), None)
+            if held:
+                at = held
+            else:
+                # As it was in .archive, where nothing else has its place.
+                free = aside and not any(os.path.lexists(os.path.join(at, n)) and not same(os.path.join(at, n), os.path.join(whole, d, n)) for n in names)
+                try:
+                    if not free:
+                        raise FileExistsError
+                    put(at, d, names)
+                except (FileExistsError, NotADirectoryError):
+                    at = os.path.normpath(os.path.join(top, "not-put-back.%d" % k, place))
+                    put(at, d, names)
+        rel = os.path.relpath(at, arch)
+        if (not aside or rel.startswith(".archive/not-put-back.") or in_a_list(d) in told
+                or place in listed and any(not n[-1].isdigit() for n in names) and not os.path.lexists(os.path.join(whole, place, ".git"))):
+            yield in_a_list(rel)
 
 # A repository found inside an ignored directory of another (a clone kept
 # in a path the outer ignores) is one of its own, after the outer.
@@ -1729,6 +1867,10 @@ for rel in sorted(loose):
 for rel in loose_git:
     for n in empty_git_dirs(os.path.join(whole, rel)):
         os.makedirs(os.path.join(arch, rel, n), exist_ok=True)
+if (earlier or earlier_lists) and os.path.lexists(os.path.join(whole, ".archive")) and (
+        os.path.islink(os.path.join(whole, ".archive")) or not os.path.isdir(os.path.join(whole, ".archive"))):
+    print("what an earlier archive kept cannot be kept again: .archive at the volume's root is not a directory")
+    sys.exit(1)
 for n in earlier_lists:
     # Kept beside the files of earlier archives, as the wake names those.
     k = 1
@@ -1736,6 +1878,10 @@ for n in earlier_lists:
         k += 1
     os.makedirs(os.path.join(arch, ".archive"), exist_ok=True)
     shutil.copy2(os.path.join(whole, n), os.path.join(arch, ".archive", "%s.%d" % (n, k)))
+not_back = sorted(set(carry_earlier()))
+kept_tsv += ["%s\t%s" % (rel, NOT_BACK) for rel in not_back]
+if not_back:
+    said.append("files of an earlier archive, not put back since: %d places" % len(not_back))
 if loose:
     kept_tsv.append("%d files in no repository\tas they are" % len(loose))
     said.append("%d files in no repository" % len(loose))
@@ -1860,7 +2006,12 @@ archive-reduce)
         [ ! -e "$scratch/whole/$unfinished" ] ||
             fail_own "the session's wake from an earlier archive was cut off before its repositories were put back: the next wake goes on with it, and until then the cold copy is kept"
         mkdir "$scratch/archive"
-        if ! reduce "$scratch/whole" "$scratch/archive" > "$scratch/kept"; then
+        earlier="$(mktemp)"
+        kept_earlier "$scratch/whole" > "$earlier" || { rm -f "$earlier"; fail_own "what an earlier archive kept cannot be read, and so not kept again"; }
+        reduced=1
+        reduce "$scratch/whole" "$scratch/archive" "$earlier" > "$scratch/kept" || reduced=""
+        rm -f "$earlier"
+        if [ -z "$reduced" ]; then
             if [ -s "$scratch/kept" ]; then fail_own "$(cat "$scratch/kept")"; fi
             fail "the copy could not be reduced to an archive"
         fi

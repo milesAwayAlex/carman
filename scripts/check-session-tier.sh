@@ -18,7 +18,8 @@
 # it is restored or archived; a volume with nothing to keep recorded empty,
 # with no snapshot and, the first time, no restic; read-only directories (a
 # Go module cache's) archived, over what a try cut off left too, their
-# modes kept and no link out followed; the Job's time counted
+# modes kept and no link out followed; what a wake from an archive could
+# not put back kept by the copies after it; the Job's time counted
 # from its start; and a failure's reason said, with no credential. Needs
 # restic, python3 and git.
 #
@@ -920,6 +921,54 @@ chmod -R u+w "$gs" && rm -rf "$gs" && mkdir "$gs" && ln -s "$t/elsewhere" "$gs/w
 SESSION_SCRATCH="$gs" tier archive-fetch "$g" "$g-a1" "$g-a1" >/dev/null && [ -z "$(ls -A "$gs")" ] || fail "a fetch left links in the scratch: $(ls -A "$gs")"
 [ "$(stat -c %a "$t/elsewhere" "$t/elsewhere/d" | tr '\n' ' ')" = "555 555 " ] && grep -qx kept "$t/elsewhere/d/f" ||
     fail "a removal followed a link out of the scratch: $(stat -c '%a %n' "$t/elsewhere" "$t/elsewhere/d")"
+# What a wake could not put back is kept by the copies after it, wherever
+# it lies: here a repository's bundle, patch and untracked files, in its
+# place in a directory the repository around it ignores, one of whose
+# directories has a name that a cold copy leaves out by now. It may be all
+# that is left of the session's commits, and each copy forgets the last.
+n=18181818-2222-4333-8444-555555555555 nv="$t/volume-notback" np=work/outer/deps/clones/c
+mkdir -p "$nv/projects/-session-work" && echo '{}' > "$nv/projects/-session-work/$n.jsonl" && git init -q -b main "$nv/work/outer" &&
+    echo deps/ > "$nv/work/outer/.gitignore" && git -C "$nv/work/outer" add . && git -C "$nv/work/outer" commit -qm outer &&
+    git init -q -b main "$nv/$np" && echo a > "$nv/$np/f" && git -C "$nv/$np" add f && git -C "$nv/$np" commit -qm precious &&
+    echo changed > "$nv/$np/f" && echo untracked > "$nv/$np/new" && mkdir "$nv/work/outer/deps/dep" && echo dep > "$nv/work/outer/deps/dep/x"
+nround() {  # K VOLUME: the volume's cold copy, its archive, restored to $t/nb-K
+    SESSION_COLD_EXCLUDE="${nskip:-}" tier copy "$n" "$n-c$1" "$2" >/dev/null 2> "$t/nb.err" || fail "cold copy $1 of what a wake did not put back failed: $(tail -n 2 "$t/nb.err")"
+    archive_steps "$n" "$n-c$1" "$n-a$1" > "$t/nb.out" 2> "$t/nb.err" || fail "archive $1 of what a wake did not put back failed: $(tail -n 2 "$t/nb.err")"
+    tier restore "$n" "$n-a$1" "$t/nb-$1" >/dev/null 2>&1 || fail "archive $1 of what a wake did not put back was not restored"
+    [ "$(restic -r "$t/repo" snapshots --json --tag "session=$n" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] || fail "archive $1 forgot no copy before it: the check shows nothing"
+}
+nround 1 "$nv"
+cp -r "$t/nb-1/$np" "$t/nb-had" && [ "$(ls "$t/nb-had" | tr '\n' ' ')" = "changes.patch head repo.bundle untracked.tar " ] || fail "the first archive did not keep the repository: $(ls "$t/nb-had")"
+nhas() { diff -r "$t/nb-had" "$t/nb-$1/$2" >/dev/null || fail "archive $1 lost what the wake before did not put back: $(cat "$t/nb-$1/kept.tsv")"; }
+# The wake: the outer is put back, the other is not.
+nwake() { rm "$t/nb-$1/.archive.unfinished" && git clone -q "$t/nb-$1/work/outer/repo.bundle" "$t/nb-clone" && git -C "$t/nb-clone" remote remove origin && rm "$t/nb-$1/work/outer/repo.bundle" "$t/nb-$1/work/outer/head" && mv "$t/nb-clone/.git" "$t/nb-clone/.gitignore" "$t/nb-$1/work/outer/" && rm -r "$t/nb-clone"; }
+nwake 1
+mkdir -p "$t/nb-1/work/outer/deps/dep" "$t/nb-1/other/node_modules/dep" && echo dep > "$t/nb-1/work/outer/deps/dep/x" && echo x > "$t/nb-1/other/node_modules/dep/x"
+nskip='deps node_modules'
+nround 2 "$t/nb-1"
+grep -q '^other/node_modules$' "$t/nb-2/cold-copy-left-out.txt" && [ ! -e "$t/nb-2/other/node_modules" ] || fail "the cold copy left out nothing: the check shows less than it says"
+nhas 2 ".archive/not-put-back.1/$np"
+grep -qx ".archive/not-put-back.1/$np	whole (files of an earlier archive, not put back by the wake from it)" "$t/nb-2/kept.tsv" && grepq "earlier archive, not put back since: 1 places" "$t/nb.out" ||
+    fail "the archive does not say what it kept again: $(cat "$t/nb-2/kept.tsv" "$t/nb.out")"
+grep -q "^$np	" "$t/nb-2/.archive/kept.tsv.1" || fail "the archive did not keep the list of the one before"
+! grep -q "^$np\|^work/outer/deps/clones" "$t/nb-2/ignored.tsv" || fail "what the archive kept again is listed as dropped: $(cat "$t/nb-2/ignored.tsv")"
+# Again, from .archive: whatever a cold copy leaves out, and once only.
+nwake 2
+nskip='.archive deps not-put-back.1 clones'
+nround 3 "$t/nb-2"
+nhas 3 ".archive/not-put-back.1/$np"
+grep -q "^.archive/not-put-back.1/$np	whole (files of an earlier archive" "$t/nb-3/kept.tsv" && [ ! -e "$t/nb-3/.archive/not-put-back.2" ] && [ -f "$t/nb-3/.archive/kept.tsv.2" ] ||
+    fail "the third archive does not say what it kept, or has it twice: $(cat "$t/nb-3/kept.tsv")"
+[ "$(git clone -q "$t/nb-3/.archive/not-put-back.1/$np/repo.bundle" "$t/nb-back" && git -C "$t/nb-back" log -1 --format=%s)" = precious ] || fail "the commits cannot be taken from the third archive"
+# Where it cannot be kept, the archive is refused, and the copy stays.
+cp -r "$t/nb-1" "$t/nb-refused" && rm -rf "$t/nb-refused/.archive" && ln -s "$t/elsewhere" "$t/nb-refused/.archive"
+tier copy "$n" "$n-c4" "$t/nb-refused" >/dev/null 2>&1 || fail "a volume whose .archive is a link was not copied"
+if archive_steps "$n" "$n-c4" "$n-a4" > "$t/nb.out" 2>&1; then fail "an archive that cannot keep what an earlier one had passed"; fi
+tail -n 1 "$t/nb.out" | grepq "what an earlier archive kept cannot be kept again: .archive at the volume's root is not a directory" &&
+    restic -r "$t/repo" snapshots --json --tag "copy=$n-c4" | grepq '"id"' && restic -r "$t/repo" snapshots --json --tag "copy=$n-a3" | grepq '"id"' ||
+    fail "the refused archive does not say why, or a copy went: $(tail -n 1 "$t/nb.out")"
+restic -r "$t/repo" forget -q --tag "session=$n" --unsafe-allow-remove-all >/dev/null || fail "the copies of this part of the check were not forgotten"
+rm -rf "$t"/nb-* "$nv"
 # Hard links (pnpm's node_modules are links into its store): restic
 # restores the names of one file as links of one file, and the room a
 # read-back takes counts that file once, a file with the same content
@@ -1475,4 +1524,4 @@ if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon qui
     env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
     fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a volume with nothing to keep is recorded empty, with no snapshot; read-only directories are archived; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection; Codex's home on the volume is kept whole by a cold copy, and of it the archive keeps its conversations and marks alone"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a volume with nothing to keep is recorded empty, with no snapshot; read-only directories are archived; what a wake did not put back is kept by each copy after it; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection; Codex's home on the volume is kept whole by a cold copy, and of it the archive keeps its conversations and marks alone"
