@@ -298,7 +298,7 @@ func TestR2RetentionStalePage(t *testing.T) {
 func TestR2RetentionReaderRestart(t *testing.T) {
 	ctx := t.Context()
 	d := retentionLog(t, logEntry("job.ended", "j", "job"))
-	ids := []string{"rule/start/job.ended/j", "notice/job.ended/j"}
+	ids := []string{"rule/start/job.ended/j", "notice/job.ended/j", "notice/job.ended/j/tools", "notice/job.ended/j/again"}
 	for _, name := range []string{"rules", "notices"} {
 		if err := d.SetMark(ctx, name, map[string]int{"seq": 0}); err != nil {
 			t.Fatal(err)

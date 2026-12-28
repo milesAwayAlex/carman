@@ -70,7 +70,7 @@ func (d *Dispatcher) prune(ctx context.Context) error {
 				WHEN t.id LIKE 'notice/%' THEN NOT EXISTS (
 					SELECT 1 FROM events x, marks m WHERE m.name = 'notices'
 					AND x.id IN (substr(t.id, length('notice/')+1),
-						regexp_replace(substr(t.id, length('notice/')+1), '/tools$', ''))
+						regexp_replace(substr(t.id, length('notice/')+1), '/(tools|again)$', ''))
 					AND x.seq > (m.value->>'seq')::bigint)
 				ELSE true END`
 		}
