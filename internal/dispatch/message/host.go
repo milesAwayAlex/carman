@@ -58,7 +58,9 @@ func (s *Service) heirs(ctx context.Context, c Caller, session string) ([]string
 	if err != nil || !ok || me.Name == "" || !c.Host && me.Kind != "interactive" {
 		return nil, err
 	}
-	all, err := s.Store.Sessions(ctx, c.Agent, s.now().Add(-s.keep()))
+	// A message can outlast the ordinary session retention. ForgetSessions
+	// keeps its addressee so another session of the name can take it.
+	all, err := s.Store.Sessions(ctx, c.Agent, time.Time{})
 	if err != nil {
 		return nil, err
 	}

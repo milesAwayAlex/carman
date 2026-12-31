@@ -219,8 +219,8 @@ func (s *Service) timedDone(ctx context.Context, id string) (bool, error) {
 	if s.timed.done[id] {
 		return true, nil
 	}
-	recs, err := s.Store.OfTypeAbout(ctx, TypeTimedDone, id)
-	if err != nil || len(recs) == 0 {
+	pending, err := s.pending(ctx, id, TypeTimed, TypeTimedDone)
+	if err != nil || pending {
 		return false, err
 	}
 	if s.timed.done == nil {

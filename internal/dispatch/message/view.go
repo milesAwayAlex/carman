@@ -540,6 +540,25 @@ func (r *Router) Run(ctx context.Context) {
 	}
 }
 
+// pending checks both events in one snapshot. A page read earlier can
+// include work whose request and completion have since both expired.
+func (s *Service) pending(ctx context.Context, id, request, done string) (bool, error) {
+	events, err := s.Store.About(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, e := range events {
+		switch e.Type {
+		case request:
+			found = true
+		case done:
+			return false, nil
+		}
+	}
+	return found, nil
+}
+
 // Pass routes the messages sent since the last pass.
 func (r *Router) Pass(ctx context.Context) error {
 	s := r.Service
@@ -577,9 +596,9 @@ func (r *Router) Pass(ctx context.Context) error {
 	for _, rec := range recs {
 		var m Message
 		if json.Unmarshal(rec.Data, &m) == nil && m.To != Owner {
-			if ds, err := s.Store.OfTypeAbout(ctx, TypeDelivered, m.ID); err != nil {
+			if pending, err := s.pending(ctx, m.ID, TypeSent, TypeDelivered); err != nil {
 				return err
-			} else if len(ds) == 0 {
+			} else if pending {
 				_, err := s.Route(ctx, m)
 				switch {
 				case errors.Is(err, ErrRetry) && r.again(m.ID) < RouteTries:

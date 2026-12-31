@@ -21,13 +21,21 @@ import (
 // Claim appends e unless the log has an event with its ID, and says whether
 // this call appended it.
 func (d *Dispatcher) Claim(ctx context.Context, e dispatch.Event) (bool, error) {
+	return d.ClaimFor(ctx, e, "")
+}
+
+// ClaimFor claims work read in an earlier snapshot. Even if a concurrent
+// DELETE frees the unique ID while the INSERT waits, both the source and
+// the absence of the mark must be visible together. No extra round trip
+// or row lock under meta.
+func (d *Dispatcher) ClaimFor(ctx context.Context, e dispatch.Event, sourceID string) (bool, error) {
 	if err := validEvent(e); err != nil {
 		return false, err
 	}
 	var added bool
 	err := d.write(ctx, func(w *wtx) error {
 		before := w.seq
-		if err := w.append(e); err != nil {
+		if err := w.appendFor(e, sourceID); err != nil {
 			return err
 		}
 		added = w.seq > before
@@ -258,7 +266,7 @@ func (d *Dispatcher) Correspondents(ctx context.Context, since time.Time) ([]str
 }
 
 // ForgetSessions removes sessions last seen before a time, but those
-// named in keep.
+// named in keep or still needed to find a message's addressee by name.
 func (d *Dispatcher) ForgetSessions(ctx context.Context, before time.Time, keep ...string) error {
 	if d.schema < 4 {
 		return nil
@@ -268,6 +276,11 @@ func (d *Dispatcher) ForgetSessions(ctx context.Context, before time.Time, keep 
 		names = append(names, sessionMark+id)
 	}
 	_, err := d.pool.Exec(ctx, `DELETE FROM marks WHERE name LIKE 'session/%' AND (value->>'seen')::timestamptz < $1
-		AND NOT (name = ANY($2))`, before, names)
+		AND NOT (name = ANY($2))
+		AND NOT EXISTS (SELECT 1 FROM events w WHERE w.type = 'session.watch'
+			AND (name = 'session/' || w.subject OR name = w.data->>'by'))
+		AND name NOT IN (SELECT addr FROM events e,
+			LATERAL (VALUES (e.data->>'to'), (e.data->>'from')) a(addr)
+			WHERE e.type IN ('message.sent', 'message.timed') AND addr LIKE 'session/%')`, before, names)
 	return err
 }

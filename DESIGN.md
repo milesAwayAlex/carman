@@ -86,7 +86,9 @@ clock ─────────────┘       │                      
 A session (a conversation, wherever it runs or does not), an agent by name
 and the owner can be written to with the dispatcher's client
 (`dispatcher peers|send|reply|inbox|read|message|watch`). A message and
-what became of it are events in the dispatcher's log. An agent's pod
+what became of it are events in the dispatcher's log. Retention keeps
+pending messages and never removes a mark that prevents work from
+being repeated while the event that asks for it remains (ADR 0185). An agent's pod
 proves which agent it is with a token the cluster makes for it for the
 dispatcher; which session of its pod it is, is its word. That token lasts
 an hour and the cluster replaces its file before then, so the client reads

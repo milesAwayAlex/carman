@@ -499,7 +499,7 @@ func (s *Service) tellWaited(ctx context.Context, m Message, after time.Duration
 		}
 	}
 	data, _ := json.Marshal(map[string]any{"after": after.String(), "why": why, "told": tell})
-	claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeWaited + "/" + m.ID, Type: TypeWaited, Source: Source, Subject: m.ID, Data: data})
+	claimed, err := s.Store.ClaimFor(ctx, dispatch.Event{ID: TypeWaited + "/" + m.ID, Type: TypeWaited, Source: Source, Subject: m.ID, Data: data}, TypeSent+"/"+m.ID)
 	if err != nil || !claimed || !tell {
 		return err
 	}

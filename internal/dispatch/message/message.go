@@ -341,6 +341,8 @@ func Split(addr string) (kind, rest string) {
 type Store interface {
 	Emit(ctx context.Context, e dispatch.Event) error
 	Claim(ctx context.Context, e dispatch.Event) (bool, error)
+	// ClaimFor also requires the event being acted on to still be there.
+	ClaimFor(ctx context.Context, e dispatch.Event, sourceID string) (bool, error)
 	Unmarked(ctx context.Context, to []string, kind string, limit int) ([]dispatch.Record, error)
 	// Unread are the messages to these addresses that are not read, the
 	// latest limit of them, in order; from, when given, only that sender's.

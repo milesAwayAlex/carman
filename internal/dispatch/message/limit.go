@@ -167,7 +167,7 @@ func (s *Service) SendAgain(ctx context.Context) error {
 		m := orig
 		m.ID, m.Resends, m.AgainAfterLimit, m.Sent = newID(), orig.ID, false, s.now().UTC()
 		data, _ := json.Marshal(map[string]string{"message": orig.ID, "again": m.ID})
-		if claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeResent + "/" + orig.ID, Type: TypeResent, Source: Source, Subject: orig.ID, Data: data}); err != nil || !claimed {
+		if claimed, err := s.Store.ClaimFor(ctx, dispatch.Event{ID: TypeResent + "/" + orig.ID, Type: TypeResent, Source: Source, Subject: orig.ID, Data: data}, TypeSent+"/"+orig.ID); err != nil || !claimed {
 			if err != nil {
 				return err
 			}
@@ -338,21 +338,21 @@ func (s *Service) HarnessLimited(ctx context.Context, c Caller, session, key, wo
 		}
 	}
 	// Those watching it for its next idle: told now, and still told then.
-	watches, err := s.Store.OfTypeAbout(ctx, TypeWatch, x.ID)
-	if err != nil {
-		return 0, err
-	}
-	answered, err := s.Store.OfTypeAbout(ctx, TypeWatched, x.ID)
+	// Read requests and answers together. Both could expire between
+	// separate reads, making a completed watch look unanswered.
+	events, err := s.Store.About(ctx, x.ID)
 	if err != nil {
 		return 0, err
 	}
 	done := map[string]bool{}
-	for _, r := range answered {
-		done[r.ID] = true
+	for _, r := range events {
+		if r.Type == TypeWatched {
+			done[r.ID] = true
+		}
 	}
-	for _, r := range watches {
+	for _, r := range events {
 		var w struct{ ID, By string }
-		if json.Unmarshal(r.Data, &w) != nil || done[TypeWatched+"/"+w.ID] {
+		if r.Type != TypeWatch || json.Unmarshal(r.Data, &w) != nil || done[TypeWatched+"/"+w.ID] {
 			continue
 		}
 		if err := tell(w.By, about+" You asked to be told when it is next idle; you still will be."); err != nil {
